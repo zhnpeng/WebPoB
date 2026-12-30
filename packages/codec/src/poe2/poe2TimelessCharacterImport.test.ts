@@ -1,20 +1,29 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import type { Build, CalcOutput } from '@webpob/core';
+import type { Build, CalcOutput, Item, Poe2TimelessDesecratedOverride, TimelessJewelDataset } from '@webpob/core';
 import {
-  getTreeForGame, hydrateCompactTree, registerBaseItems, registerClassesData, registerGemsData,
+  getTimelessJewelData, getTreeForGame, hydrateCompactTree, registerBaseItems, registerClassesData, registerGemsData,
   registerTimelessJewelData, registerTreeData, setLatestTreeVersion,
 } from '@webpob/data';
+import { localizeStatLine, toSimplifiedZh } from '@webpob/i18n';
 import { parseCharacterJsonToBuild } from '../characterImporter.js';
+import { parseItemText } from '../itemParser.js';
 import { buildToPobXml, xmlToBuild } from '../pobCode.js';
 import { POE2_V1_JEWEL_SLOTS } from './exportMetadata.js';
+import { exportablePoe2Overrides } from './timelessConquest.js';
 
 let calculateBuild: (build: Build) => CalcOutput;
+let solvePoe2TimelessSocket: (params: {
+  jewelType: 'Undying Hate'; seed: number; socketNodeId: number; treeVersion: string; dataset: TimelessJewelDataset;
+  jewel?: Item; desecratedOverrideNames?: readonly string[];
+}) => { desecratedOverrides: { targetNodeId: number; override: Poe2TimelessDesecratedOverride }[] } | null;
 let runCalcSetup: (build: Build) => { db: { getEvalContext(): { stats: Record<string, number> } } };
 beforeAll(async () => {
   // The calculator consumes codec, so keep this reverse integration dependency test-only.
-  ({ calculateBuild, runCalcSetup } = await vi.importActual<{
-    calculateBuild: typeof calculateBuild; runCalcSetup: typeof runCalcSetup;
+  ({ calculateBuild, runCalcSetup, solvePoe2TimelessSocket } = await vi.importActual<{
+    calculateBuild: typeof calculateBuild;
+    runCalcSetup: typeof runCalcSetup;
+    solvePoe2TimelessSocket: typeof solvePoe2TimelessSocket;
   }>('@webpob/calc'));
   const read = (file: string) => JSON.parse(readFileSync(
     new URL(`../../../../apps/web/public/data/poe2-${file}.json`, import.meta.url), 'utf8',
@@ -101,7 +110,72 @@ describe('PoE 2 character skill_overrides for conquered notables', () => {
     for (const b of [build, xmlToBuild(buildToPobXml(build))]) {
       expect(b.tree.nodeOverrides).toEqual(build.tree.nodeOverrides);
       // Eight ordinary smalls and two attributes give 46 Tribute, increased to 55.
-      expect(calculateBuild(b).defence.energyShield).toBe(120);
+      expect(runCalcSetup(b).db.getEvalContext().stats.Tribute).toBe(55);
+      // The auto-conquered Arcane Ascension also converts 2% of Life to Energy Shield.
+      expect(calculateBuild(b).defence.energyShield).toBe(148);
+    }
+  });
+
+  it.each([
+    'One Conquered Notable Passive Skill becomes Kingslayer',
+    '一个被抑制的核心天赋变为 弑君者',
+    '一個被征服的核心天賦技能變為 弒君者',
+  ])('round-trips the desecrated item modifier %s from character and XML', modifier => {
+    const canonical = 'One Conquered Notable Passive Skill becomes Kingslayer';
+    const build = character('Undying Hate', [amanamu, modifier], {});
+    const xml = buildToPobXml(build);
+    expect(xml).toContain(canonical);
+    const localizedXml = xml.replace(canonical, `{desecrated}${modifier}`);
+    const restored = xmlToBuild(localizedXml);
+    const reexported = buildToPobXml(restored);
+    expect(reexported).toContain(`{desecrated}${canonical}`);
+    const item = restored.items[restored.tree.socketedJewels![38615]!]!;
+    expect(item.explicits.some(line => line.includes(canonical) || line.includes(modifier))).toBe(true);
+    expect(restored.tree.nodeOverrides).toBeUndefined();
+  });
+
+  it('imports and exports all 25 named desecrated notables with their jewel owner', () => {
+    const rows = getTimelessJewelData('poe2')!.poe2SolverByTree!['1_0']!.desecratedOverrides;
+    const tree = getTreeForGame('poe2', '1_0');
+    expect(rows).toHaveLength(25);
+    for (const { dn, dnZhTw, sd, sdZhTw } of rows) {
+      const build = character('Undying Hate', [amanamu], { 16820: { name: dnZhTw, stats: sdZhTw } });
+      const expected = { 16820: { name: dn, stats: sd, conqueredBy: abyssOwner } };
+      expect(build.tree.nodeOverrides, dn).toEqual(expected);
+      expect(exportablePoe2Overrides(build, tree, new Set(build.tree.allocatedNodeIds)), dn).toEqual(expected);
+      expect(xmlToBuild(buildToPobXml(build)).tree.nodeOverrides, dn).toEqual(expected);
+    }
+  });
+
+  it('preserves all 25 pasted Taiwanese desecrated names and their placements through PoB XML', () => {
+    const dataset = getTimelessJewelData('poe2')!;
+    const rows = dataset.poe2SolverByTree!['1_0']!.desecratedOverrides;
+    expect(rows).toHaveLength(25);
+    expect(rows.find(row => row.dn === 'Certain Hand')?.dnZhTw).toBe('無疑之手');
+    expect(rows.find(row => row.dn === 'Unburdened Shadow')?.dnZhTw).toBe('無拘暗影');
+    expect(toSimplifiedZh('無疑之手 無拘暗影')).toBe('无疑之手 无拘暗影');
+    const params = { jewelType: 'Undying Hate' as const, seed: 100, socketNodeId: 38615, treeVersion: '1_0', dataset };
+    for (const { dn, dnZhTw } of rows) {
+      const text = [
+        '物品種類: 珠寶', '稀有度: 傳奇', '不朽恨意', '永恆珠寶', '--------',
+        localizeStatLine(amanamu, 'zh-TW', 'poe2'),
+        '範圍內的天賦被深淵征服',
+        `{desecrated}一個被征服的核心天賦技能變為 ${dnZhTw}`,
+      ].join('\n');
+      const build = character('Undying Hate', [amanamu], {});
+      const jewelId = build.tree.socketedJewels![38615]!;
+      const pasted = parseItemText(text, jewelId, 'poe2');
+      if (!pasted) throw new Error(`Could not parse the pasted ${dnZhTw} jewel`);
+      const direct = solvePoe2TimelessSocket({ ...params, desecratedOverrideNames: [toSimplifiedZh(dnZhTw)] });
+      expect(direct?.desecratedOverrides.map(placement => placement.override.dn), dn).toEqual([dn]);
+      expect(solvePoe2TimelessSocket({ ...params, jewel: pasted })?.desecratedOverrides, dn).toEqual(direct!.desecratedOverrides);
+
+      build.items[jewelId] = pasted;
+      const xml = buildToPobXml(build);
+      expect(xml, dn).toContain(`{desecrated}One Conquered Notable Passive Skill becomes ${dn}`);
+      const restored = xmlToBuild(xml);
+      const jewel = restored.items[restored.tree.socketedJewels![38615]!]!;
+      expect(solvePoe2TimelessSocket({ ...params, jewel })?.desecratedOverrides, dn).toEqual(direct!.desecratedOverrides);
     }
   });
 

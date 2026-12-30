@@ -19,6 +19,7 @@ import {
 import { getBaseItemStats } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { parseModLineWithProvenance, type ModParserLayer } from './modParser.js';
+import { evaluateModTags } from './modTagEval.js';
 import { getStructuredPassiveMods } from './statMatcher.js';
 import { resolveItemEffectiveStats } from './localItem.js';
 import {
@@ -33,6 +34,12 @@ const NON_STAT_METADATA_RE =
 
 const KNOWN_SPECIAL_ENGINE_LINE_RE =
   /^(?:your\s+action\s+speed\s+is\s+at\s+least\s+\d+%|energy\s+shield\s+leech\s+effects.*not\s+removed|impales\s+you\s+inflict\s+last\s+\d+|(?:you\s+and\s+nearby\s+allies\s+)?deal\s+\d+\s+to\s+\d+\s+added\s+physical\s+damage\s+for\s+each\s+impale|\d+%\s+more\s+armour\s+and\s+evasion\s+rating\s+per\s+fortification|chaos\s+inoculation|eldritch\s+battery|mind\s+over\s+matter|iron\s+reflexes|acrobatics|pain\s+attunement|elemental\s+overload|resolute\s+technique|ancestral\s+bond|blood\s+magic|crimson\s+power|giant's\s+blood|hollow\s+palm\s+technique|unwavering\s+stance|zealot's\s+oath|ghost\s+reaver|ghost\s+dance|eternal\s+youth|supreme\s+ostentation|avatar\s+of\s+fire|call\s+to\s+arms|wicked\s+ward|mageblood|headhunter|ingenuity|gain\s+the\s+benefits\s+of\s+(?:their\s+)?bonded\s+modifiers|legacy\s+of\s+|can\s+wield\s+two-handed|cannot\s+use\s+body\s+armour)/i;
+
+const POE2_UNMODELED_UTILITIES = new Map([
+  ['ThornsNonMeleeRetaliationChance', 'unmodeled-non-melee-thorns-retaliation'],
+  ['RemnantCollectRange', 'unmodeled-remnant-collection-range'],
+  ['CharmChargesPerSecond', 'unmodeled-charm-charge-regeneration'],
+]);
 
 function splitStatLines(lines: readonly string[]): string[] {
   const out: string[] = [];
@@ -266,6 +273,14 @@ export function collectBuildModCoverage(
     // Inactive Bonded lines on non-Shaman PoE 2 characters are intentionally gated, not unparsed bugs.
     if (/^Bonded\s*:/i.test(canonicalEn) && !(opts?.allowBonded ?? allowBonded)) {
       emit('inactive', 'bonded-locked');
+      return;
+    }
+
+    const utility = build.game === 'poe2' && parsed.mods.length === 1 ? parsed.mods[0] : undefined;
+    const unmodeledReason = utility && POE2_UNMODELED_UTILITIES.get(utility.name);
+    if (utility && unmodeledReason) {
+      const active = evaluateModTags(utility, setup.db.getEvalContext()).active;
+      emit(active ? 'ignored' : 'inactive', unmodeledReason);
       return;
     }
 

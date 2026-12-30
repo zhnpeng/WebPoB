@@ -5918,7 +5918,7 @@ async function verifyHeroicTragedyJourney(cdp, viewport, issues) {
     '<PathOfBuilding2>',
     '  <Build level="90" className="Witch" ascendClassName="Blood Mage" ascendancyName="Blood Mage" buildName="PoE 2 Heroic Tragedy Conquered Notables E2E" activeWeaponSet="1"/>',
     '  <Tree activeSpec="1">',
-    '    <Spec title="Heroic Tragedy 38615" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="2" ascendancyInternalId="Witch2" nodes="54447,59822,4739,22419,18407,47555,53697,3041,59795,10156,6744,49357,32194,28002,49938,30494,11741,39131,55596,45569,2672,28267,38615,47931,33722,55450,50118,21784,9324,30334,56214,43939,53329,64724,11525,53030,41701,11027,59433,21568,41105,38835,4091,54288,35966,11248,35831,27068,25503,45632,904,28578,27388,4140,4725,49593,34493,17229,54964,23078,49694,28580,7527,45880,15801,57089,53893,51807,55635,52440,16820">',
+    '    <Spec title="Heroic Tragedy 38615" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="2" ascendancyInternalId="Witch2" nodes="54447,59822,4739,22419,18407,47555,53697,3041,59795,10156,6744,49357,32194,28002,49938,30494,11741,39131,55596,45569,2672,28267,38615,47931,33722,55450,50118,21784,9324,30334,56214,43939,53329,64724,11525,53030,41701,11027,59433,21568,41105,38835,4091,54288,35966,11248,35831,27068,25503,904,28578,27388,4140,4725,49593,34493,17229,54964,23078,49694,28580,7527,45880,15801,57089,53893,51807,55635,52440,16820">',
     '      <Sockets/>',
     '    </Spec>',
     '  </Tree>',
@@ -5985,6 +5985,9 @@ async function verifyHeroicTragedyJourney(cdp, viewport, issues) {
   await select('select:has(option[value="Medved"])', 'Medved');
   await fillControl(cdp, `(${workshop}).querySelector('input[type="number"]')`, '100');
   const equip = byId('poe2-workshop-equip');
+  const solvedPreview = byId('poe2-workshop-solved-notables');
+  await waitForBrowser(cdp, `(${solvedPreview})?.innerText.includes('自然精力')`, 'Workshop auto-solves Natural Energies before equipping');
+  await checkWidth('Live conquered preview', solvedPreview);
   await waitForBrowser(cdp, `(${equip})?.disabled === false`, 'Heroic Tragedy worker preview');
   await checkWidth('Workshop', workshop);
   await cdpClick(cdp, viewport, equip, 'Craft and equip Heroic Tragedy');
@@ -5992,10 +5995,12 @@ async function verifyHeroicTragedyJourney(cdp, viewport, issues) {
     window.__WEBPOB_STATE__().build.socketedJewels[38615]?.startsWith('poe2-workshop-')`,
     'Workshop jewel active in socket 38615');
   await checkWidth('Equipped tree');
-  if (await readInt('Before Apply') !== baselineInt) throw new Error('Pending Heroic Tragedy changed Intelligence before Apply');
+  if (await readInt('Before Apply') !== baselineInt) throw new Error('Auto-solved Heroic Tragedy changed Intelligence before Apply');
 
   const detail = byId(viewport.mobile ? 'mobile-node-detail-card' : 'tree-node-tooltip');
   const pending = '[data-testid="timeless-conquered-pending-badge"]';
+  const manualBadge = '[data-testid="timeless-manual-override-badge"]';
+  const sectionId = viewport.mobile ? 'mobile-timeless-tooltip-section' : 'timeless-tooltip-section';
   const dismissDetail = async () => {
     if (viewport.mobile) {
       if (await cdp.evaluate(`Boolean(${detail})`)) {
@@ -6022,9 +6027,56 @@ async function verifyHeroicTragedyJourney(cdp, viewport, issues) {
     await waitForBrowser(cdp, `(${detail})?.innerText.includes('勇者之心')`, 'Node 16820 details');
     return pos;
   };
+  const replacementDetails = () => cdp.evaluate(`(() => {
+    const card = ${detail};
+    const section = card.querySelector('[data-testid="${sectionId}"]');
+    const stats = section?.firstElementChild?.innerText ?? '';
+    const original = [...(section?.querySelectorAll('.line-through') ?? [])]
+      .filter(el => getComputedStyle(el).textDecorationLine.includes('line-through')).map(el => el.innerText);
+    return {
+      text: card.innerText, stats, original,
+      pending: Boolean(card.querySelector('${pending}')),
+      manual: Boolean(card.querySelector('${manualBadge}')),
+    };
+  })()`);
+  const originalStatsCrossedOut = ({ original }) =>
+    ['30%', '15%'].every(value => original.some(line => line.includes(value)));
+  const searchForReplacement = async (name, expectedMatches = '1') => {
+    // Move off the target first so a no-op search jump cannot pass.
+    await cdp.evaluate('window.__WEBPOB_TREE_METRICS__.centerOnNode(38615)');
+    const search = byId(viewport.mobile ? 'mobile-tree-search-input' : 'tree-search-input');
+    const next = byId('tree-search-next-btn');
+    await fillControl(cdp, search, name);
+    const matchCount = await waitForBrowser(cdp, `(${search}).parentElement.innerText.trim().match(/\\d+$/)?.[0]`, 'Tree search count for ' + name);
+    if (matchCount !== expectedMatches) {
+      issues.push(`Expected ${expectedMatches} tree search match(es) for ${name}, got ${matchCount}`);
+    } else if (matchCount === '1') {
+      await cdpClick(cdp, viewport, next, 'Jump to ' + name);
+      await waitForBrowser(cdp, `(() => {
+        const p = window.__WEBPOB_TREE_METRICS__.getNodeClientPos(16820);
+        const rect = document.querySelector('main canvas').getBoundingClientRect();
+        return Math.abs(p.x - rect.left - rect.width / 2) < 1 && Math.abs(p.y - rect.top - rect.height / 2) < 1;
+      })()`, 'Search centered on 16820');
+    }
+    await fillControl(cdp, search, '');
+    await waitForBrowser(cdp, `(${search}).value === '' && !(${next})`, 'Tree search cleared');
+    return matchCount;
+  };
+
+  await inspectNotable();
+  const autoBadge = '[data-testid="timeless-auto-solved-badge"]';
+  await waitForBrowser(cdp, `(${detail})?.querySelector('${autoBadge}')?.getClientRects().length`, 'Visible auto-solved badge on 16820');
+  const autoResult = await replacementDetails();
+  if (autoResult.pending || !autoResult.text.includes('自然精力') ||
+      !autoResult.stats.includes('能量护盾上限提高 40%') || !/(?:闪电抗性 \+10%|\+10% 闪电抗性)/.test(autoResult.stats) ||
+      !originalStatsCrossedOut(autoResult)) {
+    throw new Error(`Incorrect auto-solved result on 16820: ${JSON.stringify(autoResult)}`);
+  }
+  await checkWidth('Auto-solved notable', detail);
+  await dismissDetail();
+  await searchForReplacement('自然精力');
+
   const pos = await inspectNotable();
-  await waitForBrowser(cdp, `(${detail}).querySelector('${pending}')?.getClientRects().length`, 'Visible pending badge on 16820');
-  await checkWidth('Pending notable', detail);
   if (viewport.mobile) {
     await cdpClick(cdp, viewport, `(${detail}).querySelector('[data-testid="open-conquered-notable-picker-btn"]')`, 'Open picker from node card');
   } else {
@@ -6034,7 +6086,8 @@ async function verifyHeroicTragedyJourney(cdp, viewport, issues) {
   }
   const modal = byId('poe2-conquered-notable-modal');
   const nodeSelect = byId('poe2-conquered-node-select');
-  await waitForBrowser(cdp, `(${modal}) && (${nodeSelect})?.value === '16820'`, 'Conquered picker targeting 16820');
+  await waitForBrowser(cdp, `(${modal}) && (${nodeSelect})?.value === '16820' &&
+    (${nodeSelect}).selectedOptions[0].textContent.includes('自然精力')`, 'Conquered picker shows Natural Energies for 16820');
   await fillControl(cdp, byId('poe2-conquered-search-input'), '炽炎之地');
   const option = byId('poe2-conquered-option');
   await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="poe2-conquered-option"]').length === 1 &&
@@ -6050,17 +6103,10 @@ async function verifyHeroicTragedyJourney(cdp, viewport, issues) {
     const int = await readInt(step);
     if (int !== expectedInt) throw new Error(`${step} Intelligence: expected ${baselineInt} + 15, got ${int}`);
     await inspectNotable();
-    const result = await cdp.evaluate(`(() => {
-      const card = ${detail};
-      const section = card.querySelector('[data-testid="${viewport.mobile ? 'mobile-' : ''}timeless-tooltip-section"]');
-      const stats = section?.firstElementChild?.innerText ?? '';
-      const original = [...(section?.querySelectorAll('.line-through') ?? [])]
-        .filter(el => getComputedStyle(el).textDecorationLine.includes('line-through')).map(el => el.innerText);
-      return { text: card.innerText, stats, original, pending: Boolean(document.querySelector('${pending}')) };
-    })()`);
-    if (result.pending || !result.text.includes('炽炎之地') || !result.stats.includes('40%') ||
+    const result = await replacementDetails();
+    if (result.pending || !result.manual || !result.text.includes('炽炎之地') || !result.stats.includes('40%') ||
         !result.stats.includes('+15') || /30%|15%/.test(result.stats) ||
-        !['30%', '15%'].every(value => result.original.some(line => line.includes(value)))) {
+        !originalStatsCrossedOut(result)) {
       throw new Error(`${step} incorrect replacement on 16820: ${JSON.stringify(result)}`);
     }
     await checkWidth(step, detail);
@@ -6069,24 +6115,9 @@ async function verifyHeroicTragedyJourney(cdp, viewport, issues) {
   };
   const appliedInt = await verifyReplacement('After Apply');
 
-  // Move off the target first so a no-op search jump cannot pass.
-  await cdp.evaluate('window.__WEBPOB_TREE_METRICS__.centerOnNode(38615)');
-  const search = byId(viewport.mobile ? 'mobile-tree-search-input' : 'tree-search-input');
-  const next = byId('tree-search-next-btn');
-  await fillControl(cdp, search, '炽炎之地');
-  const matchCount = await waitForBrowser(cdp, `(${search}).parentElement.innerText.trim()`, 'Tree search count for 炽炎之地');
-  if (matchCount !== '1') {
-    issues.push(`Expected one tree search match for 炽炎之地 (16820), got ${matchCount}`);
-  } else {
-    await cdpClick(cdp, viewport, next, 'Jump to 炽炎之地');
-    await waitForBrowser(cdp, `(() => {
-      const p = window.__WEBPOB_TREE_METRICS__.getNodeClientPos(16820);
-      const rect = document.querySelector('main canvas').getBoundingClientRect();
-      return Math.abs(p.x - rect.left - rect.width / 2) < 1 && Math.abs(p.y - rect.top - rect.height / 2) < 1;
-    })()`, 'Search centered on 16820');
-  }
-  await fillControl(cdp, search, '');
-  await waitForBrowser(cdp, `(${search}).value === '' && !(${next})`, 'Tree search cleared');
+  // This seed also rolls Scorched Earth on unallocated Mind Eraser (45632).
+  await searchForReplacement('炽炎之地', '2');
+  const matchCount = await searchForReplacement('/^#16820$\\nScorched Earth\\n炽炎之地$/');
 
   await cdpClick(cdp, viewport, navButton('导入 / 导出'), 'Export workshop build');
   const exportedCode = await waitForBrowser(cdp, `document.querySelector('main textarea[readonly]')?.value.trim()`, 'Live PoB share code');

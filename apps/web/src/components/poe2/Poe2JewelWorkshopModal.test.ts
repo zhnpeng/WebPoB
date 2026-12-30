@@ -1,13 +1,194 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import type { ReactElement } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { parseTimelessJewel, resolveActiveSocketedJewels } from '@webpob/calc';
 import { parseItemText } from '@webpob/codec';
+import type { Build } from '@webpob/core';
+import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerTreeData } from '@webpob/data';
 import { localizeStatLine, toTraditionalZh } from '@webpob/i18n';
 import { resolveCraftingItem } from '../ItemsTab';
 import {
   adornedEffectLine, adornedModes, adornedSourceLine, buildTimeLostExplicitLines, buildTimeLostItem, canAddTimeLostMod, filterTimeLostMods,
   POE2_TIME_LOST_MOD_CATALOG, POE2_TIME_LOST_MODS, POE2_WORKSHOP_JEWEL_BASE_NAMES,
-  POE2_WORKSHOP_JEWEL_NAMES, POE2_WORKSHOP_KEYSTONE_NAMES, workshopSeedInput,
+  POE2_WORKSHOP_JEWEL_NAMES, POE2_WORKSHOP_KEYSTONE_NAMES, Poe2JewelWorkshopModal, workshopSeedInput,
 } from './Poe2JewelWorkshopModal';
+
+const hooks = vi.hoisted(() => ({
+  cursor: 0, slots: [] as unknown[], effects: [] as { run: () => void; deps: unknown[] }[],
+}));
+vi.mock('react', async original => ({
+  ...await original<typeof import('react')>(),
+  useState: (initial: unknown) => {
+    const index = hooks.cursor++;
+    if (!(index in hooks.slots)) hooks.slots[index] = typeof initial === 'function' ? initial() : initial;
+    return [hooks.slots[index], (value: unknown) => {
+      hooks.slots[index] = typeof value === 'function' ? value(hooks.slots[index]) : value;
+    }];
+  },
+  useMemo: (factory: () => unknown) => factory(),
+  useRef: (current: unknown) => ({ current }),
+  useEffect: (run: () => void, deps: unknown[]) => hooks.effects.push({ run, deps }),
+}));
+
+let build: Build;
+vi.mock('../../store/useWebPobStore', () => ({
+  useWebPobStore: () => ({
+    build, locale: 'en', transformBuild: (update: (current: Build) => Build) => { build = update(build); },
+  }),
+}));
+vi.mock('../../workers/calcWorkerClient', () => ({
+  calculateBatchInWorker: async () => {
+    const output = { offence: { totalDps: 1 }, defence: { effectiveHitPool: 1 } };
+    return { before: output, after: output };
+  },
+}));
+const readData = (file: string) => JSON.parse(readFileSync(new URL(`../../../public/data/${file}`, import.meta.url), 'utf8'));
+vi.mock('@webpob/data', async original => ({
+  ...await original<typeof import('@webpob/data')>(),
+  loadOfficialTimelessJewels: async () => readData('poe2-timeless-jewels.json'),
+}));
+
+type WorkshopElement = ReactElement<Record<string, any>>;
+function workshopElements(value: unknown): WorkshopElement[] {
+  if (Array.isArray(value)) return value.flatMap(workshopElements);
+  if (!value || typeof value !== 'object' || !('props' in value)) return [];
+  const element = value as WorkshopElement;
+  return [element, ...workshopElements(element.props.children)];
+}
+
+it.each([true, false])('edits the Historic jewel and reports socket conflicts with ignoreJewelLimits = %s', async ignoreJewelLimits => {
+  const tree = hydrateCompactTree(readData('poe2-tree-1_0.json'));
+  registerTreeData(tree);
+  build = createEmptyBuild('poe2');
+  build.classId = 'Witch';
+  build.config.rawInputs = { ignoreJewelLimits };
+  const allocated = new Set([tree.classStartNodeIds.Witch!]);
+  for (const socket of [17820, 38615]) {
+    for (const node of findShortestPathToNode(tree, allocated, socket)) allocated.add(node);
+  }
+  build.tree = { ...build.tree, treeVersion: tree.version, allocatedNodeIds: [...allocated], socketedJewels: { 17820: 'abyss', 38615: 'kalguur' } };
+  build.items = {
+    abyss: parseItemText('Rarity: UNIQUE\nUndying Hate\nTimeless Jewel\nGlorifying the defilement of 100 souls in tribute to Amanamu', 'abyss', 'poe2')!,
+    kalguur: parseItemText('Rarity: UNIQUE\nHeroic Tragedy\nTimeless Jewel\nRemembrancing 100 songworthy deeds by the line of Medved', 'kalguur', 'poe2')!,
+  };
+
+  const close = vi.fn();
+  const render = () => {
+    hooks.cursor = 0;
+    hooks.effects = [];
+    const fields = workshopElements(Poe2JewelWorkshopModal({ socketNodeId: 38615, onClose: close }));
+    return (id: string) => fields.find(field => field.props['data-testid'] === `poe2-workshop-${id}`);
+  };
+  hooks.slots = [];
+  vi.useFakeTimers();
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  try {
+    const initial = render();
+    expect(initial('seed')?.props.value).toBe('100');
+    hooks.effects.find(effect => effect.deps.length === 0)!.run();
+    await Promise.resolve();
+    initial('seed')!.props.onChange({ currentTarget: { value: '101' } });
+
+    const edited = render();
+    expect(edited('seed')?.props.value).toBe('101');
+    const conflict = edited('historic-conflict');
+    if (ignoreJewelLimits) expect(conflict).toBeUndefined();
+    else expect(conflict?.props.children).toContain('#17820');
+    hooks.effects.find(effect => effect.deps[0] === build)!.run();
+    await vi.advanceTimersByTimeAsync(200);
+
+    const equip = render()('equip')!;
+    expect(equip.props.children).toBe('Update socketed jewel');
+    expect(equip.props.disabled).toBe(false);
+    equip.props.onClick();
+    expect(build.tree.socketedJewels?.[17820]).toBe(ignoreJewelLimits ? 'abyss' : undefined);
+    expect(build.tree.socketedJewels?.[38615]).toBe('kalguur');
+    expect(parseTimelessJewel(build.items.kalguur!, 'poe2')?.seed).toBe(101);
+    expect(close).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('warns and evicts conflicting non-Historic jewels on 1_0 and Historic jewels on 0_5 even with ignoreJewelLimits enabled', async () => {
+  const tree10 = hydrateCompactTree(readData('poe2-tree-1_0.json'));
+  const tree05 = hydrateCompactTree(readData('poe2-tree-0_5.json'));
+  registerTreeData(tree10);
+  registerTreeData(tree05);
+
+  // Case 1: PoE 2 1_0 The Adorned with ignoreJewelLimits: true -> must warn and evict #17820 so #38615 (60%) is active
+  build = createEmptyBuild('poe2');
+  build.classId = 'Witch';
+  build.config.rawInputs = { ignoreJewelLimits: true };
+  const alloc10 = new Set([tree10.classStartNodeIds.Witch!]);
+  for (const socket of [17820, 38615]) {
+    for (const node of findShortestPathToNode(tree10, alloc10, socket)) alloc10.add(node);
+  }
+  build.tree = { ...build.tree, treeVersion: '1_0', allocatedNodeIds: [...alloc10], socketedJewels: { 17820: 'ad1', 38615: 'ad2' } };
+  build.items = {
+    ad1: parseItemText('Rarity: UNIQUE\nThe Adorned\nDiamond\nLimited to: 1\n25% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels', 'ad1', 'poe2')!,
+    ad2: parseItemText('Rarity: UNIQUE\nThe Adorned\nDiamond\nLimited to: 1\n50% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels', 'ad2', 'poe2')!,
+  };
+
+  const renderFor = (socketId: number) => {
+    hooks.cursor = 0;
+    hooks.effects = [];
+    const fields = workshopElements(Poe2JewelWorkshopModal({ socketNodeId: socketId, onClose: vi.fn() }));
+    return (id: string) => fields.find(field => field.props['data-testid'] === `poe2-workshop-${id}`);
+  };
+  hooks.slots = [];
+  vi.useFakeTimers();
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  try {
+    const initial = renderFor(38615);
+    hooks.effects.find(effect => effect.deps.length === 0)!.run();
+    await Promise.resolve();
+    initial('adorned-effect')!.props.onChange({ target: { value: '60' } });
+    const edited = renderFor(38615);
+    expect(edited('limit-conflict')).toBeDefined();
+    hooks.effects.find(effect => effect.deps[0] === build)!.run();
+    await vi.advanceTimersByTimeAsync(200);
+    renderFor(38615)('equip')!.props.onClick();
+    expect(build.tree.socketedJewels?.[17820]).toBeUndefined();
+    expect(build.tree.socketedJewels?.[38615]).toBe('ad2');
+    const active10 = resolveActiveSocketedJewels(build, tree10, new Set(build.tree.allocatedNodeIds));
+    expect(active10.map(entry => entry.nodeId)).toEqual([38615]);
+    expect(active10[0]!.jewel.explicits.join('\n')).toContain('60%');
+
+    // Case 2: Historical 0_5 tree (no solver data) Historic jewels with ignoreJewelLimits: true -> must warn and evict #7960
+    build = createEmptyBuild('poe2');
+    build.classId = 'Witch';
+    build.config.rawInputs = { ignoreJewelLimits: true };
+    const alloc05 = new Set([tree05.classStartNodeIds.Witch!]);
+    for (const socket of [7960, 61419]) {
+      for (const node of findShortestPathToNode(tree05, alloc05, socket)) alloc05.add(node);
+    }
+    build.tree = { ...build.tree, treeVersion: '0_5', allocatedNodeIds: [...alloc05], socketedJewels: { 7960: 'uh05', 61419: 'ht05' } };
+    build.items = {
+      uh05: parseItemText('Rarity: UNIQUE\nUndying Hate\nTimeless Jewel\nGlorifying the defilement of 100 souls in tribute to Amanamu', 'uh05', 'poe2')!,
+      ht05: parseItemText('Rarity: UNIQUE\nHeroic Tragedy\nTimeless Jewel\nRemembrancing 100 songworthy deeds by the line of Medved', 'ht05', 'poe2')!,
+    };
+    hooks.slots = [];
+    const init05 = renderFor(61419);
+    hooks.effects.find(effect => effect.deps.length === 0)!.run();
+    await Promise.resolve();
+    init05('seed')!.props.onChange({ currentTarget: { value: '101' } });
+    const edited05 = renderFor(61419);
+    expect(edited05('historic-conflict')?.props.children).toContain('#7960');
+    hooks.effects.find(effect => effect.deps[0] === build)!.run();
+    await vi.advanceTimersByTimeAsync(200);
+    renderFor(61419)('equip')!.props.onClick();
+    expect(build.tree.socketedJewels?.[7960]).toBeUndefined();
+    expect(build.tree.socketedJewels?.[61419]).toBe('ht05');
+    expect(parseTimelessJewel(build.items.ht05!, 'poe2')?.seed).toBe(101);
+    const active05 = resolveActiveSocketedJewels(build, tree05, new Set(build.tree.allocatedNodeIds));
+    expect(active05.map(entry => entry.nodeId)).toEqual([61419]);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
 
 it('uses the official CN Emerald base and keeps the TW base label', () => {
   expect(POE2_WORKSHOP_JEWEL_BASE_NAMES.find(entry => entry[0] === 'Emerald')).toEqual(['Emerald', '翡翠', '翠綠']);

@@ -3,9 +3,10 @@ export interface TimelessNodeAnnotation {
    * - 'replace': Passive node is conquered and replaced by a known keystone, notable, or small passive.
    * - 'add': Passive node keeps its original stats and gains deterministic Timeless / Desecrated bonus stats.
    * - 'conquered_pending': PoE 2 Notable passive is conquered by an active Timeless Jewel (`Heroic Tragedy` / `Undying Hate`),
-   *   whose exact notable outcome is rolled server-side in PoE 2 until imported from character profile or selected by the player.
+   *   whose outcome is unavailable without solver data or a manual replacement.
    */
   mode: 'replace' | 'add' | 'conquered_pending';
+  resolutionSource?: 'solved' | 'desecrated_override' | 'manual_override';
   jewelNodeId: number;
   jewelName: string;
   jewelNameZh?: string;

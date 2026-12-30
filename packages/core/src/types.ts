@@ -354,9 +354,41 @@ export interface SkillPartDefinition {
   levels?: Record<number, GemLevelStats>;
 }
 
+export interface Poe2TimelessPoolEntry {
+  id: string;
+  weight: number;
+}
+
+export interface Poe2TimelessDesecratedOverride {
+  id: string;
+  hash: number;
+  dn: string;
+  dnZh: string;
+  dnZhTw: string;
+  sd: string[];
+  sdZh: string[];
+  sdZhTw: string[];
+}
+
+export interface Poe2TimelessSocketMeta {
+  slot: number;
+  hashBase: number;
+  candidates: number[];
+}
+
+export interface Poe2TimelessTreeSolverData {
+  pools: {
+    '6': Poe2TimelessPoolEntry[];
+    '7': Poe2TimelessPoolEntry[];
+  };
+  desecratedOverrides: Poe2TimelessDesecratedOverride[];
+  sockets: Record<string, Poe2TimelessSocketMeta>;
+}
+
 export interface TimelessJewelDataset {
   game?: GameId;
   version?: string;
+  poe2SolverByTree?: Record<string, Poe2TimelessTreeSolverData>;
   [key: string]: unknown;
 }
 

@@ -15,6 +15,15 @@ const labels: Record<Status, [string, string]> = {
   ignored: ['解析器忽略', 'Parser ignored'],
 };
 const displayEvidence = (text: string) => text.replace(/\[(?:[^|\]]+\|)([^\]]+)\]/g, '$1');
+const unmodeledUtilities = new Map<string, [string, string, string]>([
+  ['unmodeled-non-melee-thorns-retaliation', [
+    '荆棘对非近战击中的反击几率',
+    'Thorns retaliation chance against non-melee hits',
+    '荊棘對非近戰擊中的反擊機率',
+  ]],
+  ['unmodeled-remnant-collection-range', ['残片收集范围', 'Remnant collection radius', '痕跡獲取範圍']],
+  ['unmodeled-charm-charge-regeneration', ['咒符每秒自动获得的充能', 'Passive Charm charge regeneration per second', '護符每秒自動獲得的充能']],
+]);
 const explanations: Record<string, [string, string]> = {
   'recognition-not-application': ['识别或路径标记不能证明词缀已影响结果，也不能证明机制完整或计算准确。未识别也不代表该效果必然未计入。', 'Recognition or a route marker does not prove application, full mechanic support, or calculation accuracy. Unknown text is not proof that an effect was excluded.'],
   'raw-effective-scope': ['记录区分源数据、有效文本及生成文本。仅在转换明确时关联原文与展开后的文本；扫描不能追踪所有缩放、条件及最终技能上下文。', 'Records distinguish source input, effective text, and generated text. Original and expanded text are linked only for known transformations; the scan cannot trace every scaling step, condition, or final skill context.'],
@@ -50,7 +59,7 @@ export function coverageEvidencePage(entries: ModCoverageEvidence[], filter: Sta
 export function CalculationCoveragePanel({ coverage, ready, locale }: { coverage: CalcOutput['coverage']; ready: boolean; locale: Locale }) {
   const [filter, setFilter] = useState<Status | 'all'>('all');
   const [page, setPage] = useState(0);
-  const t = (zh: string, en: string) => uiText(locale, zh, en);
+  const t = (zh: string, en: string, zhTw?: string) => uiText(locale, zh, en, zhTw);
   const explain = (code: string) => {
     const copy = explanations[code];
     return copy ? t(...copy) : t('此记录的详细解释暂不可用。', 'A detailed explanation for this record is unavailable.');
@@ -68,19 +77,30 @@ export function CalculationCoveragePanel({ coverage, ready, locale }: { coverage
       <label className="flex flex-wrap items-center gap-2">{t('记录状态', 'Evidence status')}
         <select className="max-w-full rounded border border-white/20 bg-zinc-900 p-1" value={filter} onChange={event => { setFilter(event.target.value as Status | 'all'); setPage(0); }}>
           <option value="all">{t('全部', 'All')} ({detail.entries.length})</option>
-          {statuses.map(status => <option key={status} value={status}>{t(...labels[status])} ({detail.entries.filter(entry => entry.status === status).length})</option>)}
+          {statuses.map(status => <option key={status} value={status}>{status === 'ignored' ? t('未计入', 'Ignored', '未計入') : t(...labels[status])} ({detail.entries.filter(entry => entry.status === status).length})</option>)}
         </select>
       </label>
       {detail.omittedKnownEntries > 0 && <p>{t('为控制数据量，部分已知路径记录已省略；未识别记录全部保留。省略记录数', 'Some known-route records were omitted to limit payload size; all unknown records are retained. Omitted records')}: {detail.omittedKnownEntries}</p>}
       <p>{t('来源与扫描文本可能保留源数据的原文语言；有效文本和生成文本另有标注。', 'Sources and scan text may retain the source language; effective and generated text are labeled separately.')}</p>
-      <ol className="space-y-3" start={view.page * 20 + 1}>{view.entries.map((entry, index) => <li key={`${entry.sourceId}:${index}`} className="min-w-0 rounded bg-white/5 p-2" data-coverage-status={entry.status}>
-        <p className="font-medium">{t(...labels[entry.status])} · ×{entry.occurrences}</p>
-        <p>{t('来源（原始数据）', 'Source (original data)')}: {displayEvidence(entry.source)} · {entry.sourceId}</p>
-        <p>{entry.textOrigin === 'generated' ? t('生成文本', 'Generated text') : entry.textOrigin === 'effective' ? t('有效来源文本', 'Effective source text') : t('原始文本', 'Original text')}: {displayEvidence(entry.original)}</p>
-        {entry.canonical !== entry.original && <p>{t('规范文本（英文）', 'Canonical text (English)')}: {displayEvidence(entry.canonical)}</p>}
-        {entry.effective && <p>{t('有效扫描文本', 'Effective scan text')}: {displayEvidence(entry.effective)}</p>}
-        <p>{explain(entry.reason)}</p>
-      </li>)}</ol>
+      <ol className="space-y-3" start={view.page * 20 + 1}>{view.entries.map((entry, index) => {
+        const utility = unmodeledUtilities.get(entry.reason);
+        const statusLabel = !utility ? t(...labels[entry.status]) : entry.status === 'inactive'
+          ? t('未达到贡品门槛', 'Tribute threshold unmet', '未達貢禮門檻')
+          : t('已达到贡品门槛，未纳入模拟', 'Tribute threshold met, outside simulation', '已達貢禮門檻，未納入模擬');
+        const explanation = utility ? t(
+          `计算器已识别该词缀并检查贡品门槛。${utility[0]}不直接影响每秒伤害（DPS）或有效生命值（EHP）的模拟数值。`,
+          `The calculator recognizes this modifier and checks its Tribute threshold. ${utility[1]} is outside the damage per second (DPS) and effective health (EHP) simulation.`,
+          `計算器已辨識此詞綴並檢查貢禮門檻。${utility[2]}不直接影響每秒傷害（DPS）或有效生命值（EHP）的模擬數值。`,
+        ) : explain(entry.reason);
+        return <li key={`${entry.sourceId}:${index}`} className="min-w-0 rounded bg-white/5 p-2" data-coverage-status={entry.status}>
+          <p className="font-medium">{statusLabel} · ×{entry.occurrences}</p>
+          <p>{t('来源（原始数据）', 'Source (original data)')}: {displayEvidence(entry.source)} · {entry.sourceId}</p>
+          <p>{entry.textOrigin === 'generated' ? t('生成文本', 'Generated text') : entry.textOrigin === 'effective' ? t('有效来源文本', 'Effective source text') : t('原始文本', 'Original text')}: {displayEvidence(entry.original)}</p>
+          {entry.canonical !== entry.original && <p>{t('规范文本（英文）', 'Canonical text (English)')}: {displayEvidence(entry.canonical)}</p>}
+          {entry.effective && <p>{t('有效扫描文本', 'Effective scan text')}: {displayEvidence(entry.effective)}</p>}
+          <p>{explanation}</p>
+        </li>;
+      })}</ol>
       {view.total === 0 && <p>{t('此筛选下没有记录。', 'No records match this filter.')}</p>}
       <nav aria-label={t('证据分页', 'Evidence pagination')} className="flex flex-wrap items-center gap-3">
         <button type="button" disabled={view.page === 0} onClick={() => setPage(view.page - 1)}>{t('上一页', 'Previous')}</button>

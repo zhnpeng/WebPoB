@@ -9,6 +9,7 @@ import {
   resolveItemWeaponHandedness,
 } from './calcSharedHelpers.js';
 import { filterPoe2LimitedJewels, getPoe2TimeLostRadiusScale, resolvePoe2JewelRadiusLabel } from './poe2/jewelAndTreePoe2.js';
+import { extractActiveItemLines } from './poe2/poe2TimelessSolver.js';
 import { computeSmallPassiveEffectMultiplier } from './ascendancyMods.js';
 import {
   getWeaponSlotsForSet,
@@ -28,7 +29,7 @@ import { POE1_EXPANSION_SOCKETS, isClusterJewelItem, decodeClusterNodeId, parseC
 import { createBinaryDatasetTimelessLutLookup } from './poe1/timelessLutCodec.js';
 import { parseModLines } from './modParser.js';
 import { scaleModNumericValue } from './equipmentAndFlasks.js';
-import { filterActiveHistoricJewels, isHistoricTimelessJewel, parseTimelessJewel } from './timelessTreeRuntime.js';
+import { evaluateTimelessJewels, filterActiveHistoricJewels, isHistoricTimelessJewel, parseTimelessJewel } from './timelessTreeRuntime.js';
 import {
   POE2_OFF_TREE_NOTABLES,
   evaluatePoe2FromNothingJewel,
@@ -1069,7 +1070,7 @@ export function resolveActiveSocketedJewels(
     const sinisterIds = new Set<number>([...voicesOrder, ...zarokhIds]);
     const voicesPresent = Object.values(build.items).some(item => /^(?:Voices|天神之音)$/i.test(item.name));
     const isSinister = (nodeId: number) => sinisterIds.has(nodeId) || (!_tree.nodes[nodeId] && voicesPresent);
-    // Invalid placements cannot consume another jewel's Limited slot.
+    // Invalid placements cannot consume another jewel's Limited slot. Callers apply the Historic limit.
     const limited = filterPoe2LimitedJewels(results.filter(entry =>
       !isSinister(entry.nodeId) || (entry.jewel.rarity !== 'UNIQUE' && String(entry.jewel.rarity) !== 'RELIC')));
     const voicesCount = Math.min(
@@ -1161,8 +1162,9 @@ export function scaleStatLineNumeric(line: string, mult: number): string {
   if (mult === 1 || !Number.isFinite(mult)) return line;
   if (/Effect of (?:Small|Notable) Passive Skills in Radius|(?:Small|Notable) Passive Skills in Radius(?: have|:) .*(?:increased|reduced) Effect/i.test(line)) return line;
   return line.replace(
-    /([+-]?)(\d+(?:\.\d+)?)/g,
-    (_full, sign: string, numStr: string, offset: number) => {
+    /\{variant:[^}\r\n]+\}|([+-]?)(\d+(?:\.\d+)?)/gi,
+    (full, sign: string, numStr: string | undefined, offset: number) => {
+      if (numStr === undefined) return full;
       // Per-stat divisors are modifier tags in PoB, not scalable values.
       if (/(?:\bper|\bfor every|\bfor each|\bin the past|\bat least)\s*$/i.test(line.slice(0, offset))) {
         return `${sign}${numStr}`;
@@ -1956,13 +1958,19 @@ export function evaluateRadiusAndDistanceJewels(
   extraAdjacency?: ReadonlyMap<number, readonly number[]>,
   nodeOverrides?: Readonly<Record<number, { name?: string; stats?: string[] }>>,
   conqueredNodeIds?: ReadonlySet<number>,
-  options?: { classId?: string; ascendancyId?: string; ignoreJewelLimits?: boolean },
+  options?: {
+    classId?: string;
+    ascendancyId?: string;
+    ignoreJewelLimits?: boolean;
+    poe2ConquestOwners?: ReadonlyMap<number, number>;
+  },
 ): RadiusAndDistanceJewelResult {
   const addedStatLines: RadiusJewelStatLines[] = [];
   const addedMods: Mod[] = [];
   const suppressedNodeIds = new Set<number>();
   const replacedNativeNodeStats = new Map<number, string[]>();
   const details: RadiusAndDistanceJewelDetail[] = [];
+  let poe2ConquestOwners = options?.poe2ConquestOwners;
   const radiusJewels = tree.game === 'poe2'
     ? filterPoe2LimitedJewels(jewels)
     : filterActiveHistoricJewels(jewels, 'poe1', options?.ignoreJewelLimits);
@@ -1994,7 +2002,10 @@ export function evaluateRadiusAndDistanceJewels(
       effectiveImplicits = scaled.implicits;
       effectiveExplicits = scaled.explicits;
     }
-    const allLines = joinWrappedJewelLines([...effectiveImplicits, ...effectiveExplicits], tree.game);
+    const effectiveLines = tree.game === 'poe2'
+      ? extractActiveItemLines({ ...jewel, implicits: effectiveImplicits, explicits: effectiveExplicits })
+      : [...effectiveImplicits, ...effectiveExplicits];
+    const allLines = joinWrappedJewelLines(effectiveLines, tree.game);
     const notableReplacementMods = tree.game === 'poe1'
       ? getNotableReplacementMods(allLines, `Jewel (${nodeId}): ${jewel.name}`)
       : [];
@@ -2210,6 +2221,7 @@ export function evaluateRadiusAndDistanceJewels(
     const notableAlsoGrants: string[] = [];
     const smallAlsoGrants: string[] = [];
     const attrAlsoGrants: string[] = [];
+    const conqueredGrants = { notables: [] as string[], smalls: [] as string[], attributes: [] as string[] };
     const allAlsoGrants: string[] = [];
     let nonKeystoneEffectPct = 0;
     let disablesNotables = false;
@@ -2232,33 +2244,36 @@ export function evaluateRadiusAndDistanceJewels(
 
     for (const line of allLines) {
       let m = line.match(
-        /^(?:Conquered\s+)?Notable Passive Skills(?:\s+in Radius)? also grant\s+(.+)$/i,
+        /^(Conquered\s+)?Notable Passive Skills(?:\s+in Radius)? also grant\s+(.+)$/i,
       );
       if (m) {
-        notableAlsoGrants.push(normalizeStatLineToEn(m[1]!.trim()));
+        const grants = tree.game === 'poe2' && m[1] ? conqueredGrants.notables : notableAlsoGrants;
+        grants.push(normalizeStatLineToEn(m[2]!.trim()));
         continue;
       }
       m = line.match(
-        /^(?:Conquered\s+)?Small Passive Skills(?:\s+in Radius)? also grant\s+(.+)$/i,
+        /^(Conquered\s+)?Small Passive Skills(?:\s+in Radius)? also grant\s+(.+)$/i,
       );
       if (m) {
-        smallAlsoGrants.push(normalizeStatLineToEn(m[1]!.trim()));
+        const grants = tree.game === 'poe2' && m[1] ? conqueredGrants.smalls : smallAlsoGrants;
+        grants.push(normalizeStatLineToEn(m[2]!.trim()));
         continue;
       }
       m = line.match(
-        /^(?:Conquered\s+)?Attribute Passive Skills(?:\s+in Radius)? also grant\s+(.+)$/i,
+        /^(Conquered\s+)?Attribute Passive Skills(?:\s+in Radius)? also grant\s+(.+)$/i,
       );
       if (m) {
-        attrAlsoGrants.push(normalizeStatLineToEn(m[1]!.trim()));
+        const grants = tree.game === 'poe2' && m[1] ? conqueredGrants.attributes : attrAlsoGrants;
+        grants.push(normalizeStatLineToEn(m[2]!.trim()));
         continue;
       }
       m = line.match(/^Conquered Passive Skills also grant\s+(.+)$/i);
       if (tree.game === 'poe2' && m) {
         // Reuse the scoped grants so each passive receives its own effect multiplier.
         const grant = normalizeStatLineToEn(m[1]!.trim(), 'poe2');
-        notableAlsoGrants.push(grant);
-        smallAlsoGrants.push(grant);
-        attrAlsoGrants.push(grant);
+        conqueredGrants.notables.push(grant);
+        conqueredGrants.smalls.push(grant);
+        conqueredGrants.attributes.push(grant);
         continue;
       }
       m = line.match(/^Passive Skills in Radius also grant:?\s+(.+)$/i);
@@ -2386,7 +2401,9 @@ export function evaluateRadiusAndDistanceJewels(
       }
     }
 
+    const hasConqueredGrants = conqueredGrants.notables.length + conqueredGrants.smalls.length + conqueredGrants.attributes.length > 0;
     const hasRadiusEffect =
+      hasConqueredGrants ||
       notableAlsoGrants.length > 0 ||
       smallAlsoGrants.length > 0 ||
       attrAlsoGrants.length > 0 ||
@@ -2448,6 +2465,20 @@ export function evaluateRadiusAndDistanceJewels(
     }
 
     // --- B. PoE 2 Time-Lost & Against the Darkness (delegated to poe2/jewelAndTreePoe2.ts) ---
+    if (hasConqueredGrants) {
+      const owners = poe2ConquestOwners ??= evaluateTimelessJewels(jewels, tree, activeTreeNodes, options).poe2ConquestOwners;
+      const owned = (node: PassiveNode) => owners.get(node.id) === nodeId;
+      evaluatePoe2TimeLostJewel({
+        nodeId, jewel, radiusLabel, radiusPx,
+        inRadius: inRadius.filter(owned),
+        notables: notables.filter(owned), smalls: smalls.filter(owned), attrSmalls: attrSmalls.filter(owned),
+        notableAlsoGrants: conqueredGrants.notables,
+        smallAlsoGrants: conqueredGrants.smalls,
+        attrAlsoGrants: conqueredGrants.attributes,
+        notableEffectPct: 0, smallEffectPct: 0,
+        notableEffectByNodeId, smallEffectByNodeId, globalSmallPassiveEffect, addedStatLines, details,
+      });
+    }
     if (
       notableAlsoGrants.length > 0 ||
       smallAlsoGrants.length > 0 ||

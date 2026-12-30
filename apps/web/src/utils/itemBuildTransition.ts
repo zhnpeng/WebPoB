@@ -1,5 +1,5 @@
 import { getAllWeaponSetNodeIds, POE1_NESTED_EXPANSION_SOCKET_IDS } from '@webpob/core';
-import type { Build, EquipmentSlotId, GameId, Item, PassiveTreeData } from '@webpob/core';
+import type { Build, EquipmentSlotId, GameId, Item, PassiveTreeData, TimelessJewelDataset } from '@webpob/core';
 import {
   areNodeUnlockConstraintsMet,
   findMutuallyExclusiveMultipleChoiceOptionIds,
@@ -13,7 +13,12 @@ import {
   resolvePassiveUnlockSet,
 } from '@webpob/data';
 import { canAllocateDisconnectedNode, pruneInvalidJumpNodes } from './passiveJumpAlloc';
-import { isHistoricTimelessJewel, isPoe2SplitPersonalityJewel, resolveActiveAlternateClassStartIds } from '@webpob/calc';
+import {
+  getPoe2TimelessTreeSolverData,
+  isHistoricTimelessJewel,
+  isPoe2SplitPersonalityJewel,
+  resolveActiveAlternateClassStartIds,
+} from '@webpob/calc';
 import { toSimplifiedZh } from '@webpob/i18n';
 import { canSocketPoe2JewelInNode } from './poe2/poe2JewelSockets';
 import { computePoe2PassivePoints } from './poe2/poe2PassivePoints';
@@ -251,17 +256,28 @@ export function resolveEffectiveUniqueJewelLimit(
 }
 
 /** Existing socket policy using the caller-resolved requested tree, without mutation. */
-export function socketJewelInBuild(cur: Build, nodeId: number, item: Item | null, tree: PassiveTreeData): Build {
+export function socketJewelInBuild(
+  cur: Build,
+  nodeId: number,
+  item: Item | null,
+  tree: PassiveTreeData,
+  timelessDataset?: TimelessJewelDataset | null,
+): Build {
   if (cur.game === 'poe2' && item && !canSocketPoe2JewelInNode(nodeId, item, tree)) return cur;
   if (cur.game === 'poe1' && item && isHistoricTimelessJewel(item, 'poe1') && isPoe1InvalidHistoricJewelSocket(nodeId)) {
     return cur;
   }
   const nextSockets = { ...(cur.tree.socketedJewels ?? {}) };
   const nextItems = { ...cur.items };
+  const rawIgnoreJewelLimits = Boolean(cur.config?.rawInputs?.ignoreJewelLimits);
+  const ignoreAllLimits = cur.game === 'poe1' && rawIgnoreJewelLimits;
+  const ignoreHistoricLimit =
+    rawIgnoreJewelLimits &&
+    (cur.game === 'poe1' || Boolean(getPoe2TimelessTreeSolverData(tree.version, timelessDataset)));
   if (!item) {
     delete nextSockets[nodeId];
   } else {
-    if (isHistoricTimelessJewel(item, cur.game)) {
+    if (!ignoreHistoricLimit && isHistoricTimelessJewel(item, cur.game)) {
       for (const [otherNodeIdStr, otherItemId] of Object.entries(nextSockets)) {
         const otherNodeId = Number(otherNodeIdStr);
         if (otherNodeId === nodeId) continue;
@@ -271,7 +287,7 @@ export function socketJewelInBuild(cur: Build, nodeId: number, item: Item | null
         }
       }
     }
-    if (isPoe2SplitPersonalityJewel(item, cur.game)) {
+    if (!ignoreAllLimits && isPoe2SplitPersonalityJewel(item, cur.game)) {
       for (const [otherNodeId, otherItemId] of Object.entries(nextSockets)) {
         const otherItem = nextItems[otherItemId];
         if (Number(otherNodeId) !== nodeId && otherItem && isPoe2SplitPersonalityJewel(otherItem, cur.game)) {
@@ -279,8 +295,10 @@ export function socketJewelInBuild(cur: Build, nodeId: number, item: Item | null
         }
       }
     }
-    const peerItems = Object.values(nextSockets).map(id => nextItems[id]);
-    const limitedRule = resolveEffectiveUniqueJewelLimit(item, peerItems, cur.game);
+    const limitedRule =
+      ignoreAllLimits || (ignoreHistoricLimit && isHistoricTimelessJewel(item, cur.game))
+        ? null
+        : resolveEffectiveUniqueJewelLimit(item, Object.values(nextSockets).map(id => nextItems[id]), cur.game);
     if (limitedRule) {
       const conflicts = Object.entries(nextSockets)
         .filter(([id, itemId]) => {
@@ -593,9 +611,10 @@ export function allocateAndSocketJewelInBuild(
   nodeId: number,
   item: Item | null,
   tree: PassiveTreeData,
+  timelessDataset?: TimelessJewelDataset | null,
 ): Build {
   if (!item) {
-    return socketJewelInBuild(cur, nodeId, null, tree);
+    return socketJewelInBuild(cur, nodeId, null, tree, timelessDataset);
   }
   if (cur.game === 'poe2' && !canSocketPoe2JewelInNode(nodeId, item, tree)) {
     return cur;
@@ -620,5 +639,5 @@ export function allocateAndSocketJewelInBuild(
       return cur;
     }
   }
-  return socketJewelInBuild(baseBuild, nodeId, item, tree);
+  return socketJewelInBuild(baseBuild, nodeId, item, tree, timelessDataset);
 }

@@ -1,7 +1,9 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { calculateBuild } from '@webpob/calc';
 import type { Locale, ModCoverageEvidence, ModParseCoverage } from '@webpob/core';
+import { createEmptyBuild } from '@webpob/data';
 import { CalculationCoveragePanel, coverageEvidencePage } from './CalculationCoveragePanel';
 
 const entry = (index: number): ModCoverageEvidence => ({ category: 'custom', source: 'Original source', sourceId: `custom:${index}`, original: `Unknown ${index}`, canonical: `Unknown ${index}`, status: 'unknown', reason: 'parser-unsupported-not-exclusion-proof', occurrences: 1 });
@@ -73,4 +75,43 @@ describe('worker metadata coverage panel', () => {
     expect(html).toContain('Effective source text: Unknown 1');
     expect(html).not.toContain('Original text: Unknown');
   });
+
+  it.each([
+    ['en', 'Tribute threshold unmet', 'Tribute threshold met, outside simulation', 'checks its Tribute threshold',
+      'Thorns retaliation chance against non-melee hits', 'Remnant collection radius', 'Passive Charm charge regeneration per second'],
+    ['zh-CN', '未达到贡品门槛', '已达到贡品门槛，未纳入模拟', '检查贡品门槛',
+      '荆棘对非近战击中的反击几率', '残片收集范围', '咒符每秒自动获得的充能'],
+    ['zh-TW', '未達貢禮門檻', '已達貢禮門檻，未納入模擬', '檢查貢禮門檻',
+      '荊棘對非近戰擊中的反擊機率', '痕跡獲取範圍', '護符每秒自動獲得的充能'],
+  ] as const)('explains the three recognized utilities above and below their Tribute thresholds in %s',
+    (locale, unmetLabel, metLabel, thresholdCopy, thorns, remnants, charms) => {
+      const utilities = [
+        ['unmodeled-non-melee-thorns-retaliation', '25% chance for Thorns to Retaliate against Non-Melee Hits', 200, thorns],
+        ['unmodeled-remnant-collection-range', 'Remnants can be collected from 80% further away', 100, remnants],
+        ['unmodeled-charm-charge-regeneration', 'Charms gain 1 charges per Second', 200, charms],
+      ] as const;
+      for (const tribute of [99, 100, 199, 200]) {
+        const build = createEmptyBuild('poe2');
+        build.config.customMods = [`+${tribute} to Tribute`, ...utilities.map(([, line, threshold]) =>
+          `${line} if you have at least ${threshold} Tribute`)].join('\n');
+        const calculated = calculateBuild(build).coverage!;
+        for (const [reason, , threshold, mechanic] of utilities) {
+          const evidence = calculated.details!.entries.find(record => record.reason === reason);
+          const met = tribute >= threshold;
+          expect(evidence, `${reason} at ${tribute} Tribute`).toMatchObject({
+            status: met ? 'ignored' : 'inactive', parserStatus: 'matched',
+          });
+          const html = render(locale, true, {
+            ...calculated, details: { ...calculated.details!, entries: [evidence!] },
+          });
+          expect(html).toContain(`data-coverage-status="${met ? 'ignored' : 'inactive'}"`);
+          expect(html).toContain(`${met ? metLabel : unmetLabel} · ×1`);
+          expect(html).toContain(thresholdCopy);
+          expect(html).toContain(mechanic);
+          expect(html).toContain('DPS');
+          expect(html).toContain('EHP');
+          expect(html).not.toMatch(/Parser ignored|A detailed explanation for this record is unavailable/);
+        }
+      }
+    });
 });

@@ -1,5 +1,6 @@
 import { KeywordFlag, ModFlag, type Mod, type ModTag, type ModType } from '@webpob/core';
 import { parseModCompositional } from '../compositionalModParser.js';
+import { parseModLine, type ParseModOptions } from '../modParser.js';
 import { parseConditionalSuffix } from '../modTagEval.js';
 import { poe2HitCondition } from './hitConditions.js';
 import { EXPLICIT_RESISTANCE_MAGNITUDE } from './resistanceMagnitude.js';
@@ -9,8 +10,10 @@ import { POE2_V027_TRACK3_RULES } from './poe2V027Track3Mods.js';
 
 export interface Poe2ParserRule {
   pattern: RegExp;
-  build: (match: RegExpMatchArray, source: string) => Mod[];
+  build: (match: RegExpMatchArray, source: string, options?: ParseModOptions) => Mod[];
 }
+
+const TRIBUTE_THRESHOLD_PATTERN = /^(.+) (?:while|if) you have at least (\d+) Tribute$/i;
 
 export const CHOSEN_SKILL_WARD_RULE = /^•?\s*Chosen Skill has (\d+)% increased Runic Ward Cost Efficiency and no (?:base )?Reservation$/i;
 
@@ -1408,8 +1411,18 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod(({ strength: 'NoStrLifeBonus', dexterity: 'NoDexAccuracyBonus', intelligence: 'NoIntManaBonus' } as Record<string, string>)[m[1]!.toLowerCase()]!, 'FLAG', true, src)],
   },
   {
-    pattern: /^(.+) (?:while|if) you have at least (\d+) Tribute$/i,
-    build: (m, src) => parseModCompositional(m[1]!, src).map(mod => ({ ...mod, tags: [...(mod.tags ?? []), { type: 'StatThreshold' as const, stat: 'Tribute', threshold: Number(m[2]) }] })),
+    pattern: TRIBUTE_THRESHOLD_PATTERN,
+    build: (m, src, options) => {
+      const clause = m[1]!.trim();
+      if (TRIBUTE_THRESHOLD_PATTERN.test(clause)) return [];
+      const tag = { type: 'StatThreshold' as const, stat: 'Tribute', threshold: Number(m[2]) };
+      return parseModLine(clause, src, { ...options, game: 'poe2' })
+        .map(mod => ({ ...mod, tags: [...(mod.tags ?? []), tag] }));
+    },
+  },
+  {
+    pattern: /^(\d+)% chance for Thorns to Retaliate against Non-Melee Hits$/i,
+    build: (m, src) => [mkMod('ThornsNonMeleeRetaliationChance', 'BASE', Number(m[1]), src)],
   },
   {
     pattern: /^(\d+)% reduced (?:Global )?Critical (?:Hit|Strike) Chance( for Spells)?$/i,
@@ -4226,8 +4239,8 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('GloryGeneration', 'INC', Number(m[1]), src)],
   },
   {
-    pattern: /^Remnants (?:can be collected from (\d+)% further away|you create have (\d+)% increased effect)$/i,
-    build: (m, src) => [mkMod('RemnantBonus', 'INC', Number(m[1] ?? m[2]), src)],
+    pattern: /^Remnants can be collected from (\d+)% further away$/i,
+    build: (m, src) => [mkMod('RemnantCollectRange', 'INC', Number(m[1]), src)],
   },
   {
     pattern: /^(\d+)% chance to create an additional Remnant$/i,
@@ -7011,5 +7024,5 @@ const rules: readonly Poe2ParserRule[] = [
 // the caller has no item or passive name to supply.
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = rules.map(({ pattern, build }) => ({
   pattern,
-  build: (match, source) => build(match, typeof source === 'string' && source.trim() ? source : match[0]),
+  build: (match, source, options) => build(match, typeof source === 'string' && source.trim() ? source : match[0], options),
 }));

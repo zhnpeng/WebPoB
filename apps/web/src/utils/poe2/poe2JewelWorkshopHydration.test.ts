@@ -2,10 +2,11 @@ import { readFileSync } from 'node:fs';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Build, Item, Locale } from '@webpob/core';
+import { parseTimelessJewel, solvePoe2TimelessSocket } from '@webpob/calc';
+import { stripItemModTags, type Build, type Item, type Locale } from '@webpob/core';
 import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerGemsData, registerTreeData } from '@webpob/data';
-import { encodeBuildToPobCode, importBuildFromCode, parseItemText } from '@webpob/codec';
-import { localizeStatLine, localizeText } from '@webpob/i18n';
+import { buildToPobXml, encodeBuildToPobCode, importBuildFromCode, parseItemText, xmlToBuild } from '@webpob/codec';
+import { localizeStatLine, localizeText, POE2_TIMELESS_DESECRATED_OVERRIDES, toSimplifiedZh } from '@webpob/i18n';
 import { Poe2JewelWorkshopModal } from '../../components/poe2/Poe2JewelWorkshopModal';
 import { allocateAndSocketJewelInBuild, resolveReusableSocketJewelId } from '../itemBuildTransition';
 import { listDiscoverableJewelSockets } from '../jewelSocketDiscovery';
@@ -32,7 +33,7 @@ const cases: Parameters[] = [
   { kind: 'Against the Darkness', bonus1: POE2_DARKNESS_MODS[8]!, bonus2: POE2_DARKNESS_MODS[21]! },
   { kind: 'Controlled Metamorphosis', ring: 'Medium-Large', resists: [-17] },
   { kind: 'Heroic Tragedy', seed: 7999, conqueror: 'Medved' },
-  { kind: 'Undying Hate', seed: 30977, conqueror: 'Ulaman' },
+  { kind: 'Undying Hate', seed: 30977, conqueror: 'Ulaman', desecratedOverrides: ['Kingslayer', 'Ephemeral Contact'] },
   { kind: 'From Nothing', keystone: keystone.id },
   { kind: 'Time-Lost', base: 'Sapphire', radius: 'Large', rolls: [
     roll('JewelRadiusEnergyShieldDelay', '7'), roll('JewelRadiusNotableEffectNew', '23'),
@@ -119,7 +120,9 @@ describe('PoE 2 workshop item hydration', () => {
     }
     for (const conqueror of ['Vorana', 'Medved', 'Olroth', 'Amanamu', 'Ulaman', 'Kurgal', 'Tecrod', 'Kulemak', 'Zorath']) {
       const heroic = ['Vorana', 'Medved', 'Olroth'].includes(conqueror);
-      const params: Parameters = { kind: heroic ? 'Heroic Tragedy' : 'Undying Hate', conqueror, seed: heroic ? 100 : 79 };
+      const params: Parameters = heroic
+        ? { kind: 'Heroic Tragedy', conqueror, seed: 100 }
+        : { kind: 'Undying Hate', conqueror, seed: 79, desecratedOverrides: ['', ''] };
       expect(parse(craft(params))).toEqual(params);
     }
     for (const [base] of POE2_WORKSHOP_JEWEL_BASE_NAMES) {
@@ -135,6 +138,194 @@ describe('PoE 2 workshop item hydration', () => {
     const bonus2 = 'Notable Passive Skills in Radius also grant Gain 4% of Damage as Extra Cold Damage';
     expect(parse(rawOnly(['力抗黑暗', 'Time-Lost Diamond', bonus1, bonus2].join('\n'))))
       .toEqual({ kind: 'Against the Darkness', bonus1, bonus2 });
+  });
+  it('updates a Timeless seed, conqueror and override while preserving other explicit lines and source provenance', () => {
+    const params: Parameters = { kind: 'Undying Hate', seed: 15242, conqueror: 'Amanamu', desecratedOverrides: ['Kingslayer', 'Ephemeral Contact'] };
+    const item = craft(params);
+    const bonus = '{desecrated}Conquered Notable Passive Skills also grant +8 to Strength';
+    const source = parseItemText([item.rawText, bonus, '{crafted}+5 to Dexterity', 'Corrupted'].join('\n'), 'imported', 'poe2')!;
+    const before = structuredClone(source);
+    const next: Parameters = { ...params, seed: 21734, conqueror: 'Tecrod', desecratedOverrides: ['Ancient Reserve', 'Ancient Reserve'] };
+    const merged = mergePoe2WorkshopItemWithSource(craft(next), source, { edited: true, tree });
+    expect(merged).toMatchObject({ id: 'imported', corrupted: true });
+    expect(merged.rawText).toContain(bonus);
+    expect(merged.rawText).toContain('{crafted}+5 to Dexterity');
+    expect(merged.rawText).not.toMatch(/15242|Amanamu|Kingslayer|Ephemeral Contact/);
+    expect(merged.rawText?.match(/\{desecrated\}One Conquered Notable Passive Skill becomes Ancient Reserve/g)).toHaveLength(1);
+    expect(parse(parseItemText(merged.rawText!, 'round-trip', 'poe2'))).toEqual({
+      ...next, desecratedOverrides: ['Ancient Reserve', ''],
+    });
+    expect(merged.modLines).toEqual(expect.arrayContaining([
+      expect.objectContaining({ line: '+5 to Dexterity', crafted: true }),
+    ]));
+    expect(source).toEqual(before);
+  });
+
+  it.each([
+    'Honouring 15242 souls desecrated in the name of Amanamu',
+    'Honouring 15,242 souls desecrated in the name of Amanamu',
+    'Glorifying the defilement of 15,242 souls in tribute to Amanamu',
+    '赞颂以阿曼娜姆之名亵渎的 15,242 个灵魂',
+    '以15,242個玷污的靈魂榮耀阿姆納姆之名',
+    '以15,242个玷污的灵魂荣耀阿姆纳姆之名',
+  ])('replaces the entire seed line on edit and XML reload (%s)', sourceSeed => {
+    const socket = 60735;
+    const source = parseItemText([
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Radius: Very Large', 'Implicits: 0',
+      sourceSeed, 'Passives in radius are Conquered by the Abyssals',
+    ].join('\n'), 'imported', 'poe2')!;
+    // Exercise the original spelling in structured data even when clipboard import canonicalizes it.
+    source.explicits = [sourceSeed, 'Passives in radius are Conquered by the Abyssals'];
+    expect(parse(source)?.seed).toBe(15242);
+    const next = craft({
+      kind: 'Undying Hate', seed: 20173, conqueror: 'Amanamu', desecratedOverrides: ['Certain Hand', 'Unburdened Shadow'],
+    });
+    const merged = mergePoe2WorkshopItemWithSource(next, source, { tree, edited: true });
+    const seedLine = 'Glorifying the defilement of 20173 souls in tribute to Amanamu';
+    for (const lines of [merged.explicits, merged.rawText!.split('\n')]) {
+      expect(lines.filter(line => /15,?242|20,?173/.test(line))).toEqual([seedLine]);
+    }
+
+    const build = createEmptyBuild('poe2');
+    build.tree = { ...build.tree, treeVersion: tree.version, allocatedNodeIds: [socket], socketedJewels: { [socket]: merged.id } };
+    build.items[merged.id] = merged;
+    const reloaded = xmlToBuild(buildToPobXml(build));
+    const dataset = read('poe2-timeless-jewels.json');
+    for (const item of [merged, reloaded.items[reloaded.tree.socketedJewels![socket]!]!]) {
+      const parsed = parseTimelessJewel(item, 'poe2');
+      expect(parsed?.seed).toBe(20173);
+      const solved = solvePoe2TimelessSocket({
+        jewelType: 'Undying Hate', seed: parsed!.seed, socketNodeId: socket, treeVersion: tree.version, jewel: item, dataset,
+      });
+      expect(tree.nodes[9472]?.name.en).toBe('Catapult');
+      expect(tree.nodes[51213]?.name.en).toBe('Wasting');
+      expect(solved?.notables.get(9472)?.nameEn).toBe('Certain Hand');
+      expect(solved?.notables.get(51213)?.nameEn).toBe('Unburdened Shadow');
+    }
+  });
+
+  it('hydrates and saves only the overrides still present in the imported structured modifiers', () => {
+    const raw = [
+      '物品種類: 珠寶', '稀有度: 傳奇', '不朽恨意', '永恆珠寶', '--------',
+      '以20173個玷污的靈魂榮耀阿姆納姆之名', '範圍內的天賦被深淵征服',
+      '{desecrated}一個被征服的核心天賦技能變為 無疑之手',
+      '{desecrated}一個被征服的核心天賦技能變為 無拘暗影',
+    ].join('\n');
+    const imported = parseItemText(raw, 'imported', 'poe2')!;
+    expect(parse(imported)?.desecratedOverrides).toEqual(['Certain Hand', 'Unburdened Shadow']);
+    expect(parse(rawOnly(raw))?.desecratedOverrides).toEqual(['Certain Hand', 'Unburdened Shadow']);
+    const source = { ...imported, explicits: imported.explicits.filter(line => !line.includes('Unburdened Shadow')) };
+    const hydrated = parse(source);
+    expect(hydrated).toMatchObject({ kind: 'Undying Hate', seed: 20173, desecratedOverrides: ['Certain Hand', ''] });
+    const merged = mergePoe2WorkshopItemWithSource(craft({
+      ...hydrated!, kind: 'Undying Hate', seed: 20174,
+    }), source, { tree, edited: true });
+    expect(merged.rawText).not.toMatch(/Unburdened Shadow|無拘暗影/);
+    expect(merged.modLines?.filter(mod => mod.line.includes('Notable Passive Skill becomes')).map(mod => mod.line))
+      .toEqual(['One Conquered Notable Passive Skill becomes Certain Hand']);
+
+    const dataset = read('poe2-timeless-jewels.json');
+    for (const [jewel, seed] of [[source, 20173], [merged, 20174]] as const) {
+      const solved = solvePoe2TimelessSocket({
+        jewelType: 'Undying Hate', seed, socketNodeId: 60735, treeVersion: tree.version, jewel, dataset,
+      });
+      expect(parse(jewel)?.desecratedOverrides).toEqual(['Certain Hand', '']);
+      expect(solved?.desecratedOverrides.map(({ override }) => override.dn)).toEqual(['Certain Hand']);
+    }
+  });
+
+  it('uses the active structured seed and ignores inactive overrides and stale raw text during edits', () => {
+    const source = craft({ kind: 'Undying Hate', seed: 15242, conqueror: 'Amanamu', desecratedOverrides: ['Kingslayer', ''] });
+    const item = {
+      ...source, rawText: `${source.rawText}\n+17 to maximum Life`,
+      selectedVariant: 1, variantAlts: [2],
+      implicits: ['{variant:2}Glorifying the defilement of 20173 souls in tribute to Amanamu\r\n'
+        + '{variant:3}One Conquered Notable Passive Skill becomes Unburdened Shadow'],
+      explicits: [],
+    };
+    expect(parse({ ...item, name: '', baseName: '' })).toMatchObject({ seed: 20173, desecratedOverrides: ['', ''] });
+    expect(parse({ ...item, implicits: ['+13 to Intelligence'] })).toBeNull();
+    const edited = craft({ kind: 'Undying Hate', seed: 20174, conqueror: 'Amanamu' });
+    const merged = mergePoe2WorkshopItemWithSource(edited, item, { tree, edited: true });
+    expect(merged.explicits).toEqual(edited.explicits);
+    expect(merged.rawText).not.toMatch(/15242|20173|Kingslayer|Unburdened Shadow|17 to maximum Life/);
+  });
+
+  it.each([false, true])('replaces an imported implicit Timeless override and keeps other modifiers (extra implicit = %s)', extraImplicit => {
+    const certainHand = '{desecrated}One Conquered Notable Passive Skill becomes Certain Hand';
+    const unburdenedShadow = '{desecrated}One Conquered Notable Passive Skill becomes Unburdened Shadow';
+    const fireResistance = '{unscalable}{tags:resistance}+8% to Fire Resistance';
+    const grant = '{desecrated}Conquered Attribute Passive Skills also grant +2 to Tribute';
+    const seed = extraImplicit
+      ? 'Subjugating 20173 souls in the thrall of Amanamu'
+      : 'Glorifying the defilement of 20173 souls in tribute to Amanamu';
+    const source = parseItemText([
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic', 'Radius: Very Large',
+      `Implicits: ${extraImplicit ? 2 : 1}`, certainHand, ...(extraImplicit ? [fireResistance] : []),
+      seed, 'Passives in radius are Conquered by the Abyssals', grant, '{crafted}+5 to Dexterity', 'Corrupted',
+    ].join('\n'), 'imported', 'poe2')!;
+    expect(source.implicits.map(stripItemModTags)).toContain(stripItemModTags(certainHand));
+    expect(source.modLines).toContainEqual(expect.objectContaining({
+      bucket: 'implicit', line: stripItemModTags(certainHand), desecrated: true,
+    }));
+    expect(parse(source)?.desecratedOverrides).toEqual(['Certain Hand', '']);
+    const before = structuredClone(source);
+    const params: Parameters = { kind: 'Undying Hate', seed: 20174, conqueror: 'Amanamu' };
+    for (const desecratedOverrides of [['Certain Hand', 'Unburdened Shadow'], ['', '']] as [string, string][]) {
+      const expected = desecratedOverrides[0] ? [certainHand, unburdenedShadow] : [];
+      const merged = mergePoe2WorkshopItemWithSource(craft({ ...params, desecratedOverrides }), source, { tree, edited: true });
+      expect(merged.implicits).toEqual(source.implicits.filter(line => stripItemModTags(line) !== stripItemModTags(certainHand)));
+      expect(merged.explicits.filter(line => line.includes('Notable Passive Skill becomes'))).toEqual(expected);
+      const moved = merged.modLines!.filter(mod => mod.line.includes('Notable Passive Skill becomes'));
+      expect(moved).toEqual(expected.map(line => ({ bucket: 'explicit', line: line.replace('{desecrated}', ''), desecrated: true })));
+      expect(merged.modLines).toEqual(expect.arrayContaining(source.modLines!.filter(mod =>
+        /Fire Resistance|also grant|Dexterity/.test(mod.line))));
+      expect(merged.rawText?.split('\n').filter(line => line.includes('Notable Passive Skill becomes'))).toEqual(expected);
+      expect(merged.rawText).toContain(`Implicits: ${Number(extraImplicit)}\n`);
+      expect(merged.rawText).toContain(grant);
+      expect(merged.rawText).toContain('{crafted}+5 to Dexterity');
+      expect(merged.rawText).not.toContain(seed);
+      const roundTrip = parseItemText(merged.rawText!, 'round-trip', 'poe2')!;
+      expect(roundTrip.corrupted).toBe(true);
+      expect(roundTrip.implicits).toEqual(merged.implicits);
+      expect(parse(roundTrip)).toEqual({ ...params, desecratedOverrides });
+    }
+    expect(source).toEqual(before);
+  });
+  it.each([false, true])('hydrates and replaces official Traditional Chinese text (simplified = %s)', simplified => {
+    const params: Parameters = {
+      kind: 'Undying Hate', seed: 20173, conqueror: 'Amanamu', desecratedOverrides: ['Certain Hand', 'Unburdened Shadow'],
+    };
+    const seed = 'Glorifying the defilement of 20173 souls in tribute to Amanamu';
+    const modifiers = [
+      '{desecrated}一個被征服的核心天賦技能變為 無疑之手',
+      '{desecrated}一個被征服的核心天賦技能變為 無拘暗影',
+      localizeStatLine(seed, 'zh-TW', 'poe2'),
+      '範圍內的天賦被深淵征服',
+    ];
+    const raw = [
+      '物品種類: 珠寶', '稀有度: 傳奇', '不朽恨意', '永恆珠寶', '--------', '僅限: 1 歷史', '--------', 'Implicits: 1',
+      ...modifiers.map(line => simplified ? toSimplifiedZh(line) : line),
+    ].join('\n');
+    const source = parseItemText(raw, 'imported', 'poe2')!;
+    expect(parse(source)).toEqual(params);
+    expect(parse({ ...source, rawText: undefined })).toEqual(params);
+    const next = { ...params, seed: 20174 };
+    const merged = mergePoe2WorkshopItemWithSource(craft(next), source, { tree, edited: true });
+    expect(merged.implicits).toEqual([]);
+    expect(merged.explicits).toEqual(craft(next).explicits);
+    expect(merged.rawText?.match(/Limited to: 1 Historic/g)).toHaveLength(1);
+    expect(merged.rawText).not.toMatch(/20173|无疑之手|无拘暗影|無疑之手|無拘暗影/);
+    expect(parse(parseItemText(merged.rawText!, 'round-trip', 'poe2'))).toEqual(next);
+  });
+  it('hydrates all simplified Traditional Chinese override names from structured lines', () => {
+    const item = craft({ kind: 'Undying Hate', seed: 20173, conqueror: 'Amanamu' });
+    for (const { en, zhTw } of POE2_TIMELESS_DESECRATED_OVERRIDES) {
+      const alias = toSimplifiedZh(`一個被征服的核心天賦技能變為 ${zhTw}`);
+      const source = { ...item, rawText: undefined, implicits: [`{desecrated}${alias}`] };
+      expect(parse(source)?.desecratedOverrides, alias).toEqual([en, '']);
+      expect(mergePoe2WorkshopItemWithSource(item, source, { tree, edited: true }).implicits).toEqual([]);
+    }
   });
   it('promotes Magic Time-Lost jewels only above two affixes and retains non-explicit provenance', () => {
     const rolls = [roll('JewelRadiusAreaofEffect', '3')];
@@ -232,6 +423,51 @@ describe('PoE 2 workshop socket selection and updates', () => {
     build = starter();
     locale = 'en';
   });
+
+  it.each([
+    ['en', 'Kingslayer', 'Ephemeral Contact', 'Desecrated override'],
+    ['zh-CN', '弑君者', '短暂接触', '渎灵覆盖'],
+    ['zh-TW', '弒君者', '短暫接觸', '褻瀆覆蓋'],
+  ] as const)('previews Undying Hate override placements and resets the selection after changing kind in %s', async (language, kingslayer, ephemeral, badge) => {
+    locale = language;
+    const socket = 60735;
+    build.tree.allocatedNodeIds = [socket, 61104];
+    const open = () => render(socket);
+    open();
+    hooks.effects.find(effect => effect.deps.length === 0)!.run();
+    await Promise.resolve();
+    open().change('kind', 'Undying Hate');
+    open().byId('seed').props.onChange({ currentTarget: { value: '15242' } });
+    const optionsOf = (view: ReturnType<typeof open>, slot: number) =>
+      elements(view.byId(`desecrated-override-${slot}`)).filter(el => el.type === 'option');
+    const seededView = open();
+    const slot0Options = optionsOf(seededView, 0);
+    expect(slot0Options).toHaveLength(26);
+    expect(slot0Options.find(el => el.props.value === 'Kingslayer')?.props.children).toBe(kingslayer);
+    seededView.change('desecrated-override-0', 'Kingslayer');
+    const firstOvView = open();
+    expect(optionsOf(firstOvView, 1).find(el => el.props.value === 'Kingslayer')?.props.disabled).toBe(true);
+    firstOvView.change('desecrated-override-1', 'Ephemeral Contact');
+    const bothOvView = open();
+    const preview = bothOvView.byId('solved-notables');
+    const rows = elements(preview).filter(el => el.type === 'li');
+    expect(rows).toHaveLength(16);
+    expect(renderToStaticMarkup(rows[0]!)).toMatch(/Allocated|已分配|已配置/);
+    expect(renderToStaticMarkup(rows[1]!)).toContain(ephemeral);
+    expect(renderToStaticMarkup(rows[2]!)).toContain(kingslayer);
+    expect(renderToStaticMarkup(rows[2]!)).toContain(badge);
+    const text = bothOvView.byId('item-preview').props.children as string;
+    expect(text).toContain(kingslayer);
+    expect(text).toContain(ephemeral);
+    if (language !== 'en') expect(text).not.toMatch(/[a-z\[\]|]/i);
+    bothOvView.change('kind', 'Heroic Tragedy');
+    const htView = open();
+    expect(htView.byId('desecrated-override-0')).toBeUndefined();
+    htView.change('kind', 'Undying Hate');
+    const resetView = open();
+    expect(resetView.byId('desecrated-override-0').props.value).toBe('');
+    expect(resetView.byId('desecrated-override-1').props.value).toBe('');
+  }, 30_000);
 
   it.each([
     {
@@ -716,5 +952,599 @@ describe('PoE 2 workshop socket selection and updates', () => {
       vi.useRealTimers();
       vi.unstubAllGlobals();
     }
+  });
+
+  it('hydrates raw-only Undying Hate Selected Variant, Selected Alt Variant and legacy variantAlt identically to the solver', () => {
+    const rawBody = [
+      'Rarity: UNIQUE',
+      'Undying Hate',
+      'Timeless Jewel',
+      'Limited to: 1 Historic',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu',
+      'Passives in radius are Conquered by the Abyssals',
+      '{variant:2}One Conquered Notable Passive Skill becomes Certain Hand',
+      '{variant:3}One Conquered Notable Passive Skill becomes Kingslayer',
+    ].join('\n');
+
+    for (const item of [
+      {
+        id: 'raw-alt', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [], selectedVariant: 1,
+        rawText: 'Selected Variant: 1\nSelected Alt Variant: 2\n' + rawBody,
+      },
+      {
+        id: 'legacy-alt', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [], selectedVariant: 1, variantAlt: 2,
+        rawText: rawBody,
+      } as Item,
+      {
+        id: 'raw-primary', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+        rawText: 'Selected Variant: 2\n' + rawBody,
+      },
+    ]) {
+      expect(parse(item)).toMatchObject({
+        kind: 'Undying Hate',
+        seed: 100,
+        conqueror: 'Amanamu',
+        desecratedOverrides: ['Certain Hand', ''],
+      });
+    }
+
+    // Padded headers & numbered/compact alt variant headers match codec parsing
+    for (const header of [
+      'Selected Variant: 2  \n',
+      'Selected Variant: 1  \nSelected Alt Variant 2: 2  \n',
+      'Selected Variant: 1\nSelected Alt VariantTwo: 2\n',
+    ]) {
+      expect(parse({
+        id: 'raw-padded', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+        rawText: header + rawBody,
+      })).toMatchObject({
+        kind: 'Undying Hate',
+        seed: 100,
+        conqueror: 'Amanamu',
+        desecratedOverrides: ['Certain Hand', ''],
+      });
+    }
+  });
+
+  it('preserves active raw-only modifiers across seed-only Workshop save and XML round-trip for legacy variantAlt and item.variant precedence', () => {
+    const rawBody = [
+      'Rarity: UNIQUE',
+      'Undying Hate',
+      'Timeless Jewel',
+      'Limited to: 1 Historic',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu',
+      'Passives in radius are Conquered by the Abyssals',
+      '{variant:2}One Conquered Notable Passive Skill becomes Certain Hand',
+      '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      '{variant:3}Conquered Notable Passive Skills also grant +99 to Intelligence',
+    ].join('\n');
+
+    // Case 1: selectedVariant: 1 + legacy variantAlt: 2 (no raw variant headers) -> seed 100 -> 101 keeps +13 Int & Certain Hand
+    const legacyAltSource = {
+      id: 'uh-legacy-alt', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+      slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+      selectedVariant: 1, variantAlt: 2, rawText: rawBody,
+    } as Item;
+    const built101WithOv = craft({ kind: 'Undying Hate', seed: 101, conqueror: 'Amanamu', desecratedOverrides: ['Certain Hand', ''] });
+    const mergedLegacy = mergePoe2WorkshopItemWithSource(built101WithOv, legacyAltSource, { edited: true, tree });
+    expect(mergedLegacy.explicits).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+    expect(mergedLegacy.explicits).not.toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+    expect(mergedLegacy.explicits).toContain('{desecrated}One Conquered Notable Passive Skill becomes Certain Hand');
+    const b1 = allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedLegacy, id: 'uh-legacy-alt' }, tree);
+    const reimp1 = importBuildFromCode(encodeBuildToPobCode(b1)).build;
+    expect(Object.values(reimp1.items)[0]!.explicits).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+
+    // Case 2: variant: 3 overriding selectedVariant: 1 (no raw variant headers) -> seed 100 -> 101 keeps +99 Int
+    const variantOverrideSource: Item = {
+      id: 'uh-var-3', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+      slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+      variant: 3, selectedVariant: 1, rawText: rawBody,
+    };
+    const built101Plain = craft({ kind: 'Undying Hate', seed: 101, conqueror: 'Amanamu', desecratedOverrides: ['', ''] });
+    const mergedVar3 = mergePoe2WorkshopItemWithSource(built101Plain, variantOverrideSource, { edited: true, tree });
+    expect(mergedVar3.explicits).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+    expect(mergedVar3.explicits).not.toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+    const b2 = allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedVar3, id: 'uh-var-3' }, tree);
+    const reimp2 = importBuildFromCode(encodeBuildToPobCode(b2)).build;
+    expect(Object.values(reimp2.items)[0]!.explicits).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+
+    // Case 3: Fifth alternate variant (raw 5-alt headers AND structured variant + 5 variantAlts) survives seed-only save & XML round-trip
+    const fiveAltHeaders = [
+      'Selected Variant: 1',
+      'Selected Alt Variant: 2',
+      'Selected Alt VariantTwo: 4',
+      'Selected Alt VariantThree: 5',
+      'Selected Alt VariantFour: 6',
+      'Selected Alt VariantFive: 3',
+    ].join('\n');
+    for (const [label, fiveAltSource] of [
+      ['raw 5 alts', {
+        id: 'uh-5-raw', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+        rawText: rawBody.replace('Limited to: 1 Historic', fiveAltHeaders + '\nLimited to: 1 Historic'),
+      } as Item],
+      ['structured 5 alts', {
+        id: 'uh-5-struct', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+        variant: 1, variantAlts: [2, 4, 5, 6, 3], rawText: rawBody,
+      } as Item],
+    ] as const) {
+      const merged5 = mergePoe2WorkshopItemWithSource(built101WithOv, fiveAltSource, { edited: true, tree });
+      expect(merged5.explicits, label).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+      expect(merged5.explicits, label).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+      expect(merged5.explicits, label).toContain('{desecrated}One Conquered Notable Passive Skill becomes Certain Hand');
+      const b5 = allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...merged5, id: fiveAltSource.id }, tree);
+      const reimp5 = importBuildFromCode(encodeBuildToPobCode(b5)).build;
+      const reimpItem = Object.values(reimp5.items)[0]!;
+      expect(reimpItem.explicits, label).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+      expect(reimpItem.explicits, label).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+    }
+
+    // Case 4: Duplicate slot 2 alias overwrite (Selected Alt Variant 2: 2 then Selected Alt VariantTwo: 3) keeps only variant 3 (+99, no Certain Hand)
+    const dupAliasSource: Item = {
+      id: 'uh-dup-slot', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+      slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+      rawText: rawBody.replace(
+        'Limited to: 1 Historic',
+        'Selected Variant: 1\nSelected Alt Variant 2: 2\nSelected Alt VariantTwo: 3\nLimited to: 1 Historic',
+      ),
+    };
+    expect(parse(dupAliasSource)).toMatchObject({ kind: 'Undying Hate', seed: 100, desecratedOverrides: ['', ''] });
+    const mergedDup = mergePoe2WorkshopItemWithSource(built101Plain, dupAliasSource, { edited: true, tree });
+    expect(mergedDup.explicits).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+    expect(mergedDup.explicits).not.toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+    expect(mergedDup.explicits.join('\n')).not.toContain('Certain Hand');
+
+    // Case 5: Mixed legacy variantAlt: 2 + raw Selected Alt VariantTwo: 3 preserves BOTH alternates through save & XML
+    const mixedLegacySource = {
+      id: 'uh-mixed-legacy', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+      slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+      selectedVariant: 1, variantAlt: 2,
+      rawText: rawBody.replace('Limited to: 1 Historic', 'Selected Alt VariantTwo: 3\nLimited to: 1 Historic'),
+    } as Item;
+    expect(parse(mixedLegacySource)).toMatchObject({ kind: 'Undying Hate', seed: 100, desecratedOverrides: ['Certain Hand', ''] });
+    const mergedMixed = mergePoe2WorkshopItemWithSource(built101WithOv, mixedLegacySource, { edited: true, tree });
+    expect(mergedMixed.explicits).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+    expect(mergedMixed.explicits).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+    const bMixed = allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedMixed, id: 'uh-mixed-legacy' }, tree);
+    const reimpMixed = Object.values(importBuildFromCode(encodeBuildToPobCode(bMixed)).build.items)[0]!;
+    expect(reimpMixed.explicits).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+    expect(reimpMixed.explicits).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+
+    // Case 6: Group-scoped, version-gated, and no-selection raw-only jewels NEVER hydrate or persist inactive Certain Hand
+    for (const [label, rawText, expectedGrant] of [
+      [
+        'group-scoped',
+        [
+          'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel',
+          'Selected Variant Group: 1 = 2', 'Selected Variant Group: 2 = 3',
+          'Limited to: 1 Historic',
+          'Glorifying the defilement of 100 souls in tribute to Amanamu',
+          'Passives in radius are Conquered by the Abyssals',
+          '{group:1}{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+          '{group:2}{variant:2}One Conquered Notable Passive Skill becomes Certain Hand',
+          '{group:2}{variant:3}Conquered Notable Passive Skills also grant +99 to Intelligence',
+        ].join('\n'),
+        ['+13 to Intelligence', '+99 to Intelligence'],
+      ],
+      [
+        'version-gated',
+        [
+          'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel',
+          'Version: 1', 'Version: 2', 'Selected Version: 2', 'Selected Variant: 2',
+          'Limited to: 1 Historic',
+          'Glorifying the defilement of 100 souls in tribute to Amanamu',
+          'Passives in radius are Conquered by the Abyssals',
+          '{version:1}{variant:2}One Conquered Notable Passive Skill becomes Certain Hand',
+          '{version:1}{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+          '{version:2}{variant:2}Conquered Notable Passive Skills also grant +99 to Intelligence',
+        ].join('\n'),
+        ['+99 to Intelligence'],
+      ],
+      [
+        'no-selection',
+        rawBody,
+        [],
+      ],
+    ] as const) {
+      const gateSource: Item = {
+        id: 'uh-gate', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [], rawText,
+      };
+      expect(parse(gateSource), label).toMatchObject({ kind: 'Undying Hate', seed: 100, desecratedOverrides: ['', ''] });
+      const mergedGate = mergePoe2WorkshopItemWithSource(built101Plain, gateSource, { edited: true, tree });
+      expect(mergedGate.explicits.join('\n'), label).not.toContain('Certain Hand');
+      for (const expectedLine of expectedGrant) {
+        expect(mergedGate.explicits.join('\n'), label).toContain(expectedLine);
+      }
+    }
+
+    // Case 7: Allow Duplicate Variants: true preserves modifier multiplicity through Workshop save & XML round-trip
+    const dupAllowedSource: Item = {
+      id: 'uh-dup-allowed', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+      slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+      rawText: [
+        'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel',
+        'Allow Duplicate Variants: true', 'Selected Variant: 2', 'Selected Alt Variant: 2',
+        'Limited to: 1 Historic',
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ].join('\n'),
+    };
+    const mergedDupAllowed = mergePoe2WorkshopItemWithSource(built101Plain, dupAllowedSource, { edited: true, tree });
+    expect(mergedDupAllowed.explicits.filter(line => line.includes('+13 to Intelligence'))).toHaveLength(2);
+    const bDup = allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedDupAllowed, id: 'uh-dup-allowed' }, tree);
+    const reimpDup = Object.values(importBuildFromCode(encodeBuildToPobCode(bDup)).build.items)[0]!;
+    expect(reimpDup.explicits.filter(line => line.includes('+13 to Intelligence'))).toHaveLength(2);
+
+    // Case 8: Tagged structured modifiers (selected base, implicit base 1, selected version, group overlap,
+    // and Allow Duplicate Variants: true) materialize active modifiers cleanly through Workshop save & XML import
+    const structBaseSelected: Item = {
+      id: 'uh-s-base2', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [],
+      explicits: [
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{base:1}One Conquered Notable Passive Skill becomes Certain Hand',
+        '{base:1}Conquered Notable Passive Skills also grant +99 to Intelligence',
+        '{base:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ],
+      rawText: [
+        'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic',
+        'Base Variant: One', 'Base Variant: Two', 'Selected Base Variant: 2',
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{base:1}One Conquered Notable Passive Skill becomes Certain Hand',
+        '{base:1}Conquered Notable Passive Skills also grant +99 to Intelligence',
+        '{base:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ].join('\n'),
+    };
+    expect(parse(structBaseSelected)).toMatchObject({ kind: 'Undying Hate', seed: 100, desecratedOverrides: ['', ''] });
+    const mergedSBase2 = mergePoe2WorkshopItemWithSource(built101Plain, structBaseSelected, { edited: true, tree });
+    expect(mergedSBase2.explicits).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+    expect(mergedSBase2.explicits.join('\n')).not.toContain('+99 to Intelligence');
+    expect(mergedSBase2.explicits.join('\n')).not.toContain('Certain Hand');
+    const reimpSBase2 = Object.values(importBuildFromCode(encodeBuildToPobCode(
+      allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedSBase2, id: 'uh-s-base2' }, tree),
+    )).build.items)[0]!;
+    expect(reimpSBase2.explicits).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+    expect(reimpSBase2.explicits.join('\n')).not.toContain('+99 to Intelligence');
+    expect(reimpSBase2.explicits.join('\n')).not.toContain('Certain Hand');
+
+    const structBaseImplicit: Item = {
+      id: 'uh-s-base1', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [],
+      explicits: [
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{base:1}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{base:2}One Conquered Notable Passive Skill becomes Certain Hand',
+        '{base:2}Conquered Notable Passive Skills also grant +99 to Intelligence',
+      ],
+    };
+    expect(parse(structBaseImplicit)).toMatchObject({ kind: 'Undying Hate', seed: 100, desecratedOverrides: ['', ''] });
+    const mergedSBase1 = mergePoe2WorkshopItemWithSource(built101Plain, structBaseImplicit, { edited: true, tree });
+    expect(mergedSBase1.explicits).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+    expect(mergedSBase1.explicits.join('\n')).not.toContain('+99 to Intelligence');
+    expect(mergedSBase1.explicits.join('\n')).not.toContain('Certain Hand');
+    const reimpSBase1 = Object.values(importBuildFromCode(encodeBuildToPobCode(
+      allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedSBase1, id: 'uh-s-base1' }, tree),
+    )).build.items)[0]!;
+    expect(reimpSBase1.explicits).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+    expect(reimpSBase1.explicits.join('\n')).not.toContain('+99 to Intelligence');
+    expect(reimpSBase1.explicits.join('\n')).not.toContain('Certain Hand');
+
+    const structVersion: Item = {
+      id: 'uh-s-ver2', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [],
+      explicits: [
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{version:1}{variant:2}One Conquered Notable Passive Skill becomes Certain Hand',
+        '{version:1}{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{version:2}{variant:2}Conquered Notable Passive Skills also grant +99 to Intelligence',
+      ],
+      rawText: [
+        'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic',
+        'Version: First', 'Version: Second', 'Selected Version: 2', 'Selected Variant: 2',
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{version:1}{variant:2}One Conquered Notable Passive Skill becomes Certain Hand',
+        '{version:1}{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{version:2}{variant:2}Conquered Notable Passive Skills also grant +99 to Intelligence',
+      ].join('\n'),
+    };
+    expect(parse(structVersion)).toMatchObject({ kind: 'Undying Hate', seed: 100, desecratedOverrides: ['', ''] });
+    const mergedSVer2 = mergePoe2WorkshopItemWithSource(built101Plain, structVersion, { edited: true, tree });
+    expect(mergedSVer2.explicits).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+    expect(mergedSVer2.explicits.join('\n')).not.toContain('+13 to Intelligence');
+    expect(mergedSVer2.explicits.join('\n')).not.toContain('Certain Hand');
+    const reimpSVer2 = Object.values(importBuildFromCode(encodeBuildToPobCode(
+      allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedSVer2, id: 'uh-s-ver2' }, tree),
+    )).build.items)[0]!;
+    expect(reimpSVer2.explicits).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+    expect(reimpSVer2.explicits.join('\n')).not.toContain('+13 to Intelligence');
+    expect(reimpSVer2.explicits.join('\n')).not.toContain('Certain Hand');
+
+    const taggedStructDup: Item = {
+      id: 'uh-s-dup', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [], selectedVariant: 2, variantAlts: [2],
+      explicits: [
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ],
+      rawText: [
+        'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic',
+        'Allow Duplicate Variants: true',
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ].join('\n'),
+    };
+    const mergedSDup = mergePoe2WorkshopItemWithSource(built101Plain, taggedStructDup, { edited: true, tree });
+    expect(mergedSDup.explicits.filter(line => line === 'Conquered Notable Passive Skills also grant +13 to Intelligence')).toHaveLength(2);
+    expect(mergedSDup.modLines?.filter(mod => mod.bucket === 'explicit' && mod.line.includes('+13 to Intelligence'))).toHaveLength(2);
+    const reimpSDup = Object.values(importBuildFromCode(encodeBuildToPobCode(
+      allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedSDup, id: 'uh-s-dup' }, tree),
+    )).build.items)[0]!;
+    expect(reimpSDup.explicits.filter(line => line.includes('+13 to Intelligence'))).toHaveLength(2);
+
+    // Case 9: Codec-origin provenance (crafted/unscalable, desecrated, enchant bucket in explicits,
+    // and roll-range corruptionSource) AND normalized modLines duplicate expansion survive seed-only save & XML import
+    const codecProvRaw = [
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu',
+      'Passives in radius are Conquered by the Abyssals',
+      '{crafted}{unscalable}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      '{desecrated}Adds 1 to 3 Physical Damage',
+      '{enchant}+7 to maximum Mana',
+      '{range:0.5}+(10-20) to maximum Life',
+    ].join('\n');
+    const codecProvSource = parseItemText(codecProvRaw, 'uh-codec-prov', 'poe2')!;
+    const mergedCodecProv = mergePoe2WorkshopItemWithSource(built101Plain, codecProvSource, { edited: true, tree });
+    expect(mergedCodecProv.modLines?.find(m => m.line.includes('+13 to Intelligence'))).toMatchObject({
+      bucket: 'explicit', crafted: true, unscalable: true,
+    });
+    expect(mergedCodecProv.modLines?.find(m => m.line.includes('Adds 1 to 3 Physical Damage'))).toMatchObject({
+      bucket: 'explicit', desecrated: true,
+    });
+    expect(mergedCodecProv.modLines?.filter(m => m.line.includes('+7 to maximum Mana'))).toEqual([
+      expect.objectContaining({ bucket: 'enchant', line: '+7 to maximum Mana' }),
+    ]);
+    expect(mergedCodecProv.rawText).toContain('{range:0.5}+(10-20) to maximum Life');
+    const reimpCodecProv = Object.values(importBuildFromCode(encodeBuildToPobCode(
+      allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedCodecProv, id: 'uh-codec-prov' }, tree),
+    )).build.items)[0]!;
+    expect(reimpCodecProv.modLines?.find(m => m.line.includes('+13 to Intelligence'))).toMatchObject({
+      bucket: 'explicit', crafted: true, unscalable: true,
+    });
+    expect(reimpCodecProv.modLines?.find(m => m.line.includes('Adds 1 to 3 Physical Damage'))).toMatchObject({
+      bucket: 'explicit', desecrated: true,
+    });
+    expect(reimpCodecProv.modLines?.filter(m => m.line.includes('+7 to maximum Mana'))).toEqual([
+      expect.objectContaining({ bucket: 'enchant', line: '+7 to maximum Mana' }),
+    ]);
+    expect(reimpCodecProv.rawText).toContain('{range:0.5}+(10-20) to maximum Life');
+
+    // Normalized modLines paired with selector-tagged duplicate-allowed explicit propagates crafted+unscalable to both copies
+    const cleanModDupSource: Item = {
+      id: 'uh-clean-mod-dup', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [], selectedVariant: 2, variantAlts: [2],
+      explicits: [
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ],
+      modLines: [
+        { line: 'Glorifying the defilement of 100 souls in tribute to Amanamu', bucket: 'explicit' },
+        { line: 'Passives in radius are Conquered by the Abyssals', bucket: 'explicit' },
+        { line: 'Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit', crafted: true, unscalable: true },
+      ],
+      rawText: [
+        'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic',
+        'Allow Duplicate Variants: true',
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{variant:2}{crafted}{unscalable}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ].join('\n'),
+    };
+    const mergedCleanModDup = mergePoe2WorkshopItemWithSource(built101Plain, cleanModDupSource, { edited: true, tree });
+    expect(mergedCleanModDup.modLines?.filter(m => m.line.includes('+13 to Intelligence'))).toEqual([
+      expect.objectContaining({ bucket: 'explicit', crafted: true, unscalable: true }),
+      expect.objectContaining({ bucket: 'explicit', crafted: true, unscalable: true }),
+    ]);
+    const reimpCleanModDup = Object.values(importBuildFromCode(encodeBuildToPobCode(
+      allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedCleanModDup, id: 'uh-clean-mod-dup' }, tree),
+    )).build.items)[0]!;
+    expect(reimpCleanModDup.modLines?.filter(m => m.line.includes('+13 to Intelligence'))).toEqual([
+      expect.objectContaining({ bucket: 'explicit', crafted: true, unscalable: true }),
+      expect.objectContaining({ bucket: 'explicit', crafted: true, unscalable: true }),
+    ]);
+
+    // Case 10: Sparse modLines containing only an inactive variant record MUST NEVER leak its
+    // desecrated flag onto the active same-text grant (in either row order)
+    for (const [label, explicitsOrder] of [
+      [
+        'inactive-before-active',
+        [
+          'Glorifying the defilement of 100 souls in tribute to Amanamu',
+          'Passives in radius are Conquered by the Abyssals',
+          '{variant:3}{desecrated}Conquered Notable Passive Skills also grant +13 to Intelligence',
+          '{variant:2}{crafted}{unscalable}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        ],
+      ],
+      [
+        'active-before-inactive',
+        [
+          'Glorifying the defilement of 100 souls in tribute to Amanamu',
+          'Passives in radius are Conquered by the Abyssals',
+          '{variant:2}{crafted}{unscalable}Conquered Notable Passive Skills also grant +13 to Intelligence',
+          '{variant:3}{desecrated}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        ],
+      ],
+    ] as const) {
+      const sparseSource: Item = {
+        id: 'uh-sparse-prov', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+        slotType: 'Any', quality: 0, implicits: [], selectedVariant: 2,
+        explicits: [...explicitsOrder],
+        modLines: [
+          { line: 'Glorifying the defilement of 100 souls in tribute to Amanamu', bucket: 'explicit' },
+          { line: 'Passives in radius are Conquered by the Abyssals', bucket: 'explicit' },
+          { line: '{variant:3}Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit', desecrated: true },
+        ],
+        rawText: [
+          'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic', 'Selected Variant: 2',
+          ...explicitsOrder,
+        ].join('\n'),
+      };
+      const mergedSparse = mergePoe2WorkshopItemWithSource(built101Plain, sparseSource, { edited: true, tree });
+      const savedMod = mergedSparse.modLines?.find(m => m.line.includes('+13 to Intelligence'));
+      expect(savedMod, label).toMatchObject({ bucket: 'explicit', crafted: true, unscalable: true });
+      expect(savedMod?.desecrated, label).toBeUndefined();
+      expect(mergedSparse.rawText, label).not.toMatch(/\{desecrated\}[^\n]*\+13 to Intelligence/);
+      const reimpSparse = Object.values(importBuildFromCode(encodeBuildToPobCode(
+        allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedSparse, id: 'uh-sparse-prov' }, tree),
+      )).build.items)[0]!;
+      const reimpMod = reimpSparse.modLines?.find(m => m.line.includes('+13 to Intelligence'));
+      expect(reimpMod, label).toMatchObject({ bucket: 'explicit', crafted: true, unscalable: true });
+      expect(reimpMod?.desecrated, label).toBeUndefined();
+    }
+
+    // Case 11: Two active same-text grants with mixed provenance — both tagged-second AND
+    // normalized-second variants (plus sparse conflicting single record) preserve independent
+    // crafted vs unscalable flags without swapping through Workshop save & XML import
+    for (const [label, secondExplicit, secondModLine, secondRaw, includeFirstMod] of [
+      [
+        'tagged-second',
+        '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{variant:2}{unscalable}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        true,
+      ],
+      [
+        'normalized-second',
+        'Conquered Notable Passive Skills also grant +13 to Intelligence',
+        'Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{unscalable}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        true,
+      ],
+      [
+        'sparse-normalized-second',
+        'Conquered Notable Passive Skills also grant +13 to Intelligence',
+        'Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{unscalable}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        false,
+      ],
+    ] as const) {
+      const mixedActiveProv: Item = {
+        id: 'uh-mixed-active-prov', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+        slotType: 'Any', quality: 0, implicits: [], selectedVariant: 2,
+        explicits: [
+          'Glorifying the defilement of 100 souls in tribute to Amanamu',
+          'Passives in radius are Conquered by the Abyssals',
+          '{variant:3}{desecrated}Conquered Notable Passive Skills also grant +13 to Intelligence',
+          '{variant:2}{crafted}Conquered Notable Passive Skills also grant +13 to Intelligence',
+          secondExplicit,
+        ],
+        modLines: [
+          { line: 'Glorifying the defilement of 100 souls in tribute to Amanamu', bucket: 'explicit' },
+          { line: 'Passives in radius are Conquered by the Abyssals', bucket: 'explicit' },
+          { line: '{variant:3}{desecrated}Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit', desecrated: true },
+          ...(includeFirstMod
+            ? [{ line: 'Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit' as const, crafted: true }]
+            : []),
+          { line: secondModLine, bucket: 'explicit', unscalable: true },
+        ],
+        rawText: [
+          'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic', 'Selected Variant: 2',
+          'Glorifying the defilement of 100 souls in tribute to Amanamu',
+          'Passives in radius are Conquered by the Abyssals',
+          '{variant:3}{desecrated}Conquered Notable Passive Skills also grant +13 to Intelligence',
+          '{variant:2}{crafted}Conquered Notable Passive Skills also grant +13 to Intelligence',
+          secondRaw,
+        ].join('\n'),
+      };
+      const mergedMixedActive = mergePoe2WorkshopItemWithSource(built101Plain, mixedActiveProv, { edited: true, tree });
+      const savedMixedMods = mergedMixedActive.modLines?.filter(m => m.line.includes('+13 to Intelligence')) ?? [];
+      expect(savedMixedMods, label).toHaveLength(2);
+      expect(savedMixedMods[0], label).toMatchObject({ bucket: 'explicit', crafted: true });
+      expect(savedMixedMods[0]?.unscalable, label).toBeUndefined();
+      expect(savedMixedMods[0]?.desecrated, label).toBeUndefined();
+      expect(savedMixedMods[1], label).toMatchObject({ bucket: 'explicit', unscalable: true });
+      expect(savedMixedMods[1]?.crafted, label).toBeUndefined();
+      expect(savedMixedMods[1]?.desecrated, label).toBeUndefined();
+      const reimpMixedActive = Object.values(importBuildFromCode(encodeBuildToPobCode(
+        allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedMixedActive, id: 'uh-mixed-active-prov' }, tree),
+      )).build.items)[0]!;
+      const reimpMixedMods = reimpMixedActive.modLines?.filter(m => m.line.includes('+13 to Intelligence')) ?? [];
+      expect(reimpMixedMods, label).toHaveLength(2);
+      expect(reimpMixedMods[0], label).toMatchObject({ bucket: 'explicit', crafted: true });
+      expect(reimpMixedMods[0]?.unscalable, label).toBeUndefined();
+      expect(reimpMixedMods[1], label).toMatchObject({ bucket: 'explicit', unscalable: true });
+      expect(reimpMixedMods[1]?.crafted, label).toBeUndefined();
+    }
+
+    // Selector-bound subset record keeps priority over normalized exact match, and resolved active row matches active tagged record
+    const subsetPriorityItem: Item = {
+      id: 'uh-subset-prio', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [], selectedVariant: 2,
+      explicits: [
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{variant:2}{crafted}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        'Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ],
+      modLines: [
+        { line: 'Glorifying the defilement of 100 souls in tribute to Amanamu', bucket: 'explicit' },
+        { line: 'Passives in radius are Conquered by the Abyssals', bucket: 'explicit' },
+        { line: '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit', crafted: true, unscalable: true },
+        { line: 'Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit', crafted: true },
+      ],
+      rawText: [
+        'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic', 'Selected Variant: 2',
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{variant:2}{crafted}{unscalable}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{crafted}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ].join('\n'),
+    };
+    const mergedSubPrio = mergePoe2WorkshopItemWithSource(built101Plain, subsetPriorityItem, { edited: true, tree });
+    const subPrioMods = mergedSubPrio.modLines?.filter(m => m.line.includes('+13 to Intelligence')) ?? [];
+    expect(subPrioMods).toHaveLength(2);
+    expect(subPrioMods[0]).toMatchObject({ crafted: true, unscalable: true });
+    expect(subPrioMods[1]).toMatchObject({ crafted: true });
+    expect(subPrioMods[1]?.unscalable).toBeUndefined();
+
+    const resolvedSelItem: Item = {
+      id: 'uh-resolved-sel', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [], selectedVariant: 2,
+      explicits: [
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{crafted}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ],
+      modLines: [
+        { line: 'Glorifying the defilement of 100 souls in tribute to Amanamu', bucket: 'explicit' },
+        { line: 'Passives in radius are Conquered by the Abyssals', bucket: 'explicit' },
+        { line: '{variant:3}Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit', desecrated: true },
+        { line: '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit', crafted: true, unscalable: true },
+      ],
+      rawText: [
+        'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic', 'Selected Variant: 2',
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{crafted}{unscalable}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ].join('\n'),
+    };
+    const mergedResSel = mergePoe2WorkshopItemWithSource(built101Plain, resolvedSelItem, { edited: true, tree });
+    const resSelMod = mergedResSel.modLines?.find(m => m.line.includes('+13 to Intelligence'));
+    expect(resSelMod).toMatchObject({ crafted: true, unscalable: true });
+    expect(resSelMod?.desecrated).toBeUndefined();
   });
 });

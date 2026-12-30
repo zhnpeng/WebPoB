@@ -1,11 +1,13 @@
-import { resolveActivePoe2TimelessContext } from './poe2ConqueredNotables';
+import { formatPoe2ConqueredByKey, localizePoe2TimelessStat, resolveActivePoe2TimelessContext, resolveActivePoe2TimelessContexts } from './poe2ConqueredNotables';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beforeAll, describe, expect, it } from 'vitest';
-import type { Item, PassiveTreeData } from '@webpob/core';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Item, Locale, PassiveTreeData } from '@webpob/core';
+import { localizeStatLine } from '@webpob/i18n';
 import {
   createEmptyBuild,
+  findShortestPathToNode,
   getTreeForGame,
   hydrateCompactTree,
   registerTimelessJewelData,
@@ -19,6 +21,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(__dirname, '../../../public/data');
+const readData = (file: string) => JSON.parse(fs.readFileSync(path.join(dataDir, file), 'utf8'));
 
 let poe2Tree: PassiveTreeData;
 
@@ -28,6 +31,133 @@ beforeAll(() => {
   ) as CompactTreePayload;
   registerTreeData(hydrateCompactTree(raw));
   poe2Tree = getTreeForGame('poe2', '0_5');
+});
+
+describe('PoE 2 1.0 live Timeless Jewel notables', () => {
+  const tree = hydrateCompactTree(readData('poe2-tree-1_0.json'));
+  const dataset = readData('poe2-timeless-jewels.json');
+  beforeEach(() => registerTimelessJewelData('poe2', dataset));
+  afterEach(() => registerTimelessJewelData('poe2', null));
+
+  const createSocketed = (name: string, explicits: string[], socket = 60735) => {
+    const build = createEmptyBuild('poe2');
+    build.tree.allocatedNodeIds = [socket];
+    build.tree.socketedJewels = { [socket]: 'timeless' };
+    build.items.timeless = {
+      id: 'timeless', name, baseName: 'Timeless Jewel', rarity: 'UNIQUE', slotType: 'Any', quality: 0,
+      implicits: [], explicits,
+    };
+    return build;
+  };
+  const heroic = 'Remembrancing 5998 songworthy deeds by the line of Medved';
+  const abyss = 'Glorifying the defilement of 15242 souls in tribute to Amanamu';
+
+  it.each([false, true])('filters inactive conquest grants and includes active alternate variants (multiline = %s)', multiline => {
+    const inactive = '{variant:3}Conquered Notable Passive Skills also grant +99 to Intelligence';
+    const active = '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence';
+    const build = createSocketed('Undying Hate', multiline ? [abyss, `${inactive}\r\n${active}`] : [abyss, inactive, active]);
+    const jewel = build.items.timeless!;
+    jewel.selectedVariant = 1;
+    jewel.variantAlts = [2];
+
+    const annotations = buildPoe2TimelessNodeAnnotations(build, tree);
+    expect(annotations.get(9472)?.stats).toContain('+13 to Intelligence');
+    expect(annotations.get(9472)?.stats).not.toContain('+99 to Intelligence');
+  });
+
+  it('annotates each socket’s own passives and gives its overlaps to the first socket', () => {
+    const build = createSocketed('Heroic Tragedy', ['Remembrancing 100 songworthy deeds by the line of Medved'], 38615);
+    build.classId = 'Witch';
+    build.tree.treeVersion = tree.version;
+    const allocated = new Set([tree.classStartNodeIds.Witch!]);
+    for (const id of [38615, 17820, 33722]) {
+      for (const node of findShortestPathToNode(tree, allocated, id)) allocated.add(node);
+    }
+    build.tree.allocatedNodeIds = [...allocated];
+    build.items.abyss = { ...createSocketed('Undying Hate', [abyss]).items.timeless!, id: 'abyss' };
+    build.tree.socketedJewels![17820] = 'abyss';
+    build.config.rawInputs = { ignoreJewelLimits: true };
+    const contexts = resolveActivePoe2TimelessContexts(build, tree);
+    const annotations = buildPoe2TimelessNodeAnnotations(build, tree);
+    expect(annotations.get(28267)).toMatchObject({
+      jewelNodeId: 38615, resolutionSource: 'solved', newNameEn: 'Druidic Alliance', newNameZh: '德鲁伊同盟',
+    });
+    expect(annotations.get(33722)).toMatchObject({ jewelNodeId: 17820, mode: 'add', stats: ['+3 to Tribute'] });
+    expect(annotations.get(16820)?.jewelNodeId).toBe(17820);
+    expect(annotations.get(55048)).toMatchObject({ jewelNodeId: 17820, isKeystone: true, newNameEn: 'Sacrifice of Flesh' });
+    const [first, second] = contexts;
+    // An explicit list can arrive out of order and contain independently resolved contexts.
+    const independentSecond = resolveActivePoe2TimelessContext({ ...build, tree: { ...build.tree, socketedJewels: { 38615: 'timeless' } } }, tree)!;
+    expect(buildPoe2TimelessNodeAnnotations(build, tree, [independentSecond, first!])).toEqual(annotations);
+    expect(buildPoe2TimelessNodeAnnotations(build, tree, second).get(28267)).toEqual(annotations.get(28267));
+
+    build.config.rawInputs.ignoreJewelLimits = false;
+    const limited = buildPoe2TimelessNodeAnnotations(build, tree);
+    expect(limited.has(28267)).toBe(false);
+    expect(new Set([...limited.values()].map(annotation => annotation.jewelNodeId))).toEqual(new Set([17820]));
+
+    build.config.rawInputs.ignoreJewelLimits = true;
+    build.tree.socketedJewels = { 17820: 'timeless', 38615: 'abyss' };
+    expect(buildPoe2TimelessNodeAnnotations(build, tree).has(33722)).toBe(false);
+  });
+
+  it('solves Natural Energies and restores it when the manual replacement is cleared', () => {
+    const build = createSocketed('Heroic Tragedy', [heroic]);
+    const context = resolveActivePoe2TimelessContext(build, tree)!;
+    const annotation = () => buildPoe2TimelessNodeAnnotations(build, tree, context).get(61104);
+    expect(context.solved?.notables.get(61104)?.nameEn).toBe('Natural Energies');
+    expect(build.tree.nodeOverrides).toBeUndefined();
+    expect(annotation()).toMatchObject({
+      mode: 'replace', resolutionSource: 'solved', newNameEn: 'Natural Energies', newNameZh: '自然精力', newNameZhTw: '自然能量',
+      stats: ['40% increased maximum Energy Shield', '+10% to Lightning Resistance'],
+      statsZh: ['能量护盾上限提高 40%', '+10% 闪电抗性'],
+      statsZhTw: ['增加 40% 最大能量護盾', '+10% 閃電抗性'],
+    });
+    const automatic = annotation();
+    build.tree.nodeOverrides = { 61104: {
+      name: 'Scorched Earth', stats: ['40% increased Fire Damage', '+15 to Intelligence'],
+      conqueredBy: formatPoe2ConqueredByKey(context.parsed, context.socketNodeId),
+    } };
+    expect(annotation()).toMatchObject({ resolutionSource: 'manual_override', newNameEn: 'Scorched Earth' });
+    delete build.tree.nodeOverrides[61104];
+    expect(annotation()).toEqual(automatic);
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('places one or two Undying Hate overrides and appends their grants from %s item text', (locale: Locale) => {
+    const seed = localizeStatLine(abyss, locale, 'poe2');
+    const mod = (name: string) => '{desecrated}' + localizeStatLine(`One Conquered Notable Passive Skill becomes ${name}`, locale, 'poe2');
+    const bonus = '+8 to Strength';
+    const build = createSocketed('Undying Hate', [seed, mod('Kingslayer'), `{desecrated}Conquered Notable Passive Skills also grant ${bonus}`]);
+    const annotation = (nodeId: number) => buildPoe2TimelessNodeAnnotations(build, tree).get(nodeId);
+    expect(annotation(61104)).toMatchObject({
+      mode: 'replace', resolutionSource: 'solved', newNameEn: 'Barbed Allegiance', newNameZh: '带刺忠诚', newNameZhTw: '帶刺忠誠',
+    });
+    const single = annotation(63086);
+    expect(single).toMatchObject({
+      mode: 'replace', resolutionSource: 'desecrated_override', newNameEn: 'Kingslayer', newNameZh: '弑君者', newNameZhTw: '弒君者',
+      stats: ['50% increased Damage with Hits against Rare and Unique Enemies if you have at least 100 Tribute', bonus],
+      statsZh: ['至少有 100 个贡品时，对稀有和传奇敌人的击中伤害提高 50%', localizePoe2TimelessStat(bonus, 'zh-CN')],
+      statsZhTw: ['若你有至少100貢禮，增加50%對稀有和傳奇敵人的擊中傷害', localizePoe2TimelessStat(bonus, 'zh-TW')],
+    });
+    expect(annotation(11578)?.resolutionSource).toBe('solved');
+    build.items.timeless!.explicits.push(mod('Ephemeral Contact'));
+    expect(annotation(63086)).toEqual(single);
+    expect(annotation(11578)).toMatchObject({
+      resolutionSource: 'desecrated_override', newNameEn: 'Ephemeral Contact', newNameZh: '短暂接触', newNameZhTw: '短暫接觸',
+    });
+  });
+
+  it('omits Sinister Jewel Socket passives when solved and keeps historical trees pending', () => {
+    const modern = createSocketed('Heroic Tragedy', [heroic], 33631);
+    expect(buildPoe2TimelessNodeAnnotations(modern, tree).has(11184)).toBe(false);
+    const { socketId, notableId } = findPoe2SocketNearKeystoneAndSmalls(poe2Tree);
+    const historical = createSocketed('Heroic Tragedy', [heroic], socketId);
+    const context = resolveActivePoe2TimelessContext(historical, poe2Tree);
+    expect(context?.solved).toBeNull();
+    expect(buildPoe2TimelessNodeAnnotations(historical, poe2Tree, context).get(notableId)?.mode).toBe('conquered_pending');
+    registerTimelessJewelData('poe2', null);
+    expect(buildPoe2TimelessNodeAnnotations(modern, tree).has(11184)).toBe(false);
+  });
 });
 
 function findPoe2SocketNearKeystoneAndSmalls(tree: PassiveTreeData): {
@@ -565,5 +695,99 @@ describe('PoE 2 1_0 conquered passives around 38615', () => {
     expect(annotation()).toMatchObject({ mode: 'conquered_pending', jewelType: 'Undying Hate', stats: [] });
     delete build.tree.nodeOverrides[28267]!.conqueredBy;
     expect(annotation()).toMatchObject({ mode: 'conquered_pending', jewelType: 'Undying Hate', stats: [] });
+  });
+
+  it('matches calc variant resolution for raw-only Selected Variant, Selected Alt Variant and legacy variantAlt', () => {
+    const rawBody = [
+      'Rarity: UNIQUE',
+      'Undying Hate',
+      'Timeless Jewel',
+      'Limited to: 1 Historic',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu',
+      'Passives in radius are Conquered by the Abyssals',
+      '{variant:2}One Conquered Notable Passive Skill becomes Certain Hand',
+      '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      '{variant:3}Conquered Notable Passive Skills also grant +99 to Intelligence',
+    ].join('\n');
+
+    for (const item of [
+      {
+        id: 'raw-alt', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [], selectedVariant: 1,
+        rawText: 'Selected Variant: 1\nSelected Alt Variant: 2\n' + rawBody,
+      },
+      {
+        id: 'legacy-alt', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [], selectedVariant: 1, variantAlt: 2,
+        rawText: rawBody,
+      } as Item,
+      {
+        id: 'raw-primary', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+        rawText: 'Selected Variant: 2\n' + rawBody,
+      },
+    ]) {
+      const build = timelessBuild(true);
+      build.items.timeless = item;
+      const ann = buildPoe2TimelessNodeAnnotations(build, tree).get(28267);
+      expect(ann?.stats).toContain('+13 to Intelligence');
+      expect(ann?.stats).not.toContain('+99 to Intelligence');
+    }
+
+    // Mixed legacy variantAlt: 2 + raw Selected Alt VariantTwo: 3 preserves BOTH grants on #28267
+    const mixedBuild = timelessBuild(true);
+    mixedBuild.items.timeless = {
+      id: 'mixed-legacy', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [], explicits: [], selectedVariant: 1, variantAlt: 2,
+      rawText: 'Selected Alt VariantTwo: 3\n' + rawBody,
+    } as Item;
+    const mixedAnn = buildPoe2TimelessNodeAnnotations(mixedBuild, tree).get(28267);
+    expect(mixedAnn?.stats).toContain('+13 to Intelligence');
+    expect(mixedAnn?.stats).toContain('+99 to Intelligence');
+
+    // Group-scoped, version-gated, and no-selection raw-only jewels reject inactive lines
+    const noSelBuild = timelessBuild(true);
+    noSelBuild.items.timeless = {
+      id: 'no-sel', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [], explicits: [], rawText: rawBody,
+    };
+    const noSelAnn = buildPoe2TimelessNodeAnnotations(noSelBuild, tree).get(28267);
+    expect(noSelAnn?.stats).not.toContain('+13 to Intelligence');
+    expect(noSelAnn?.stats).not.toContain('+99 to Intelligence');
+
+    // Allow Duplicate Variants: true repeats the matching grant twice in tooltip stats
+    const dupBuild = timelessBuild(true);
+    dupBuild.items.timeless = {
+      id: 'dup-allowed', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [], explicits: [],
+      rawText: [
+        'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel',
+        'Allow Duplicate Variants: true', 'Selected Variant: 2', 'Selected Alt Variant: 2',
+        'Limited to: 1 Historic',
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ].join('\n'),
+    };
+    const dupAnn = buildPoe2TimelessNodeAnnotations(dupBuild, tree).get(28267);
+    expect(dupAnn?.stats.filter(line => line === '+13 to Intelligence')).toHaveLength(2);
+
+    // Structured {base:...} without headers defaults to base 1 and rejects {base:2}
+    const baseImpBuild = timelessBuild(true);
+    baseImpBuild.items.timeless = {
+      id: 'struct-base-implicit', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [],
+      explicits: [
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{base:1}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{base:2}One Conquered Notable Passive Skill becomes Certain Hand',
+        '{base:2}Conquered Notable Passive Skills also grant +99 to Intelligence',
+      ],
+    };
+    const baseImpAnns = buildPoe2TimelessNodeAnnotations(baseImpBuild, tree);
+    expect(baseImpAnns.get(28267)?.stats).toContain('+13 to Intelligence');
+    expect(baseImpAnns.get(28267)?.stats).not.toContain('+99 to Intelligence');
+    expect([...baseImpAnns.values()].some(ann => ann.newNameEn === 'Certain Hand')).toBe(false);
   });
 });

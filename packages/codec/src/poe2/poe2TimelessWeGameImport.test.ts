@@ -10,7 +10,10 @@ import { POE2_V1_JEWEL_SLOTS } from './exportMetadata.js';
 import { parseWeGamePoe2Build, type WeGameSkillOverride } from './wegameImporter.js';
 
 let calculateBuild: (build: Build) => CalcOutput;
-let runCalcSetup: (build: Build) => { db: { getEvalContext(): { stats: Record<string, number> } } };
+let runCalcSetup: (build: Build) => { db: {
+  getEvalContext(): { stats: Record<string, number> };
+  calcStat(stat: string): { sources: { source: string; value: number }[] };
+} };
 beforeAll(async () => {
   // Keep the reverse dependency on the calculator test-only.
   ({ calculateBuild, runCalcSetup } = await vi.importActual<{
@@ -116,8 +119,12 @@ describe('WeGame Timeless Jewel skill overrides', () => {
         23078: { conqueredBy: abyssOwner, name: 'Ancient Bastion', stats: ['4% increased maximum Energy Shield per 10 Tribute'] },
       });
       // Eight ordinary smalls and two attribute choices give floor((40 + 6) * 1.2).
-      expect(runCalcSetup(current).db.getEvalContext().stats.Tribute).toBe(55);
-      expect(calculateBuild(current).defence).toMatchObject({ int: 20, energyShield: 120 });
+      const setup = runCalcSetup(current);
+      expect(setup.db.getEvalContext().stats.Tribute).toBe(55);
+      expect(setup.db.calcStat('LifeConvertToES').sources).toContainEqual(expect.objectContaining({
+        source: 'Tree: Arcane Ascension', value: 2,
+      }));
+      expect(calculateBuild(current).defence).toMatchObject({ int: 20, energyShield: 148 });
     }
   });
 

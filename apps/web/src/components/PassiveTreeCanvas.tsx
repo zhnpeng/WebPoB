@@ -99,7 +99,7 @@ import {
   createPoe2SplitPersonalityItem,
   isPoe2SplitPersonalityJewel,
 } from '@webpob/calc';
-import { isChineseLocale, localizeStatLine, localizeText, t, toTraditionalZh, uiText } from '@webpob/i18n';
+import { isChineseLocale, localizeStatLine, localizeText, t, toSimplifiedZh, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { getDesktopTreeTopDrawerClass, getTreeCameraControlsRightClass, resolveActiveTreeRightDrawer } from '../utils/passiveTreeLayout';
 import { computeHeatmapInWorker, computeNodePowerInWorker } from '../workers/calcWorkerClient';
@@ -138,7 +138,7 @@ import {
   type TimelessNodeAnnotation,
 } from '../utils/timelessNodeTooltip';
 import {
-  isPoe2NodeOverrideActiveForContext, resolveActivePoe2TimelessContext, resolvePoe2TimelessPassive,
+  findPoe2TimelessContextForNode, isPoe2NodeOverrideActiveForContext, resolveActivePoe2TimelessContexts, resolvePoe2TimelessPassive,
   type Poe2TimelessContext,
 } from '../utils/poe2/poe2ConqueredNotables';
 import { buildPoe2TimelessNodeAnnotations } from '../utils/poe2/poe2TimelessNodeTooltip';
@@ -356,16 +356,26 @@ export function ConqueredNotableNotice({ ann, locale, count, onOpen }: {
   const kalguur = ann.jewelType === 'Heroic Tragedy';
   const jewel = formatTimelessJewelLabel(ann, locale);
   const group = uiText(locale, kalguur ? '卡古兰' : '深渊', kalguur ? 'Kalguur' : 'Abyssals', kalguur ? '卡爾葛' : '深淵');
+  const badgeClass = 'rounded border border-purple-400/50 bg-purple-500/20 px-2 py-1 text-xs font-semibold text-purple-200';
   return <div className="space-y-1">
+    {ann.resolutionSource === 'desecrated_override' && <div data-testid="timeless-desecrated-override-badge" className={badgeClass}>
+      {uiText(locale, `✦ 渎灵覆盖落点 · ${jewel}`, `✦ Desecrated Override · ${jewel}`, `✦ 褻瀆覆蓋落點 · ${jewel}`)}
+    </div>}
+    {ann.resolutionSource === 'solved' && <div data-testid="timeless-auto-solved-badge" className={badgeClass}>
+      {uiText(locale, `✦ 种子 ${ann.seed} 实时推算 · ${jewel}`, `✦ Auto-solved (Seed ${ann.seed}) · ${jewel}`, `✦ 種子 ${ann.seed} 即時推算 · ${jewel}`)}
+    </div>}
+    {ann.resolutionSource === 'manual_override' && <div data-testid="timeless-manual-override-badge" className="text-xs text-slate-300">
+      {uiText(locale, `手动覆盖 · ${jewel}`, `Manual override · ${jewel}`, `手動覆蓋 · ${jewel}`)}
+    </div>}
     {pending && <>
       <div data-testid="timeless-conquered-pending-badge" className="rounded border border-dashed border-purple-400/70 bg-purple-500/15 px-2 py-1 font-semibold text-purple-200">
         {uiText(locale, `✦ ${group}征服核心天赋（待指定）· ${jewel}`, `✦ Conquered by ${group} (Unassigned) · ${jewel}`, `✦ ${group}征服核心天賦（待指定）· ${jewel}`)}
       </div>
       <p data-testid="timeless-conquered-pending-hint" className="leading-relaxed text-slate-300">
         {uiText(locale,
-          `服务器决定转化结果，离线仅凭种子 ${ann.seed} 无法推算${kalguur ? '（小型和属性天赋不变）' : ''}，请导入角色或从 ${count} 个选项中指定游戏内天赋（电脑可右键节点）以显示并计入计算。`,
-          `The server rolls this Notable, so seed ${ann.seed} alone cannot predict it offline${kalguur ? ' (small and Attribute passives stay unchanged)' : ''} — import your character or choose the in-game result from ${count} options (right-click on desktop) to see and calculate it.`,
-          `伺服器決定轉化結果，離線僅憑種子 ${ann.seed} 無法推算${kalguur ? '（小型和屬性天賦不變）' : ''}，請匯入角色或從 ${count} 個選項中指定遊戲內天賦（電腦可右鍵節點）以顯示並計入計算。`,
+          '当前天赋树版本缺少推算数据，或数据尚未加载。你可以导入角色，或指定游戏中的转化天赋。',
+          'Solver data is unavailable for this tree version or has yet to load. Import your character or select your in-game replacement.',
+          '目前的天賦樹版本缺少推算資料，或資料尚未載入。你可以匯入角色，或指定遊戲中的轉化天賦。',
         )}
       </p>
       {ann.stats.length > 0 && <div className="text-amber-200">
@@ -376,7 +386,7 @@ export function ConqueredNotableNotice({ ann, locale, count, onOpen }: {
     <button type="button" data-testid="open-conquered-notable-picker-btn" className={conqueredButton} onClick={onOpen}>
       {pending
         ? uiText(locale, `指定游戏内转化核心天赋（${count} 选 1）`, `Select In-Game Conquered Notable (${count})`, `指定遊戲內轉化核心天賦（${count} 選 1）`)
-        : uiText(locale, '修改 / 还原转化核心天赋', 'Change / Reset Conquered Notable', '修改 / 還原轉化核心天賦')}
+        : uiText(locale, '查看 / 自定义转化核心天赋', 'Inspect / Customize Conquered Notable', '檢視 / 自訂轉化核心天賦')}
     </button>
     {pending && <p className="border-t border-slate-700 pt-1 text-zinc-400">{uiText(locale, '原天赋（征服前）', 'Original stats before conquest', '原天賦（征服前）')}</p>}
   </div>;
@@ -385,16 +395,26 @@ export function ConqueredNotableNotice({ ann, locale, count, onOpen }: {
 export function TimelessSocketSummary({ context, locale, annotations, onOpen }: {
   context: Poe2TimelessContext; locale: Locale; annotations: Map<number, TimelessNodeAnnotation>; onOpen: () => void;
 }) {
-  const { keystones, notables, parsed } = context;
+  const { keystones, notables, parsed, solved } = context;
   const assigned = notables.filter(node => annotations.get(node.id)?.mode === 'replace').length;
   const progress = `${assigned} / ${notables.length}`;
   return <div data-testid="timeless-socket-summary" className="mt-2 space-y-1 rounded border border-purple-400/40 bg-purple-950/30 p-2 text-slate-200">
     {keystones.length ? keystones.map(node => <p key={node.id} className="text-amber-200">
       {uiText(locale, '基石转化：', 'Keystone: ', '基石轉化：')}{localizeText(node.name, locale)} → {formatTimelessNodeTitle(node.name, annotations.get(node.id)!, locale)}
     </p>) : <p>{uiText(locale, '范围内无基石天赋', 'No keystones in radius', '範圍內無基石天賦')}</p>}
-    <p>{uiText(locale, `征服核心天赋：已指定 ${progress} 个`, `Conquered Notables: ${progress} assigned`, `征服核心天賦：已指定 ${progress} 個`)}</p>
+    <p>{solved
+      ? uiText(locale, `征服核心天赋：已实时推算 ${notables.length} 个`, `Conquered Notables: ${notables.length} auto-solved`, `征服核心天賦：已即時推算 ${notables.length} 個`)
+      : uiText(locale, `征服核心天赋：已指定 ${progress} 个`, `Conquered Notables: ${progress} assigned`, `征服核心天賦：已指定 ${progress} 個`)}</p>
+    {solved?.desecratedOverrides.map(({ targetNodeId, override, slot }) => {
+      const node = notables.find(notable => notable.id === targetNodeId);
+      if (!node) return null;
+      return <p key={slot} className="text-purple-200">
+        {uiText(locale, '渎灵覆盖：', 'Desecrated override: ', '褻瀆覆蓋：')}
+        {uiText(locale, override.dnZh, override.dn, override.dnZhTw)} → {localizeText(node.name, locale)}
+      </p>;
+    })}
     {notables.length > 0 && <button type="button" className={conqueredButton} onClick={onOpen}>
-      {uiText(locale, '指定转化核心天赋', 'Choose conquered Notables', '指定轉化核心天賦')}
+      {uiText(locale, '查看全部转化核心天赋', 'View conquered Notables', '檢視全部轉化核心天賦')}
     </button>}
     <p>{parsed.jewelType === 'Heroic Tragedy'
       ? uiText(locale, '小型/属性天赋：保持原效果（英雄的悲歌不改变小点）', 'Small and Attribute passives stay unchanged.', '小型/屬性天賦：保持原效果（英雄悲劇不改變小點）')
@@ -529,13 +549,14 @@ function usePassiveSearchIndex(
   visibleNodes: readonly PassiveNode[] | null,
   build: Build,
   activeNodeOverrides: Build['tree']['nodeOverrides'],
+  timelessAnnotations: ReadonlyMap<number, TimelessNodeAnnotation>,
   locale: Locale,
   treeRevision: number,
 ) {
   const searchIndex = useMemo(() => {
     if (!visibleNodes) return EMPTY_SEARCH_INDEX;
     void treeRevision;
-    return buildPassiveSearchIndex(visibleNodes, locale, {
+    const entries = buildPassiveSearchIndex(visibleNodes, locale, {
       nodeOverrides: activeNodeOverrides,
       attributeOverrides: build.tree.attributeOverrides,
       masteryEffects: build.tree.masteryEffects,
@@ -546,11 +567,21 @@ function usePassiveSearchIndex(
           : [overrideLabel(override, 'zh-CN'), overrideLabel(override, 'zh-TW')];
       },
     });
+    if (build.game !== 'poe2' || !timelessAnnotations.size) return entries;
+    return entries.map(entry => {
+      const ann = timelessAnnotations.get(entry.node.id);
+      if (!ann?.resolutionSource) return entry;
+      const aliases = resolvePoe2TimelessPassive({ name: ann.newNameEn, stats: ann.stats })?.aliases ?? [];
+      const raw = [`#${entry.node.id}`, ann.newNameEn, ann.newNameZh, ann.newNameZhTw, ...aliases,
+        ...ann.stats, ...(ann.statsZh ?? []), ...(ann.statsZhTw ?? [])].filter(Boolean).join('\n').toLowerCase();
+      return { node: entry.node, raw, simp: toSimplifiedZh(raw) };
+    });
   }, [
     visibleNodes,
     treeRevision,
     locale,
     activeNodeOverrides,
+    timelessAnnotations,
     build.game,
     build.tree.attributeOverrides,
     build.tree.masteryEffects,
@@ -675,11 +706,11 @@ export function PassiveTreeCanvas() {
   const [endgameBuilderSocket, setEndgameBuilderSocket] = useState<number | null>(null);
   const closeEndgameBuilder = useCallback(() => setEndgameBuilderSocket(null), []);
   const [workshopSocket, setWorkshopSocket] = useState<number | null>(null);
-  const [conqueredFocus, setConqueredFocus] = useState<number | null>(null);
+  const [conqueredFocus, setConqueredFocus] = useState<{ nodeId: number | undefined; socketNodeId: number } | null>(null);
   const closeConquered = useCallback(() => setConqueredFocus(null), []);
-  const openConquered = (nodeId = 0) => {
+  const openConquered = (nodeId: number | undefined, socketNodeId: number) => {
     setHoveredNodeId(null);
-    setConqueredFocus(nodeId);
+    setConqueredFocus({ nodeId, socketNodeId });
   };
   const closeWorkshop = useCallback(() => setWorkshopSocket(null), []);
   const [pickerPreview, setPickerPreview] = useState<Item | null>(null);
@@ -943,22 +974,27 @@ export function PassiveTreeCanvas() {
     [tree, sameNameNodeIndex, hoveredNodeId, mobileInspectedNodeId],
   );
 
-  const { poe2Context, timelessAnnotations } = useMemo(() => {
+  const poe2TimelessData = build.game === 'poe2' ? getTimelessJewelData('poe2') : null;
+  const { poe2Contexts, timelessAnnotations } = useMemo(() => {
     void timelessDataTick;
+    void poe2TimelessData;
     if (build.game === 'poe2' && Object.keys(build.tree.socketedJewels ?? {}).length) {
-      const poe2Context = resolveActivePoe2TimelessContext(build, tree);
-      return { poe2Context, timelessAnnotations: buildPoe2TimelessNodeAnnotations(build, tree, poe2Context) };
+      const poe2Contexts = resolveActivePoe2TimelessContexts(build, tree);
+      return { poe2Contexts, timelessAnnotations: buildPoe2TimelessNodeAnnotations(build, tree, poe2Contexts) };
     }
-    return { poe2Context: null, timelessAnnotations: buildTimelessNodeAnnotations(build, tree) };
-  }, [build, tree, timelessDataTick]);
+    return { poe2Contexts: [], timelessAnnotations: buildTimelessNodeAnnotations(build, tree) };
+  }, [build, tree, timelessDataTick, poe2TimelessData]);
 
   // Keep dormant assignments in the spec, but omit them from sprites, rings, search and tooltips.
   const previousOverrides = useRef<Build['tree']['nodeOverrides']>(undefined);
   const activeNodeOverrides = useMemo(() => {
     const overrides = build.tree.nodeOverrides;
     const active = build.game === 'poe2' && overrides
-      ? Object.fromEntries(Object.entries(overrides).filter(([id, override]) =>
-          isPoe2NodeOverrideActiveForContext(Number(id), override, poe2Context)))
+      ? Object.fromEntries(Object.entries(overrides).filter(([id, override]) => {
+          const nodeId = Number(id);
+          const context = findPoe2TimelessContextForNode(poe2Contexts, nodeId);
+          return isPoe2NodeOverrideActiveForContext(nodeId, override, context);
+        }))
       : overrides;
     const prev = previousOverrides.current;
     if (active === prev) return prev;
@@ -967,21 +1003,26 @@ export function PassiveTreeCanvas() {
         ids.every(id => active?.[Number(id)] === prev?.[Number(id)])) return prev;
     previousOverrides.current = active;
     return active;
-  }, [build.game, build.tree.nodeOverrides, poe2Context]);
+  }, [build.game, build.tree.nodeOverrides, poe2Contexts]);
 
-  const isConqueredNotable = (id: number) => {
+  const contextForSocket = (id: number | undefined) => poe2Contexts.find(context => context.socketNodeId === id);
+  const contextForConqueredNotable = (id: number) => {
     const ann = timelessAnnotations.get(id);
-    return build.game === 'poe2' && tree.nodes[id]?.kind === 'notable'
-      && (ann?.jewelType === 'Heroic Tragedy' || ann?.jewelType === 'Undying Hate');
+    return tree.nodes[id]?.kind === 'notable' ? contextForSocket(ann?.jewelNodeId) : undefined;
   };
   const interactiveTooltip = hoveredNodeId !== null &&
-    (poe2Context?.socketNodeId === hoveredNodeId || isConqueredNotable(hoveredNodeId));
-  const showConqueredAction = (id: number) => poe2Context && isConqueredNotable(id)
-    ? <ConqueredNotableNotice ann={timelessAnnotations.get(id)!} locale={locale}
-        count={poe2Context.candidates.length} onOpen={() => openConquered(id)} /> : null;
-  const socketSummary = (id: number) => poe2Context?.socketNodeId === id
-    ? <TimelessSocketSummary context={poe2Context} locale={locale} annotations={timelessAnnotations}
-        onOpen={() => openConquered()} /> : null;
+    Boolean(contextForSocket(hoveredNodeId) || contextForConqueredNotable(hoveredNodeId));
+  const showConqueredAction = (id: number) => {
+    const context = contextForConqueredNotable(id);
+    return context ? <ConqueredNotableNotice ann={timelessAnnotations.get(id)!} locale={locale}
+      count={context.candidates.length + context.desecratedOverrides.length}
+      onOpen={() => openConquered(id, context.socketNodeId)} /> : null;
+  };
+  const socketSummary = (id: number) => {
+    const context = contextForSocket(id);
+    return context ? <TimelessSocketSummary context={context} locale={locale} annotations={timelessAnnotations}
+      onOpen={() => openConquered(undefined, context.socketNodeId)} /> : null;
+  };
 
   useEffect(() => {
     setMobileInspectedNodeId(null);
@@ -991,7 +1032,7 @@ export function PassiveTreeCanvas() {
   // whenever any ACTIVE socketed Timeless Jewel is present on the active tree.
   useEffect(() => {
     if (build.game === 'poe2') {
-      if (!poe2Context || getTimelessJewelData('poe2')) return;
+      if (!poe2Contexts.length || poe2TimelessData) return;
     } else {
       const activeNodes = new Set([...build.tree.allocatedNodeIds, ...(build.tree.clusterNodeIds ?? [])]);
       const activeJewels = resolveActiveSocketedJewels(build, tree, activeNodes);
@@ -1014,7 +1055,8 @@ export function PassiveTreeCanvas() {
     build.tree.socketedJewels,
     build.tree.allocatedNodeIds,
     build.tree.clusterNodeIds,
-    poe2Context?.socketNodeId,
+    poe2Contexts.length,
+    poe2TimelessData,
     build.tree.weaponSet1NodeIds,
     build.tree.weaponSet2NodeIds,
     build.tree.weaponSet3NodeIds,
@@ -1876,7 +1918,7 @@ export function PassiveTreeCanvas() {
 
   const hasActiveSearch = searchQuery.trim().length > 0 || jumpQuery.trim().length > 0;
   const { searchIndex, searchEntryById } = usePassiveSearchIndex(
-    hasActiveSearch ? visibleNodes : null, build, activeNodeOverrides, locale, treeRevision,
+    hasActiveSearch ? visibleNodes : null, build, activeNodeOverrides, timelessAnnotations, locale, treeRevision,
   );
 
   const compiledSearch = useMemo(
@@ -2247,7 +2289,7 @@ export function PassiveTreeCanvas() {
     const entries = Object.entries(build.tree.socketedJewels ?? {}).flatMap(([id, itemId]) => {
       const nodeId = Number(id), socket = tree.nodes[nodeId], item = build.items[itemId];
       if (!socket || !item || !activeSet.has(nodeId)) return [];
-      if (build.game === 'poe2' && nodeId !== poe2Context?.socketNodeId && parseTimelessJewel(item, 'poe2')) return [];
+      if (build.game === 'poe2' && !contextForSocket(nodeId) && parseTimelessJewel(item, 'poe2')) return [];
       const spec = resolveJewelRadiusSpec(item, build.game, tree, socket, activeSet);
       return spec ? [{ ...spec, nodeId, socket }] : [];
     });
@@ -2264,7 +2306,7 @@ export function PassiveTreeCanvas() {
       if (socket && spec) entries.push({ ...spec, nodeId: jewelModalNodeId, socket });
     }
     return entries;
-  }, [build, tree, sharedSet, set1Set, set2Set, set3Set, pickerPreview, jewelModalNodeId, poe2Context]);
+  }, [build, tree, sharedSet, set1Set, set2Set, set3Set, pickerPreview, jewelModalNodeId, poe2Contexts]);
 
   // Live Node Power Delta calculation on hover (computed in background Web Worker to keep Canvas 60fps)
   const [hoveredPower, setHoveredPower] = useState<NodePowerDelta | null>(null);
@@ -3656,7 +3698,8 @@ export function PassiveTreeCanvas() {
       if (e.button === 2 && !isCtrlUnalloc) {
         if (e.shiftKey) return;
         const id = hitTestNode(sx, sy);
-        if (id !== null && isConqueredNotable(id)) openConquered(id);
+        const context = id === null ? undefined : contextForConqueredNotable(id);
+        if (id !== null && context) openConquered(id, context.socketNodeId);
         else if (id !== null && tree.nodes[id]?.kind === 'jewel' && socketItem(build, id)) openJewelSocketModal(id, true);
         return;
       }
@@ -3730,7 +3773,7 @@ export function PassiveTreeCanvas() {
         } else if (clickedNode?.kind === 'jewel') {
           // Touch users confirm on the detail card. Mouse clicks retain the direct picker flow.
           if (isMobileViewport && window.innerWidth < 768 &&
-              (e.pointerType === 'touch' || clickedId === poe2Context?.socketNodeId || !isAllocated)) return;
+              (e.pointerType === 'touch' || contextForSocket(clickedId) || !isAllocated)) return;
           if (isAllocated || socketItem(build, clickedId)) openJewelSocketModal(clickedId);
           // Direct clicks respect weapon-set paint mode. Explicit Allocate & Socket uses shared points.
           else if (build.game !== 'poe2' || treePaintMode === 'shared' || clickedNode.ascendancyId) {
@@ -3927,11 +3970,12 @@ export function PassiveTreeCanvas() {
   const cameraButtonClass = 'flex h-8 w-8 items-center justify-center rounded text-zinc-300 hover:bg-[#252d42] hover:text-amber-200';
   const toolItemClass = 'flex w-full items-center gap-2 rounded px-2 py-2 text-left hover:bg-[#252d42]';
   const closeTreeTools = () => { setToolsMenuOpen(false); setMobileToolsOpen(false); };
+  const firstTimelessContext = poe2Contexts[0];
   const craftTools = (menu = false) => (
     <div className="space-y-1 border-b border-[#2d3650] pb-1">
       <div className="px-2 py-1 text-[10px] text-zinc-400">{uiText(locale, '工艺与珠宝', 'Craft & Jewels', '工藝與珠寶')}</div>
-      {poe2Context && <button type="button" role={menu ? 'menuitem' : undefined} data-testid="open-poe2-conquered-notables-btn"
-        onClick={() => { closeTreeTools(); openConquered(); }} className={toolItemClass + ' text-purple-200'}>
+      {firstTimelessContext && <button type="button" role={menu ? 'menuitem' : undefined} data-testid="open-poe2-conquered-notables-btn"
+        onClick={() => { closeTreeTools(); openConquered(undefined, firstTimelessContext.socketNodeId); }} className={toolItemClass + ' text-purple-200'}>
         {uiText(locale, '永恒珠宝征服核心天赋', 'Timeless Conquered Notables', '永恆珠寶征服核心天賦')}
       </button>}
       {build.game === 'poe2' && <button type="button" role={menu ? 'menuitem' : undefined} data-testid="open-poe2-jewel-workshop-btn" onClick={() => { closeTreeTools(); setWorkshopSocket(0); }} className={toolItemClass + ' text-purple-200'}>{uiText(locale, 'PoE 2 特殊珠宝工坊', 'PoE 2 Jewel Workshop', 'PoE 2 特殊珠寶工坊')}</button>}
@@ -3942,11 +3986,13 @@ export function PassiveTreeCanvas() {
   );
 
   const canvasCursorClass = hoveredNodeId !== null || hoveredClusterNode !== null ? 'cursor-pointer' : 'cursor-default';
+  const conqueredContext = contextForSocket(conqueredFocus?.socketNodeId);
 
   return (
     <div ref={containerRef} className="pob-tree relative flex-1 w-full h-full overflow-hidden select-none">
-      {conqueredFocus !== null && poe2Context && <Suspense fallback={null}>
-        <ConqueredNotableModal context={poe2Context} initialNodeId={conqueredFocus || undefined} onClose={closeConquered} />
+      {conqueredFocus && conqueredContext && <Suspense fallback={null}>
+        <ConqueredNotableModal key={`${conqueredFocus.socketNodeId}:${conqueredFocus.nodeId ?? ''}`}
+          context={conqueredContext} annotations={timelessAnnotations} initialNodeId={conqueredFocus.nodeId} onClose={closeConquered} />
       </Suspense>}
       {workshopSocket !== null && build.game === 'poe2' && <Suspense fallback={null}><Poe2Workshop socketNodeId={workshopSocket || undefined} onClose={closeWorkshop} onOpenPicker={openJewelPicker} /></Suspense>}
       {anointOpen && <Suspense fallback={null}><AnointSelectorModal onClose={closeAnoint} /></Suspense>}
@@ -3960,7 +4006,7 @@ export function PassiveTreeCanvas() {
           if (e.shiftKey) return;
           const rect = e.currentTarget.getBoundingClientRect();
           const id = hitTestNode(e.clientX - rect.left, e.clientY - rect.top);
-          if (id !== null && (isConqueredNotable(id) || (tree.nodes[id]?.kind === 'jewel' && socketItem(build, id)))) e.preventDefault();
+          if (id !== null && (contextForConqueredNotable(id) || (tree.nodes[id]?.kind === 'jewel' && socketItem(build, id)))) e.preventDefault();
         }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -5891,7 +5937,7 @@ export function PassiveTreeCanvas() {
         >
           {freeNodeCostPill(hoveredNode)}
           <Poe2QuestFlagWarning game={build.game} node={hoveredNode} locale={locale} />
-          {timelessAnn && isTimelessReplace && (
+          {timelessAnn && isTimelessReplace && !timelessAnn.resolutionSource && (
             <div
               data-testid="timeless-tooltip-badge"
               className="mb-1.5 inline-flex items-center gap-1 rounded border border-purple-400/50 bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-purple-200 max-w-full truncate"
@@ -6214,7 +6260,7 @@ export function PassiveTreeCanvas() {
           >
             {freeNodeCostPill(mobileInspectedNode)}
             <Poe2QuestFlagWarning game={build.game} node={mobileInspectedNode} locale={locale} />
-            {timelessAnn && isTimelessReplace && (
+            {timelessAnn && isTimelessReplace && !timelessAnn.resolutionSource && (
               <div className="inline-flex items-center gap-1 rounded border border-purple-400/50 bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-purple-200 max-w-full truncate">
                 {uiText(
                   locale,
@@ -6251,7 +6297,7 @@ export function PassiveTreeCanvas() {
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
-            <div className={`${build.game === 'poe2' && (mobileInspectedNode.variantEffects?.length || timelessAnn || poe2Context?.socketNodeId === mobileInspectedNode.id) ? 'max-h-[45dvh]' : 'max-h-40'} overflow-y-auto break-words [overflow-wrap:anywhere] whitespace-pre-line space-y-1 ${chosenAttr ? ATTRIBUTE_TEXT_CLASS[chosenAttr] : 'text-sky-200/95'}`}>
+            <div className={`${build.game === 'poe2' && (mobileInspectedNode.variantEffects?.length || timelessAnn || contextForSocket(mobileInspectedNode.id)) ? 'max-h-[45dvh]' : 'max-h-40'} overflow-y-auto break-words [overflow-wrap:anywhere] whitespace-pre-line space-y-1 ${chosenAttr ? ATTRIBUTE_TEXT_CLASS[chosenAttr] : 'text-sky-200/95'}`}>
               {timelessAnn?.mode === 'conquered_pending' && showConqueredAction(mobileInspectedNode.id)}
               {timelessAnn && isTimelessReplace ? (
                 <div data-testid="mobile-timeless-tooltip-section" className="space-y-1.5">

@@ -3,6 +3,7 @@ import { toTraditionalZh } from './traditional.js';
 
 export * from './messages.js';
 export * from './normalizer.js';
+export { POE2_TIMELESS_DESECRATED_OVERRIDES } from './poe2/statTemplates.js';
 export * from './traditional.js';
 
 export function isChineseLocale(locale: Locale): boolean {
