@@ -449,4 +449,62 @@ describe('PoE 2 calculateBuild Timeless conquest', () => {
     expect(names()).toEqual([]);
     expect(runCalcSetup(build).nodeOverrides).toEqual({});
   });
+
+  it('resolves raw-only Selected Variant, Selected Alt Variant and legacy variantAlt consistently across solver and calc', () => {
+    const base = oracleBuild('undying-hate-amanamu-38615');
+    base.tree.allocatedNodeIds.push(16820);
+    const baselineInt = calculateBuild(base).defence.int;
+
+    const rawBody = [
+      'Rarity: UNIQUE',
+      'Undying Hate',
+      'Timeless Jewel',
+      'Limited to: 1 Historic',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu',
+      'Passives in radius are Conquered by the Abyssals',
+      '{variant:2}One Conquered Notable Passive Skill becomes Certain Hand',
+      '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      '{variant:3}Conquered Notable Passive Skills also grant +99 to Intelligence',
+    ].join('\n');
+
+    // Case 1: structured selectedVariant: 1 + Selected Alt Variant: 2 in rawText (and legacy variantAlt: 2)
+    for (const variantCase of [
+      {
+        label: 'raw Selected Alt Variant',
+        item: {
+          id: 'uh-raw-alt', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+          slotType: 'Any' as const, quality: 0, implicits: [], explicits: [], selectedVariant: 1,
+          rawText: 'Selected Variant: 1\nSelected Alt Variant: 2\n' + rawBody,
+        },
+      },
+      {
+        label: 'legacy variantAlt',
+        item: {
+          id: 'uh-legacy-alt', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+          slotType: 'Any' as const, quality: 0, implicits: [], explicits: [], selectedVariant: 1, variantAlt: 2,
+          rawText: rawBody,
+        },
+      },
+      {
+        label: 'raw Selected Variant only',
+        item: {
+          id: 'uh-raw-primary', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+          slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+          rawText: 'Selected Variant: 2\n' + rawBody,
+        },
+      },
+    ]) {
+      const solved = solvePoe2TimelessSocket({
+        jewelType: 'Undying Hate', seed: 100, socketNodeId: 38615, treeVersion: '1_0', jewel: variantCase.item,
+      });
+      expect(solved?.desecratedOverrides.map(o => o.override.dn), variantCase.label).toEqual(['Certain Hand']);
+      const b = structuredClone(base);
+      b.items[variantCase.item.id] = variantCase.item;
+      b.tree.socketedJewels![38615] = variantCase.item.id;
+      // 2 allocated conquered notables (28267 & 16820): +13 each = +26 Int, NEVER +99 (+198)!
+      // Note Certain Hand may replace one of the two; check exact Int delta without +99 leakage.
+      const out = calculateBuild(b);
+      expect(out.defence.int, variantCase.label).toBe(baselineInt + 26);
+    }
+  });
 });

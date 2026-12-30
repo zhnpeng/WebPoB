@@ -2,10 +2,10 @@ import { getWeaponSetNodeIds } from '@webpob/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Item, TimelessJewelDataset } from '@webpob/core';
 import {
-  isHistoricTimelessJewel, parseTimelessJewel, POE2_SPLIT_PERSONALITY_VARIANTS,
+  getPoe2TimelessTreeSolverData, isHistoricTimelessJewel, parseTimelessJewel, POE2_SPLIT_PERSONALITY_VARIANTS,
   solvePoe2TimelessSocket, type Poe2SplitPersonalityClassId,
 } from '@webpob/calc';
-import { getTreeForGame, loadOfficialTimelessJewels } from '@webpob/data';
+import { getTimelessJewelData, getTreeForGame, loadOfficialTimelessJewels } from '@webpob/data';
 import { localizeStatLine, localizeText, POE2_TIMELESS_DESECRATED_OVERRIDES, uiText, toTraditionalZh } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { calculateBatchInWorker } from '../../workers/calcWorkerClient';
@@ -109,7 +109,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   const points = selectedSocketOption?.pointsToAllocate ?? 0;
   const { min: minSeed, max: maxSeed } = seedBounds(kind);
   const seed = Number(seedText);
-  const [timelessData, setTimelessData] = useState<TimelessJewelDataset | null>(null);
+  const [timelessData, setTimelessData] = useState<TimelessJewelDataset | null>(() => getTimelessJewelData('poe2'));
   const [filter, setFilter] = useState('');
   const keystones = useMemo(() => workshopKeystones(tree), [tree]);
   const notables = useMemo(() => workshopNotables(tree), [tree]);
@@ -190,8 +190,10 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   useEffect(() => {
     if (editor.edited && valid) savePoe2WorkshopSessionDraft(socket, item, build.id);
   }, [editor.edited, valid, socket, item, build.id]);
+  const ignoreHistoricLimit = ignoreJewelLimits &&
+    Boolean(getPoe2TimelessTreeSolverData(tree.version, timelessData ?? getTimelessJewelData('poe2')));
   const conflictingHistoricSockets = useMemo(() => {
-    if (ignoreJewelLimits || (!timeless && !poe2LimitedJewelKey(item))) return [] as Array<{ nodeId: number; item: Item }>;
+    if ((timeless && ignoreHistoricLimit) || (!timeless && !poe2LimitedJewelKey(item))) return [] as Array<{ nodeId: number; item: Item }>;
     const entries: Array<{ nodeId: number; item: Item }> = [];
     for (const [nodeIdStr, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
       const nodeId = Number(nodeIdStr);
@@ -203,13 +205,13 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
       }
     }
     return entries;
-  }, [ignoreJewelLimits, timeless, item, build.tree.socketedJewels, build.items, socket, tree.nodes]);
+  }, [ignoreHistoricLimit, timeless, item, build.tree.socketedJewels, build.items, socket, tree.nodes]);
   useEffect(() => {
     let alive = true;
     setPreview(null); setError(false);
     if (!valid) return;
     const timer = window.setTimeout(() => {
-      const next = allocateAndSocketJewelInBuild(build, socket, effectiveItem, tree);
+      const next = allocateAndSocketJewelInBuild(build, socket, effectiveItem, tree, timelessData);
       void calculateBatchInWorker([{ key: 'before', build }, { key: 'after', build: next }], locale).then(results => {
         if (!alive) return;
         const before = results.before!, after = results.after!;
@@ -494,7 +496,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
             ? resolveReusableSocketJewelId(build, socket, 'poe2-workshop')
             : `poe2-workshop-${crypto.randomUUID()}`;
           const finalItem = { ...effectiveItem, id: finalId };
-          transformBuild(cur => allocateAndSocketJewelInBuild(cur, socket, finalItem, tree));
+          transformBuild(cur => allocateAndSocketJewelInBuild(cur, socket, finalItem, tree, timelessData));
           savePoe2WorkshopSessionDraft(socket, finalItem, build.id);
           onClose();
         }}

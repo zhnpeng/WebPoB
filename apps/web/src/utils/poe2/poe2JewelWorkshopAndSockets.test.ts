@@ -165,11 +165,16 @@ describe('PoE 2 jewel catalog, workshop contracts and sockets', () => {
     expect(next.tree.socketedJewels?.[3]).toBe('new'); expect(next.items.old).toBe(old);
   });
 
-  it.each([true, false])('updates Heroic Tragedy at #38615 with ignoreJewelLimits = %s', ignoreJewelLimits => {
+  it.each([true, false])('updates Heroic Tragedy at #38615 on tree 1_0 with ignoreJewelLimits = %s', ignoreJewelLimits => {
     const { build, tree } = fixture();
+    const solverDataset = {
+      game: 'poe2' as const,
+      poe2SolverByTree: { '1_0': { pools: { '6': [], '7': [] }, desecratedOverrides: [], sockets: {} } },
+    };
+    const tree10 = { ...tree, version: '1_0' };
     for (const id of [17820, 38615]) {
-      tree.nodes[id] = { ...node(id, 'jewel'), adjacent: [1] };
-      tree.nodes[1]!.adjacent.push(id);
+      tree10.nodes[id] = { ...node(id, 'jewel'), adjacent: [1] };
+      tree10.nodes[1]!.adjacent.push(id);
       build.tree.allocatedNodeIds.push(id);
     }
     const undying = jewel('Undying Hate', ['Glorifying the defilement of 100 souls in tribute to Amanamu'], 'Timeless Jewel');
@@ -179,7 +184,7 @@ describe('PoE 2 jewel catalog, workshop contracts and sockets', () => {
     build.tree.socketedJewels = { 17820: undying.id, 38615: heroic.id };
     const updated = { ...heroic, explicits: ['Remembrancing 101 songworthy deeds by the line of Medved'] };
 
-    const next = allocateAndSocketJewelInBuild(build, 38615, updated, tree);
+    const next = allocateAndSocketJewelInBuild(build, 38615, updated, tree10, solverDataset);
     expect(next.tree.socketedJewels?.[17820]).toBe(ignoreJewelLimits ? undying.id : undefined);
     expect(next.tree.socketedJewels?.[38615]).toBe(heroic.id);
     expect(parseTimelessJewel(next.items[heroic.id]!, 'poe2')?.seed).toBe(101);
@@ -187,14 +192,28 @@ describe('PoE 2 jewel catalog, workshop contracts and sockets', () => {
     expect(build.tree.socketedJewels[17820]).toBe(undying.id);
   });
 
-  it('preserves another Limited to: 1 unique jewel when jewel limits are ignored', () => {
+  it('keeps non-Historic Limited to: 1 eviction and historical 0_5 Historic eviction even when ignoreJewelLimits is enabled', () => {
     const { build, tree } = fixture();
-    const first = { ...jewel('The Adorned'), id: 'first' };
-    const second = { ...jewel('The Adorned'), id: 'second' };
+    const solverDataset = {
+      game: 'poe2' as const,
+      poe2SolverByTree: { '1_0': { pools: { '6': [], '7': [] }, desecratedOverrides: [], sockets: {} } },
+    };
+    const tree10 = { ...tree, version: '1_0' };
     build.config.rawInputs = { ignoreJewelLimits: true };
+
+    // Non-Historic PoE 2 unique jewel (The Adorned): still evicts conflicting socket so the newly equipped jewel is active
+    const first = { ...jewel('The Adorned', ['50% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels']), id: 'first' };
+    const second = { ...jewel('The Adorned', ['60% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels']), id: 'second' };
     build.items = { first };
     build.tree.socketedJewels = { 2: first.id };
-    expect(socketJewelInBuild(build, 3, second, tree).tree.socketedJewels).toEqual({ 2: first.id, 3: second.id });
+    expect(socketJewelInBuild(build, 3, second, tree10, solverDataset).tree.socketedJewels).toEqual({ 3: second.id });
+
+    // Historical PoE 2 0_5 tree (no solver data): Historic bypass is inactive, so editing the second socket evicts the first
+    const tree05 = { ...tree, version: '0_5' };
+    const uh = { ...jewel('Undying Hate', ['Glorifying the defilement of 100 souls in tribute to Amanamu'], 'Timeless Jewel'), id: 'uh' };
+    const ht = { ...jewel('Heroic Tragedy', ['Remembrancing 101 songworthy deeds by the line of Medved'], 'Timeless Jewel'), id: 'ht' };
+    const histBuild = { ...build, items: { uh, ht }, tree: { ...build.tree, treeVersion: '0_5', socketedJewels: { 2: uh.id, 3: ht.id } } };
+    expect(socketJewelInBuild(histBuild, 3, ht, tree05, solverDataset).tree.socketedJewels).toEqual({ 3: ht.id });
   });
 
   it('replaces the highest conflicting Grand Spectrum socket across all three bases', () => {

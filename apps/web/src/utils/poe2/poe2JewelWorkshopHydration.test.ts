@@ -946,4 +946,42 @@ describe('PoE 2 workshop socket selection and updates', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('hydrates raw-only Undying Hate Selected Variant, Selected Alt Variant and legacy variantAlt identically to the solver', () => {
+    const rawBody = [
+      'Rarity: UNIQUE',
+      'Undying Hate',
+      'Timeless Jewel',
+      'Limited to: 1 Historic',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu',
+      'Passives in radius are Conquered by the Abyssals',
+      '{variant:2}One Conquered Notable Passive Skill becomes Certain Hand',
+      '{variant:3}One Conquered Notable Passive Skill becomes Kingslayer',
+    ].join('\n');
+
+    for (const item of [
+      {
+        id: 'raw-alt', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [], selectedVariant: 1,
+        rawText: 'Selected Variant: 1\nSelected Alt Variant: 2\n' + rawBody,
+      },
+      {
+        id: 'legacy-alt', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [], selectedVariant: 1, variantAlt: 2,
+        rawText: rawBody,
+      } as Item,
+      {
+        id: 'raw-primary', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+        rawText: 'Selected Variant: 2\n' + rawBody,
+      },
+    ]) {
+      expect(parse(item)).toMatchObject({
+        kind: 'Undying Hate',
+        seed: 100,
+        conqueror: 'Amanamu',
+        desecratedOverrides: ['Certain Hand', ''],
+      });
+    }
+  });
 });

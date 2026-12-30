@@ -696,4 +696,42 @@ describe('PoE 2 1_0 conquered passives around 38615', () => {
     delete build.tree.nodeOverrides[28267]!.conqueredBy;
     expect(annotation()).toMatchObject({ mode: 'conquered_pending', jewelType: 'Undying Hate', stats: [] });
   });
+
+  it('matches calc variant resolution for raw-only Selected Variant, Selected Alt Variant and legacy variantAlt', () => {
+    const rawBody = [
+      'Rarity: UNIQUE',
+      'Undying Hate',
+      'Timeless Jewel',
+      'Limited to: 1 Historic',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu',
+      'Passives in radius are Conquered by the Abyssals',
+      '{variant:2}One Conquered Notable Passive Skill becomes Certain Hand',
+      '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      '{variant:3}Conquered Notable Passive Skills also grant +99 to Intelligence',
+    ].join('\n');
+
+    for (const item of [
+      {
+        id: 'raw-alt', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [], selectedVariant: 1,
+        rawText: 'Selected Variant: 1\nSelected Alt Variant: 2\n' + rawBody,
+      },
+      {
+        id: 'legacy-alt', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [], selectedVariant: 1, variantAlt: 2,
+        rawText: rawBody,
+      } as Item,
+      {
+        id: 'raw-primary', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+        rawText: 'Selected Variant: 2\n' + rawBody,
+      },
+    ]) {
+      const build = timelessBuild(true);
+      build.items.timeless = item;
+      const ann = buildPoe2TimelessNodeAnnotations(build, tree).get(28267);
+      expect(ann?.stats).toContain('+13 to Intelligence');
+      expect(ann?.stats).not.toContain('+99 to Intelligence');
+    }
+  });
 });

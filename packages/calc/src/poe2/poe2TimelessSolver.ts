@@ -1,5 +1,6 @@
 import {
   getCleanItemModLines,
+  isVariantActiveForItem,
   type Item,
   type Poe2TimelessDesecratedOverride,
   type Poe2TimelessPoolEntry,
@@ -229,21 +230,63 @@ export function resolvePoe2DesecratedOverrideNodeIds(
 }
 
 /**
- * Read active physical lines from the structured modifiers, falling back to raw-only imports.
+ * Resolve active item variant numbers once from structured fields (`selectedVariant`, `variant`,
+ * `variantAlts`, legacy `variantAlt`) and raw-text PoB variant headers (`Selected Variant`,
+ * `Selected Alt Variant`).
+ */
+export function resolveActiveItemVariants(item: Item & { variantAlt?: number }): number[] | undefined {
+  const raw = item.rawText ?? '';
+  const rawSelected = raw.match(/^Selected Variant\s*[:：]\s*(\d+)$/im)?.[1];
+  const primary = item.variant ?? item.selectedVariant ?? (rawSelected ? Number(rawSelected) : undefined);
+  const rawAlts = Array.from(
+    raw.matchAll(/^Selected Alt Variant(?:\s+(?:Two|Three|Four|Five))?\s*[:：]\s*(\d+)$/gim),
+    match => Number(match[1]),
+  );
+  const alts = item.variantAlts?.length
+    ? item.variantAlts
+    : [
+        ...(item.variantAlt === undefined ? [] : [item.variantAlt]),
+        ...rawAlts,
+      ];
+  const active: number[] = [];
+  if (typeof primary === 'number' && Number.isFinite(primary)) active.push(primary);
+  for (const v of alts) {
+    if (typeof v === 'number' && Number.isFinite(v) && !active.includes(v)) active.push(v);
+  }
+  return active.length > 0 ? active : undefined;
+}
+
+/**
+ * Read active physical lines (before `{...}` tag stripping) from structured modifiers,
+ * falling back to `rawText` only for raw-only imports.
+ */
+export function extractActiveItemRawLines(item: Item & { variantAlt?: number }): string[] {
+  const activeVariants = resolveActiveItemVariants(item);
+  const hasStructuredLines = item.implicits.length > 0 || item.explicits.length > 0;
+  const sourceEntries = hasStructuredLines ? [...item.implicits, ...item.explicits] : [item.rawText ?? ''];
+  const out: string[] = [];
+  for (const entry of sourceEntries) {
+    if (typeof entry !== 'string') continue;
+    for (const line of entry.split(/\r?\n/)) {
+      if (!isVariantActiveForItem(line, activeVariants)) continue;
+      if (line.trim()) out.push(line);
+    }
+  }
+  return out;
+}
+
+/**
+ * Read active physical lines (with `{...}` tags stripped) from the structured modifiers,
+ * falling back to raw-only imports.
  */
 export function extractActiveItemLines(item: Item & { variantAlt?: number }): string[] {
-  const variantAlts = item.variantAlts ?? [
-    ...(item.variantAlt === undefined ? [] : [item.variantAlt]),
-    ...Array.from((item.rawText ?? '').matchAll(
-      /^Selected Alt Variant(?:\s+(?:Two|Three|Four|Five))?\s*[:：]\s*(\d+)$/gim,
-    ), match => Number(match[1])),
-  ];
+  const activeVariants = resolveActiveItemVariants(item);
   const hasStructuredLines = item.implicits.length > 0 || item.explicits.length > 0;
   return getCleanItemModLines({
     implicits: item.implicits,
     explicits: hasStructuredLines ? item.explicits : [item.rawText ?? ''],
-    variant: item.variant ?? item.selectedVariant,
-    variantAlts,
+    variant: activeVariants?.[0],
+    variantAlts: activeVariants && activeVariants.length > 1 ? activeVariants.slice(1) : undefined,
   });
 }
 

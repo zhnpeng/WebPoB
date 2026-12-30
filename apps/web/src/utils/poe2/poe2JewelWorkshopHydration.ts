@@ -2,7 +2,8 @@ import { isVariantActiveForItem, stripItemModTags, stripPoe2ClientKeyMarkup } fr
 import type { Item, ItemModLine, Locale, LocalizedText, PassiveTreeData } from '@webpob/core';
 import {
   createPoe2SplitPersonalityItem, detectPoe2SplitPersonalityClassId,
-  POE2_SPLIT_PERSONALITY_VARIANTS, type Poe2SplitPersonalityClassId,
+  extractActiveItemRawLines, POE2_SPLIT_PERSONALITY_VARIANTS, resolveActiveItemVariants,
+  type Poe2SplitPersonalityClassId,
 } from '@webpob/calc';
 import { formatItemToPobText, interpolateModRanges, parseItemText } from '@webpob/codec';
 import { getGemsForGame, resolveBaseItemName } from '@webpob/data';
@@ -843,14 +844,17 @@ function workshopHeaders(item: Item) {
 }
 
 function workshopLines(item: Item, timeless = false) {
-  const raw = item.rawText ?? '';
-  const variant = item.selectedVariant ?? item.variant ?? Number(raw.match(/^Selected Variant:\s*(\d+)/im)?.[1]);
-  const active = [variant, ...(item.variantAlts ?? [])];
-  const structured = [...(item.implicits ?? []), ...(item.explicits ?? [])];
-  const sources = timeless && structured.length > 0 ? structured : [...structured, raw];
+  const activeLines = timeless
+    ? extractActiveItemRawLines(item)
+    : (() => {
+        const active = resolveActiveItemVariants(item);
+        const sources = [...(item.implicits ?? []), ...(item.explicits ?? []), item.rawText ?? ''];
+        return sources
+          .flatMap(source => source.split(/\r?\n/))
+          .filter(line => isVariantActiveForItem(line, active));
+      })();
   const lines = new Set<string>();
-  for (const line of sources.flatMap(source => source.split(/\r?\n/))) {
-    if (!isVariantActiveForItem(line, active)) continue;
+  for (const line of activeLines) {
     const text = cleanWorkshopModLine(line);
     if (!text || lines.has(text)) continue;
     lines.add(text);
