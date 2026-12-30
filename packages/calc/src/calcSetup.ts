@@ -623,27 +623,18 @@ export function runCalcSetup(build: Build): CalcSetupResult {
         } else if (rawKey === 'onLeyline' && rawVal) {
           db.setCondition('OnLeyline', true);
         } else if (rawKey.startsWith('buff') && rawKey.length > 'buff'.length) {
-          db.setCondition(rawKey.slice('buff'.length), rawVal);
-          if (rawKey === 'buffUnholyMight' && rawVal) {
-            if (build.game === 'poe1') {
-              db.addMod({
-                name: 'PhysicalDamageConvertToChaos',
-                type: 'BASE',
-                value: 100,
-                flags: 0,
-                keywordFlags: 0,
-                source: 'Unholy Might',
-              });
-            } else {
-              db.addMod({
-                name: 'DamageGainAsChaos',
-                type: 'BASE',
-                value: 30,
-                flags: 0,
-                keywordFlags: 0,
-                source: 'Chaotic Might',
-              });
-            }
+          if (rawKey !== 'buffOnslaught' || rawVal || !(charmEval?.grantsOnslaught || flaskEval.grantsOnslaught)) {
+            db.setCondition(rawKey.slice('buff'.length), rawVal);
+          }
+          if (rawKey === 'buffUnholyMight' && rawVal && build.game === 'poe1') {
+            db.addMod({
+              name: 'PhysicalDamageConvertToChaos',
+              type: 'BASE',
+              value: 100,
+              flags: 0,
+              keywordFlags: 0,
+              source: 'Unholy Might',
+            });
           } else if (rawKey === 'buffDiamondShrine' && rawVal) {
             db.addMod({
               name: 'DiamondShrineCrit',
@@ -1359,6 +1350,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     );
     db.setMultiplier('IdolsInEquipment', activeAugments.idols);
     db.setMultiplier('NonIdolAugmentsInEquipment', activeAugments.nonIdols);
+    db.setMultiplier('SocketedRune', activeAugments.runes);
     db.setMultiplier('EquippedCharm', collectEquippedPoe2Charms(build).length);
   }
   // Elemental Relics use monster-level aura gems, capped at minion level 85.

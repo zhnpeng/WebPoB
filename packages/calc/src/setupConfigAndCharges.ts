@@ -721,19 +721,23 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     }
   }
 
+  const hasNonFlaskOnslaught = Boolean(cfg.onslaught || db.flag('Onslaught') ||
+    db.getEvalContext().conditions.Onslaught || charmEval?.grantsOnslaught);
+  const hasGrantedOnslaught = hasNonFlaskOnslaught || flaskEval.grantsOnslaught;
+  if (hasGrantedOnslaught) db.setCondition('Onslaught', true);
   const hasExistingOnslaughtSpeed = db
     .calcStat('MovementSpeed')
     .sources.some((s) => s.type === 'INC' && /onslaught|thrillsteel/i.test(s.source));
-  const hasGrantedOnslaught = Boolean(cfg.onslaught || db.flag('Onslaught'));
-  const onslaughtEffInc = db.sum('INC', ['OnslaughtEffect', 'BuffEffectOnSelf']);
   if (hasGrantedOnslaught && !hasExistingOnslaughtSpeed) {
-    const silverFlaskForCfg = flaskEval.perFlask.find((f) => f.baseName === 'Silver Flask');
-    const flaskEffBonusPct = silverFlaskForCfg ? Math.round((silverFlaskForCfg.effectMult - 1) * 100) : 0;
+    const silverFlask = flaskEval.perFlask.find((f) => f.baseName === 'Silver Flask');
+    const flaskEffBonusPct = silverFlask ? Math.round((silverFlask.effectMult - 1) * 100) : 0;
+    const onslaughtEffInc = db.sum('INC', ['OnslaughtEffect', 'BuffEffectOnSelf']);
     const onslaughtVal = Math.floor(20 * Math.max(0, 1 + (flaskEffBonusPct + onslaughtEffInc) / 100) + 1e-9);
+    const source = hasNonFlaskOnslaught ? 'Onslaught' : 'Silver Flask (Onslaught)';
     if (onslaughtVal > 0) {
-      db.addMod({ name: 'Speed', type: 'INC', value: onslaughtVal, flags: ModFlag.Attack, keywordFlags: 0, source: 'Onslaught' });
-      db.addMod({ name: 'Speed', type: 'INC', value: onslaughtVal, flags: ModFlag.Spell, keywordFlags: 0, source: 'Onslaught' });
-      db.addMod({ name: 'MovementSpeed', type: 'INC', value: onslaughtVal, flags: 0, keywordFlags: 0, source: 'Onslaught' });
+      db.addMod({ name: 'Speed', type: 'INC', value: onslaughtVal, flags: ModFlag.Attack, keywordFlags: 0, source });
+      db.addMod({ name: 'Speed', type: 'INC', value: onslaughtVal, flags: ModFlag.Spell, keywordFlags: 0, source });
+      db.addMod({ name: 'MovementSpeed', type: 'INC', value: onslaughtVal, flags: 0, keywordFlags: 0, source });
     }
   }
   if (build.game === 'poe1' && cfg.conditionLowLife && db.flag('PainAttunement')) {
@@ -1125,18 +1129,6 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     applyPoe1Exposure('Fire', Boolean(cfg.enemyFireExposure));
     applyPoe1Exposure('Cold', Boolean(cfg.enemyColdExposure));
     applyPoe1Exposure('Lightning', Boolean(cfg.enemyLightningExposure));
-  }
-
-  // Grant Onslaught from Silver Flask if not already active via config or unique (scaled by Silver Flask + OnslaughtEffect!)
-  if (!hasGrantedOnslaught && !hasExistingOnslaughtSpeed && flaskEval.grantsOnslaught) {
-    const silverFlask = flaskEval.perFlask.find((f) => f.baseName === 'Silver Flask');
-    const flaskEffPct = silverFlask ? Math.round((silverFlask.effectMult - 1) * 100) : 0;
-    const onslaughtVal = Math.floor(20 * Math.max(0, 1 + (flaskEffPct + onslaughtEffInc) / 100) + 1e-9);
-    if (onslaughtVal > 0) {
-      db.addMod({ name: 'Speed', type: 'INC', value: onslaughtVal, flags: ModFlag.Attack, keywordFlags: 0, source: 'Silver Flask (Onslaught)' });
-      db.addMod({ name: 'Speed', type: 'INC', value: onslaughtVal, flags: ModFlag.Spell, keywordFlags: 0, source: 'Silver Flask (Onslaught)' });
-      db.addMod({ name: 'MovementSpeed', type: 'INC', value: onslaughtVal, flags: 0, keywordFlags: 0, source: 'Silver Flask (Onslaught)' });
-    }
   }
 
   // Populate ModDB Tag Evaluation Context (Conditions, Multipliers, Equipment Stats)

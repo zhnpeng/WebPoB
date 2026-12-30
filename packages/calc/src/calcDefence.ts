@@ -44,6 +44,7 @@ import { applyPoe1VersatileCombatantCaps } from './reservationAndPoolKeystones.j
 import { resolveEffectiveBuffGemLevel } from './multiPartAndMetaRuntime.js';
 import { hasStatSource } from './reservationHelpers.js';
 import { isEquippedSlotValidForActiveSet } from './skillGroupEligibility.js';
+import { round2 } from './actorRuntimeTypes.js';
 
 type BreakdownCore = Omit<StatBreakdownRow, 'label' | 'labelZh'>;
 
@@ -80,6 +81,7 @@ export interface CalcDefenceResult {
   esEval: BreakdownCore;
   ward: number;
   wardEval: BreakdownCore;
+  wardRegenFromMana: number;
   mana: number;
   manaEval: BreakdownCore;
   spirit: number;
@@ -947,6 +949,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       );
       db.setMultiplier('IdolsInEquipment', activeAugments.idols);
       db.setMultiplier('NonIdolAugmentsInEquipment', activeAugments.nonIdols);
+      db.setMultiplier('SocketedRune', activeAugments.runes);
     }
     // Upstream PoB CalcPerform.lua:576: sum reserved percentage across skills before ceiling.
     totalLifeReservedFlat =
@@ -1061,6 +1064,19 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         source: 'Ascendancy: Radiant Faith',
       });
     }
+  }
+
+  if (build.game === 'poe2') {
+    const lifeAsExtraWardBase = Math.round(rawLifeEval.base * db.sum('BASE', ['LifeGainAsWard', 'LifeGainAsRunicWard']) / 100);
+    if (lifeAsExtraWardBase > 0) {
+      db.addMod({ name: 'Ward', type: 'BASE', value: lifeAsExtraWardBase, flags: 0, keywordFlags: 0,
+        source: 'Life Gained as Extra Runic Ward' });
+    }
+    const hasWard = Math.round(db.calcStat('Ward').total + db.sum('BASE', 'WardTotal')) > 0;
+    const conditions = db.getEvalContext().conditions;
+    const missingWard = conditions.LowWard || conditions.MissingWard || conditions.LowRunicWard ||
+      conditions.MissingRunicWard || conditions.NoRunicWard;
+    db.setCondition('FullRunicWard', hasWard && !missingWard && cfg.rawInputs?.conditionFullRunicWard !== false);
   }
 
   // Pre-evaluate raw & max resistances before Armour/Evasion so Breach/Grasping Mail Overcapped/Uncapped Resist scaling works!
@@ -1456,6 +1472,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     build.game === 'poe1'
       ? Math.max(0, Math.floor(wardEval.total + extraSlotWard))
       : Math.round(wardEval.total + poe2WardTotalExtra);
+  if (build.game === 'poe2') db.setStat('Ward', ward);
   const spirit = ruleset.supportsSpirit && !db.flag('ZeroSpirit') ? Math.max(0, Math.round(spiritEval.total)) : 0;
   const hasNightguard =
     build.game === 'poe2' && (db.flag('PlayerHasNightguard') || db.flag('NightguardAbsorbsDamage'));
@@ -1539,6 +1556,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     );
     db.setMultiplier('IdolsInEquipment', activeAugments.idols);
     db.setMultiplier('NonIdolAugmentsInEquipment', activeAugments.nonIdols);
+    db.setMultiplier('SocketedRune', activeAugments.runes);
   }
   const rawSpiritReserved = spiritReservation?.total ?? legacySpiritReserved;
   const totalSpiritReserved = build.game === 'poe2' ? Math.min(spirit, rawSpiritReserved) : rawSpiritReserved;
@@ -1990,6 +2008,19 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const lifeDegen = degen('LifeDegen', life);
   const esDegen = degen('EnergyShieldDegen', energyShield);
   const manaDegen = degen('ManaDegen', mana);
+  const hasRunicWard = build.game === 'poe2' && ward > 0;
+  const wardDegen = hasRunicWard ? degen('WardDegen', ward) : 0;
+  let wardRegen = 0;
+  let wardRegenFromMana = 0;
+  if (hasRunicWard && !db.flag(['NoWardRegen', 'CannotGainWard'])) {
+    const regenStats = ['WardRegen', 'WardRecoveryRate', 'RecoveryRate'];
+    const regenBase = db.sum('BASE', 'WardRegen') + ward * (5 + db.sum('BASE', 'WardRegenPercent')) / 100;
+    wardRegen = regenBase * Math.max(0, 1 + db.sum('INC', regenStats) / 100) * db.more(regenStats);
+    if (db.flag(['ManaRegenerationRecoversWard', 'ManaRegenAppliesToRunicWard']) && !db.flag('NoManaRegen')) {
+      wardRegenFromMana = rawManaRegen;
+      wardRegen += wardRegenFromMana;
+    }
+  }
   const manaRecovery = build.game === 'poe1' ? db.sum('BASE', 'ManaRecovery') * manaRecoveryRateMod : 0;
   const netManaRegen = (db.flag('UnaffectedByManaRegen') ? 0 : manaRegen) - manaDegen + manaRecovery;
   db.setStat('ManaDegen', manaDegen);
@@ -2048,6 +2079,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           ...(lifeRecharge > 0 ? { lifeRecharge } : {}),
         }),
     ...(ward > 0 ? { ward } : {}),
+    ...(hasRunicWard ? { wardRegen: roundPct(wardRegen), wardDegen: roundPct(wardDegen),
+      netWardRegen: roundPct(wardRegen - wardDegen) } : {}),
     ...(poe2Guard && poe2Guard.guardPool > 0 ? { guard: poe2Guard.guardPool, maxGuard: poe2Guard.maxGuardCap } : {}),
     mana,
     manaUnreserved,
@@ -2170,13 +2203,14 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   db.setCondition('FullMana', derivedFullMana);
   if (
     build.game === 'poe2' &&
-    !cfg.rawInputs?.buffUnholyMight &&
-    (db.flag('Condition:UnholyMight') || (db.flag('Poe2UnholyMight') && !derivedLowMana))
+    (db.getEvalContext().conditions.UnholyMight || (db.flag('Poe2UnholyMight') && !derivedLowMana))
   ) {
+    const unholyMightChaosGain = 30 * Math.max(0, 1 + db.sum('INC', 'UnholyMightEffect') / 100) *
+      Math.max(0, 1 + db.sum('INC', 'BuffEffectOnSelf') / 100);
     db.addMod({
       name: 'DamageGainAsChaos',
       type: 'BASE',
-      value: 30,
+      value: unholyMightChaosGain,
       flags: 0,
       keywordFlags: 0,
       source: 'Unholy Might',
@@ -2318,7 +2352,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     db.setStat('AilmentThreshold', ailment.total);
     db.setStat('FreezeThreshold', freezeThresholdVal);
   }
-  db.setStat('Ward', ward);
+  if (build.game === 'poe1') db.setStat('Ward', ward);
   const totalWardChaosPct = Math.max(nightgripWardChaosPct, db.sum('BASE', 'WardAsChaosPct'));
   if (totalWardChaosPct > 0 && ward > 0) {
     const wardChaos = Math.floor((ward * totalWardChaosPct) / 100);
@@ -2671,6 +2705,11 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   defence.lifeRecoupPct = lifeRecoup;
   defence.manaRecoupPct = manaRecoup;
   defence.esRecoupPct = db.sum('BASE', ['EnergyShieldRecoup', 'DamageRecoupedAsEnergyShield']);
+  const baseRecoupSec = isPoe1 ? (db.flag('3SecondRecoup') ? 3 : 4)
+    : (db.flag(['4SecondRecoup', '4SecondLifeRecoup']) ? 4 : 8);
+  const recoupDurationSec = isPoe1 ? baseRecoupSec
+    : +(baseRecoupSec / Math.max(0.01, 1 + db.sum('INC', 'RecoupSpeed') / 100)).toFixed(2);
+  defence.recoupDurationSec = recoupDurationSec;
   db.setStat('LifeRecoupRecoveryPct', lifeRecoup * recoupAmount);
   db.setStat('ManaRecoupRecoveryPct', manaRecoup * recoupAmount);
   db.setStat('EnergyShieldRecoupRecoveryPct', defence.esRecoupPct * recoupAmount);
@@ -2701,6 +2740,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ),
   );
   const maxMomPct = Math.max(momPct, ...momPctByType);
+  defence.momPct = round2(maxMomPct);
   const baseEsBypass = types.map((type, i) => db.flag('AllDamageBypassEs') ? 1 : i === 4
     ? (isPoe1 && !db.flag('ChaosDamageDoesNotBypassES') ? 1 - clamp(db.sum('BASE', 'ChaosDamageNotBypassEsPct'), 0, 100) / 100 : 0)
     : clamp(Math.max(db.flag('CorruptedSoul') ? 50 : 0, db.sum('BASE', ['NonChaosDamageBypassEs', 'NonChaosDamageBypassesES', type + 'EnergyShieldBypass'])), 0, 100) / 100);
@@ -3474,7 +3514,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       [lifeRecoup, 'Life', '生命', '生命'], [manaRecoup, 'Mana', '魔力', '魔力'],
       [defence.esRecoupPct, 'ES', '能量护盾', '能量護盾'],
     ] as const).filter(([pct]) => pct > 0);
-    const seconds = db.flag('3SecondRecoup') ? 3 : 4;
     const amounts = resources.map(([pct]) => formatPool(totalMitigatedDamage * pct * recoupAmount / 100)).join(' / ');
     activeBuffers.push({
       id: 'recoup', kind: 'recoup', stacking: 'additive_signed',
@@ -3482,8 +3521,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       labelZh: '吸纳补偿 · ' + resources.map(r => r[2]).join(' / '),
       labelZhTw: '吸納補償 · ' + resources.map(r => r[3]).join(' / '),
       value: resources.map(([pct]) => roundPct(pct * recoupAmount) + '%').join(' / '),
-      hitImpactEn: 'Recover ' + amounts + ' over ' + seconds + 's',
-      hitImpactZh: seconds + ' 秒内恢复 ' + amounts, hitImpactZhTw: seconds + ' 秒內恢復 ' + amounts,
+      hitImpactEn: 'Recover ' + amounts + ' over ' + recoupDurationSec + 's',
+      hitImpactZh: recoupDurationSec + ' 秒内恢复 ' + amounts, hitImpactZhTw: recoupDurationSec + ' 秒內恢復 ' + amounts,
       sources: mitigationSources(db, ['LifeRecoup', 'DamageRecoupedAsLife', 'ManaRecoup', 'DamageRecoupedAsMana',
         'EnergyShieldRecoup', 'DamageRecoupedAsEnergyShield'], 'BASE'),
     });
@@ -4061,6 +4100,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     esEval,
     ward,
     wardEval,
+    wardRegenFromMana,
     mana,
     manaEval,
     spirit,

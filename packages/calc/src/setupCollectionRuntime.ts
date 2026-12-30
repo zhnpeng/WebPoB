@@ -56,6 +56,7 @@ import {
 import { countPoe2EquipmentAugments, resolveItemEffectiveStats } from './localItem.js';
 import { ModDB, evaluateAttributesTwoPass } from './modDb.js';
 import { parseModLines } from './modParser.js';
+import { resolvePoe2HighestLifeFlaskRecovery } from './poe2/poe2GuardAndFlasks.js';
 import { evaluatePoe2UnbakedSocketedRunes } from './timelessAndTattooRuntime.js';
 import {
   evaluateIngenuityAndRingBonuses,
@@ -1033,6 +1034,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     const augments = countPoe2EquipmentAugments(nonFlaskEquippedForUniques.map(({ item }) => item));
     db.setMultiplier('IdolsInEquipment', augments.idols);
     db.setMultiplier('NonIdolAugmentsInEquipment', augments.nonIdols);
+    db.setMultiplier('SocketedRune', augments.runes);
   }
 
   // Extra Socketed Equipment: PoE 1 Abyssal Sockets / Grafts & PoE 2 0.5 Grafted Limbs / Equipment Jewel Sockets
@@ -1449,6 +1451,11 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     tinctureAppliesToRangedWeapons: db.flag('TinctureAppliesToRangedWeapons'),
   }, flaskActivation);
   if (build.game === 'poe2') {
+    const highestLifeFlaskRecovery = resolvePoe2HighestLifeFlaskRecovery(build);
+    if (highestLifeFlaskRecovery > 0) {
+      db.setStat('LifeFlaskRecovery', highestLifeFlaskRecovery);
+      db.setMultiplier('LifeFlaskRecovery', highestLifeFlaskRecovery);
+    }
     // PoE 2 distinguishes recent use from an ongoing recovery effect after custom modifiers.
     if (cfg.rawInputs?.conditionUsingFlask === true) db.setCondition('UsingFlask', true);
     if (activeTincture) db.setCondition('ActiveTincture', true);

@@ -273,7 +273,7 @@ function exposureMods(src: string, element?: string, tags: ModTag[] = [], value 
 const firstPoison = { type: 'ActorCondition', actor: 'enemy', var: 'Poisoned', neg: true } as const;
 
 const rules: readonly Poe2ParserRule[] = [
-  { pattern: /^Life and Mana Flasks can be equipped in either slot$/i,
+  { pattern: /^Life and Mana Flasks can be equipped in (?:either slot|any Flask slot)$/i,
     build: (_, src) => [mkMod('LifeManaFlaskAnySlot', 'FLAG', true, src)] },
   { pattern: /^(.+) if you(?:'ve| have) used a Skill that Requires Glory in the past 20 seconds$/i,
     build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: 'UsedGlorySkillInPast20Sec' }) },
@@ -565,9 +565,9 @@ const rules: readonly Poe2ParserRule[] = [
   { pattern: /^(?:Inflicts|Causes) Bleeding on Hit$/i,
     build: (_, src) => [mkMod('BleedChance', 'BASE', 100, src, ModFlag.Attack)] },
   {
-    pattern: /^Attacks with this Weapon Gain (\d+)% of Physical damage as extra damage of each Element$/i,
+    pattern: /^(?:Attacks with this Weapon Gain (\d+)% of Physical damage as extra damage of each Element|使用此武器的攻[击擊][获獲]得等同[于於]\s*(\d+)%\s*物理[伤傷]害的[额額]外每[种種]元素[伤傷]害)$/i,
     build: (m, src) => ['Fire', 'Cold', 'Lightning'].map(type => ({
-      ...mkMod(`PhysicalDamageGainAs${type}`, 'BASE', Number(m[1]), src, ModFlag.Attack),
+      ...mkMod(`PhysicalDamageGainAs${type}`, 'BASE', Number(m[1] ?? m[2]), src, ModFlag.Attack),
       tags: [{ type: 'Condition', var: '{Hand}Attack' }],
     })),
   },
@@ -4941,7 +4941,7 @@ const rules: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^Gain (\d+)% of maximum Life as Extra maximum Runic Ward$/i,
-    build: (m, src) => [mkMod('LifeGainAsRunicWard', 'BASE', Number(m[1]), src)],
+    build: (m, src) => [mkMod('LifeGainAsWard', 'BASE', Number(m[1]), src)],
   },
   // Wave 4P: Blood Mage / Unique Chaos Gain per Life Cost & Additional Life Cost
   {
@@ -5936,7 +5936,7 @@ const rules: readonly Poe2ParserRule[] = [
       const { type, value } = signedVal(m[1]!, m[2]!);
       return [
         {
-          ...mkMod('RunicWardRegen', type, value, src),
+          ...mkMod('WardRegen', type, value, src),
           tags: [{ type: 'Condition', var: 'CritRecently' }],
         },
       ];
@@ -6290,8 +6290,11 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod(`Double${capFirst(m[1]!)}ChargeBenefitChance`, 'BASE', Number(m[2]), src)],
   },
   {
-    pattern: /^Bow Attacks consume (\d+)% of your maximum Life Flask Charges if possible to deal added Physical damage equal to (\d+)% of Flask's Life Recovery amount$/i,
-    build: (m, src) => [mkMod('BowAddedPhysFromLifeFlaskPct', 'BASE', Number(m[2]), src, ModFlag.Attack | ModFlag.Bow)],
+    pattern: /^(?:Bow Attacks consume \d+% of your maximum Life Flask Charges if possible to deal added Physical damage equal to (\d+)% of Flask's Life Recovery amount|弓[类類]攻[击擊][尽儘]量消耗最大生命[药藥][剂劑]充能的\s*\d+%[，,]\s*附加相[当當][于於][药藥][剂劑]生命回[复復]量\s*(\d+)%\s*的物理[伤傷]害)$/i,
+    build: (m, src) => ['PhysicalMin', 'PhysicalMax'].map(name => ({
+      ...mkMod(name, 'BASE', 1, src, ModFlag.Attack | ModFlag.Bow),
+      tags: [{ type: 'PercentStat', stat: 'LifeFlaskRecovery', percent: Number(m[1] ?? m[2]) }],
+    })),
   },
   {
     pattern: /^Strength can satisfy other Attribute Requirements of Melee Weapons and Melee Skills$/i,

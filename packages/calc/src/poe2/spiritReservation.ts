@@ -261,6 +261,7 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
   const augments = countPoe2EquipmentAugments(equipped);
   db.setMultiplier('IdolsInEquipment', augments.idols);
   db.setMultiplier('NonIdolAugmentsInEquipment', augments.nonIdols);
+  db.setMultiplier('SocketedRune', augments.runes);
   const entries: SpiritReservationEntry[] = [];
   let totalFlat = 0;
   let totalPercent = 0;

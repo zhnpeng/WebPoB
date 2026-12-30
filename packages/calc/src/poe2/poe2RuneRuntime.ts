@@ -15,6 +15,20 @@ import { scaleStatLineNumeric } from '../jewelAndTreeSetup.js';
 import { mkMod, stripPobTags } from '../timelessRuntimeHelpers.js';
 export type Poe2RuneSlotCategory = 'weapon' | 'caster' | 'sceptre' | 'armour';
 
+const danglingRuneLine = /\b(?:for|per|between|while|among|with|from|into|of|to|an|or|and|is|are|as|than|their|your|if|when|until|without|containing)$/i;
+
+function joinWrappedRuneLines(lines: readonly string[]): string[] {
+  const joined: string[] = [];
+  for (const raw of lines.flatMap(line => line.split(/\r?\n/))) {
+    const line = raw.trim();
+    if (!line) continue;
+    const previous = joined.at(-1);
+    if (previous && danglingRuneLine.test(previous)) joined[joined.length - 1] = `${previous} ${line}`;
+    else joined.push(line);
+  }
+  return joined;
+}
+
 /** Replace exported rune lines with current dataset effects, including wrapped PoB lines. */
 export function refreshPoe2ItemRunesFromDataset(
   item: Item,
@@ -36,11 +50,10 @@ export function refreshPoe2ItemRunesFromDataset(
   const groups: string[] = [];
   const retained: string[] = [];
   let pending = '';
-  const dangling = /\b(?:for|per|between|while|among|with|from|into|of|to|an|or|and|is|are|as|than|their|your|if|when|until|without|containing)$/i;
   for (const line of rawText.split(/\r?\n/)) {
     const tagged = /\{rune\}/i.test(line);
     const body = line.replace(/\{[^}]*\}/g, '').trim();
-    if (pending && body && (tagged || !/^\w+\s*:/.test(body)) && (dangling.test(pending) || /^[a-z]/.test(body))) {
+    if (pending && body && (tagged || !/^\w+\s*:/.test(body)) && (danglingRuneLine.test(pending) || /^[a-z]/.test(body))) {
       pending += ` ${body}`;
       continue;
     }
@@ -1322,10 +1335,10 @@ export function evaluatePoe2UnbakedSocketedRunes(
           // Bonded local armour/weapon mods are routed through `resolvePoe2ItemLocalRuneLines` -> `localItem.ts`.
           const bondedLines =
             includeBonded && Array.isArray(sub.bonded)
-              ? sub.bonded.filter((bl) => !isLocalPoe2RuneStatLine(bl, slot, item))
+              ? joinWrappedRuneLines(sub.bonded).filter((bl) => !isLocalPoe2RuneStatLine(bl, slot, item))
               : [];
 
-          const baseLines = sub.isLocalBaked ? [] : (sub.lines ?? []);
+          const baseLines = sub.isLocalBaked ? [] : joinWrappedRuneLines(sub.lines ?? []);
           const linesToApply = [...baseLines, ...bondedLines];
           if (linesToApply.length === 0) continue;
 

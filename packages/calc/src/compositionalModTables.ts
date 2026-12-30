@@ -1510,6 +1510,11 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     apply: () => ({ tags: [{ type: 'Condition', var: 'NoManaReserved' }] }),
   },
   {
+    regex: /(?:\s*,\s*|\s+)while\s+on\s+Full\s+Runic\s+Ward$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'FullRunicWard' }] }),
+  },
+  {
     regex: /(?:\s*,\s*|\s+)while\s+on\s+Low\s+Runic\s+Ward$/i,
     game: 'poe2',
     apply: () => ({ tags: [{ type: 'Condition', var: 'LowWard' }] }),

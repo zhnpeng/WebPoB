@@ -51,6 +51,8 @@ import { evaluateModTags } from './modTagEval.js';
 
 type Sources = StatBreakdownRow['sources'];
 const formatHit = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format;
+const manaBeforeLifeStats = ['', 'Elemental', ...DAMAGE_TYPES].flatMap(type =>
+  [`${type}DamageTakenFromManaBeforeLife`, `${type}HitDamageTakenFromManaBeforeLife`]);
 
 function maxHitTable(mb: MaxHitReverseBreakdown): StatBreakdownTable {
   const unbounded = Boolean(mb.immune || mb.solverCapped || mb.overallTakenMult <= 0);
@@ -382,13 +384,49 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
       step('scaling', 'Regen Multiplier', '回复倍率', '回復倍率', Math.max(0, 1 + regen.incPct / 100) * regen.moreMultiplier, '×'),
       step('recovery', 'Recovery Rate', '回复速率', '回復速率', manaRecovery, '×'),
     ]);
+  const recoupDurationSec = d.recoupDurationSec ?? (build.game === 'poe2' ? 8 : 4);
   for (const [name, zh, tw, section, pct, stat] of [
     ['Life', '生命', '生命', 'res_life', d.lifeRecoupPct, 'Life'],
     ['Mana', '魔力', '魔力', 'res_mana', d.manaRecoupPct, 'Mana'],
     ['ES', '能量护盾', '能量護盾', 'res_es', d.esRecoupPct, 'EnergyShield'],
   ] as const) {
-    if (pct && pct > 0) add(section, name + ' Recoup (%)', zh + '吸纳补偿 (%)', tw + '吸納補償 (%)', pct, '%',
-      sources([stat + 'Recoup', 'DamageRecoupedAs' + stat]));
+    if (pct && pct > 0) {
+      const recoveryPct = ctx.stats[stat + 'RecoupRecoveryPct'] ?? pct;
+      const recoupStats = [stat + 'Recoup', 'DamageRecoupedAs' + stat, 'RecoupRecoveryAmount', 'RecoupSpeed'];
+      if (stat === 'Mana' && db.flag('AddLifeRecoupToManaRecoup')) recoupStats.push('LifeRecoup', 'DamageRecoupedAsLife');
+      add(section, name + ' Recoup (%)', zh + '吸纳 (%)', tw + '吸納 (%)', pct, '%', sources(recoupStats), [
+        step('duration', 'Recoup Duration', '吸纳持续时间', '吸納持續時間', recoupDurationSec + 's'),
+        step('rate', 'Recovery per Second', '每秒恢复', '每秒回復', round2(recoveryPct / recoupDurationSec) + '%/s', '→'),
+      ]);
+    }
+  }
+  if (build.game === 'poe2' && def.ward > 0) {
+    const { ward, wardEval, wardRegenFromMana } = def;
+    const lifeAsWard = wardEval.sources.reduce((total, source) => total +
+      (source.source === 'Life Gained as Extra Runic Ward' ? Number(source.value) : 0), 0);
+    const wardFlat = db.sum('BASE', 'WardTotal');
+    add('res_ward_guard', 'Maximum Runic Ward', '最大符文结界', '最大符文結界', ward, '', [
+      ...stagedSources(wardEval), ...sources(['WardTotal']),
+    ], [
+      step('base', 'Base Runic Ward', '基础符文结界', '基礎符文結界', wardEval.base - lifeAsWard),
+      ...(lifeAsWard ? [step('life', 'Extra Runic Ward from Life', '生命提供的额外符文结界', '生命提供的額外符文結界', lifeAsWard, '+')] : []),
+      step('inc', 'Increased / Reduced', '提高与降低', '增加與減少', Math.max(0, 1 + wardEval.incPct / 100), '×'),
+      step('more', 'More / Less', '总增与总降', '更多與更少', wardEval.moreMultiplier, '×'),
+      ...(wardFlat ? [step('flat', 'Runic Ward after Scaling', '倍率结算后符文结界', '倍率結算後符文結界', wardFlat, '+')] : []),
+    ]);
+    const wardRegenStats = ['WardRegen', 'WardRecoveryRate', 'RecoveryRate'];
+    const wardRegen = db.calcStat(wardRegenStats);
+    const wardRegenPct = 5 + db.sum('BASE', 'WardRegenPercent');
+    const regenDisabled = db.flag(['NoWardRegen', 'CannotGainWard']);
+    add('res_ward_guard', 'Runic Ward Regeneration', '每秒符文结界回复', '每秒符文結界回復', d.wardRegen ?? 0, '/s', [
+      { source: 'Base', type: 'BASE', value: '5%' }, ...sources([...wardRegenStats, 'WardRegenPercent']),
+    ], regenDisabled ? [] : [
+      step('percent', 'From Maximum Runic Ward', '符文结界百分比', '符文結界百分比', `${ward} × ${wardRegenPct}%`),
+      step('flat', 'Flat Regeneration', '固定回复', '固定回復', db.sum('BASE', 'WardRegen'), '+'),
+      step('scaling', 'Regeneration Multiplier', '回复倍率', '回復倍率', Math.max(0, 1 + wardRegen.incPct / 100) * wardRegen.moreMultiplier, '×'),
+      ...(wardRegenFromMana > 0 ? [step('mana', 'Mana Regeneration Applied to Runic Ward', '魔力回复同时回复符文结界',
+        '魔力回復同時回復符文結界', wardRegenFromMana, '+')] : []),
+    ]);
   }
   if (d.poe1GuardPool) {
     const names = { MoltenShell: 'Molten Shell', ArcaneCloak: 'Arcane Cloak', Steelskin: 'Steelskin' };
@@ -535,13 +573,20 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
       ]);
   }
 
+  const momPct = d.momPct ?? 0;
+  if (momPct > 0) {
+    add('def_damage_taken', 'Damage Taken from Mana before Life (%)', '魔力优先承伤 (%)', '魔力優先承傷 (%)',
+      momPct, '%', sources(manaBeforeLifeStats));
+  }
   if (!sim) return;
   const pools = sim.pools;
+  const momManaPool = sim.pools.manaBefore ?? d.manaUnreserved;
   const ehpImmune = sim.totalIncomingRaw > 0 && sim.totalMitigatedDamage === 0;
   const ehpCapped = !ehpImmune && isSolverCeilingReached(d.effectiveHitPool);
   add('def_damage_taken', 'Effective Hit Pool', '有效生命池', '有效生命池', d.effectiveHitPool, '',
-    sources(['DamageTaken', 'DamageTakenWhenHit', 'BlockChance', 'SpellBlockChance', 'SpellSuppressionChance', 'DamageTakenFromManaBeforeLife']), [
+    sources(['DamageTaken', 'DamageTakenWhenHit', 'BlockChance', 'SpellBlockChance', 'SpellSuppressionChance', ...manaBeforeLifeStats]), [
       step('pool', 'Life + ES', '生命与能量护盾', '生命與能量護盾', pools.lifeBefore + pools.esBefore),
+      ...(momPct > 0 && momManaPool > 0 ? [step('mana_pool', 'Mana Pool (MoM)', '魔力承伤池', '魔力承傷池', momManaPool, '+')] : []),
       step('mitigation', 'Mitigation', '减伤', '減傷', sim.overallMitigationPct + '%', '→'),
       step('avoidance', 'Avoidance', '避免承伤', '避免承傷', sim.enemyMissChancePct + '%', '→'),
       step('hits', 'Expected Hits', '预计击中次数', '預計擊中次數', ehpImmune || ehpCapped ? '∞' : (sim.expectedHitsBeforeDeath ?? 0), '→'),
@@ -1154,7 +1199,7 @@ export function assembleCalcOutput(
         ]
       : []),
     { label: 'Maximum Energy Shield', labelZh: '最大能量护盾', labelZhTw: '最大能量護盾', category: 'defence', ...withPoolAdjustment(esEval, energyShield, 'Energy Shield After Equipment Modifiers and Conversion'), total: energyShield },
-    ...(ward > 0 ? [{ label: 'Ward', labelZh: '结界', labelZhTw: '結界', category: 'defence' as const, ...wardEval, total: ward }] : []),
+    ...(build.game === 'poe1' && ward > 0 ? [{ label: 'Ward', labelZh: '结界', labelZhTw: '結界', category: 'defence' as const, ...wardEval, total: ward }] : []),
     ...(build.game === 'poe2' && poe2Guard && poe2Guard.guardPool > 0 ? [{
       label: 'Guard', labelZh: '护卫', labelZhTw: '防衛', category: 'defence' as const,
       base: poe2Guard.guardPool, incPct: 0, moreMultiplier: 1, total: poe2Guard.guardPool,
@@ -1202,8 +1247,8 @@ export function assembleCalcOutput(
       ? [
           {
             label: 'Mind Over Matter (%)',
-            labelZh: '心灵升华魔力承伤 (%)',
-            labelZhTw: '心靈昇華魔力承傷 (%)',
+            labelZh: build.game === 'poe2' ? '魔力优先承伤 (%)' : '心灵升华魔力承伤 (%)',
+            labelZhTw: build.game === 'poe2' ? '魔力優先承傷 (%)' : '心靈昇華魔力承傷 (%)',
             category: 'defence' as const,
             unit: '%' as const,
             ...db.calcStat('DamageTakenFromManaBeforeLife'),

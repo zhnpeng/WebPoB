@@ -423,15 +423,17 @@ function extractItemRuneNames(item: Item): string[] {
 }
 
 /** Count identified socketed augments once, using the rune data contract's category. */
-export function countPoe2EquipmentAugments(items: readonly Item[]): { idols: number; nonIdols: number } {
+export function countPoe2EquipmentAugments(items: readonly Item[]): { idols: number; nonIdols: number; runes: number } {
   const runes = getPoe2RunesData()?.runes ?? {};
-  const counts = { idols: 0, nonIdols: 0 };
+  const counts = { idols: 0, nonIdols: 0, runes: 0 };
   for (const item of items) {
     for (const name of extractItemRuneNames(item)) {
       const entry = Object.entries(runes).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1];
       const type = entry && Object.values(entry).find(value => value?.type)?.type;
-      if (type === 'Idol' || (!type && /\bidol\b|雕像|神像/i.test(name))) counts.idols++;
+      if (type === 'Idol' || (!type && /\bidol\b|雕像|神像|神偶|魔偶/i.test(name))) counts.idols++;
       else if (type || /\brune\b|\bsoul core\b|符文|魂核|灵魂核心|靈魂核心/i.test(name)) counts.nonIdols++;
+      if (type === 'Rune' || (!entry && /\brune\b|符文/i.test(name) &&
+          !/soul\s*core|idol|雕像|神像|魂核|[灵靈]魂核心|神偶|魔偶/i.test(name))) counts.runes++;
     }
   }
   return counts;

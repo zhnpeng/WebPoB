@@ -63,8 +63,10 @@ export function poe2FlaskFitsSlot(build: Build, slot: string, item: Item): boole
   if (slot === (resource === 'Life' ? 'Flask 1' : 'Flask 2')) return true;
   const belt = build.items[build.equipped.Belt ?? ''];
   if (!belt) return false;
-  return parseModLines(getCleanItemModLines(belt), 'Item: Belt', { game: 'poe2' })
-    .some(mod => mod.name === 'LifeManaFlaskAnySlot');
+  const lines = getCleanItemModLines(belt);
+  return lines.some(line => /^生命[和與与]魔力[药藥][剂劑](?:可[装裝][备備][于於]任意[药藥][剂劑][栏欄]位[内內]|可以[装裝][备備]在任一[药藥][剂劑][栏欄]位)$/u.test(line)) ||
+    parseModLines(lines.map(line => normalizeStatLineToEn(line, 'poe2')), 'Item: Belt', { game: 'poe2' })
+      .some(mod => mod.name === 'LifeManaFlaskAnySlot');
 }
 
 export function poe2FlaskMaxCharges(item: Item): number {
@@ -79,7 +81,8 @@ export function poe2FlaskMaxCharges(item: Item): number {
   return Math.floor(base * Math.max(0, 100 + increased) / 100);
 }
 
-const localRecovery = /^(\d+)% (increased|reduced|more|less) (?:(Life|Mana) )?(?:Amount Recovered|Recovery|Recovered)$/i;
+const localRecovery = /^(\d+(?:\.\d+)?)% (increased|reduced|more|less) (?:(Life|Mana) )?(?:Amount Recovered|Recovery|Recovered)$/i;
+const normalizeFlaskLine = (line: string) => normalizeStatLineToEn(line, 'poe2');
 
 /** Local amount modifiers must never scale another equipped flask. */
 export function isPoe2LocalFlaskRecovery(line: string): boolean {
@@ -96,30 +99,50 @@ export interface Poe2GuardResult {
   sources: Array<{ source: string; type: 'MAX'; value: number }>;
 }
 
-export function poe2FlaskRecovery(item: Item, resource: Resource, db: ModDB): number {
-  const clean = (line: string) => normalizeStatLineToEn(line.replace(/\{[^}]*\}/g, '').trim());
-  const mods = [...item.implicits, ...item.explicits].map(clean);
-  const headers = [...(item.rawText?.split(/\r?\n/) ?? []).map(clean), ...mods];
-  const header = headers.map(line => line.match(/^Recovers (\d+) (Life|Mana)\b/i))
+function flaskRecoveryAmount(item: Item, resource: Resource, preferExportedTotal: boolean): number {
+  const mods = getCleanItemModLines(item).map(normalizeFlaskLine);
+  const rawLines = item.rawText
+    ? getCleanItemModLines({ ...item, implicits: [item.rawText], explicits: [] }).map(normalizeFlaskLine)
+    : [];
+  const lines = [...mods, ...rawLines.filter(line => !mods.includes(line))];
+  const header = lines.map(line => line.match(/^Recovers (\d+(?:\.\d+)?) (Life|Mana)\b/i))
     .find(match => match?.[2]?.toLowerCase() === resource.toLowerCase());
-  const globalRecoveryMult = (1 + db.sum('INC', [`Flask${resource}Recovery`, 'FlaskRecovery']) / 100) *
-    db.more(`Flask${resource}Recovery`) * db.more('FlaskRecovery');
-  if (resource === 'Mana' && headers.some(line => /^No Mana Recovery$/i.test(line))) return 0;
-  if (header && item.localStatsPrecomputed !== false) return Number(header[1]) * globalRecoveryMult;
+  if (resource === 'Mana' && lines.some(line => /^No Mana Recovery$/i.test(line))) return 0;
   const base = POE2_RECOVERY_FLASK_BASES[recoveryBaseName(item) ?? ''];
-  const recovery = header ? Number(header[1]) : base?.recovery ?? 0;
-  // Raw text repeats implicit/explicit mods in imported items; count each local line once.
-  const localLines = [...mods, ...(item.rawText?.split(/\r?\n/).map(clean) ?? []).filter(line => !mods.includes(line))];
+  if (header && item.localStatsPrecomputed !== false && (preferExportedTotal || !base)) return Number(header[1]);
+  const recovery = preferExportedTotal && header ? Number(header[1]) : base?.recovery ?? Number(header?.[1] ?? 0);
   let localRecoveryInc = 0;
   let localMore = 1;
-  for (const line of localLines) {
+  for (const line of lines) {
     const match = line.match(localRecovery);
     if (!match || (match[3] && match[3].toLowerCase() !== resource.toLowerCase())) continue;
     const amount = Number(match[1]) * (/reduced|less/i.test(match[2]!) ? -1 : 1);
     if (/more|less/i.test(match[2]!)) localMore *= 1 + amount / 100;
     else localRecoveryInc += amount;
   }
-  return Math.max(0, recovery * (1 + item.quality / 100) * (1 + localRecoveryInc / 100) * localMore * globalRecoveryMult);
+  const quality = Math.min(30, Math.max(0, item.quality ?? 0));
+  return Math.max(0, recovery * (1 + quality / 100) * Math.max(0, 1 + localRecoveryInc / 100) * localMore);
+}
+
+export function poe2LocalFlaskRecovery(item: Item, resource: Resource): number {
+  return flaskRecoveryAmount(item, resource, false);
+}
+
+export function resolvePoe2HighestLifeFlaskRecovery(build: Build): number {
+  let recovery = 0;
+  for (const slot of ['Flask 1', 'Flask 2'] as const) {
+    const item = build.items[build.equipped[slot] ?? ''];
+    if (item && poe2FlaskResource(item) === 'Life' && poe2FlaskFitsSlot(build, slot, item)) {
+      recovery = Math.max(recovery, poe2LocalFlaskRecovery(item, 'Life'));
+    }
+  }
+  return recovery;
+}
+
+export function poe2FlaskRecovery(item: Item, resource: Resource, db: ModDB): number {
+  const globalRecoveryMult = (1 + db.sum('INC', [`Flask${resource}Recovery`, 'FlaskRecovery']) / 100) *
+    db.more(`Flask${resource}Recovery`) * db.more('FlaskRecovery');
+  return Math.max(0, flaskRecoveryAmount(item, resource, true) * globalRecoveryMult);
 }
 
 /** PoE 2 Guard sources replace one another, and absorb hits before the other pools. */
