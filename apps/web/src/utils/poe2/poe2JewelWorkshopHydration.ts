@@ -2,8 +2,9 @@ import { isVariantActiveForItem, stripItemModTags, stripPoe2ClientKeyMarkup } fr
 import type { Item, ItemModLine, Locale, LocalizedText, PassiveTreeData } from '@webpob/core';
 import {
   createPoe2SplitPersonalityItem, detectPoe2SplitPersonalityClassId,
-  extractActiveItemRawLines, filterActiveItemSectionLines, POE2_SPLIT_PERSONALITY_VARIANTS,
-  resolveActiveItemVariants, resolveRawItemVariantSelection, type Poe2SplitPersonalityClassId,
+  extractActiveItemRawLines, getRawVariantRepeatCount, POE2_SPLIT_PERSONALITY_VARIANTS,
+  resolveActiveItemVariants, resolveRawItemVariantSelection, shouldIncludeRawVariantLine,
+  stripItemSelectorTags, type Poe2RawVariantSelection, type Poe2SplitPersonalityClassId,
 } from '@webpob/calc';
 import { formatItemToPobText, interpolateModRanges, parseItemText } from '@webpob/codec';
 import { getGemsForGame, resolveBaseItemName } from '@webpob/data';
@@ -735,12 +736,19 @@ export function mergePoe2WorkshopItemWithSource(
   let builtExplicits = [...builtItem.explicits];
   let builtExplicitModLines = builtItem.modLines?.filter(mod => mod.bucket === 'explicit');
   const limitHeader = /^(?:Limited to|仅限|僅限)\s*[:：]?\s*\d+/i;
-  const explicitModLine = (line: string): ItemModLine => ({
-    bucket: 'explicit', line: stripItemModTags(line),
+  const itemModLineFromText = (line: string, defaultBucket: ItemModLine['bucket'] = 'explicit'): ItemModLine => ({
+    bucket: /\{enchant\}/i.test(line) ? 'enchant' : defaultBucket,
+    line: stripItemModTags(line),
     ...(line.includes('{desecrated}') ? { desecrated: true } : {}),
+    ...(line.includes('{crafted}') ? { crafted: true } : {}),
+    ...(line.includes('{fractured}') ? { fractured: true } : {}),
+    ...(line.includes('{mutated}') ? { mutated: true } : {}),
+    ...(line.includes('{veiled}') ? { veiled: true } : {}),
     ...(line.includes('{unscalable}') ? { unscalable: true } : {}),
   });
+  const explicitModLine = (line: string): ItemModLine => itemModLineFromText(line, 'explicit');
   const timeless = source.kind === 'Heroic Tragedy' || source.kind === 'Undying Hate';
+  let timelessModLines: ItemModLine[] | undefined;
   if (timeless) {
     const legacySource = sourceItem as Item & { variantAlt?: number };
     let parsedRaw: Item | null | undefined;
@@ -760,6 +768,7 @@ export function mergePoe2WorkshopItemWithSource(
           : undefined;
       parsedRaw = parseItemText(sourceItem.rawText, sourceItem.id, 'poe2', parseOpts);
     }
+    let structuredSelection: Poe2RawVariantSelection | undefined;
     if (parsedRaw) {
       if (!merged.implicits.length) merged.implicits = parsedRaw.implicits;
       merged.modLines ??= parsedRaw.modLines;
@@ -768,47 +777,116 @@ export function mergePoe2WorkshopItemWithSource(
       merged.variantAlts = parsedRaw.variantAlts;
       delete (merged as Item & { variantAlt?: number }).variantAlt;
     } else {
-      const selection = resolveRawItemVariantSelection(legacySource);
-      const filterOpts = { stripSelectorTags: true };
-      merged.implicits = filterActiveItemSectionLines(merged.implicits, selection, filterOpts);
-      merged.explicits = filterActiveItemSectionLines(merged.explicits, selection, filterOpts);
-      if (merged.modLines) {
-        merged.modLines = merged.modLines.flatMap(mod => {
-          const expanded = filterActiveItemSectionLines([mod.line], selection, filterOpts);
-          return expanded.map(line => (line === mod.line ? mod : { ...mod, line }));
-        });
-      }
+      structuredSelection = resolveRawItemVariantSelection(legacySource);
       if (legacySource.variantAlt !== undefined && !merged.variantAlts?.length) {
-        if (selection.resolvedPrimary !== undefined) {
-          merged.variant = selection.resolvedPrimary;
-          merged.selectedVariant = selection.resolvedPrimary;
+        if (structuredSelection.resolvedPrimary !== undefined) {
+          merged.variant = structuredSelection.resolvedPrimary;
+          merged.selectedVariant = structuredSelection.resolvedPrimary;
         }
-        if (selection.resolvedAlts.length > 0) merged.variantAlts = selection.resolvedAlts;
+        if (structuredSelection.resolvedAlts.length > 0) merged.variantAlts = structuredSelection.resolvedAlts;
         delete (merged as Item & { variantAlt?: number }).variantAlt;
       }
     }
-    const stripParameters = (lines: string[]) => lines.map(stripTimelessWorkshopParameters).filter(line => line !== null);
-    merged.implicits = stripParameters(merged.implicits);
-    const preservedSourceExplicits = stripParameters(parsedRaw?.explicits ?? merged.explicits);
-    if (merged.modLines) {
-      merged.modLines = merged.modLines.flatMap(mod => {
-        const line = stripTimelessWorkshopParameters(mod.line);
-        if (line === null) return [];
-        return [line === mod.line ? mod : { ...mod, line }];
+
+    const modPool = (merged.modLines ?? []).map(mod => ({ mod, consumed: false }));
+    const cleanKey = (line: string) => stripItemModTags(line).trim().toLowerCase();
+    const rawKey = (line: string) => line.trim().toLowerCase();
+    const matchesBucketPref = (mod: ItemModLine, section: 'implicit' | 'explicit') =>
+      section === 'implicit' ? mod.bucket === 'implicit' : mod.bucket !== 'implicit';
+
+    const resolveSection = (
+      rawEntries: readonly string[],
+      section: 'implicit' | 'explicit',
+    ): { lines: string[]; modLines: ItemModLine[] } => {
+      const physicalLines = rawEntries.flatMap(entry => (typeof entry === 'string' ? entry.split(/\r?\n/) : [])).filter(l => l.trim());
+      const evaluated = physicalLines.map(line => {
+        const active = structuredSelection ? shouldIncludeRawVariantLine(line, structuredSelection) : true;
+        const repeatCount = active && structuredSelection ? getRawVariantRepeatCount(line, structuredSelection) : 1;
+        return { line, active, repeatCount, cKey: cleanKey(line), rKey: rawKey(line) };
       });
-      const preservedExplicitModLines = merged.modLines.filter(mod => mod.bucket === 'explicit');
-      const expectedPreservedCount = preservedSourceExplicits.filter(line => !limitHeader.test(line)).length;
-      builtExplicitModLines =
-        preservedExplicitModLines.length === expectedPreservedCount
-          ? [
-              ...builtExplicits.filter(line => !limitHeader.test(line)).map(explicitModLine),
-              ...preservedExplicitModLines,
-            ]
-          : undefined;
-    } else {
-      builtExplicitModLines = undefined;
-    }
-    builtExplicits.push(...preservedSourceExplicits);
+      const remainingActiveByKey = new Map<string, number>();
+      for (const itemLine of evaluated) {
+        if (itemLine.active) {
+          remainingActiveByKey.set(itemLine.cKey, (remainingActiveByKey.get(itemLine.cKey) ?? 0) + 1);
+        }
+      }
+      const outLines: string[] = [];
+      const outMods: ItemModLine[] = [];
+
+      const consumeSourceMod = (itemLine: typeof evaluated[number]): ItemModLine | undefined => {
+        const exactMatch =
+          modPool.find(e => !e.consumed && matchesBucketPref(e.mod, section) && rawKey(e.mod.line) === itemLine.rKey) ??
+          modPool.find(e => !e.consumed && rawKey(e.mod.line) === itemLine.rKey);
+        if (exactMatch) {
+          exactMatch.consumed = true;
+          return exactMatch.mod;
+        }
+        if (itemLine.active) {
+          const isModActive = (e: typeof modPool[number]) =>
+            !structuredSelection || shouldIncludeRawVariantLine(e.mod.line, structuredSelection);
+          const cleanMatch =
+            modPool.find(e => !e.consumed && matchesBucketPref(e.mod, section) && cleanKey(e.mod.line) === itemLine.cKey && isModActive(e)) ??
+            modPool.find(e => !e.consumed && cleanKey(e.mod.line) === itemLine.cKey && isModActive(e)) ??
+            modPool.find(e => !e.consumed && matchesBucketPref(e.mod, section) && cleanKey(e.mod.line) === itemLine.cKey) ??
+            modPool.find(e => !e.consumed && cleanKey(e.mod.line) === itemLine.cKey);
+          if (cleanMatch) {
+            cleanMatch.consumed = true;
+            return cleanMatch.mod;
+          }
+          return undefined;
+        }
+        const remActive = remainingActiveByKey.get(itemLine.cKey) ?? 0;
+        const cleanCandidates = modPool.filter(
+          e => !e.consumed && matchesBucketPref(e.mod, section) && cleanKey(e.mod.line) === itemLine.cKey,
+        );
+        if (cleanCandidates.length > remActive) {
+          cleanCandidates[0]!.consumed = true;
+          return cleanCandidates[0]!.mod;
+        }
+        return undefined;
+      };
+
+      for (const itemLine of evaluated) {
+        if (itemLine.active) {
+          remainingActiveByKey.set(itemLine.cKey, Math.max(0, (remainingActiveByKey.get(itemLine.cKey) ?? 1) - 1));
+        }
+        const matchedMod = consumeSourceMod(itemLine);
+        if (!itemLine.active) continue;
+        const resolvedLine = structuredSelection ? stripItemSelectorTags(itemLine.line) : itemLine.line;
+        if (!resolvedLine.trim()) continue;
+        const keptLine = stripTimelessWorkshopParameters(resolvedLine);
+        if (keptLine === null) continue;
+        for (let i = 0; i < itemLine.repeatCount; i++) {
+          outLines.push(keptLine);
+          if (!limitHeader.test(keptLine)) {
+            if (matchedMod) {
+              const cleanKept = stripItemModTags(keptLine);
+              const cloned = structuredClone(matchedMod);
+              if (cleanKept) cloned.line = cleanKept;
+              outMods.push(cloned);
+            } else {
+              outMods.push(itemModLineFromText(keptLine, section));
+            }
+          }
+        }
+      }
+      return { lines: outLines, modLines: outMods };
+    };
+
+    const resolvedImplicits = resolveSection(merged.implicits, 'implicit');
+    const resolvedExplicits = resolveSection(parsedRaw?.explicits ?? merged.explicits, 'explicit');
+    merged.implicits = resolvedImplicits.lines;
+    const builtTimelessModLines = builtExplicits.filter(line => !limitHeader.test(line)).map(explicitModLine);
+    const unconsumedRunes = modPool
+      .filter(entry => !entry.consumed && entry.mod.bucket === 'rune')
+      .map(entry => structuredClone(entry.mod));
+    builtExplicits.push(...resolvedExplicits.lines);
+    timelessModLines = [
+      ...resolvedImplicits.modLines,
+      ...builtTimelessModLines,
+      ...resolvedExplicits.modLines,
+      ...unconsumedRunes,
+    ];
   }
   if (
     source.kind === 'Time-Lost' &&
@@ -842,7 +920,7 @@ export function mergePoe2WorkshopItemWithSource(
   }
   merged.explicits = builtExplicits;
   const mods = merged.explicits.filter(line => !limitHeader.test(line));
-  merged.modLines = [
+  merged.modLines = timelessModLines ?? [
     ...(merged.modLines ?? []).filter(mod => mod.bucket !== 'explicit'),
     ...(builtExplicitModLines ?? mods.map(explicitModLine)),
   ];

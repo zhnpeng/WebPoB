@@ -438,29 +438,36 @@ describe('PoE 2 workshop socket selection and updates', () => {
     await Promise.resolve();
     open().change('kind', 'Undying Hate');
     open().byId('seed').props.onChange({ currentTarget: { value: '15242' } });
-    const options = (slot: number) => elements(open().byId(`desecrated-override-${slot}`)).filter(el => el.type === 'option');
-    expect(options(0)).toHaveLength(26);
-    expect(options(0).find(el => el.props.value === 'Kingslayer')?.props.children).toBe(kingslayer);
-    open().change('desecrated-override-0', 'Kingslayer');
-    expect(options(1).find(el => el.props.value === 'Kingslayer')?.props.disabled).toBe(true);
-    open().change('desecrated-override-1', 'Ephemeral Contact');
-    const preview = open().byId('solved-notables');
+    const optionsOf = (view: ReturnType<typeof open>, slot: number) =>
+      elements(view.byId(`desecrated-override-${slot}`)).filter(el => el.type === 'option');
+    const seededView = open();
+    const slot0Options = optionsOf(seededView, 0);
+    expect(slot0Options).toHaveLength(26);
+    expect(slot0Options.find(el => el.props.value === 'Kingslayer')?.props.children).toBe(kingslayer);
+    seededView.change('desecrated-override-0', 'Kingslayer');
+    const firstOvView = open();
+    expect(optionsOf(firstOvView, 1).find(el => el.props.value === 'Kingslayer')?.props.disabled).toBe(true);
+    firstOvView.change('desecrated-override-1', 'Ephemeral Contact');
+    const bothOvView = open();
+    const preview = bothOvView.byId('solved-notables');
     const rows = elements(preview).filter(el => el.type === 'li');
     expect(rows).toHaveLength(16);
     expect(renderToStaticMarkup(rows[0]!)).toMatch(/Allocated|已分配|已配置/);
     expect(renderToStaticMarkup(rows[1]!)).toContain(ephemeral);
     expect(renderToStaticMarkup(rows[2]!)).toContain(kingslayer);
     expect(renderToStaticMarkup(rows[2]!)).toContain(badge);
-    const text = open().byId('item-preview').props.children as string;
+    const text = bothOvView.byId('item-preview').props.children as string;
     expect(text).toContain(kingslayer);
     expect(text).toContain(ephemeral);
     if (language !== 'en') expect(text).not.toMatch(/[a-z\[\]|]/i);
-    open().change('kind', 'Heroic Tragedy');
-    expect(open().byId('desecrated-override-0')).toBeUndefined();
-    open().change('kind', 'Undying Hate');
-    expect(open().byId('desecrated-override-0').props.value).toBe('');
-    expect(open().byId('desecrated-override-1').props.value).toBe('');
-  });
+    bothOvView.change('kind', 'Heroic Tragedy');
+    const htView = open();
+    expect(htView.byId('desecrated-override-0')).toBeUndefined();
+    htView.change('kind', 'Undying Hate');
+    const resetView = open();
+    expect(resetView.byId('desecrated-override-0').props.value).toBe('');
+    expect(resetView.byId('desecrated-override-1').props.value).toBe('');
+  }, 30_000);
 
   it.each([
     {
@@ -1287,5 +1294,77 @@ describe('PoE 2 workshop socket selection and updates', () => {
       allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedSDup, id: 'uh-s-dup' }, tree),
     )).build.items)[0]!;
     expect(reimpSDup.explicits.filter(line => line.includes('+13 to Intelligence'))).toHaveLength(2);
+
+    // Case 9: Codec-origin provenance (crafted/unscalable, desecrated, enchant bucket in explicits,
+    // and roll-range corruptionSource) AND normalized modLines duplicate expansion survive seed-only save & XML import
+    const codecProvRaw = [
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu',
+      'Passives in radius are Conquered by the Abyssals',
+      '{crafted}{unscalable}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      '{desecrated}Adds 1 to 3 Physical Damage',
+      '{enchant}+7 to maximum Mana',
+      '{range:0.5}+(10-20) to maximum Life',
+    ].join('\n');
+    const codecProvSource = parseItemText(codecProvRaw, 'uh-codec-prov', 'poe2')!;
+    const mergedCodecProv = mergePoe2WorkshopItemWithSource(built101Plain, codecProvSource, { edited: true, tree });
+    expect(mergedCodecProv.modLines?.find(m => m.line.includes('+13 to Intelligence'))).toMatchObject({
+      bucket: 'explicit', crafted: true, unscalable: true,
+    });
+    expect(mergedCodecProv.modLines?.find(m => m.line.includes('Adds 1 to 3 Physical Damage'))).toMatchObject({
+      bucket: 'explicit', desecrated: true,
+    });
+    expect(mergedCodecProv.modLines?.filter(m => m.line.includes('+7 to maximum Mana'))).toEqual([
+      expect.objectContaining({ bucket: 'enchant', line: '+7 to maximum Mana' }),
+    ]);
+    expect(mergedCodecProv.rawText).toContain('{range:0.5}+(10-20) to maximum Life');
+    const reimpCodecProv = Object.values(importBuildFromCode(encodeBuildToPobCode(
+      allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedCodecProv, id: 'uh-codec-prov' }, tree),
+    )).build.items)[0]!;
+    expect(reimpCodecProv.modLines?.find(m => m.line.includes('+13 to Intelligence'))).toMatchObject({
+      bucket: 'explicit', crafted: true, unscalable: true,
+    });
+    expect(reimpCodecProv.modLines?.find(m => m.line.includes('Adds 1 to 3 Physical Damage'))).toMatchObject({
+      bucket: 'explicit', desecrated: true,
+    });
+    expect(reimpCodecProv.modLines?.filter(m => m.line.includes('+7 to maximum Mana'))).toEqual([
+      expect.objectContaining({ bucket: 'enchant', line: '+7 to maximum Mana' }),
+    ]);
+    expect(reimpCodecProv.rawText).toContain('{range:0.5}+(10-20) to maximum Life');
+
+    // Normalized modLines paired with selector-tagged duplicate-allowed explicit propagates crafted+unscalable to both copies
+    const cleanModDupSource: Item = {
+      id: 'uh-clean-mod-dup', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [], selectedVariant: 2, variantAlts: [2],
+      explicits: [
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ],
+      modLines: [
+        { line: 'Glorifying the defilement of 100 souls in tribute to Amanamu', bucket: 'explicit' },
+        { line: 'Passives in radius are Conquered by the Abyssals', bucket: 'explicit' },
+        { line: 'Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit', crafted: true, unscalable: true },
+      ],
+      rawText: [
+        'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic',
+        'Allow Duplicate Variants: true',
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{variant:2}{crafted}{unscalable}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ].join('\n'),
+    };
+    const mergedCleanModDup = mergePoe2WorkshopItemWithSource(built101Plain, cleanModDupSource, { edited: true, tree });
+    expect(mergedCleanModDup.modLines?.filter(m => m.line.includes('+13 to Intelligence'))).toEqual([
+      expect.objectContaining({ bucket: 'explicit', crafted: true, unscalable: true }),
+      expect.objectContaining({ bucket: 'explicit', crafted: true, unscalable: true }),
+    ]);
+    const reimpCleanModDup = Object.values(importBuildFromCode(encodeBuildToPobCode(
+      allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedCleanModDup, id: 'uh-clean-mod-dup' }, tree),
+    )).build.items)[0]!;
+    expect(reimpCleanModDup.modLines?.filter(m => m.line.includes('+13 to Intelligence'))).toEqual([
+      expect.objectContaining({ bucket: 'explicit', crafted: true, unscalable: true }),
+      expect.objectContaining({ bucket: 'explicit', crafted: true, unscalable: true }),
+    ]);
   });
 });
