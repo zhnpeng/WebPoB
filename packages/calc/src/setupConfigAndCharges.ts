@@ -33,6 +33,7 @@ import { applyPoe1PlayerResistancesToMinions, poe1GolemType } from './poe1/poe1M
 import { resolvePoe2LinkedGemBonuses } from './poe2/bannerSupports.js';
 import {
   applyPoe2FesteringWoundsToEnemyDb, getRawFesteringWoundsStacks, isPoe2FesteringWoundsTreeSupported,
+  normalizeFesteringWoundsStacks,
 } from './poe2/festeringWoundsPoe2.js';
 
 // Combined ailment lines already emit SelfShockEffect alongside SelfAilmentEffect.
@@ -985,8 +986,11 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   if (build.game === 'poe2') {
     const treeVersion = build.tree?.treeVersion;
     if (isPoe2FesteringWoundsTreeSupported(treeVersion)) {
-      const rawCandidate = cfg.festeringWoundsStacks ?? getRawFesteringWoundsStacks(cfg.rawInputs) ??
-        auraEnemyDb.getEvalContext().multipliers.FesteringWounds ?? db.getEvalContext().multipliers.FesteringWounds;
+      const rawCandidate = cfg.festeringWoundsStacks !== undefined
+        ? normalizeFesteringWoundsStacks(cfg.festeringWoundsStacks)
+        : getRawFesteringWoundsStacks(cfg.rawInputs) ??
+          auraEnemyDb.getEvalContext().multipliers.FesteringWounds ??
+          db.getEvalContext().multipliers.FesteringWounds;
       const appliedStacks = applyPoe2FesteringWoundsToEnemyDb(auraEnemyDb, rawCandidate, treeVersion);
       if (rawCandidate !== undefined) db.setMultiplier('FesteringWounds', appliedStacks);
     } else {

@@ -7,9 +7,18 @@ export const FESTERING_WOUNDS_RAW_KEYS = [
   'multiplierFesteringWoundStack',
 ] as const;
 
-export function getRawFesteringWoundsStacks(rawInputs?: Record<string, unknown>): unknown {
-  const key = FESTERING_WOUNDS_RAW_KEYS.find(key => rawInputs?.[key] !== undefined);
-  return key === undefined ? undefined : rawInputs?.[key];
+export function parseFesteringWoundsStacks(value: unknown): number | undefined {
+  if (typeof value !== 'number' && (typeof value !== 'string' || value.trim() === '')) return undefined;
+  const stacks = Number(value);
+  return Number.isFinite(stacks) ? Math.max(0, Math.min(20, Math.trunc(stacks))) : undefined;
+}
+
+export function getRawFesteringWoundsStacks(rawInputs?: Record<string, unknown>): number | undefined {
+  for (const key of FESTERING_WOUNDS_RAW_KEYS) {
+    const stacks = parseFesteringWoundsStacks(rawInputs?.[key]);
+    if (stacks !== undefined) return stacks;
+  }
+  return undefined;
 }
 
 export function isPoe2FesteringWoundsTreeSupported(treeVersion?: string): boolean {
@@ -18,11 +27,7 @@ export function isPoe2FesteringWoundsTreeSupported(treeVersion?: string): boolea
 }
 
 export function normalizeFesteringWoundsStacks(raw: unknown): number {
-  if (typeof raw === 'string' && raw.trim() === '') return 0;
-  if (typeof raw === 'boolean' || raw == null) return 0;
-  const n = typeof raw === 'number' ? raw : Number(raw);
-  if (!Number.isFinite(n)) return 0;
-  return Math.max(0, Math.min(20, Math.trunc(n)));
+  return parseFesteringWoundsStacks(raw) ?? 0;
 }
 
 /** Apply Festering Wounds to the shared enemy ModDB. */

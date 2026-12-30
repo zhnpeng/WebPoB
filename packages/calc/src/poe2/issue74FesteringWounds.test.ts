@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { xmlToBuild } from '@webpob/codec';
+import { buildToPobXml, xmlToBuild } from '@webpob/codec';
 import type { Build, EquipmentSlotId, GameId, Item } from '@webpob/core';
 import { createEmptyBuild, getBaseItemStats } from '@webpob/data';
 import { applyEnemyDebuffsToEnemyDb } from '../actorBusRuntime.js';
@@ -100,6 +100,35 @@ describe('PoE 2 1.0 Festering Wounds (#74)', () => {
     expect(runCalcSetup(explicitZero).db.getEvalContext().multipliers.FesteringWounds).toBe(0);
     const rawZero = gasGrenade({ rawInputs: { multiplierFesteringWoundStackCount: 20, multiplierFesteringWounds: '0' } });
     expect(runCalcSetup(rawZero).db.getEvalContext().multipliers.FesteringWounds).toBe(0);
+  });
+
+  it.each<{ scenario: string; config: Partial<FesteringConfig>; stacks: number; multiplier: number }>([
+    {
+      scenario: 'skips a boolean alias',
+      config: { rawInputs: { multiplierFesteringWounds: true, multiplierFesteringWoundStackCount: '15' } },
+      stacks: 15,
+      multiplier: 1.30,
+    },
+    {
+      scenario: 'skips nonnumeric and blank aliases',
+      config: { rawInputs: { multiplierFesteringWounds: 'abc', multiplierFesteringWoundStackCount: '', multiplierFesteringWoundStack: '12' } },
+      stacks: 12,
+      multiplier: 1.24,
+    },
+    {
+      scenario: 'treats explicit NaN as zero even with a valid raw alias',
+      config: { festeringWoundsStacks: NaN, rawInputs: { multiplierFesteringWounds: 15 } },
+      stacks: 0,
+      multiplier: 1,
+    },
+  ])('$scenario with the same effective stacks in calc and XML', ({ config, stacks, multiplier }) => {
+    const build = gasGrenade(config);
+    const baseline = calculateBuild(gasGrenade()).offence.poisonDps;
+    expect(calculateBuild(build).offence.poisonDps / baseline).toBeCloseTo(multiplier, 4);
+    const { db, auraEnemyDb } = runCalcSetup(build);
+    expect(db.getEvalContext().multipliers.FesteringWounds).toBe(stacks);
+    expect(auraEnemyDb.getEvalContext().multipliers.FesteringWounds).toBe(stacks);
+    expect(xmlToBuild(buildToPobXml(build)).config.festeringWoundsStacks ?? 0).toBe(stacks);
   });
 
   it.each([
