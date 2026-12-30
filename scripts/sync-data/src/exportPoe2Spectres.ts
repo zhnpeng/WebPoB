@@ -14,9 +14,12 @@ import {
   type Poe2SpectresPayload,
 } from '../../../packages/data/src/index.js';
 import { toSimplifiedZh } from '../../../packages/i18n/src/traditional.js';
+import { resolveLuaCacheDir } from './exportGuard.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../../..');
+const DATA_DIR = path.join(ROOT_DIR, 'apps/web/public/data');
+const SPECTRES_JSON_PATH = path.join(DATA_DIR, 'poe2-spectres.json');
 
 // ---------------------------------------------------------------------------
 // 1. Pure-TypeScript Lua parser for PoB2 Spectres.lua & Skills/{spectre,minion}.lua
@@ -563,6 +566,9 @@ const EMPTY_SKILL_NAME_OVERRIDES: Readonly<Record<string, { en: string; zh: stri
 
 /** Curated CN/TW translations for PoB2 monster-only skill names absent from player ActiveSkills. */
 const MONSTER_SKILL_NAME_DICT: Readonly<Record<string, { zh: string; zhTw: string }>> = {
+  'basic arrow': { zh: '普通箭矢', zhTw: '普通箭矢' },
+  'bouncing lightning': { zh: '弹跳闪电', zhTw: '彈跳閃電' },
+  'rain of arrows explosion': { zh: '箭雨爆炸', zhTw: '箭雨爆炸' },
   'acid spit': { zh: '酸液喷吐', zhTw: '酸液噴吐' },
   artillery: { zh: '炮击', zhTw: '砲擊' },
   'artillery impact': { zh: '炮击冲击', zhTw: '砲擊衝擊' },
@@ -921,6 +927,7 @@ export function extractSkillData(
   let damageMorePct: number | undefined;
   let speedMorePct: number | undefined;
   let speedIncPct: number | undefined;
+  let hitTimeOverride: number | undefined;
 
   for (const item of rawConstStats) {
     if (!Array.isArray(item) || typeof item[0] !== 'string' || typeof item[1] !== 'number') {
@@ -928,6 +935,11 @@ export function extractSkillData(
     }
     const [statName, statVal] = item;
     if (!Number.isFinite(statVal) || statVal === 0) continue;
+
+    if (statName === 'ball_lightning_base_hit_frequency_ms' && statVal > 0) {
+      hitTimeOverride = statVal / 1000;
+      continue;
+    }
 
     // Intentionally ignore `monster_penalty_against_minions_damage_+%_final_vs_player_minions`
     // (only affects hostile monsters hitting player minions, not player spectres hitting enemies).
@@ -1299,10 +1311,9 @@ export function extractSkillData(
     }
   }
 
-  // Upstream PoB2 SkillStatMap does NOT map `base_deal_no_damage`; skills deal no hit damage
-  // only when they cannot hit (`!isHit`, e.g., pure-DoT ground skills with `baseFlags.hit = false`
-  // or dash/curse/summon skills) or are non-attack skills without any hit spell base damage.
-  const dealsNoDamage = !isHit || (!isAttack && !hasSpellBaseDamage);
+  // PoB2 SkillStatMap maps base_deal_no_damage to DealNoDamage even on skills with hit damage rolls.
+  const dealsNoDamage = rawStats.includes('base_deal_no_damage') ||
+    !isHit || (!isAttack && !hasSpellBaseDamage);
 
   const isSpellOrSpellDamage = isSpell || hasSpellBaseDamage;
   const rawBaseEff =
@@ -1377,6 +1388,7 @@ export function extractSkillData(
     modFlags,
     keywordFlags,
     ...(cooldown !== undefined ? { cooldown } : {}),
+    ...(hitTimeOverride !== undefined ? { hitTimeOverride } : {}),
   };
 }
 
@@ -1391,6 +1403,10 @@ async function tryReadJson<T>(filePath: string): Promise<T | null> {
   } catch {
     return null;
   }
+}
+
+function isChineseLocalization(text?: string): boolean {
+  return Boolean(text && /[\u4e00-\u9fff]/.test(text));
 }
 
 interface DecodedMonsterVariety {
@@ -1542,7 +1558,7 @@ export interface ExportPoe2SpectresOptions {
   readonly gggSkillsDecodedDir?: string;
   readonly cnDecodedDir?: string;
   readonly version?: string;
-  /** Explicitly opt in to running without `--ggg-decoded` locale tables (emits partial/English-only data). */
+  /** Allow missing localization when neither decoded tables nor the published catalog cover the input. */
   readonly allowPartialLocale?: boolean;
 }
 
@@ -1568,12 +1584,6 @@ export interface ExportPoe2SpectresResult {
 export async function buildPoe2SpectresPayload(
   opts: ExportPoe2SpectresOptions,
 ): Promise<ExportPoe2SpectresResult> {
-  if (!opts.gggDecodedDir && !opts.allowPartialLocale) {
-    throw new Error(
-      'Missing required --ggg-decoded directory (or WEBPOB_GGG_DECODED_DIR env var) for PoE 2 Chinese localization. Pass --allow-partial-locale to explicitly allow English-only export.',
-    );
-  }
-
   const [spectresSrc, spectreSkillsSrc, minionSkillsSrc] = await Promise.all([
     fs.readFile(path.join(opts.pob2DataDir, 'Spectres.lua'), 'utf-8'),
     fs.readFile(path.join(opts.pob2DataDir, 'Skills/spectre.lua'), 'utf-8'),
@@ -1607,16 +1617,28 @@ export async function buildPoe2SpectresPayload(
   for (const { key, value } of rawSpectreSkills) rawSkillsById.set(key, value);
 
   // Load localization tables
-  const [monsterTwById, worldAreasTwByEn, activeSkillsLocales] = await Promise.all([
+  const [monsterTwById, worldAreasTwByEn, activeSkillsLocales, previous, gems] = await Promise.all([
     loadMonsterTwMap(opts.gggDecodedDir),
     loadWorldAreasTwMap(opts.gggDecodedDir),
     loadActiveSkillsLocaleMaps(opts.gggSkillsDecodedDir, opts.cnDecodedDir),
+    tryReadJson<Poe2SpectresPayload>(SPECTRES_JSON_PATH),
+    tryReadJson<{ gems: { en: string; zh?: string; zhTw?: string }[] }>(
+      path.join(DATA_DIR, 'poe2-gems.json'),
+    ),
   ]);
 
-  if (!opts.allowPartialLocale && monsterTwById.size === 0) {
+  if (opts.gggDecodedDir && !opts.allowPartialLocale && monsterTwById.size === 0) {
     throw new Error(
       `Failed to load MonsterVarieties Chinese localization tables from "${opts.gggDecodedDir}". Verify --ggg-decoded points to decoded GGG tables, or pass --allow-partial-locale to explicitly allow partial export.`,
     );
+  }
+
+  const previousMonsters = new Map(previous?.monsters.map((monster) => [monster.id, monster]));
+  const { zhByName, twByName } = activeSkillsLocales;
+  for (const gem of gems?.gems ?? []) {
+    const key = gem.en.toLowerCase();
+    if (gem.zh && !zhByName.has(key)) zhByName.set(key, gem.zh);
+    if (gem.zhTw && !twByName.has(key)) twByName.set(key, gem.zhTw);
   }
 
   // Curated CN base names from `@webpob/data` (stripped of parenthetical role tags)
@@ -1645,15 +1667,16 @@ export async function buildPoe2SpectresPayload(
   let skillZhTwMatched = 0;
   for (const sid of [...referencedSkillIds].sort()) {
     const rawSkill = rawSkillsById.get(sid)!;
-    const sk = extractSkillData(
-      sid,
-      rawSkill,
-      activeSkillsLocales.zhByName,
-      activeSkillsLocales.twByName,
-    );
+    const extracted = extractSkillData(sid, rawSkill, zhByName, twByName);
+    const prior = previous?.skills[sid];
+    const sk = {
+      ...extracted,
+      ...(!opts.cnDecodedDir && prior?.nameZh ? { nameZh: prior.nameZh } : {}),
+      ...(!opts.gggSkillsDecodedDir && prior?.nameZhTw ? { nameZhTw: prior.nameZhTw } : {}),
+    };
     skills[sid] = sk;
-    if (sk.nameZh && /[\u4e00-\u9fff]/.test(sk.nameZh)) skillZhMatched++;
-    if (sk.nameZhTw && /[\u4e00-\u9fff]/.test(sk.nameZhTw)) skillZhTwMatched++;
+    if (isChineseLocalization(sk.nameZh)) skillZhMatched++;
+    if (isChineseLocalization(sk.nameZhTw)) skillZhTwMatched++;
   }
 
   // Build monster records and reservation table
@@ -1669,11 +1692,13 @@ export async function buildPoe2SpectresPayload(
 
   for (const [id, m] of mergedMinions) {
     const en = typeof m.name === 'string' ? m.name.trim() : id.split('/').pop() ?? id;
-    const zhTw = monsterTwById.get(id.toLowerCase());
-    if (zhTw) monsterZhTwMatched++;
+    const prior = previousMonsters.get(id);
+    const zhTw = monsterTwById.get(id.toLowerCase()) ?? prior?.zhTw;
+    if (isChineseLocalization(zhTw)) monsterZhTwMatched++;
     const curatedZh = curatedCnById.get(id.toLowerCase());
-    const zh = curatedZh ?? (zhTw ? toCleanSimplifiedZh(zhTw) : en);
-    if (/[\u4e00-\u9fff]/.test(zh)) monsterZhMatched++;
+    const zh = (!opts.gggDecodedDir ? prior?.zh : undefined) ??
+      curatedZh ?? (zhTw ? toCleanSimplifiedZh(zhTw) : en);
+    if (isChineseLocalization(zh)) monsterZhMatched++;
 
     const cat = typeof m.monsterCategory === 'string' ? m.monsterCategory : 'Humanoid';
     if (cat === 'Beast') beastCount++;
@@ -1718,8 +1743,13 @@ export async function buildPoe2SpectresPayload(
       : [];
     const { locsZh, locsZhTw } = localizeSpawnLocations(locs, worldAreasTwByEn);
     locs.forEach((loc, idx) => {
+      if (!opts.gggDecodedDir) {
+        const previousIndex = prior?.locs?.indexOf(loc) ?? -1;
+        locsZh[idx] = prior?.locsZh?.[previousIndex] ?? locsZh[idx]!;
+        locsZhTw[idx] = prior?.locsZhTw?.[previousIndex] ?? locsZhTw[idx]!;
+      }
       uniqueLocSet.add(loc);
-      if (locsZh[idx] && /[\u4e00-\u9fff]/.test(locsZh[idx]!)) {
+      if (isChineseLocalization(locsZh[idx]) && isChineseLocalization(locsZhTw[idx])) {
         localizedLocSet.add(loc);
       }
     });
@@ -1774,6 +1804,21 @@ export async function buildPoe2SpectresPayload(
       ...(mMods.length > 0 ? { mMods } : {}),
     };
     monsters.push(monster);
+  }
+
+  if (
+    !opts.gggDecodedDir && !opts.allowPartialLocale &&
+    (monsterZhMatched < monsters.length ||
+      monsterZhTwMatched < monsters.length ||
+      skillZhMatched < referencedSkillIds.size ||
+      skillZhTwMatched < referencedSkillIds.size ||
+      monsters.some((m) => m.locs?.some((_, idx) =>
+        !isChineseLocalization(m.locsZh?.[idx]) || !isChineseLocalization(m.locsZhTw?.[idx]),
+      )))
+  ) {
+    throw new Error(
+      'Published PoE 2 localization does not cover the upstream catalog. Supply decoded locale tables or pass --allow-partial-locale.',
+    );
   }
 
   // Sort reservations deterministically by ID
@@ -1843,7 +1888,7 @@ async function main(): Promise<void> {
   const pob2DataDir = path.resolve(
     args['pob2-data'] ??
       process.env.POB2_DATA_DIR ??
-      path.join(ROOT_DIR, '.cache/upstream-pob2/src/Data'),
+      path.join(resolveLuaCacheDir(ROOT_DIR), 'upstream-pob2/src/Data'),
   );
   const gggDecodedDir =
     args['ggg-decoded'] ?? process.env.WEBPOB_GGG_DECODED_DIR ?? process.env.GGG_DECODED_DIR;
@@ -1857,7 +1902,7 @@ async function main(): Promise<void> {
   const outSpectresPath = path.resolve(
     args['out'] ??
       args['out-spectres'] ??
-      path.join(ROOT_DIR, 'apps/web/public/data/poe2-spectres.json'),
+      SPECTRES_JSON_PATH,
   );
   const outReservationsPath = path.resolve(
     args['reservations-out'] ??

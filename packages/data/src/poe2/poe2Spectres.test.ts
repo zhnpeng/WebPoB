@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KeywordFlag, ModFlag } from '@webpob/core';
 import {
@@ -394,6 +395,47 @@ describe('PoE 2 Spectres & Companions data loader and catalog hydration', () => 
     expect(byId.get('Metadata/Monsters/TerracottaGuardians/TerracottaGuardianSceptre')).toBe('Construct');
     expect(byId.get('Metadata/Monsters/LeagueAbyss/Lightless/Cocoon3Spectre')).toBe('Demon');
     expect(byId.get('Metadata/Monsters/Wraith/WraithSpookyColdSpectre')).toBe('Undead');
+  });
+
+  it('keeps built-in reservations and imported monster skill indices aligned with the 1.0 catalog', () => {
+    const payload = JSON.parse(readFileSync(
+      new URL('../../../../apps/web/public/data/poe2-spectres.json', import.meta.url), 'utf8',
+    )) as Poe2SpectresPayload;
+    registerPoe2SpectresData(payload);
+
+    for (const builtin of POE2_SPECTRE_COMPANION_CATALOG) {
+      const monster = getPoe2SpectreMonsterData(builtin.id);
+      expect(builtin.poe2SpectreSpirit, builtin.id).toBe(monster?.sRes);
+      expect(builtin.poe2CompanionSpiritPct, builtin.id).toBe(monster?.cRes);
+    }
+
+    const cases = [
+      ['Lightless Moray', 65, 37.8, [
+        'MeleeAtAnimationSpeed', 'EDSAbyssMorayClanFlamethrower', 'MPSAbyssPaleEliteFireball',
+      ]],
+      ['Faithful Archer', 37, 31.2, [
+        'MPWTwilightStigmataArcherBasicArrow', 'GATwilightStigmataArcherRainArrowExplode',
+      ]],
+      ['Cultist Archer', 48, 34.2, [
+        'MeleeAtAnimationSpeedBow', 'AzmeriPictBowRainOfSpores', 'MPWAzmeriPictBowSnipe',
+      ]],
+      ['Surgical Experimentalist', 84, 42.3, [
+        'MeleeAtAnimationSpeed', 'VaalStormcallerBallLightning', 'MPSVaalStormcallerBouncingLightning',
+      ]],
+    ] as const;
+    for (const [name, spectre, companion, skills] of cases) {
+      const entry = findSpectreCompanionEntry('poe2', name);
+      expect(entry?.poe2SpectreSpirit, name).toBe(spectre);
+      expect(entry?.poe2CompanionSpiritPct, name).toBe(companion);
+      expect(entry?.skills?.map((skill) => skill.id), name).toEqual(skills);
+    }
+
+    expect(getPoe2MonsterSkillById('GATwilightStigmataArcherRainArrowExplode')?.cooldown).toBe(12);
+    expect(getPoe2MonsterSkillById('MPWAzmeriPictBowSnipe')?.cooldown).toBe(6);
+    expect(getPoe2MonsterSkillById('VaalStormcallerBallLightning')).toMatchObject({
+      castTime: 1, cooldown: 1.5, hitTimeOverride: 0.2,
+    });
+    expect(getPoe2MonsterSkillById('MPSVaalStormcallerBouncingLightning')?.cooldown).toBe(10);
   });
 
   it('prevents colliding non-curated names from overwriting curated aliases and enforces exact full-path Metadata/Monsters matching (M3)', () => {

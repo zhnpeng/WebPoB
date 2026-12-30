@@ -417,12 +417,16 @@ export const VERISIUM_OCTOPUS = {
   baseDamageIgnoresAttackSpeed: true, minionSkillTypes: ['Attack', 'Hit', 'Melee', 'Area', 'Cold'],
 } as const;
 
+interface Poe2MinionBaseProfile extends MinionBaseProfile {
+  hitTimeOverride?: number;
+}
+
 /** Selected monster identity takes precedence over the summoning gem's default actor. */
 export function resolvePoe2MinionProfile(
   gem: Poe2MinionGemHint | undefined,
   fallback?: MinionBaseProfile,
   effectiveLevel = 20,
-): MinionBaseProfile | undefined {
+): Poe2MinionBaseProfile | undefined {
   const isSpectreOrCompanionGem = isPoe2SpectreOrCompanionGemId(gem?.gemId);
   // Retain historical selections in build data, but never create an actor for
   // an explicit monster removed from the current upstream Spectres table.
@@ -668,6 +672,7 @@ export function resolvePoe2MinionProfile(
           : KeywordFlag.Minion | KeywordFlag.Attack | KeywordFlag.Hit;
 
   const resolvedConversions = selectedSkill ? selectedSkill.conversions : catalogEntry.conversions;
+  const hitTimeOverride = selectedSkill?.hitTimeOverride;
 
   if (isSpell) {
     const castTime =
@@ -685,6 +690,7 @@ export function resolvePoe2MinionProfile(
       attacksPerSecond: 0,
       castTime,
       ...(tierCooldown !== undefined ? { cooldown: tierCooldown } : {}),
+      ...(hitTimeOverride !== undefined ? { hitTimeOverride } : {}),
       critChance: resolvedCrit,
       critMultiplier: 200,
       damageEffectivenessPct: resolvedEffectivenessPct,
@@ -719,6 +725,7 @@ export function resolvePoe2MinionProfile(
     ...(tierAspd !== undefined && tierAspd !== 0 ? { moreAttackSpeedPct: tierAspd } : {}),
     castTime: undefined,
     ...(tierCooldown !== undefined ? { cooldown: tierCooldown } : {}),
+    ...(hitTimeOverride !== undefined ? { hitTimeOverride } : {}),
     critChance: resolvedCrit,
     critMultiplier: 200,
     damageEffectivenessPct: resolvedEffectivenessPct,

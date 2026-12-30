@@ -66,6 +66,8 @@ export interface Poe2SpectreSkillData {
   readonly modFlags: number;
   readonly keywordFlags: number;
   readonly cooldown?: number;
+  /** Seconds between repeated hits when a skill's hit rate differs from its use rate. */
+  readonly hitTimeOverride?: number;
   readonly stats?: readonly string[];
 }
 
@@ -163,6 +165,8 @@ function isValidSkill(s: unknown, expectedId: string): s is Poe2SpectreSkillData
     typeof r.name === 'string' &&
     typeof r.castTime === 'number' &&
     Number.isFinite(r.castTime) &&
+    (r.hitTimeOverride === undefined ||
+      (typeof r.hitTimeOverride === 'number' && Number.isFinite(r.hitTimeOverride) && r.hitTimeOverride > 0)) &&
     Array.isArray(r.skillTypes)
   );
 }

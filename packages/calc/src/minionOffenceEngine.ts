@@ -548,8 +548,11 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
   const effLevel = clamp(Math.floor(input.effLevel ?? input.gemInst?.level ?? 20), 1, 40);
   const definition = game === 'poe1' && input.gemInst?.gemId ? getGemById(game, input.gemInst.gemId) : undefined;
   const spider = game === 'poe1' && (input.gemInst?.gemId === 'poe1_raisespiders' || input.gemInst?.skillMinion === 'SpiderMinion');
-  const minionBase = game === 'poe2'
+  const poe2MinionBase = game === 'poe2'
     ? resolvePoe2MinionProfile(input.gemInst, input.minionBase, effLevel)
+    : undefined;
+  const minionBase = game === 'poe2'
+    ? poe2MinionBase
     : spider ? { ...input.minionBase, ...poe1SpiderWeapon(effLevel, definition?.reqLevels) }
     : input.minionBase;
   if (!minionBase) {
@@ -1194,12 +1197,15 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
       Math.max(0.01, 1 + minionDb.sum('INC', 'CooldownRecovery', flags, kwFlags) / 100) *
       minionDb.more('CooldownRecovery', flags, kwFlags) / selectedMinionCooldown);
   }
+  // Repeated hits use PoB's HitSpeed while Speed still reflects cooldown-limited use.
+  const hitTimeOverride = poe2MinionBase?.hitTimeOverride;
+  const hitRate = hitTimeOverride !== undefined ? 1 / hitTimeOverride : speedExact;
   const avgHitWithCrit = totalAvgHit * effectiveCritMultiplier * doubleDamageMult;
   const minionDpsMultiplier =
     game === 'poe1'
       ? Number(input.skillData?.minionDpsMultiplier ?? 1)
       : resolvePoe2MinionDpsMultiplier(input.gemInst);
-  const perMinionHitDps = avgHitWithCrit * speedExact * (hitChance / 100) * minionDpsMultiplier;
+  const perMinionHitDps = avgHitWithCrit * hitRate * (hitChance / 100) * minionDpsMultiplier;
 
   // Step G: Minion Impale DPS (Physical Attack Minions)
   let perMinionImpaleDps = 0;
@@ -1208,7 +1214,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     const impaleEffect = minionDb.sum('INC', 'ImpaleEffect', flags, kwFlags);
     const maxImpaleHits = 5 + minionDb.sum('BASE', 'ImpaleStacksMax', flags, kwFlags);
     const physHitDps =
-      damageByType.Physical.average * effectiveCritMultiplier * doubleDamageMult * speedExact * (hitChance / 100);
+      damageByType.Physical.average * effectiveCritMultiplier * doubleDamageMult * hitRate * (hitChance / 100);
     perMinionImpaleDps = physHitDps * 0.1 * (1 + impaleEffect / 100) * maxImpaleHits * (impaleChance / 100);
   }
 
@@ -1244,7 +1250,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     hitDamageRangeByType: damageByType,
     flags,
     keywordFlags: kwFlags,
-    speed: speedExact,
+    speed: hitRate,
     hitChancePct: hitChance,
     critChancePct: critChance,
     critMultiplierPct: critMultiplier,
