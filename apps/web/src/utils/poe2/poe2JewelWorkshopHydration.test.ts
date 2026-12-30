@@ -1366,5 +1366,54 @@ describe('PoE 2 workshop socket selection and updates', () => {
       expect.objectContaining({ bucket: 'explicit', crafted: true, unscalable: true }),
       expect.objectContaining({ bucket: 'explicit', crafted: true, unscalable: true }),
     ]);
+
+    // Case 10: Sparse modLines containing only an inactive variant record MUST NEVER leak its
+    // desecrated flag onto the active same-text grant (in either row order)
+    for (const [label, explicitsOrder] of [
+      [
+        'inactive-before-active',
+        [
+          'Glorifying the defilement of 100 souls in tribute to Amanamu',
+          'Passives in radius are Conquered by the Abyssals',
+          '{variant:3}{desecrated}Conquered Notable Passive Skills also grant +13 to Intelligence',
+          '{variant:2}{crafted}{unscalable}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        ],
+      ],
+      [
+        'active-before-inactive',
+        [
+          'Glorifying the defilement of 100 souls in tribute to Amanamu',
+          'Passives in radius are Conquered by the Abyssals',
+          '{variant:2}{crafted}{unscalable}Conquered Notable Passive Skills also grant +13 to Intelligence',
+          '{variant:3}{desecrated}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        ],
+      ],
+    ] as const) {
+      const sparseSource: Item = {
+        id: 'uh-sparse-prov', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+        slotType: 'Any', quality: 0, implicits: [], selectedVariant: 2,
+        explicits: [...explicitsOrder],
+        modLines: [
+          { line: 'Glorifying the defilement of 100 souls in tribute to Amanamu', bucket: 'explicit' },
+          { line: 'Passives in radius are Conquered by the Abyssals', bucket: 'explicit' },
+          { line: '{variant:3}Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit', desecrated: true },
+        ],
+        rawText: [
+          'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic', 'Selected Variant: 2',
+          ...explicitsOrder,
+        ].join('\n'),
+      };
+      const mergedSparse = mergePoe2WorkshopItemWithSource(built101Plain, sparseSource, { edited: true, tree });
+      const savedMod = mergedSparse.modLines?.find(m => m.line.includes('+13 to Intelligence'));
+      expect(savedMod, label).toMatchObject({ bucket: 'explicit', crafted: true, unscalable: true });
+      expect(savedMod?.desecrated, label).toBeUndefined();
+      expect(mergedSparse.rawText, label).not.toMatch(/\{desecrated\}[^\n]*\+13 to Intelligence/);
+      const reimpSparse = Object.values(importBuildFromCode(encodeBuildToPobCode(
+        allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedSparse, id: 'uh-sparse-prov' }, tree),
+      )).build.items)[0]!;
+      const reimpMod = reimpSparse.modLines?.find(m => m.line.includes('+13 to Intelligence'));
+      expect(reimpMod, label).toMatchObject({ bucket: 'explicit', crafted: true, unscalable: true });
+      expect(reimpMod?.desecrated, label).toBeUndefined();
+    }
   });
 });

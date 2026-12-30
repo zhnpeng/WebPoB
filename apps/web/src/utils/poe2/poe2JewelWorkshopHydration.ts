@@ -791,6 +791,14 @@ export function mergePoe2WorkshopItemWithSource(
     const modPool = (merged.modLines ?? []).map(mod => ({ mod, consumed: false }));
     const cleanKey = (line: string) => stripItemModTags(line).trim().toLowerCase();
     const rawKey = (line: string) => line.trim().toLowerCase();
+    const selectorTagList = (line: string) =>
+      (line.match(/\{(?:variant|group|version|base|disabled)(?::[^}]*)?\}/gi) ?? [])
+        .map(tag => tag.replace(/\s+/g, '').toLowerCase())
+        .sort()
+        .join('');
+    const selectorKey = (line: string) => `${selectorTagList(line)}|${cleanKey(line)}`;
+    const isModEntryActive = (entry: typeof modPool[number]) =>
+      !structuredSelection || shouldIncludeRawVariantLine(entry.mod.line, structuredSelection);
     const matchesBucketPref = (mod: ItemModLine, section: 'implicit' | 'explicit') =>
       section === 'implicit' ? mod.bucket === 'implicit' : mod.bucket !== 'implicit';
 
@@ -802,7 +810,7 @@ export function mergePoe2WorkshopItemWithSource(
       const evaluated = physicalLines.map(line => {
         const active = structuredSelection ? shouldIncludeRawVariantLine(line, structuredSelection) : true;
         const repeatCount = active && structuredSelection ? getRawVariantRepeatCount(line, structuredSelection) : 1;
-        return { line, active, repeatCount, cKey: cleanKey(line), rKey: rawKey(line) };
+        return { line, active, repeatCount, cKey: cleanKey(line), rKey: rawKey(line), sKey: selectorKey(line) };
       });
       const remainingActiveByKey = new Map<string, number>();
       for (const itemLine of evaluated) {
@@ -814,30 +822,37 @@ export function mergePoe2WorkshopItemWithSource(
       const outMods: ItemModLine[] = [];
 
       const consumeSourceMod = (itemLine: typeof evaluated[number]): ItemModLine | undefined => {
+        const canMatchActivity = (e: typeof modPool[number]) =>
+          itemLine.active ? isModEntryActive(e) : !selectorTagList(e.mod.line) || !isModEntryActive(e);
         const exactMatch =
-          modPool.find(e => !e.consumed && matchesBucketPref(e.mod, section) && rawKey(e.mod.line) === itemLine.rKey) ??
-          modPool.find(e => !e.consumed && rawKey(e.mod.line) === itemLine.rKey);
+          modPool.find(e => !e.consumed && canMatchActivity(e) && matchesBucketPref(e.mod, section) && rawKey(e.mod.line) === itemLine.rKey) ??
+          modPool.find(e => !e.consumed && canMatchActivity(e) && rawKey(e.mod.line) === itemLine.rKey) ??
+          modPool.find(e => !e.consumed && canMatchActivity(e) && Boolean(selectorTagList(e.mod.line)) && matchesBucketPref(e.mod, section) && selectorKey(e.mod.line) === itemLine.sKey) ??
+          modPool.find(e => !e.consumed && canMatchActivity(e) && Boolean(selectorTagList(e.mod.line)) && selectorKey(e.mod.line) === itemLine.sKey);
         if (exactMatch) {
           exactMatch.consumed = true;
           return exactMatch.mod;
         }
         if (itemLine.active) {
-          const isModActive = (e: typeof modPool[number]) =>
-            !structuredSelection || shouldIncludeRawVariantLine(e.mod.line, structuredSelection);
           const cleanMatch =
-            modPool.find(e => !e.consumed && matchesBucketPref(e.mod, section) && cleanKey(e.mod.line) === itemLine.cKey && isModActive(e)) ??
-            modPool.find(e => !e.consumed && cleanKey(e.mod.line) === itemLine.cKey && isModActive(e)) ??
-            modPool.find(e => !e.consumed && matchesBucketPref(e.mod, section) && cleanKey(e.mod.line) === itemLine.cKey) ??
-            modPool.find(e => !e.consumed && cleanKey(e.mod.line) === itemLine.cKey);
+            modPool.find(e => !e.consumed && isModEntryActive(e) && matchesBucketPref(e.mod, section) && cleanKey(e.mod.line) === itemLine.cKey) ??
+            modPool.find(e => !e.consumed && isModEntryActive(e) && cleanKey(e.mod.line) === itemLine.cKey);
           if (cleanMatch) {
             cleanMatch.consumed = true;
             return cleanMatch.mod;
           }
           return undefined;
         }
+        const inactiveTagged =
+          modPool.find(e => !e.consumed && !isModEntryActive(e) && matchesBucketPref(e.mod, section) && cleanKey(e.mod.line) === itemLine.cKey) ??
+          modPool.find(e => !e.consumed && !isModEntryActive(e) && cleanKey(e.mod.line) === itemLine.cKey);
+        if (inactiveTagged) {
+          inactiveTagged.consumed = true;
+          return inactiveTagged.mod;
+        }
         const remActive = remainingActiveByKey.get(itemLine.cKey) ?? 0;
         const cleanCandidates = modPool.filter(
-          e => !e.consumed && matchesBucketPref(e.mod, section) && cleanKey(e.mod.line) === itemLine.cKey,
+          e => !e.consumed && isModEntryActive(e) && matchesBucketPref(e.mod, section) && cleanKey(e.mod.line) === itemLine.cKey,
         );
         if (cleanCandidates.length > remActive) {
           cleanCandidates[0]!.consumed = true;
