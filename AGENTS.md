@@ -34,8 +34,12 @@ Game-specific modules and tests are physically isolated into symmetric `poe1/` a
   - `packages/calc/src/poe2/jewelAndTreePoe2.ts`
   - `apps/web/src/utils/poe2/poe2JewelSockets.ts` (routed via `apps/web/src/utils/jewelSockets.ts`)
 - **Single-Game Verification Commands**:
-  - `pnpm test:poe1` / `pnpm test:poe2` (game-scoped Vitest suite + AST domain boundary guard)
-  - `pnpm test:e2e:ninja -- --game poe1` / `pnpm test:e2e:ninja -- --game poe2` (default `--game all`)
+  - `pnpm test:poe1` / `pnpm test:poe2` run the selected game's Vitest suites with the domain boundary and no-auto-reload AST guards.
+  - `pnpm test:poe1:full` / `pnpm test:poe2:full` also run shared Vitest suites.
+  - `pnpm test:auto` selects verification from changes since the merge base with `main` and working tree changes. Use `--base <ref>` to choose a different comparison ref. Docs-only changes run changelog hygiene when `apps/web/changelog.json` changes. A single-game change runs that game's suites and the two guards. Shared changes, changes to both games, and an empty change list run full Vitest.
+  - `pnpm test:e2e:ninja:poe1` / `pnpm test:e2e:ninja:poe2` run the full Ninja E2E checks for the selected game. The `pnpm test:e2e:ninja -- --game poe1` / `pnpm test:e2e:ninja -- --game poe2` forms remain available.
+  - `pnpm test:e2e:ninja:smoke:poe1` / `pnpm test:e2e:ninja:smoke:poe2` run the smoke tier for the selected game.
+  - `pnpm test:e2e:experience:poe1` / `pnpm test:e2e:experience:poe2` run the build experience checks for the selected game.
 
 ### Core Engineering Invariants
 
@@ -99,10 +103,15 @@ If personal metadata or a secret is ever committed to a public branch or tag:
 
 | Change Scope | Required Checks |
 | :--- | :--- |
-| **Any code, test, or data change (before commit)** | `pnpm typecheck && pnpm test && pnpm build` (100% pass across `calc`, `oracle`, `ninjaRegression`, `codec`, `manifest`, and `release` suites) |
-| **UI, passive tree, i18n, RWD, or codec import/export (before commit)** | Above **+** `BASE_URL=http://127.0.0.1:4173 pnpm test:e2e:ninja` (12 PoE 1 & PoE 2 `poe.ninja` builds across Desktop `1440×860` & Mobile `390×844`, 0 console/page errors, 0 overflow) |
-| **ANY release to Production (code, UI, or data)** | Above **+** **mandatory Staging deploy & QA release gate (`READY TO RELEASE`)** via maintainer runbook **before** proposing or running `pnpm release:deploy` (no exceptions unless user explicitly approves emergency bypass) |
+| **Game-isolated PoE 1 change (before commit)** | `pnpm typecheck && pnpm test:poe1:full && pnpm build` + (`pnpm test:e2e:ninja:smoke:poe1 -- --include <impacted-fn-checks>` or `pnpm test:e2e:ninja:poe1`) + `pnpm test:e2e:experience:poe1` |
+| **Game-isolated PoE 2 change (before commit)** | `pnpm typecheck && pnpm test:poe2:full && pnpm build` + (`pnpm test:e2e:ninja:smoke:poe2 -- --include <impacted-fn-checks>` or `pnpm test:e2e:ninja:poe2`) + `pnpm test:e2e:experience:poe2` |
+| **Shared-core or dual-game change (before commit), or any major/minor release** | `pnpm typecheck && pnpm test && pnpm build` (100% pass across `calc`, `oracle`, `ninjaRegression`, `codec`, `manifest`, and `release` suites) + `pnpm test:e2e:ninja` + `pnpm test:e2e:experience` |
+| **ANY release to Production (code, UI, or data)** | Applicable checks above **+** **mandatory Staging deploy & QA release gate (`READY TO RELEASE`)** via maintainer runbook **before** proposing or running `pnpm release:deploy` (no exceptions unless user explicitly approves emergency bypass) |
 | **Docs-only (`*.md`)** | Verify relative Markdown links + Privacy Gate (§2) |
+
+The game-isolated gate relies on `packages/calc/src/domainBoundary.test.ts` to enforce game boundaries. Each `:full` script runs the selected game's suites and all shared suites. During iteration, `pnpm test:poe1` or `pnpm test:poe2` can be paired with `pnpm test:changed` for the files under development.
+
+Run E2E checks against the local preview at `BASE_URL=http://127.0.0.1:4173`. The Ninja E2E gate verifies Desktop `1440×860` and Mobile `390×844` with zero console/page errors and zero horizontal overflow.
 
 ### 3.1 Mechanism-Layer & Bug-to-Regression Standard (Binding)
 
