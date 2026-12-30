@@ -235,13 +235,21 @@ export function resolvePoe2DesecratedOverrideNodeIds(
  * `Selected Alt Variant`).
  */
 export function resolveActiveItemVariants(item: Item & { variantAlt?: number }): number[] | undefined {
-  const raw = item.rawText ?? '';
-  const rawSelected = raw.match(/^Selected Variant\s*[:：]\s*(\d+)$/im)?.[1];
-  const primary = item.variant ?? item.selectedVariant ?? (rawSelected ? Number(rawSelected) : undefined);
-  const rawAlts = Array.from(
-    raw.matchAll(/^Selected Alt Variant(?:\s+(?:Two|Three|Four|Five))?\s*[:：]\s*(\d+)$/gim),
-    match => Number(match[1]),
-  );
+  const rawLines = (item.rawText ?? '').split(/\r?\n/).map(line => line.trim());
+  let rawSelected: number | undefined;
+  const rawAlts: number[] = [];
+  for (const line of rawLines) {
+    const mSel = line.match(/^Selected Variant\s*[:：]\s*(\d+)$/i);
+    if (mSel) {
+      rawSelected = Number(mSel[1]);
+      continue;
+    }
+    const mAlt = line.match(/^Selected Alt Variant\s*(?:Two|Three|Four|Five|[2-5])?\s*[:：]\s*(\d+)$/i);
+    if (mAlt && Number(mAlt[1]) > 0) {
+      rawAlts.push(Number(mAlt[1]));
+    }
+  }
+  const primary = item.variant ?? item.selectedVariant ?? rawSelected;
   const alts = item.variantAlts?.length
     ? item.variantAlts
     : [

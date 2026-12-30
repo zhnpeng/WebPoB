@@ -506,5 +506,26 @@ describe('PoE 2 calculateBuild Timeless conquest', () => {
       const out = calculateBuild(b);
       expect(out.defence.int, variantCase.label).toBe(baselineInt + 26);
     }
+
+    // Padded trailing spaces + codec-accepted alternate headers (Selected Alt Variant 2 / Selected Alt VariantTwo)
+    for (const [label, header] of [
+      ['padded Selected Variant', 'Selected Variant: 2  \n'],
+      ['Selected Alt Variant 2', 'Selected Variant: 1  \nSelected Alt Variant 2: 2  \n'],
+      ['Selected Alt VariantTwo', 'Selected Variant: 1\nSelected Alt VariantTwo: 2\n'],
+    ] as const) {
+      const rawItem = {
+        id: 'uh-raw-hdr', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+        rawText: header + rawBody,
+      };
+      const solved = solvePoe2TimelessSocket({
+        jewelType: 'Undying Hate', seed: 100, socketNodeId: 38615, treeVersion: '1_0', jewel: rawItem,
+      });
+      expect(solved?.desecratedOverrides.map(o => o.override.dn), label).toEqual(['Certain Hand']);
+      const b = structuredClone(base);
+      b.items[rawItem.id] = rawItem;
+      b.tree.socketedJewels![38615] = rawItem.id;
+      expect(calculateBuild(b).defence.int, label).toBe(baselineInt + 26);
+    }
   });
 });

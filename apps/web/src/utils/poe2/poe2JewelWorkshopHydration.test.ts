@@ -983,5 +983,66 @@ describe('PoE 2 workshop socket selection and updates', () => {
         desecratedOverrides: ['Certain Hand', ''],
       });
     }
+
+    // Padded headers & numbered/compact alt variant headers match codec parsing
+    for (const header of [
+      'Selected Variant: 2  \n',
+      'Selected Variant: 1  \nSelected Alt Variant 2: 2  \n',
+      'Selected Variant: 1\nSelected Alt VariantTwo: 2\n',
+    ]) {
+      expect(parse({
+        id: 'raw-padded', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+        rawText: header + rawBody,
+      })).toMatchObject({
+        kind: 'Undying Hate',
+        seed: 100,
+        conqueror: 'Amanamu',
+        desecratedOverrides: ['Certain Hand', ''],
+      });
+    }
+  });
+
+  it('preserves active raw-only modifiers across seed-only Workshop save and XML round-trip for legacy variantAlt and item.variant precedence', () => {
+    const rawBody = [
+      'Rarity: UNIQUE',
+      'Undying Hate',
+      'Timeless Jewel',
+      'Limited to: 1 Historic',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu',
+      'Passives in radius are Conquered by the Abyssals',
+      '{variant:2}One Conquered Notable Passive Skill becomes Certain Hand',
+      '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      '{variant:3}Conquered Notable Passive Skills also grant +99 to Intelligence',
+    ].join('\n');
+
+    // Case 1: selectedVariant: 1 + legacy variantAlt: 2 (no raw variant headers) -> seed 100 -> 101 keeps +13 Int & Certain Hand
+    const legacyAltSource = {
+      id: 'uh-legacy-alt', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+      slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+      selectedVariant: 1, variantAlt: 2, rawText: rawBody,
+    } as Item;
+    const built101WithOv = craft({ kind: 'Undying Hate', seed: 101, conqueror: 'Amanamu', desecratedOverrides: ['Certain Hand', ''] });
+    const mergedLegacy = mergePoe2WorkshopItemWithSource(built101WithOv, legacyAltSource, { edited: true, tree });
+    expect(mergedLegacy.explicits).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+    expect(mergedLegacy.explicits).not.toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+    expect(mergedLegacy.explicits).toContain('{desecrated}One Conquered Notable Passive Skill becomes Certain Hand');
+    const b1 = allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedLegacy, id: 'uh-legacy-alt' }, tree);
+    const reimp1 = importBuildFromCode(encodeBuildToPobCode(b1)).build;
+    expect(Object.values(reimp1.items)[0]!.explicits).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+
+    // Case 2: variant: 3 overriding selectedVariant: 1 (no raw variant headers) -> seed 100 -> 101 keeps +99 Int
+    const variantOverrideSource: Item = {
+      id: 'uh-var-3', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+      slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+      variant: 3, selectedVariant: 1, rawText: rawBody,
+    };
+    const built101Plain = craft({ kind: 'Undying Hate', seed: 101, conqueror: 'Amanamu', desecratedOverrides: ['', ''] });
+    const mergedVar3 = mergePoe2WorkshopItemWithSource(built101Plain, variantOverrideSource, { edited: true, tree });
+    expect(mergedVar3.explicits).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+    expect(mergedVar3.explicits).not.toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+    const b2 = allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedVar3, id: 'uh-var-3' }, tree);
+    const reimp2 = importBuildFromCode(encodeBuildToPobCode(b2)).build;
+    expect(Object.values(reimp2.items)[0]!.explicits).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
   });
 });
