@@ -1593,6 +1593,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   // Evaluate PoE 2 Active Charms AFTER tree, equipment, ascendancy, and customMods (so CharmEffect / CharmLimit apply)
   let charmEval: ActiveCharmEvaluation | undefined;
   if (build.game === 'poe2') {
+    db.setStat('Tribute', Math.floor(db.calcStat('Tribute').total));
     const maxCharmCap = /^0[_.]/.test(build.tree.treeVersion || '') ? 3 : 6;
     const cannotUseCharms =
       db.flag('CannotUseCharms') ||
@@ -1601,23 +1602,19 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     const explicitCharmOverride = db.override('CharmLimit') ?? db.override('CharmSlots');
     const hasQuestCharms = cfg.rawInputs?.__questCharmSlots !== undefined;
     const questCharms = Number(cfg.rawInputs?.__questCharmSlots ?? 0);
-    let passiveCharmSlots = 0;
-    for (const nd of allAllocatedNodeDefs) {
-      for (const st of nd.stats ?? []) {
-        const mCh = st.match(/^\+(\d+) Charm Slots?$/i);
-        if (mCh) passiveCharmSlots += Number(mCh[1]);
-      }
-    }
     const dbCharmSlots = db.sum('BASE', ['CharmSlots', 'CharmLimit']);
     const beltFallbackAdd = hasEquippedBelt && !beltEmittedCharmSlotsMod ? beltCharmSlots : 0;
-    const resolvedCharmSlots = Math.max(beltCharmSlots + passiveCharmSlots, dbCharmSlots + beltFallbackAdd) + questCharms;
+    const resolvedCharmSlots = dbCharmSlots + beltFallbackAdd + questCharms;
+    const hasConqueredCharmPassive = [...activeTreeNodes].some((id) =>
+      (tree.nodes[id]?.stats ?? []).some((st) => /^\+\d+ Charm Slots?$/i.test(st)),
+    );
     const hasExplicitSlotConstraint =
       cannotUseCharms ||
       explicitCharmOverride !== null ||
       hasEquippedBelt ||
       hasQuestCharms ||
       dbCharmSlots > 0 ||
-      passiveCharmSlots > 0;
+      hasConqueredCharmPassive;
     const effectiveCharmLimit = cannotUseCharms
       ? 0
       : hasExplicitSlotConstraint

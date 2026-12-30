@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Build, Item } from '@webpob/core';
-import { createEmptyBuild, getAscendancyStartNodeId, hydrateCompactTree, registerTreeData } from '@webpob/data';
+import { createEmptyBuild, getAscendancyStartNodeId, hydrateCompactTree, registerTimelessJewelData, registerTreeData } from '@webpob/data';
 import { useWebPobStore as store } from '../../store/useWebPobStore';
 import { createEmptyCalcOutput } from '../emptyCalcOutput';
+import { resolvePoe2CompareCharmEligibility } from './poe2CompareCharms';
 import { computePoe2PassivePoints } from './poe2PassivePoints';
 
 vi.mock('../../workers/calcClient', () => ({
@@ -12,10 +13,33 @@ vi.mock('../../workers/calcClient', () => ({
 
 const tree = hydrateCompactTree(JSON.parse(readFileSync(
   new URL('../../../public/data/poe2-tree-1_0.json', import.meta.url), 'utf8')));
+const poe2TimelessData = JSON.parse(readFileSync(
+  new URL('../../../public/data/poe2-timeless-jewels.json', import.meta.url), 'utf8'));
 const current = () => store.getState().build;
+
+function shortestPath(startId: number, targetId: number): number[] {
+  const queue = [startId];
+  const prev = new Map<number, number | null>([[startId, null]]);
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur === targetId) {
+      const path: number[] = [];
+      for (let at: number | null = cur; at !== null; at = prev.get(at) ?? null) path.push(at);
+      return path.reverse();
+    }
+    for (const adj of tree.nodes[cur]?.adjacent ?? []) {
+      const node = tree.nodes[adj];
+      if (!node || node.ascendancyId || node.kind === 'start' || node.isClassOptionShadow || prev.has(adj)) continue;
+      prev.set(adj, cur);
+      queue.push(adj);
+    }
+  }
+  throw new Error(`No tree path from ${startId} to ${targetId}`);
+}
 
 beforeEach(() => {
   registerTreeData(tree);
+  registerTimelessJewelData('poe2', poe2TimelessData);
   const build = createEmptyBuild('poe2');
   build.classId = 'Duelist';
   build.ascendancyId = 'Master at Arms';
@@ -89,5 +113,53 @@ describe('PoE 2 charm capacity', () => {
     expect(current().equipped['Charm 6']).toBeUndefined();
     state.undo();
     expect(current().equipped['Charm 6']).toBe('Charm 6');
+  });
+
+  it('parks Charm 2 when Heroic Tragedy conquers Hunter’s Talisman and restores it on unsocket', () => {
+    const state = store.getState();
+    const startId = tree.classStartNodeIds.Duelist!;
+    for (const id of [...shortestPath(startId, 34483), ...shortestPath(startId, 33099)]) {
+      if (!current().tree.allocatedNodeIds.includes(id)) state.togglePassiveNode(id);
+    }
+    state.addItem(belt(1), 'Belt');
+    state.addItem({
+      id: 'charm2',
+      name: 'The Fall of the Axe',
+      baseName: 'Silver Charm',
+      rarity: 'UNIQUE',
+      quality: 0,
+      slotType: 'Charm 2',
+      implicits: ['Used when you are Slowed'],
+      explicits: ['Grants Onslaught during Effect'],
+    }, 'Charm 2');
+    state.toggleFlaskActive('Charm 2');
+    expect(current().equipped['Charm 2']).toBe('charm2');
+    expect(current().activeFlaskSlots?.['Charm 2']).toBe(true);
+    expect(resolvePoe2CompareCharmEligibility(current()).usableSlots).toBe(2);
+
+    const heroicTragedy: Item = {
+      id: 'ht-medved-100',
+      name: 'Heroic Tragedy',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      quality: 0,
+      slotType: 'Any',
+      implicits: [],
+      explicits: [
+        'Remembrancing 100 songworthy deeds by the line of Medved',
+        'Passives in radius are Conquered by the Kalguur',
+        'Historic',
+      ],
+    };
+    state.socketJewel(34483, heroicTragedy);
+
+    expect(current().equipped['Charm 2']).toBeUndefined();
+    expect(current().activeFlaskSlots?.['Charm 2']).toBeFalsy();
+    expect(resolvePoe2CompareCharmEligibility(current()).usableSlots).toBe(1);
+
+    state.socketJewel(34483, null);
+    expect(current().equipped['Charm 2']).toBe('charm2');
+    expect(current().activeFlaskSlots?.['Charm 2']).toBe(true);
+    expect(resolvePoe2CompareCharmEligibility(current()).usableSlots).toBe(2);
   });
 });

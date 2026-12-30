@@ -1,6 +1,7 @@
 import { evaluateModTags, runCalcSetup } from '@webpob/calc';
-import { getCleanItemModLines, getWeaponSetNodeIds, type Build } from '@webpob/core';
-import { getSelectedPassiveVariantEffect, getTreeForGame } from '@webpob/data';
+import type { Build } from '@webpob/core';
+import { getTreeForGame } from '@webpob/data';
+import { computePoe2CharmCapacity } from './poe2PassivePoints';
 
 export interface Poe2CompareCharmEligibility {
   /** Version-capped total charm slots (`0..3` on `0.x` trees, `0..6` on `1.0+` trees). */
@@ -9,30 +10,6 @@ export interface Poe2CompareCharmEligibility {
   usableSlots: number;
   cannotUseCharms: boolean;
   hasEquippedCharmConsumer: boolean;
-}
-
-function countRawPoe2CharmSlotGrants(build: Build): number {
-  const tree = getTreeForGame(build.game, build.tree.treeVersion);
-  let slots = 0;
-  const count = (lines: readonly string[]) => {
-    for (const line of lines) {
-      const match = /^(Has |\+)(\d+) Charm Slots?$/i.exec(line.replace(/\{[^}]*\}/g, '').trim());
-      if (match) slots = match[1] === '+' ? slots + Number(match[2]) : Math.max(slots, Number(match[2]));
-    }
-  };
-  const belt = build.items[build.equipped.Belt ?? ''];
-  if (belt) {
-    count(getCleanItemModLines(belt));
-    slots ||= belt.charmSlots || Number(belt.rawText?.match(/^\s*Charm Slots\s*:\s*(\d+)/im)?.[1]) || 1;
-  }
-  const activeIds = new Set([...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)]);
-  for (const id of activeIds) {
-    const node = tree.nodes[id];
-    if (node) count(getSelectedPassiveVariantEffect(node, build.tree.masteryEffects[id])?.stats ?? node.stats);
-  }
-  count((build.config.customMods ?? '').split(/\r?\n/));
-  if (!build.tree.allocatedNodeIds.includes(22820)) slots += Number(build.config.rawInputs?.__questCharmSlots ?? 0);
-  return slots;
 }
 
 /**
@@ -64,10 +41,11 @@ export function resolvePoe2CompareCharmEligibility(build: Build): Poe2CompareCha
           !mod.keywordFlags &&
           evaluateModTags(mod, ctx).active,
       );
+  const tree = getTreeForGame(build.game, build.tree.treeVersion);
   const rawSlots =
     explicitOverride !== null
       ? explicitOverride
-      : Math.max(Number(ctx.stats.CharmLimit ?? 0), countRawPoe2CharmSlotGrants(build));
+      : Math.max(Number(ctx.stats.CharmLimit ?? 0), computePoe2CharmCapacity(build, tree));
   const totalSlots = Math.min(maxCharmCap, Math.max(0, rawSlots));
   const usableSlots = cannotUseCharms && !hasEquippedCharmConsumer ? 0 : totalSlots;
   return { totalSlots, usableSlots, cannotUseCharms, hasEquippedCharmConsumer };

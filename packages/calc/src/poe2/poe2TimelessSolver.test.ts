@@ -263,6 +263,47 @@ describe('PoE 2 calculateBuild Timeless conquest', () => {
     expect(runCalcSetup(build).db.getEvalContext().stats.CharmLimit).toBe(2);
     belt.implicits = [];
     expect(runCalcSetup(build).db.getEvalContext().stats.CharmLimit).toBe(1);
+
+    const fallOfTheAxe: Item = {
+      id: 'charm2',
+      name: 'The Fall of the Axe',
+      baseName: 'Silver Charm',
+      rarity: 'UNIQUE',
+      slotType: 'Charm 2',
+      quality: 0,
+      implicits: ['Used when you are Slowed'],
+      explicits: ['Grants Onslaught during Effect'],
+    };
+    build.items[fallOfTheAxe.id] = fallOfTheAxe;
+    build.equipped['Charm 2'] = fallOfTheAxe.id;
+    build.activeFlaskSlots = { 'Charm 2': true };
+    build.config.onslaught = false;
+
+    // With Heroic Tragedy Medved socketed at 34483, Hunter's Talisman (33099) is conquered
+    // into Furs and Leather, so CharmLimit is 1 and Charm 2 activates neither Onslaught nor UsingCharm.
+    const conqueredSetup = runCalcSetup(build);
+    const conqueredOut = calculateBuild(build);
+    const conqueredInactiveCharmOut = calculateBuild({ ...build, activeFlaskSlots: {} });
+    expect(conqueredSetup.db.getEvalContext().stats.CharmLimit).toBe(1);
+    expect(conqueredSetup.db.getEvalContext().conditions.Onslaught).toBeFalsy();
+    expect(conqueredSetup.db.getEvalContext().conditions.UsingCharm).toBeFalsy();
+    expect(conqueredOut.defence.movementSpeedPct).toBe(100);
+    expect(conqueredOut.defence.movementSpeedPct).toBe(conqueredInactiveCharmOut.defence.movementSpeedPct);
+
+    // Removing the Timeless Jewel restores Hunter's Talisman (+1 Charm Slot -> CharmLimit 2),
+    // activating The Fall of the Axe in Charm 2 (+10% Onslaught + 6% Lucky Rabbit Foot = 116%, or 110% without 59303).
+    delete build.tree.socketedJewels[34483];
+    const unconqueredSetup = runCalcSetup(build);
+    const unconqueredOut = calculateBuild(build);
+    expect(unconqueredSetup.db.getEvalContext().stats.CharmLimit).toBe(2);
+    expect(unconqueredSetup.db.getEvalContext().conditions.Onslaught).toBe(true);
+    expect(unconqueredSetup.db.getEvalContext().conditions.UsingCharm).toBe(true);
+    expect(unconqueredOut.defence.movementSpeedPct).toBe(116);
+    const withoutLuckyRabbitFoot = {
+      ...build,
+      tree: { ...build.tree, allocatedNodeIds: build.tree.allocatedNodeIds.filter(id => id !== 59303) },
+    };
+    expect(calculateBuild(withoutLuckyRabbitFoot).defence.movementSpeedPct).toBe(110);
   });
 
   it('uses the other weapon set’s effective Oaken Form for Infernal Cry uptime', () => {

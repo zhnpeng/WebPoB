@@ -1033,6 +1033,8 @@ export function evaluateActiveCharms(
   const bestNonUniqueByKey = new Map<string, { mag: number; mod: Mod }>();
 
   for (const { slot, item } of collectEquippedPoe2Charms(build)) {
+    const slotNumber = Number(slot.replace(/^Charm\s+/i, ''));
+    if (Number.isFinite(slotNumber) && slotNumber > charmLimit) continue;
     if (activeSlots.length >= charmLimit) break;
     if (!build.activeFlaskSlots?.[slot]) continue;
 

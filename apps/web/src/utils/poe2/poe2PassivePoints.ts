@@ -1,3 +1,4 @@
+import { extractActiveItemLines, resolveActiveSocketedJewels } from '@webpob/calc';
 import {
   ADDITIONAL_WEAPON_SET_MOD_RE,
   hasThirdWeaponSetState,
@@ -14,6 +15,9 @@ import {
   resolveCanonicalPassiveNodeId,
   resolvePassiveNodeForClass,
 } from '@webpob/data';
+import { normalizeStatLineToEn } from '@webpob/i18n';
+import { isPoe2NodeOverrideActiveForContext } from './poe2ConqueredNotables';
+import { buildPoe2TimelessNodeAnnotations } from './poe2TimelessNodeTooltip';
 
 export const POE2_MAX_QUEST_POINTS = 24;
 export const POE2_MARTYR_PASSIVE_POINT = 1;
@@ -338,26 +342,110 @@ type CharmOverflow = Partial<Record<EquipmentSlotId, { id: string; active: boole
 type CharmDraft = Build & { charmOverflow?: Record<string, CharmOverflow> };
 const charmSlots = ['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] as const;
 
-function charmCapacity(build: Build, tree: PassiveTreeData): number {
+function normalizePoe2CharmStatLine(raw: string): string {
+  const clean = raw.replace(/\{[^}]*\}/g, '').trim();
+  if (!clean) return '';
+  return /[^\x00-\x7f]/.test(clean) ? normalizeStatLineToEn(clean, 'poe2').trim() : clean;
+}
+
+export function computePoe2CharmCapacity(build: Build, tree: PassiveTreeData): number {
   const belt = build.equipped.Belt && build.items[build.equipped.Belt];
   let slots = 0;
-  const count = (lines: readonly string[]) => {
-    for (const line of lines) {
-      const match = line.replace(/\{[^}]*\}/g, '').trim().match(/^(Has |\+)(\d+) Charm Slots?$/i);
-      if (match) slots = match[1] === '+' ? slots + Number(match[2]) : Math.max(slots, Number(match[2]));
+  const conditionalGrants: Array<{ mode: 'Has ' | '+'; amount: number; threshold: number }> = [];
+  const activePassiveLines: string[] = [];
+  const count = (lines: readonly string[], collectForTribute = false) => {
+    for (const raw of lines) {
+      const line = normalizePoe2CharmStatLine(raw);
+      if (!line) continue;
+      if (collectForTribute) activePassiveLines.push(line);
+      const match = line.match(/^(Has |\+)(\d+) Charm Slots?$/i);
+      if (match) {
+        slots = match[1]!.toLowerCase().startsWith('has') ? Math.max(slots, Number(match[2])) : slots + Number(match[2]);
+        continue;
+      }
+      const suffix = line.match(/^(Has |\+)(\d+) Charm Slots?\s+(?:if|while) you have at least (\d+) Tribute$/i);
+      if (suffix) {
+        conditionalGrants.push({
+          mode: suffix[1]!.toLowerCase().startsWith('has') ? 'Has ' : '+',
+          amount: Number(suffix[2]),
+          threshold: Number(suffix[3]),
+        });
+        continue;
+      }
+      const prefix = line.match(/^(?:if|while) you have at least (\d+) Tribute,\s*(Has |\+)(\d+) Charm Slots?$/i);
+      if (prefix) {
+        conditionalGrants.push({
+          mode: prefix[2]!.toLowerCase().startsWith('has') ? 'Has ' : '+',
+          amount: Number(prefix[3]),
+          threshold: Number(prefix[1]),
+        });
+      }
     }
   };
   if (belt) {
-    count([...belt.implicits, ...belt.explicits]);
+    count(extractActiveItemLines(belt));
     slots ||= belt.charmSlots || Number(belt.rawText?.match(/^\s*Charm Slots\s*:\s*(\d+)/im)?.[1]) || 1;
   }
-  for (const id of new Set([...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)])) {
+  const activeIds = new Set([...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)]);
+  const timelessAnnotations = buildPoe2TimelessNodeAnnotations(build, tree);
+  for (const id of activeIds) {
     const node = tree.nodes[id];
-    if (node) count(getSelectedPassiveVariantEffect(node, build.tree.masteryEffects[id])?.stats ?? node.stats);
+    if (!node) continue;
+    const annotation = timelessAnnotations.get(id);
+    if (annotation) {
+      if (annotation.mode === 'replace' || annotation.mode === 'conquered_pending') {
+        count(annotation.stats, true);
+      } else {
+        const baseStats = getSelectedPassiveVariantEffect(node, build.tree.masteryEffects[id])?.stats ?? node.stats;
+        count([...baseStats, ...annotation.stats], true);
+      }
+      continue;
+    }
+    const override = build.tree.nodeOverrides?.[id];
+    if (override && isPoe2NodeOverrideActiveForContext(id, override, null)) {
+      count(override.stats, true);
+      continue;
+    }
+    count(getSelectedPassiveVariantEffect(node, build.tree.masteryEffects[id])?.stats ?? node.stats, true);
   }
-  count(build.config.customMods.split(/\r?\n/));
+  const customLines = (build.config.customMods ?? '').split(/\r?\n/);
+  count(customLines, true);
+  if (conditionalGrants.length > 0) {
+    let tributeBase = 0;
+    let tributeInc = 0;
+    const addTribute = (rawLines: readonly string[]) => {
+      for (const raw of rawLines) {
+        const line = normalizePoe2CharmStatLine(raw);
+        if (!line) continue;
+        const flat = line.match(/^\+(\d+) to Tribute$/i);
+        if (flat) {
+          tributeBase += Number(flat[1]);
+          continue;
+        }
+        const inc = line.match(/^(\d+)% (increased|reduced) Tribute$/i);
+        if (inc) tributeInc += (inc[2]!.toLowerCase() === 'reduced' ? -1 : 1) * Number(inc[1]);
+      }
+    };
+    addTribute(activePassiveLines);
+    for (const itemId of Object.values(build.equipped)) {
+      const item = itemId ? build.items[itemId] : undefined;
+      if (item && !item.slotType?.startsWith('Charm ') && !item.slotType?.startsWith('Flask ')) {
+        addTribute(extractActiveItemLines(item));
+      }
+    }
+    for (const { jewel } of resolveActiveSocketedJewels(build, tree, new Set(activeIds))) {
+      addTribute(extractActiveItemLines(jewel));
+    }
+    const totalTribute = Math.floor(tributeBase * (1 + tributeInc / 100));
+    for (const grant of conditionalGrants) {
+      if (totalTribute >= grant.threshold) {
+        slots = grant.mode === 'Has ' ? Math.max(slots, grant.amount) : slots + grant.amount;
+      }
+    }
+  }
   const legacySlots = build.tree.allocatedNodeIds.includes(22820) ? 0 : Number(build.config.rawInputs?.__questCharmSlots ?? 0);
-  return Math.min(6, slots + legacySlots);
+  const maxCap = isPoe2Pre1Tree(tree.version) ? 3 : 6;
+  return Math.min(maxCap, Math.max(0, slots + legacySlots));
 }
 
 export function reconcilePoe2CharmSlots(previous: Build, next: CharmDraft, tree: PassiveTreeData): CharmDraft {
@@ -365,9 +453,9 @@ export function reconcilePoe2CharmSlots(previous: Build, next: CharmDraft, tree:
   const key = setId(next);
   const saved = next.charmOverflow?.[key];
   if (!saved && !charmSlots.some(slot => next.equipped[slot])) return next;
-  const limit = charmCapacity(next, tree);
+  const limit = computePoe2CharmCapacity(next, tree);
   // The first three slots remain available for planning until capacity drops.
-  const dropped = previous.id === next.id && setId(previous) === key && charmCapacity(previous, tree) > limit;
+  const dropped = previous.id === next.id && setId(previous) === key && computePoe2CharmCapacity(previous, tree) > limit;
   const keep = dropped ? limit : Math.max(3, limit);
   const equipped = { ...next.equipped };
   const activeFlaskSlots = { ...next.activeFlaskSlots };
