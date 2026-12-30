@@ -4,6 +4,7 @@
 
 | 时间 (UTC) | 操作 | 环境 | 版本 | Commit | Deployment | 结果 | 独立记录 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 2026-12-30T14:29:52.081Z | `PROD_DEPLOY` | Production | `v0.9.93` | `598e670f` | `67977990` | Smoke 4/4 PASS | [2026-12-30-1429-prod-v0.9.93.md](./deploys/2026-12-30-1429-prod-v0.9.93.md) |
 | 2026-12-30T02:20:36.345Z | `PROD_DEPLOY` | Production | `v0.9.92` | `51555266` | `2ef4d202` | Smoke 4/4 PASS | [2026-12-30-0220-prod-v0.9.92.md](./deploys/2026-12-30-0220-prod-v0.9.92.md) |
 | 2026-12-29T23:54:50.883Z | `PROD_DEPLOY` | Production | `v0.9.91` | `729c2246` | `c4657ad0` | Smoke 4/4 PASS | [2026-12-29-2354-prod-v0.9.91.md](./deploys/2026-12-29-2354-prod-v0.9.91.md) |
 | 2026-12-29T00:19:32.001Z | `PROD_DEPLOY` | Production | `v0.9.90` | `228c0494` | `9e9eef84` | Smoke 4/4 PASS | [2026-12-29-0019-prod-v0.9.90.md](./deploys/2026-12-29-0019-prod-v0.9.90.md) |

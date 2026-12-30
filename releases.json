@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.93",
+      "tag": "v0.9.93",
+      "commit": "598e670f",
+      "deploymentId": "67977990-a128-4c73-9e5e-cbeb25b98dbc",
+      "previewUrl": "https://67977990.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Fix PoE 2 Skyfall temporary minion DPS, Wardbound Minions, and Lich Unholy Might scaling; add Runic Ward, MoM, and 8s Recoup calculations and UI breakdowns; fix The Lethal Draw with Waistgate dual Life Flasks, Doomfletch, Emergent Possibility, Fall of the Axe Onslaught, and CN modifier normalization",
+      "status": "active",
+      "deployedAt": "2026-12-30T14:29:52.080Z"
+    },
+    {
       "version": "0.9.92",
       "tag": "v0.9.92",
       "commit": "51555266",
@@ -11,7 +22,7 @@
       "previewUrl": "https://2ef4d202.webpob.pages.dev",
       "branch": "main",
       "notes": "Add PoE 2 Festering Wounds stack configuration and Poison damage scaling across Calcs, Compare, and build share codes",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-30T02:20:36.344Z"
     },
     {
@@ -1631,5 +1642,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-30T02:20:36.344Z"
+  "updatedAt": "2026-12-30T14:29:52.080Z"
 }
