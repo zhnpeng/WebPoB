@@ -1,4 +1,5 @@
-import type { BuildConfig } from '@webpob/core';
+import { getGemById } from '@webpob/data';
+import { CONFIG_FIELDS, type BuildConfig } from '@webpob/core';
 import type { ModDB } from '../modDb.js';
 
 const sentinelOptions = [
@@ -20,6 +21,26 @@ export function waveExposure(raw: BuildConfig['rawInputs']) {
 
 export function primePoe1GemTags(db: ModDB, minionBaseDb: ModDB, raw: BuildConfig['rawInputs']) {
   const combat = db.getEvalContext().conditions.Combat !== false;
+  const cfg = { rawInputs: raw };
+  const fields = CONFIG_FIELDS.poe1;
+  db.setCondition('BlockedRecently', combat && (raw?.conditionBlockedRecently === true ||
+    raw?.conditionBlockedAttackRecently === true || raw?.conditionBlockedSpellRecently === true));
+  db.setCondition('InflictedAilmentRecently', combat && raw?.conditionInflictedAilmentRecently === true);
+  db.setCondition('AnimatingLingeringBlades', raw?.animateWeaponLingeringBlade === true);
+  db.setCondition('enemyMalignantMadness', db.getEvalContext().conditions.Effective !== false &&
+    (raw?.enemyMalignantMadness === true || raw?.conditionEnemyMalignantMadness === true));
+  const nearby = combat ? fields.nearbyEnemies.resolve(cfg).value : 0;
+  db.setMultiplier('NearbyEnemies', nearby);
+  db.setCondition('OnlyOneNearbyEnemy', nearby === 1);
+  if (raw?.multiplierNearbyRareOrUniqueEnemies === undefined && raw?.multiplierNearbyEnemies !== undefined) {
+    db.setCondition('AtMostOneNearbyRareOrUniqueEnemy', nearby === 1);
+  }
+  db.setMultiplier('OtherworldlyPressure', combat ? fields.otherworldlyPressure.resolve(cfg).value : 0);
+  db.setMultiplier('NearbyNonGolemMinion', fields.nearbyNonGolemMinion.resolve(cfg).value);
+  db.setMultiplier('RaisedSpider', fields.raisedSpider.resolve(cfg, { maxOverride: db.override('ActiveSpiderLimit') ??
+    (20 + db.sum('BASE', 'ActiveSpiderLimit')) }).value);
+  db.setMultiplier('SpectralWolfCount', fields.spectralWolfCount.resolve(cfg, { maxOverride: db.override('ActiveWolfLimit') ??
+    (10 + db.sum('BASE', 'ActiveWolfLimit')) }).value);
   const corpses = Number(raw?.multiplierCorpseConsumedRecently);
   const count = combat && Number.isFinite(corpses) ? Math.max(0, Math.trunc(corpses)) : 0;
   db.setMultiplier('CorpseConsumedRecently', count);
@@ -44,8 +65,35 @@ export function primePoe1GemTags(db: ModDB, minionBaseDb: ModDB, raw: BuildConfi
   db.setCondition('WaveOfConvictionLightningExposureActive', exposure === 'Lightning');
 }
 
-/** CalcOffence.lua:823-909,2526. FINAL samples one hit per cycle, FINAL_DPS samples every hit. */
+/** CalcOffence's pre-damage hook sees the unscaled duration exactly once. */
+export function frostBombDurationSteps(seconds: number, durationMod: number) {
+  return Math.max(0, Math.floor(seconds * durationMod * 10));
+}
+
+// The hit pass has resolved support eligibility and the melee flags of hybrid skills.
+// Keep that exact plan for the ailment pass on the same per-skill database.
+const hitPlans = new WeakMap<ModDB, ReturnType<typeof computeRepeatPlan>>();
 export function poe1RepeatPlan(db: ModDB, flags: number, kw: number, repeatable = true) {
+  const id = db.getEvalContext().skillId;
+  if (id === 'poe1_frostbombalty') {
+    const duration = Number(getGemById('poe1', id)?.skillData?.duration ?? 0);
+    const stats = ['Duration', 'PrimaryDuration'];
+    const scale = (1 + db.sum('INC', stats, flags, kw) / 100) * db.more(stats, flags, kw);
+    db.setMultiplier('100msFrostBombDuration', frostBombDurationSteps(duration, scale));
+  }
+  const plan = computeRepeatPlan(db, flags, kw, repeatable);
+  hitPlans.set(db, plan);
+  return plan;
+}
+
+export function poe1AilmentRepeatPlan(db: ModDB, flags: number, kw: number) {
+  const types = db.getEvalContext().skillTypes;
+  return hitPlans.get(db) ?? computeRepeatPlan(db, flags, kw,
+    !['instant', 'channel', 'triggered', 'retaliation', 'nonrepeatable'].some(type => types?.[type]));
+}
+
+/** CalcOffence.lua:823-909,2526. FINAL samples one hit per cycle, FINAL_DPS samples every hit. */
+function computeRepeatPlan(db: ModDB, flags: number, kw: number, repeatable: boolean) {
   const conditions = db.getEvalContext().conditions;
   const count = !repeatable || db.flag('CannotRepeat', flags, kw) ? 1 :
     Math.max(1, 1 + Math.round(db.sum('BASE', 'RepeatCount', flags, kw)));

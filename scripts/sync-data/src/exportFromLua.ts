@@ -15,6 +15,7 @@ const CLIBS_DIR = path.join(CACHE_DIR, 'clibs');
 const EXPORT_LUA = path.join(__dirname, '../lua/export_pob_data.lua');
 
 interface ExportedGemLevel {
+  cmods?: unknown[];
   bd?: Record<string, [number, number]>;
   am?: number;
   de?: number;
@@ -30,7 +31,6 @@ interface ExportedStatSet extends ExportedGemLevel {
   label?: string;
   baseFlags?: Record<string, boolean>;
   ls?: Record<string, ExportedGemLevel>;
-  cmods?: unknown[];
 }
 
 interface GemPartEntry extends ExportedStatSet {
@@ -311,6 +311,7 @@ function buildLuaOwnedLevel(snapshot: ExportedGemLevel, previous?: ExportedGemLe
   for (const key of ['am', 'de', 'mc', 'rl'] as const) {
     if (snapshot[key] !== undefined) next[key] = snapshot[key];
   }
+  if (snapshot.cmods?.length) next.cmods = structuredClone(snapshot.cmods);
   if (snapshot.bd && Object.keys(snapshot.bd).length > 0) next.bd = structuredClone(snapshot.bd);
   if (snapshot.sdata && Object.keys(snapshot.sdata).length > 0) next.sdata = { ...snapshot.sdata };
   if (snapshot.st?.length) {
@@ -413,7 +414,7 @@ function mergeLuaGem(entry: GemEntry, lua: ExportedGemData, game: 'poe1' | 'poe2
   if (grantsOnly || entry.legacyRemoved || lua.snapshotIncomplete) return lua.grants ? enriched : entry;
   if (lua.cd === undefined) delete enriched.cd;
   for (const key of ['ct', 'cd', 'dm', 'cc', 'asm', 'mrp', 'mrf', 'sr', 'bd', 'am', 'de', 'mc', 'sdata', 'qs', 'ls',
-    'cmods', 'qmods', 'stypes', 'reqTypes', 'addTypes', 'excTypes', 'altIds', 'supportContext',
+    'cmods', 'qmods', 'stypes', 'mstypes', 'reqTypes', 'addTypes', 'excTypes', 'altIds', 'supportContext',
     'additionalGrantedEffectIds', 'zhTw', 'descZh', 'descZhTw', 'cls', 'tier', 'attr', 'gid']) {
     if (lua[key] !== undefined) enriched[key] = lua[key];
   }

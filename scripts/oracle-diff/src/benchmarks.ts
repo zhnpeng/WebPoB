@@ -286,7 +286,93 @@ function normalizedModifierGolden(
     xml: sourceXml };
 }
 
+// Single actions with the same neutral carrier as the skill matrix. Keep the parent gem
+// and variant explicit so hidden effects do not get resolved by display name alone.
+function round4ActionBenchmarks(): OracleBenchmarkCase[] {
+  type Action = [id: string, name: string, effect: string, gem?: string, config?: string, support?: string, weapon?: string];
+  const playerBuffs: Record<string, { gems: string; offHand?: string }> = {
+    poe1_r4_spectral_wolves: { gems: '<Gem skillId="SummonSpectralWolf" nameSpec="Summon Spectral Wolf" level="20" quality="0" enabled="true"/>' },
+    poe1_r4_raised_spiders: { gems: '<Gem skillId="RaiseSpiders" nameSpec="Raise Spiders" level="20" quality="0" enabled="true"/>' },
+    poe1_r4_shield_shatter: {
+      gems: '<Gem skillId="ShieldShatter" nameSpec="Shield Shatter" level="20" quality="0" enabled="true"/>',
+      offHand: 'Splintered Tower Shield\nQuality: +20%',
+    },
+    poe2_r4_styrns_mountain: {
+      gems: '<Gem gemId="Metadata/Items/Gem/SkillGemParry" variantId="Parry" skillId="ParryPlayer" nameSpec="Parry" level="20" quality="0" enabled="true"/>' +
+        '<Gem gemId="Metadata/Items/Gem/SupportGemStyrnsMountain" variantId="StyrnsMountainSupport" skillId="SupportStyrnsMountain" nameSpec="Styrn&apos;s Mountain" level="1" quality="0" enabled="true"/>',
+      offHand: 'Runemastered Array Buckler',
+    },
+  };
+  const actions: Action[] = [
+    ['poe1_r4_bane_alt_x', 'Bane of Condemnation', 'BaneAltX', 'SkillGemDarkRitual'],
+    ['poe1_r4_frost_bomb_duration', 'Frost Bomb of Forthcoming', 'FrostBombAltY', 'SkillGemFrostBomb'],
+    ['poe1_r4_ice_trap', 'Ice Trap', 'IceTrap', 'SkillGemIceTrap'],
+    ['poe1_r4_wintertide_brand', 'Wintertide Brand', 'WintertideBrand', 'SkillGemWintertideBrand'],
+    ['poe1_r4_ahuana', 'Summon Spirit of Ahuana', 'TriggerSummonedAncestorAhuana'],
+    ['poe1_r4_hive', 'Herald of the Hive', 'HeraldOfTheBreach'],
+    ['poe1_r4_hive_pressure', 'Herald of the Hive', 'HeraldOfTheBreach', undefined,
+      '<Input name="heraldOfTheHivePressure" number="10"/>'],
+    ['poe1_r4_raised_spiders', 'Lightning Arrow', 'LightningArrow', 'SkillGemLightningArrow',
+      '<Input name="raiseSpidersSpiderCount" number="20"/>', '', 'Ranger Bow'],
+    ['poe1_r4_spectral_wolves', 'Lightning Arrow', 'LightningArrow', 'SkillGemLightningArrow',
+      '<Input name="configSpectralWolfCount" number="10"/>', '', 'Ranger Bow'],
+    ['poe1_r4_shield_shatter', 'Fireball', 'Fireball', 'SkillGemFireball',
+      '<Input name="conditionBlockedRecently" boolean="true"/>'],
+    ['poe2_r4_styrns_mountain', 'Spark', 'SparkPlayer', 'SkillGemSpark',
+      '<Input name="conditionBlockedRecently" boolean="true"/>', '', 'Gothic Sword'],
+    ['poe1_r4_carrion', 'Summon Carrion Golem', 'SummonCarrionGolem', 'SkillGemSummonCarrionGolem',
+      '<Input name="carrionGolemNearbyMinion" number="10"/>'],
+    ['poe1_r4_blades', 'Animate Weapon', 'AnimateWeapon', 'SkillGemAnimateWeapon',
+      '<Input name="animateWeaponLingeringBlade" boolean="true"/>'],
+    ['poe2_r4_pursuit', 'Mace Strike', 'Melee1HMacePlayer', 'SkillGemPlayerDefault1HMace',
+      '<Input name="conditionHitProjectileRecently" boolean="true"/>',
+      '<Gem gemId="Metadata/Items/Gem/SupportGemPursuit" skillId="SupportPursuitPlayer" nameSpec="Pursuit I" level="1" quality="0" enabled="true"/>', 'Bandit Mace'],
+    ['poe2_r4_retreat', 'Lightning Arrow', 'LightningArrowPlayer', 'SkillGemLightningArrow',
+      '<Input name="conditionHitMeleeRecently" boolean="true"/>',
+      '<Gem gemId="Metadata/Items/Gem/SupportGemRetreat" skillId="SupportRetreatPlayer" nameSpec="Retreat I" level="1" quality="0" enabled="true"/>', 'Heavy Bow'],
+    ['poe2_r4_stoicism', 'Mace Strike', 'Melee1HMacePlayer', 'SkillGemPlayerDefault1HMace',
+      '<Input name="conditionUsedTravelSkillRecently" boolean="true"/>',
+      '<Gem gemId="Metadata/Items/Gem/SupportGemStoicism" skillId="SupportStoicismPlayer" nameSpec="Stoicism I" level="1" quality="0" enabled="true"/>', 'Bandit Mace'],
+    ...[1, 20, 40].map((level): Action => [`poe2_r4_black_powder_blitz_${level}`, 'Black Powder Blitz',
+      'BlackPowderBlitzReservationPlayer', 'SkillGemBlackPowderBlitz']),
+  ];
+  return actions.map(([id, name, effect, gem, config = '', support = '', weapon]) => {
+    const poe2 = id.startsWith('poe2');
+    const level = Number(id.match(/_(\d+)$/)?.[1] ?? 20);
+    const root = poe2 ? 'PathOfBuilding2' : 'PathOfBuilding';
+    const variant = poe2 ? (effect === 'Melee1HMacePlayer' ? 'PlayerDefault1HMace' : effect.replace(/Player$/, '')) : effect;
+    const buff = playerBuffs[id];
+    const secondary = buff ? `<Skill enabled="true" slot="Body Armour" mainActiveSkill="1" set1="true" set2="true">${buff.gems}</Skill>` : '';
+    const offHand = buff?.offHand ? `<Item id="3">\nRarity: NORMAL\n${buff.offHand}\nImplicits: 0\n</Item>` : '';
+    const folder = poe2 && !['LightningArrowPlayer', 'SparkPlayer'].includes(effect) ? 'Gem' : 'Gems';
+    const gemAttributes = gem ? `gemId="Metadata/Items/${folder}/${gem}" variantId="${variant}" ` : '';
+    return {
+      id, game: poe2 ? 'poe2' : 'poe1', title: `${name} level ${level} (${id.split('_').slice(2).join(' ')})`,
+      xml: `<${root}>
+  <Build level="90" targetVersion="${poe2 ? '0_1' : '3_0'}" className="${poe2 ? 'Sorceress' : 'Witch'}" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="${poe2 ? '1_0' : '3_30'}" classId="${poe2 ? 7 : 3}" ${poe2 ? 'classInternalId="7"' : ''} ascendClassId="0" nodes="${poe2 ? '54447,' + campaignNodes : '54447'}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" slot="Body Armour" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+    <Gem ${gemAttributes}skillId="${effect}" nameSpec="${name}" level="${level}" quality="0" enabled="true"/>${support}
+  </Skill>${secondary}</SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: NORMAL
+${weapon ?? (poe2 ? 'Giant Maul' : 'Kinetic Wand')}
+Implicits: 0
+</Item><Item id="2">
+Rarity: RARE
+Test Attributes
+${poe2 ? 'Azure' : 'Paua'} Amulet
+Implicits: 0
++400 to all Attributes
+</Item>${offHand}<ItemSet id="1"><Slot name="Weapon 1" itemId="1"/>${offHand ? '<Slot name="Weapon 2" itemId="3"/>' : ''}<Slot name="Amulet" itemId="2"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">${config}</ConfigSet></Config>
+</${root}>`,
+    };
+  });
+}
+
 export const ORACLE_BENCHMARKS: OracleBenchmarkCase[] = [
+  ...round4ActionBenchmarks(),
   reapBloodCharges,
   reapWithVaalReapBuff,
   vaalCleaveBuff,

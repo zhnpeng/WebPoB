@@ -323,22 +323,21 @@ const externalTags = {
     version: '3_30',
     Condition: [
       // Upstream combat, enemy and skill configuration.
-      'AnimatingLingeringBlades', 'BlockedRecently', 'BloodSacramentReservationEHP', 'ChangedStanceRecently',
+      'BloodSacramentReservationEHP', 'ChangedStanceRecently',
       'ChannellingCyclone', 'CombatRushActive', 'Disgorged', 'Effective',
       'EnemyInFrostGlobe', 'EnemySapped', 'EnemyStunned', 'Maimed', 'MeatShieldEnemyNearYou',
       'MistyReflection', 'RavenousCorpseConsumed', 'WardBrokenPast2Seconds',
       // Buff, debuff and conversion state without a dedicated runtime producer.
-      'InflictedAilmentRecently',
-      'RejuvenationTotemManaRegen', 'enemyMalignantMadness',
+      'RejuvenationTotemManaRegen',
     ],
     Multiplier: [
       // Item-granted skills and creature counters.
       'CinderflameStacks', 'CrabBarrier', 'LunarProtection', 'LunarResistance', 'NearbyBleedingEnemies',
-      'RaisedSpider', 'SpectralWolfCount', 'SpiderWebApplyStack', 'SunscaldStack', 'WeepingBlackStacks',
+      'SpiderWebApplyStack', 'SunscaldStack', 'WeepingBlackStacks',
       // Configured counters and upstream-only skill limits and duration calculations.
-      '100msFrostBombDuration', 'AdditionalMeleeRange', 'AllocatedKeystone',
-      'CritRecently', 'MomentumStacksRemoved', 'NearbyEnemies', 'NearbyNonGolemMinion',
-      'OtherworldlyPressure', 'OverloadedIntensity', 'PlacedDuration',
+      'AdditionalMeleeRange', 'AllocatedKeystone',
+      'CritRecently', 'MomentumStacksRemoved',
+      'OverloadedIntensity', 'PlacedDuration',
       'RageSacrificed', 'SteelWardCount', 'VoltaxicWaitingStages',
     ],
   },
@@ -346,16 +345,13 @@ const externalTags = {
     version: '1_0',
     Condition: [
       // External combat history, target state and skill choices from ConfigOptions.
-      'AilmentConsumed', 'BlockedRecently', 'Effective', 'EnemyCrushed',
-      'EnemyHigherLifePercent', 'EnemyIsolated', 'FrozenEnemyRecently', 'HitMeleeRecently', 'HitProjectileRecently',
-      'KilledShockedLast3Seconds', 'UsedLifeFlaskInPast8Sec', 'UsedManaFlaskInPast8Sec', 'UsedTravelSkillRecently',
+      'AilmentConsumed', 'Effective', 'EnemyCrushed',
+      'EnemyHigherLifePercent', 'EnemyIsolated', 'FrozenEnemyRecently',
+      'KilledShockedLast3Seconds', 'UsedLifeFlaskInPast8Sec', 'UsedManaFlaskInPast8Sec',
       // Projectile return still lacks a dedicated writer.
       'ReturningProjectile',
     ],
-    Multiplier: [
-      // Item-granted locust stacks.
-      'LocustStacks',
-    ],
+    Multiplier: [] as string[],
   },
 };
 
@@ -371,7 +367,21 @@ it.each(['poe1', 'poe2'] as const)('provides canonical tags and variable produce
     for (const prefix of calcProducers.socketPrefixes) {
       for (const slot of getRuleset(game).equipmentSlots) multipliers.add(prefix + slot);
     }
-    const mods = getGemsForGame(game).flatMap(gem => {
+    // A variant may shadow an effect with the same id. Deduplicate identical snapshots only.
+    const catalog: GemDefinition[] = [];
+    const embedded = new Set<string>();
+    for (const gem of getGemsForGame(game)) {
+      catalog.push(gem);
+      for (const { effect } of [...gem.grants ?? [], ...gem.grantVariants?.flatMap(v => v.grants) ?? []]) {
+        if (!effect) continue;
+        const key = JSON.stringify([effect.id, Array.from(catalogMods(effect))]);
+        if (embedded.has(key)) continue;
+        embedded.add(key);
+        catalog.push(effect);
+      }
+    }
+    expect(embedded.size).toBeGreaterThan(0);
+    const mods = catalog.flatMap(gem => {
       const compactName = gem.name.en.replace(/\s+/g, '');
       const compiled = Array.from(catalogMods(gem));
       const stageCap = `Multiplier:${compactName}MaxStages`.toLowerCase();

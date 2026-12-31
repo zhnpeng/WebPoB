@@ -1,6 +1,8 @@
 import { getGemById } from '@webpob/data';
 import { resolveGemLevelEntry } from '../calcSharedHelpers.js';
-import { isSlotActiveForWeaponSet, type Build, type BuildConfig } from '@webpob/core';
+import { CONFIG_FIELDS, isSlotActiveForWeaponSet, type Build, type BuildConfig } from '@webpob/core';
+import { canSupportActiveSkill } from '../supportCompatibility.js';
+import { spiritSkillAvailability } from './spiritReservation.js';
 import type { ModDB } from '../modDb.js';
 
 const whirlwindOptions = [
@@ -23,6 +25,15 @@ export function primePoe2GemTags(db: ModDB, auraEnemyDb: ModDB, raw: BuildConfig
   db.setCondition('EyeOfWinterFire', raw?.eyeOfWinterFire === true);
   db.setCondition('EyeOfWinterLightning', raw?.eyeOfWinterLightning === true);
   const { Combat, Effective } = db.getEvalContext().conditions;
+  const combat = Combat !== false;
+  db.setCondition('BlockedRecently', combat && (raw?.conditionBlockedRecently === true ||
+    raw?.conditionActiveBlockedRecently === true || raw?.conditionBlockedAttackRecently === true ||
+    raw?.conditionBlockedSpellRecently === true));
+  db.setCondition('HitMeleeRecently', combat && raw?.conditionHitMeleeRecently === true);
+  db.setCondition('HitProjectileRecently', combat && raw?.conditionHitProjectileRecently === true);
+  db.setCondition('UsedTravelSkillRecently', combat &&
+    (raw?.conditionUsedTravelSkillRecently === true || raw?.conditionUsedDashRecently === true));
+  db.setMultiplier('LocustStacks', combat ? CONFIG_FIELDS.poe2.locustStacks.resolve({ rawInputs: raw }).value : 0);
   for (const [input, condition, ailment] of whirlwindOptions) {
     if (raw?.[input] !== true) continue;
     if (Combat !== false) db.setCondition(condition, true);
@@ -38,6 +49,28 @@ export function primePoe2GemTags(db: ModDB, auraEnemyDb: ModDB, raw: BuildConfig
   db.setMultiplier('ElementalConfluxLightningEffect', option === 1 ? 3 : Number(option === 2));
   db.setMultiplier('ElementalConfluxColdEffect', option === 1 ? 3 : Number(option === 3));
   db.setMultiplier('ElementalConfluxFireEffect', option === 1 ? 3 : Number(option === 4));
+}
+
+/** Styrn's Mountain buffs other skills after a block. Its ActiveBlock exclusion remains on the modifier. */
+export function applyPoe2BlockSupport(build: Build, db: ModDB) {
+  if (!db.getEvalContext().conditions.BlockedRecently) return;
+  for (const group of build.skills) {
+    if (!group.enabled || (group.weaponSets?.length && !group.weaponSets.includes(build.activeWeaponSet)) ||
+        !isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, 'poe2')) continue;
+    const gem = group.gems.find(g => g.enabled && g.enableGlobal1 !== false && g.gemId === 'poe2_styrnsmountainsupport');
+    const support = gem && getGemById('poe2', gem.gemId);
+    if (!gem || !support || !group.gems.some(active => {
+      if (!active.enabled || active.enableGlobal1 === false) return false;
+      const def = getGemById('poe2', active.gemId);
+      return def?.category === 'active' && canSupportActiveSkill(support, def) &&
+        spiritSkillAvailability(build, group, active, def, db) !== 'weapon_requirement';
+    })) continue;
+    const mods = resolveGemLevelEntry(support, gem.level)?.compiledMods ?? support.compiledMods ?? [];
+    for (const mod of mods) {
+      if (mod.target === 'player') db.addMod({ ...mod, source: 'Support Buff: ' + support.name.en });
+    }
+    return;
+  }
 }
 
 /** Tactician #4086. A second placement of the same aura does not stack. */

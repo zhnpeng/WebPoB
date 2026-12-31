@@ -52,6 +52,8 @@ import { getWeaponSlotsForSet, KeywordFlag, ModFlag, type Build, type Item, type
 import { buildToPobXml, parseItemText, xmlToBuild } from '@webpob/codec';
 import { localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { runCalcSetup } from './calcSetup.js';
+import { primePoe1GemTags, poe1RepeatPlan } from './poe1/gemTagProducersPoe1.js';
+import { primePoe2GemTags } from './poe2/gemTagProducersPoe2.js';
 import { ModDB, evaluateAttributesTwoPass } from './modDb.js';
 import { buildPoe2ConversionMatrix, convertDamage, DMG_BIT } from './damageConversion.js';
 import { computeDeflectChance, computeIncomingEvadeChance, runCalcDefence } from './calcDefence.js';
@@ -2785,12 +2787,18 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
         ...rawBase,
         config: { ...rawBase.config, enemyShocked: false, shockValue: 0, rawInputs: {} },
       };
+      // Pounce requires a Talisman. Pin the observer to the same set and
+      // explicitly enable the global Predator's Mark in the second grant slot.
+      base.items.talisman = { id: 'talisman', name: 'Familial Talisman', baseName: 'Familial Talisman',
+        slotType: 'Weapon 1', rarity: 'NORMAL', quality: 0, implicits: [], explicits: [] };
+      base.equipped['Weapon 1'] = 'talisman';
+      base.skills[0]!.weaponSets = [1];
       const pounceOnly = {
         id: 'sg_pounce',
         label: 'Pounce',
         enabled: true,
         weaponSets: [1, 2] as Array<1 | 2>,
-        gems: [{ instanceId: 'p1', gemId: 'poe2_wolfpounce', level: 20, quality: 0, enabled: true }],
+        gems: [{ instanceId: 'p1', gemId: 'poe2_wolfpounce', level: 20, quality: 0, enabled: true, enableGlobal2: true }],
       };
       const pounceWithSupportMark = {
         ...pounceOnly,
@@ -14257,5 +14265,136 @@ describe('PoE 1 Ancestor tattoo multipliers', () => {
     const multipliers = runCalcSetup(build).db.getEvalContext().multipliers;
     for (const tribe of tribes) expect(multipliers[tribe + 'Tattoo'], tribe).toBe(tribe === 'Tawhoa' ? 2 : 1);
     expect(multipliers.RunegraftTattoo).toBeUndefined();
+  });
+});
+
+describe('Compiled gem conditions and counters', () => {
+  beforeAll(registerOracleData);
+
+  function actor(game: 'poe1' | 'poe2', input: Record<string, boolean | number>, combat = true, effective = true) {
+    const db = new ModDB();
+    db.setCondition('Combat', combat);
+    db.setCondition('Effective', effective);
+    if (game === 'poe1') primePoe1GemTags(db, new ModDB(), input);
+    else primePoe2GemTags(db, new ModDB(), input);
+    return db;
+  }
+
+  // Use the shipped modifier, including its flags, negations and limits, in isolation.
+  function apply(db: ModDB, id: string, variable: string, quality = false) {
+    const gem = getGemById(id.startsWith('poe1_') ? 'poe1' : 'poe2', id)!;
+    const lines = quality ? gem.qualityCompiledMods : gem.compiledMods;
+    const consumers = lines!.filter(mod => mod.tags?.some(tag =>
+      (tag.type === 'Condition' || tag.type === 'Multiplier') && tag.var === variable));
+    expect(consumers.length).toBeGreaterThan(0);
+    for (const mod of consumers) db.addMod({ ...mod, source: id });
+  }
+
+  it('separates hits from ailments at the modified Frost Bomb duration boundary', () => {
+    for (const [inc, steps] of [[-50, 10], [0, 20], [50, 30]] as const) {
+      const db = actor('poe1', {});
+      db.setEvalContext({ ...db.getEvalContext(), skillId: 'poe1_frostbombalty' });
+      db.addMod({ name: 'Duration', type: 'INC', value: inc, flags: 0, keywordFlags: 0, source: 'Test' });
+      apply(db, 'poe1_frostbombalty', '100msFrostBombDuration');
+      poe1RepeatPlan(db, ModFlag.Spell, KeywordFlag.Hit);
+      expect(db.more('Damage', 0, KeywordFlag.Hit)).toBeCloseTo(1 + steps * 0.1);
+      expect(db.more('Damage', 0, KeywordFlag.Ailment)).toBeCloseTo(1 + steps * 0.03);
+    }
+  });
+
+  it('infers nearby non-golems only from enabled groups and preserves an explicit zero', () => {
+    const build = xmlToBuild(snapshots.find(s => s.id === 'poe1_r4_carrion')!.xml);
+    build.config.rawInputs = {};
+    const initial = calculateBuild(build).offence.averageHit;
+    const group = { id: 'zombies', label: 'Zombies', enabled: true, gems: [
+      { instanceId: 'zombie', gemId: 'poe1_raisezombie', enabled: true, level: 20, quality: 0 },
+    ] };
+    build.skills.push(group);
+    expect(calculateBuild(build).offence.averageHit).toBeGreaterThan(initial);
+    group.enabled = false;
+    expect(calculateBuild(build).offence.averageHit).toBe(initial);
+    group.enabled = true;
+    build.config.rawInputs.carrionGolemNearbyMinion = 0;
+    expect(calculateBuild(build).offence.averageHit).toBe(initial);
+  });
+
+  it.each([0, 1, 10, 11])('caps Carrion Golem damage with %i nearby non-golems', n => {
+    for (const id of ['poe1_summoncarriongolem', 'poe1_summoncarriongolemalty']) {
+      const db = actor('poe1', { carrionGolemNearbyMinion: n });
+      apply(db, id, 'NearbyNonGolemMinion');
+      expect(db.more('Damage')).toBeCloseTo(1 + Math.min(10, n) * 0.05);
+    }
+  });
+
+  it.each([false, true])('gates recent actions and pressure in combat %s', combat => {
+    const db = actor('poe1', { conditionInflictedAilmentRecently: true, heraldOfTheHivePressure: 51,
+      conditionBlockedRecently: true, multiplierNearbyEnemies: 3 }, combat);
+    apply(db, 'poe1_heraldofthebreach', 'InflictedAilmentRecently');
+    apply(db, 'poe1_heraldofthebreach', 'OtherworldlyPressure');
+    db.setMultiplier('OtherworldlyPressureMax', 50);
+    expect(db.sum('BASE', 'OtherworldlyPressure')).toBe(Number(combat));
+    expect(db.sum('INC', 'PulseFrequencyPerPressure')).toBe(combat ? 500 : 0);
+    db.setMultiplier('QualityOnWeapon 2', 10);
+    apply(db, 'poe1_shieldshatter', 'BlockedRecently');
+    expect(db.sum('BASE', 'PhysicalMin', ModFlag.Spell)).toBe(combat ? 150 : 0);
+    apply(db, 'poe1_cleave', 'NearbyEnemies', true);
+    expect(db.sum('BASE', 'AreaOfEffect')).toBeCloseTo(combat ? 0.15 : 0);
+    const idle = actor('poe1', { heraldOfTheHivePressure: 3 });
+    apply(idle, 'poe1_heraldofthebreach', 'InflictedAilmentRecently');
+    expect(idle.sum('BASE', 'OtherworldlyPressure')).toBe(0);
+  });
+
+  it.each([false, true])('keeps enemy state separate from animation and minion counts (%s)', enabled => {
+    const db = actor('poe1', { enemyMalignantMadness: true, animateWeaponLingeringBlade: enabled,
+      raiseSpidersSpiderCount: enabled ? 21 : 0, configSpectralWolfCount: enabled ? 11 : 0 }, true, enabled);
+    apply(db, 'poe1_supporteldritchblasphemy', 'enemyMalignantMadness');
+    expect(db.more('Damage')).toBeCloseTo(enabled ? 1.05 : 1);
+    apply(db, 'poe1_animateweapon', 'AnimatingLingeringBlades');
+    expect(db.sum('BASE', 'PhysicalMin', 0, KeywordFlag.Attack)).toBe(enabled ? 17 : 0);
+    apply(db, 'poe1_raisespiders', 'RaisedSpider');
+    expect(db.sum('INC', 'Speed', ModFlag.Attack)).toBe(enabled ? 40 : 0);
+    apply(db, 'poe1_summonspectralwolf', 'SpectralWolfCount');
+    expect(db.sum('BASE', 'PhysicalMin', 0, KeywordFlag.Attack)).toBe(enabled ? 47 : 0);
+  });
+
+  it.each([false, true])('gates both PoE 2 hit histories, block and travel in combat %s', combat => {
+    const inputs = { conditionBlockedRecently: true, conditionHitProjectileRecently: true,
+      conditionHitMeleeRecently: true, conditionUsedTravelSkillRecently: true };
+    const db = actor('poe2', inputs, combat);
+    apply(db, 'poe2_pursuitsupport', 'HitProjectileRecently');
+    apply(db, 'poe2_retreatsupport', 'HitMeleeRecently');
+    expect(db.more('Damage', ModFlag.Melee)).toBeCloseTo(combat ? 1.2 : 1);
+    expect(db.more('Damage', ModFlag.Projectile)).toBeCloseTo(combat ? 1.2 : 1);
+    apply(db, 'poe2_styrnsmountainsupport', 'BlockedRecently');
+    expect(db.more('Damage')).toBeCloseTo(combat ? 1.2 : 1);
+    const stoic = actor('poe2', inputs, combat);
+    stoic.setCondition('UsingStoicism', true);
+    stoic.setMultiplier('StoicismSeconds', 2);
+    stoic.setMultiplier('StoicismCap', 20);
+    apply(stoic, 'poe2_stoicismsupport', 'UsedTravelSkillRecently');
+    expect(stoic.more('Damage')).toBeCloseTo(combat ? 1 : 1.08);
+  });
+
+  it.each(['poe1_r4_raised_spiders', 'poe1_r4_spectral_wolves', 'poe1_r4_shield_shatter', 'poe2_r4_styrns_mountain'])(
+    'requires both the enabled source group and the configured state for %s', id => {
+      const snap = snapshots.find(s => s.id === id)!;
+      const build = xmlToBuild(snap.xml);
+      const buff = build.skills[1]!;
+      const enabled = calculateBuild(build).offence.totalDps;
+      expect(Math.abs(enabled / snap.oracle.CombinedDPS! - 1)).toBeLessThanOrEqual(0.005);
+      buff.enabled = false;
+      const base = calculateBuild(build).offence.totalDps;
+      expect(enabled).toBeGreaterThan(base);
+      buff.enabled = true;
+      build.config.rawInputs = {};
+      expect(calculateBuild(build).offence.totalDps).toBe(base);
+    });
+
+  it.each([0, 1, 50, 51])('limits the Queen’s Procession bonus at %i stacks', stacks => {
+    for (const combat of [true, false]) {
+      const db = actor('poe2', { multiplierLocustStacks: stacks }, combat);
+      apply(db, 'poe2_queensprocession', 'LocustStacks');
+      expect(db.more('Damage')).toBeCloseTo(combat ? 1 + 0.02 * Math.min(50, stacks) : 1);
+    }
   });
 });

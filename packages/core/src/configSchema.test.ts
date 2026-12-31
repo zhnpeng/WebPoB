@@ -16,6 +16,20 @@ const base: BuildConfig = {
   useEnduranceCharges: false, enduranceCharges: 0, onslaught: false, customMods: '',
 };
 
+it('distinguishes inherited companion counts from zero and caps enemy and actor stack inputs', () => {
+  const { nearbyNonGolemMinion, raisedSpider, spectralWolfCount, otherworldlyPressure } = CONFIG_FIELDS.poe1;
+  expect(nearbyNonGolemMinion.resolve({}).state).toBe('absent');
+  expect(nearbyNonGolemMinion.resolve({ rawInputs: { carrionGolemNearbyMinion: 0 } }).state).toBe('explicit_zero');
+  for (const [spec, limit] of [[nearbyNonGolemMinion, 10], [otherworldlyPressure, 50],
+    [CONFIG_FIELDS.poe2.locustStacks, 50]] as const) {
+    for (const n of [0, 1, limit, limit + 1]) {
+      expect(spec.resolve({ rawInputs: { [spec.canonicalRawKey]: n } }).value).toBe(Math.min(n, limit));
+    }
+  }
+  expect(raisedSpider.parseValue(22, 21)).toBe(21);
+  expect(spectralWolfCount.parseValue(11, 8)).toBe(8);
+});
+
 describe.each(CONFIG_NUMERIC_FIELDS)('$id numeric contract', spec => {
   it('rejects coercions and clamps finite integers', () => {
     for (const raw of [true, false, null, undefined, NaN, Infinity, -Infinity, '', ' ', '3x', 'Infinity', [], [2], {}]) {

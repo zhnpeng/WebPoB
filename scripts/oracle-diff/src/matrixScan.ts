@@ -91,6 +91,8 @@ export interface Probe {
   supportIds?: string[];
   baseline?: { id: string; xml: string };
   reservation?: boolean;
+  /** Additional carrier for a hidden effect. Keep the standalone catalog row independently replayable. */
+  carrier?: { id: string; xml: string };
   carrierIds?: string[];
   observeMana?: boolean;
   placement?: boolean;
@@ -243,10 +245,11 @@ export function selectWeapon(
 }
 
 export interface ProbeGroup {
-  gems: Array<{ effect: Effect; name: string; statSet?: number }>;
+  gems: Array<{ effect: Effect; name: string; statSet?: number; skillMinion?: string }>;
   active?: number;
   includeInFullDPS?: boolean;
   firingCrossbow?: boolean;
+  slot?: string;
 }
 
 // PoB 2 1.0 grants campaign bonuses through disconnected passives. Allocate
@@ -277,14 +280,16 @@ export function buildProbeXml(
   const jewelId = items.findIndex(item => item.slot === 'Jewel') + 1;
   const sockets = jewelId && options.jewelPath?.length
     ? `<Sockets><Socket nodeId="${options.jewelPath.at(-1)}" itemId="${jewelId}"/></Sockets>` : '';
+  const spectres = groups.flatMap(group => group.gems.flatMap(gem =>
+    gem.skillMinion ? [`<Spectre id="${xmlEscape(gem.skillMinion)}"/>`] : []));
   const skillXml = groups.map(group => {
-    const gems = group.gems.map(({ effect, name, statSet }) => `<Gem ${xmlAttributes({
+    const gems = group.gems.map(({ effect, name, statSet, skillMinion }) => `<Gem ${xmlAttributes({
       gemId: effect.gemId, variantId: effect.variantId, skillId: effect.skillId,
-      nameSpec: name, level: effect.level ?? 20, quality: 0, enabled: 'true',
+      nameSpec: name, skillMinion, level: effect.level ?? 20, quality: 0, enabled: 'true',
       enableGlobal2: group.firingCrossbow ? 'true' : undefined,
     })}${statSet ? `><StatSetIndex grantedEffect="${xmlEscape(effect.skillId)}" index="${statSet}"/></Gem>` : '/>'}`).join('\n');
     return `<Skill ${xmlAttributes({
-      enabled: 'true', slot: 'Body Armour', mainActiveSkill: group.active ?? 1,
+      enabled: 'true', slot: group.slot ?? 'Body Armour', mainActiveSkill: group.active ?? 1,
       mainActiveSkillCalcs: group.active ?? 1, set1: 'true', set2: 'true',
       includeInFullDPS: group.includeInFullDPS ? 'true' : undefined,
     })}>
@@ -296,7 +301,7 @@ export function buildProbeXml(
   ).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <${root}>
-  <Build level="90" targetVersion="${poe2 ? '0_1' : '3_0'}" className="${poe2 ? 'Sorceress' : 'Witch'}" ascendClassName="None" bandit="None" mainSocketGroup="${options.mainGroup ?? 1}"/>
+  <Build level="90" targetVersion="${poe2 ? '0_1' : '3_0'}" className="${poe2 ? 'Sorceress' : 'Witch'}" ascendClassName="None" bandit="None" mainSocketGroup="${options.mainGroup ?? 1}"${spectres.length ? '>' + spectres.join('') + '</Build>' : '/>'}
   <Tree activeSpec="1"><Spec treeVersion="${VERSIONS[game]}" classId="${poe2 ? 7 : 3}" ${poe2 ? 'classInternalId="7"' : ''} ascendClassId="0" nodes="${matrixNodes(game, options.jewelPath?.join(',') ?? '54447')}">${sockets}</Spec></Tree>
   <Skills activeSkillSet="1" defaultGemQuality="0"><SkillSet id="1">
     ${skillXml}
@@ -350,6 +355,15 @@ function skillProbes(
     const equipment = selectWeapon(gem.effect, entry.tags, catalog.weapons);
     if (!equipment) return { ...probe, skip: 'No compatible weapon loadout' };
     const reservation = game === 'poe2' && Boolean(entry.sr);
+    const group = linked([gem]);
+    if (entry.id === 'poe1_frozensweep') {
+      const parent = gems.get('poe1_frozenlegion');
+      if (parent) Object.assign(group, linked([parent], 2));
+    }
+    if (entry.id === 'poe2_summonspectre') {
+      // Lost Men Subjugator has a single default melee action and a 50 Spirit reservation.
+      group.gems[0]!.skillMinion = 'Metadata/Monsters/BoneCultists/BoneCultists_Savage/BoneCultists_Savage__';
+    }
     return {
       ...probe, reservation, expectedSkills: gem.skillIds,
       placement: game === 'poe2' && (entry.stypes?.includes('SummonsTotem') && !entry.stypes.includes('Meta') ||
@@ -360,7 +374,7 @@ function skillProbes(
       // Gems.lua lists the hidden Hailstorm as Apocalypse's first additional effect.
       expectedWebSkill: entry.id === 'poe2_apocalypsecoldplayer' && gem.effect.skillId === 'ApocalypseColdPlayer'
         ? 'Apocalypse' : entry.en,
-      xml: buildProbeXml(game, [linked([gem])], equipment, reservation ? { items: spiritGear } : {}),
+      xml: buildProbeXml(game, [group], equipment, reservation ? { items: spiritGear } : {}),
     };
   });
 }
@@ -473,6 +487,26 @@ function supportProbes(
     if (game === 'poe1' && support.effect.skillId === 'SupportDarkRitual') {
       // The hidden support is granted by Bane, never socketed on its own.
       linkedGroups[0] = linked([active, get('Bane')!]);
+    }
+    if (game === 'poe1' && support.effect.skillId === 'GeneralsCrySupport') {
+      linkedGroups[0] = linked([active, get("General's Cry")!]);
+    }
+    // Replay the real source alongside the historical unsupported link. A failure in
+    // either case stays visible, with a separate comparison for the supported action.
+    if (game === 'poe1' && support.effect.skillId === 'SupportBrandSupport') {
+      const parent = get('Arcanist Brand');
+      if (parent) probe.carrier = { id: probe.id + '-parent',
+        xml: buildProbeXml(game, [linked([active, parent])], equipment) };
+    }
+    if (game === 'poe1' && support.effect.skillId === 'SupportTriggerBowSkillOnBowAttack') {
+      const attack = get('Ice Shot');
+      if (attack) {
+        const quiver = "Rarity: UNIQUE\nMaloney's Mechanism\nOrnate Quiver\nImplicits: 1\nHas 1 Socket\nHas 2 Sockets\n" +
+          "Trigger a Socketed Bow Skill when you Attack with a Bow, with a 1 second Cooldown";
+        probe.carrier = { id: probe.id + '-quiver', xml: buildProbeXml(game,
+          [{ ...linked([active]), slot: 'Weapon 2' }, linked([attack])], { main: equipment.main },
+          { items: [{ slot: 'Weapon 2', text: quiver }] }) };
+      }
     }
     if (observer) {
       base.unshift(linked([observer]));
@@ -818,6 +852,9 @@ interface Result {
   baseline?: { oracle: OracleRecord; web: Metrics };
   gaps?: Gap[];
   differences?: Difference[];
+  /** A reservation pass does not establish the activation rate of its payload. */
+  activation?: ReturnType<typeof classify>;
+  carrier?: Result;
 }
 
 export interface MatrixReport {
@@ -1007,6 +1044,10 @@ export function evaluate(probe: Probe, records: Map<string, OracleRecord>): Resu
         return { ...pairedRow, status: 'ERROR', reason: 'Incomplete Spirit reservation metrics' };
       }
       const direct = classify(upstream, web, spiritMetrics);
+      if (mode === 'skills' && !differentSkill && webSkill !== 'No Active Skill') {
+        const activation = classify(upstream, web, ['Speed', 'SkillTriggerRate']);
+        return { ...pairedRow, ...direct, activation };
+      }
       if (!probe.baseline || direct.status !== 'PASS') return { ...pairedRow, ...direct };
     }
     // Retain all offence metrics when a cast can be verified by its nonzero cadence.
@@ -1297,6 +1338,9 @@ function markdown(report: { runtimeSeconds: number; coverage: Array<ReturnType<t
     ...report.rankedGaps.slice(0, 15).map(group =>
       `| ${group.game} | ${cell(group.pattern)} | ${group.family} | ${group.gap} | ${group.count} | ${group.examples.slice(0, 3).map(({ name, difference }) =>
         `${cell(name)} (${difference.metric} ${difference.oracle.toPrecision(4)} → ${difference.web.toPrecision(4)})`).join(', ')} |`),
+    '', '## Context comparisons', '',
+    ...report.results.flatMap(row => row.carrier || row.activation && row.activation.status !== 'PASS'
+      ? [`- ${row.carrier?.id ?? row.id + ' activation'} — ${row.carrier?.status ?? row.activation?.status}`] : []),
     '', '## Skip and error reasons', '',
     ...[...reasons].sort((a, b) => b[1] - a[1]).slice(0, 15).map(([reason, count]) => `- ${count} × ${reason}`),
     '',
@@ -1335,6 +1379,10 @@ async function main() {
     await mkdir(path.dirname(path.resolve(filename)), { recursive: true });
     await writeFile(filename, output());
   }
+  for (const row of report.results) {
+    if (row.carrier) console.log(`${row.carrier.id} carrier comparison ${row.carrier.status}`);
+    if (row.activation && row.activation.status !== 'PASS') console.log(`${row.id} activation ${row.activation.status}`);
+  }
   for (const row of report.coverage) {
     console.log(`${row.game} ${row.mode}: ${row.total} probes, ${row.passed} pass (${pct(row.passRate)}), ${row.withGaps} gaps, ${row.skipped} skipped, ${row.errors} errors`);
   }
@@ -1370,6 +1418,7 @@ export async function runMatrix(options: Options) {
       for (const probe of probes) {
         if (!probe.xml) continue;
         runnable.push({ id: probe.id, xml: probe.xml });
+        if (probe.carrier) runnable.push(probe.carrier);
         if (!probe.baseline) continue;
         const cached = sharedBaselines.get(probe.baseline.xml);
         if (cached) {
@@ -1395,7 +1444,11 @@ export async function runMatrix(options: Options) {
       }
     }));
     for (const worker of workers) if (worker.status === 'rejected') throw worker.reason;
-    const results = plans.flatMap(({ probes }) => probes.map(probe => evaluate(probe, records)));
+    const results = plans.flatMap(({ probes }) => probes.map(probe => {
+      const row = evaluate(probe, records);
+      if (probe.carrier) row.carrier = evaluate({ ...probe, ...probe.carrier, carrier: undefined }, records);
+      return row;
+    }));
     const probes = results.map(baselineProbe);
     const coverage = plans.flatMap(({ game }) => modes.map(mode => ({
       game, mode, ...summarize(results.filter(row => row.game === game && row.mode === mode)),

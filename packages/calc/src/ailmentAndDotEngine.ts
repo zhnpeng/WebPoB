@@ -1,8 +1,9 @@
 /** PoE 1 and PoE 2 ailment magnitude, duration, stacks and skill DoTs. */
-import { poe1RepeatPlan } from './poe1/gemTagProducersPoe1.js';
+import { cooldownTicks } from './triggerCadenceEngine.js';
+import { poe1AilmentRepeatPlan } from './poe1/gemTagProducersPoe1.js';
 import { DAMAGE_TYPES, KeywordFlag, ModFlag, type DamageType, type GameId } from '@webpob/core';
 import { WEAPON_MOD_FLAGS } from './actorBusRuntime.js';
-import { clamp, round2, type SkillDataMap } from './actorRuntimeTypes.js';
+import { clamp, POB_SERVER_TICK_SEC, round2, type SkillDataMap } from './actorRuntimeTypes.js';
 import { DMG_BIT, ELE_MASK, type DamagePackets } from './damageConversion.js';
 import { ModDB } from './modDb.js';
 
@@ -339,7 +340,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
       ? 1 - ruthlessBlowChanceFrac + ruthlessBlowChanceFrac * ruthlessBlowAilmentMult
       : 1;
 
-  const repeats = game === 'poe1' ? poe1RepeatPlan(skillDb, flags, kwFlags) : undefined;
+  const repeats = game === 'poe1' ? poe1AilmentRepeatPlan(skillDb, flags, kwFlags) : undefined;
   const finalRepeatAilmentMult = repeats?.last ?? 1;
   const avgRepeatAilmentMult = repeats?.damage ?? 1;
 
@@ -1394,7 +1395,15 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
       const igniteEnemyMult = enemyIgniteResMult * enemyIgniteTakenMult;
       const igniteEffectMod = computeAilmentEffectMod(igniteKw);
 
-      const igniteStacks = computeAppliedStacks(effIgniteChanceFrac, effectiveIgniteDurationSec);
+      // CalcOffence.lua:5776. Fixed animation speed is displayed independently of the
+      // cooldown, but the strongest ignite only samples rolls from available uses.
+      let igniteStacks = computeAppliedStacks(effIgniteChanceFrac, effectiveIgniteDurationSec);
+      if (game === 'poe2' && skillData?.fixedCastTime && skillData.cooldown && speed > 0) {
+        const recovery = Math.max(0.01, (1 + skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags) / 100) *
+          skillDb.more('CooldownRecovery', flags, kwFlags));
+        const cooldown = cooldownTicks(skillData.cooldown / recovery) * POB_SERVER_TICK_SEC;
+        igniteStacks /= Math.max(1, speed * cooldown);
+      }
       const igniteStackPotential = igniteStacks / maxIgniteStacks;
       // PoB1 CalcOffence.lua:5125-5131 & PoB2 CalcOffence.lua:5306-5312
       const igniteRollFrac =
@@ -1669,7 +1678,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
           skillDotStacks =
             skillData.dotMaxStacks !== undefined ? Math.min(skillData.dotMaxStacks, rawStacks) : rawStacks;
         } else if (skillData.dotMaxStacks !== undefined && skillData.dotMaxStacks > 1) {
-          skillDotStacks = skillData.dotMaxStacks;
+          skillDotStacks = Math.min(skillData.dotMaxStacks, Number(skillData.attachedBrands ?? skillData.dotMaxStacks));
         }
 
         for (const dt of DAMAGE_TYPES) {

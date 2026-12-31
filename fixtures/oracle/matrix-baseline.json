@@ -3711,8 +3711,8 @@
       "id": "skill-poe1_bladetrap",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 40.13113026226168,
+      "status": "PASS",
+      "maxRelErrPct": 0.25730051460295766,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -3739,9 +3739,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 6.904266666666999,
-          "relative": 0.4013113026226168,
-          "gap": "DPS_GAP",
+          "absolute": 0.0442666666669993,
+          "relative": 0.0025730051460295766,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -3909,8 +3909,8 @@
       "id": "skill-poe1_bladetrapalty",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 86.65664240949474,
+      "status": "PASS",
+      "maxRelErrPct": 0.1999999999979889,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -3937,9 +3937,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 181.1928,
-          "relative": 0.8665664240949473,
-          "gap": "DPS_GAP",
+          "absolute": 0.12719999999998777,
+          "relative": 0.0006083423245563106,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -19399,8 +19399,8 @@
       "id": "skill-poe1_explosivetrap",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 50.467593371879026,
+      "status": "PASS",
+      "maxRelErrPct": 0.1999999999979889,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -19433,9 +19433,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 214.87166666667002,
-          "relative": 0.5046759337187903,
-          "gap": "DPS_GAP",
+          "absolute": 0.5716666666700121,
+          "relative": 0.0013426917250339767,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -19504,8 +19504,8 @@
       "id": "skill-poe1_explosivetrapalty",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 14.286164842038183,
+      "status": "PASS",
+      "maxRelErrPct": 0.2857142857114102,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -19538,9 +19538,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 79.26958333332993,
-          "relative": 0.14286164842038182,
-          "gap": "DPS_GAP",
+          "absolute": 0.00041666667004847113,
+          "relative": 7.509272134640774e-7,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -19609,8 +19609,8 @@
       "id": "skill-poe1_explosivetrapaltx",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 50.42381406032141,
+      "status": "PASS",
+      "maxRelErrPct": 0.1999999999979889,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -19643,9 +19643,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 311.73020833333,
-          "relative": 0.5042381406032141,
-          "gap": "DPS_GAP",
+          "absolute": 0.2802083333299379,
+          "relative": 0.00045325003866398373,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -20550,8 +20550,8 @@
       "id": "skill-poe1_firetrap",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 77.10937697300301,
+      "status": "PASS",
+      "maxRelErrPct": 0.1999999999979889,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -20584,9 +20584,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 1984.645,
-          "relative": 0.7710937697300301,
-          "gap": "DPS_GAP",
+          "absolute": 0.004999999999654392,
+          "relative": 0.0000019426491127550038,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -20655,8 +20655,8 @@
       "id": "skill-poe1_firetrapaltx",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 54.357943676296095,
+      "status": "PASS",
+      "maxRelErrPct": 0.1999999999979889,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -20689,9 +20689,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 280.60249999999996,
-          "relative": 0.5435794367629609,
-          "gap": "DPS_GAP",
+          "absolute": 0.002499999999940883,
+          "relative": 0.000004842966801348055,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -23900,8 +23900,8 @@
       "id": "skill-poe1_frostbombalty",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 66.66666666666666,
+      "status": "PASS",
+      "maxRelErrPct": 0.6500000000014721,
       "metrics": {
         "Speed": {
           "absolute": 0.0016145057128700013,
@@ -23916,27 +23916,27 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 2680.8999999999996,
-          "relative": 0.6666666666666666,
-          "gap": "DPS_GAP",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "AverageHit": {
-          "absolute": 2680.8999999999996,
-          "relative": 0.6666666666666666,
-          "gap": "DPS_GAP",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 665.8950074515601,
-          "relative": 0.666665000559512,
-          "gap": "DPS_GAP",
+          "absolute": 0.004992548439986422,
+          "relative": 0.0000049983214640320865,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 665.8950074515601,
-          "relative": 0.666665000559512,
-          "gap": "DPS_GAP",
+          "absolute": 0.004992548439986422,
+          "relative": 0.0000049983214640320865,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -24659,10 +24659,100 @@
       "id": "skill-poe1_frozensweep",
       "game": "poe1",
       "mode": "skills",
-      "reasonCode": "LUA_PARENT_SKILL",
-      "status": "ERROR",
-      "maxRelErrPct": 0,
-      "metrics": {}
+      "status": "PASS",
+      "maxRelErrPct": 0.03179126762003281,
+      "metrics": {
+        "Speed": {
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "SkillTriggerRate": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "AverageDamage": {
+          "absolute": 0.07168000000001484,
+          "relative": 0.0003179126762003281,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "TotalDPS": {
+          "absolute": 0.08215757575999305,
+          "relative": 0.00030061553004307996,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "CombinedDPS": {
+          "absolute": 0.08215757575999305,
+          "relative": 0.00030061553004307996,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "FullDPS": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "IgniteDPS": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "BleedDPS": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "TotalPoisonDPS": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "ImpaleDPS": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "CritChance": {
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "CritMultiplier": {
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "HitChance": {
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "ManaCost": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "LifeCost": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        }
+      }
     },
     {
       "id": "skill-poe1_galvanicarrow",
@@ -26837,8 +26927,8 @@
       "id": "skill-poe1_heraldofthebreach",
       "game": "poe1",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
-      "maxRelErrPct": 2.984764921094309,
+      "status": "PASS",
+      "maxRelErrPct": 0.014197564571615296,
       "metrics": {
         "Speed": {
           "absolute": 0,
@@ -26853,27 +26943,27 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 27.33000000000004,
-          "relative": 0.02984764921094309,
-          "gap": "MINOR_GAP",
+          "absolute": 0.12999999999999545,
+          "relative": 0.00014197564571615296,
+          "gap": null,
           "comparison": "direct"
         },
         "AverageHit": {
-          "absolute": 27.33000000000004,
-          "relative": 0.02984764921094309,
-          "gap": "MINOR_GAP",
+          "absolute": 0.12999999999999545,
+          "relative": 0.00014197564571615296,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 13.66500000000002,
-          "relative": 0.02984764921094309,
-          "gap": "MINOR_GAP",
+          "absolute": 0.06499999999999773,
+          "relative": 0.00014197564571615296,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 13.66500000000002,
-          "relative": 0.02984764921094309,
-          "gap": "MINOR_GAP",
+          "absolute": 0.06499999999999773,
+          "relative": 0.00014197564571615296,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -26907,9 +26997,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 6,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -29093,8 +29183,8 @@
       "id": "skill-poe1_icetrap",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 39.99990816349812,
+      "status": "PASS",
+      "maxRelErrPct": 0.1999999999979889,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -29127,9 +29217,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 544.4445833333001,
-          "relative": 0.3999990816349812,
-          "gap": "DPS_GAP",
+          "absolute": 0.005416666699829875,
+          "relative": 0.000003979581709105442,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -29198,8 +29288,8 @@
       "id": "skill-poe1_icetrapaltx",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 39.999694166220664,
+      "status": "PASS",
+      "maxRelErrPct": 0.1999999999979889,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -29232,9 +29322,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 653.945,
-          "relative": 0.3999969416622066,
-          "gap": "DPS_GAP",
+          "absolute": 0.005000000000109139,
+          "relative": 0.000003058337793476039,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -29508,7 +29598,7 @@
       "game": "poe1",
       "mode": "skills",
       "status": "GAP",
-      "maxRelErrPct": 69.91273469079279,
+      "maxRelErrPct": 9.999999999999993,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333333001036,
@@ -29541,9 +29631,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 771.1083333333,
-          "relative": 0.6991273469079279,
-          "gap": "DPS_GAP",
+          "absolute": 3.2116666667000118,
+          "relative": 0.0029118658154509694,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -29613,7 +29703,7 @@
       "game": "poe1",
       "mode": "skills",
       "status": "GAP",
-      "maxRelErrPct": 69.91224668213499,
+      "maxRelErrPct": 9.999999999999993,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333333001036,
@@ -29646,9 +29736,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 886.3183333333,
-          "relative": 0.6991224668213499,
-          "gap": "DPS_GAP",
+          "absolute": 3.7116666667000118,
+          "relative": 0.002927739908394825,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -29718,7 +29808,7 @@
       "game": "poe1",
       "mode": "skills",
       "status": "GAP",
-      "maxRelErrPct": 69.76434240019384,
+      "maxRelErrPct": 39.99999999999999,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333333001036,
@@ -29751,9 +29841,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 575.8,
-          "relative": 0.6976434240019385,
-          "gap": "DPS_GAP",
+          "absolute": 6.480000000000018,
+          "relative": 0.007851214636214961,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -33504,8 +33594,8 @@
       "id": "skill-poe1_lightningtrap",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 39.99977909583928,
+      "status": "PASS",
+      "maxRelErrPct": 0.1999999999979889,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -33538,9 +33628,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 452.6825000000001,
-          "relative": 0.3999977909583928,
-          "gap": "DPS_GAP",
+          "absolute": 0.007499999999936335,
+          "relative": 0.000006627124821839765,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -33609,8 +33699,8 @@
       "id": "skill-poe1_lightningtrapaltx",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 39.999815948097364,
+      "status": "PASS",
+      "maxRelErrPct": 0.1999999999979889,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -33643,9 +33733,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 543.3225,
-          "relative": 0.3999981594809736,
-          "gap": "DPS_GAP",
+          "absolute": 0.007499999999936335,
+          "relative": 0.000005521557079049435,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -36940,8 +37030,8 @@
       "id": "skill-poe1_pyroclastmine",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 76.72683079017284,
+      "status": "PASS",
+      "maxRelErrPct": 0.0999999999990041,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333333001036,
@@ -36974,9 +37064,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 893.9585,
-          "relative": 0.7672683079017284,
-          "gap": "DPS_GAP",
+          "absolute": 0.011500000000069122,
+          "relative": 0.000009870240666566637,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -37045,8 +37135,8 @@
       "id": "skill-poe1_pyroclastminealtx",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 76.72712282670913,
+      "status": "PASS",
+      "maxRelErrPct": 0.0999999999990041,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333333001036,
@@ -37079,9 +37169,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 428.0956249999999,
-          "relative": 0.7672712282670914,
-          "gap": "DPS_GAP",
+          "absolute": 0.005624999999895408,
+          "relative": 0.000010081627577768728,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -43388,8 +43478,8 @@
       "id": "skill-poe1_spectralhelixalty",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 40.13312768893579,
+      "status": "PASS",
+      "maxRelErrPct": 0.20835024487918197,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -43416,9 +43506,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 15.820799999999998,
-          "relative": 0.4013312768893579,
-          "gap": "DPS_GAP",
+          "absolute": 0.08079999999999643,
+          "relative": 0.0020496793570905824,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -44081,8 +44171,8 @@
       "id": "skill-poe1_spectralthrowalty",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 40.299470762875956,
+      "status": "PASS",
+      "maxRelErrPct": 0.48567187298309045,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -44109,9 +44199,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 9.990400000000001,
-          "relative": 0.40299470762875955,
-          "gap": "DPS_GAP",
+          "absolute": 0.12040000000000006,
+          "relative": 0.004856718729830904,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -47157,13 +47247,13 @@
       "id": "skill-poe1_summoncarriongolem",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 62.05228675259753,
+      "status": "PASS",
+      "maxRelErrPct": 0.0871524180685006,
       "metrics": {
         "Speed": {
-          "absolute": 1.4788888888889,
-          "relative": 0.5712446351931348,
-          "gap": "SPEED_GAP",
+          "absolute": 0.0011111111110997385,
+          "relative": 0.00042918454935182845,
+          "gap": null,
           "comparison": "direct"
         },
         "SkillTriggerRate": {
@@ -47173,21 +47263,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 9.515,
-          "relative": 0.11573313872164447,
-          "gap": "DPS_GAP",
+          "absolute": 0.06499999999999773,
+          "relative": 0.0007906099860122571,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 132.07549999999998,
-          "relative": 0.6205228675259753,
-          "gap": "DPS_GAP",
+          "absolute": 0.18549999999999045,
+          "relative": 0.0008715241806850061,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 132.07549999999998,
-          "relative": 0.6205228675259753,
-          "gap": "DPS_GAP",
+          "absolute": 0.18549999999999045,
+          "relative": 0.0008715241806850061,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -47256,13 +47346,13 @@
       "id": "skill-poe1_summoncarriongolemaltx",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 62.05228675259753,
+      "status": "PASS",
+      "maxRelErrPct": 0.0871524180685006,
       "metrics": {
         "Speed": {
-          "absolute": 1.4788888888889,
-          "relative": 0.5712446351931348,
-          "gap": "SPEED_GAP",
+          "absolute": 0.0011111111110997385,
+          "relative": 0.00042918454935182845,
+          "gap": null,
           "comparison": "direct"
         },
         "SkillTriggerRate": {
@@ -47272,21 +47362,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 9.515,
-          "relative": 0.11573313872164447,
-          "gap": "DPS_GAP",
+          "absolute": 0.06499999999999773,
+          "relative": 0.0007906099860122571,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 132.07549999999998,
-          "relative": 0.6205228675259753,
-          "gap": "DPS_GAP",
+          "absolute": 0.18549999999999045,
+          "relative": 0.0008715241806850061,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 132.07549999999998,
-          "relative": 0.6205228675259753,
-          "gap": "DPS_GAP",
+          "absolute": 0.18549999999999045,
+          "relative": 0.0008715241806850061,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -47355,13 +47445,13 @@
       "id": "skill-poe1_summoncarriongolemalty",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 62.05228675259753,
+      "status": "PASS",
+      "maxRelErrPct": 0.0871524180685006,
       "metrics": {
         "Speed": {
-          "absolute": 1.4788888888889,
-          "relative": 0.5712446351931348,
-          "gap": "SPEED_GAP",
+          "absolute": 0.0011111111110997385,
+          "relative": 0.00042918454935182845,
+          "gap": null,
           "comparison": "direct"
         },
         "SkillTriggerRate": {
@@ -47371,21 +47461,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 9.515,
-          "relative": 0.11573313872164447,
-          "gap": "DPS_GAP",
+          "absolute": 0.06499999999999773,
+          "relative": 0.0007906099860122571,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 132.07549999999998,
-          "relative": 0.6205228675259753,
-          "gap": "DPS_GAP",
+          "absolute": 0.18549999999999045,
+          "relative": 0.0008715241806850061,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 132.07549999999998,
-          "relative": 0.6205228675259753,
-          "gap": "DPS_GAP",
+          "absolute": 0.18549999999999045,
+          "relative": 0.0008715241806850061,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -50236,8 +50326,8 @@
       "id": "skill-poe1_triggersummonedancestorahuana",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 54.81804348386764,
+      "status": "PASS",
+      "maxRelErrPct": 0.0005158228664271996,
       "metrics": {
         "Speed": {
           "absolute": 0,
@@ -50252,21 +50342,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 132.84125,
-          "relative": 0.5481804348386764,
-          "gap": "DPS_GAP",
+          "absolute": 0.0012499999999988631,
+          "relative": 0.000005158228664271996,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 132.84125,
-          "relative": 0.5481804348386764,
-          "gap": "DPS_GAP",
+          "absolute": 0.0012499999999988631,
+          "relative": 0.000005158228664271996,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 132.84125,
-          "relative": 0.5481804348386764,
-          "gap": "DPS_GAP",
+          "absolute": 0.0012499999999988631,
+          "relative": 0.000005158228664271996,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -50335,8 +50425,8 @@
       "id": "skill-poe1_triggersummonedancestorakoya",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 54.79268711807293,
+      "status": "PASS",
+      "maxRelErrPct": 0.0002794162435900036,
       "metrics": {
         "Speed": {
           "absolute": 0,
@@ -50351,21 +50441,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 122.56062499999999,
-          "relative": 0.5479268711807291,
-          "gap": "DPS_GAP",
+          "absolute": 0.0006249999999852207,
+          "relative": 0.000002794162435772972,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 91.92046875,
-          "relative": 0.5479268711807292,
-          "gap": "DPS_GAP",
+          "absolute": 0.0004687500000102318,
+          "relative": 0.0000027941624359000357,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 91.92046875,
-          "relative": 0.5479268711807292,
-          "gap": "DPS_GAP",
+          "absolute": 0.0004687500000102318,
+          "relative": 0.0000027941624359000357,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -50434,8 +50524,8 @@
       "id": "skill-poe1_triggersummonedancestorikiaho",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 54.79268711807291,
+      "status": "PASS",
+      "maxRelErrPct": 0.00027941624357729716,
       "metrics": {
         "Speed": {
           "absolute": 0,
@@ -50450,21 +50540,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 122.56062499999999,
-          "relative": 0.5479268711807291,
-          "gap": "DPS_GAP",
+          "absolute": 0.0006249999999852207,
+          "relative": 0.000002794162435772972,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 122.56062499999999,
-          "relative": 0.5479268711807291,
-          "gap": "DPS_GAP",
+          "absolute": 0.0006249999999852207,
+          "relative": 0.000002794162435772972,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 122.56062499999999,
-          "relative": 0.5479268711807291,
-          "gap": "DPS_GAP",
+          "absolute": 0.0006249999999852207,
+          "relative": 0.000002794162435772972,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -50533,8 +50623,8 @@
       "id": "skill-poe1_triggersummonedancestorkahuturoa",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 54.76532858190966,
+      "status": "PASS",
+      "maxRelErrPct": 0.0012577297977235126,
       "metrics": {
         "Speed": {
           "absolute": 0,
@@ -50549,21 +50639,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 163.28625,
-          "relative": 0.5476532858190966,
-          "gap": "DPS_GAP",
+          "absolute": 0.003750000000025011,
+          "relative": 0.000012577297977235127,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 163.28625,
-          "relative": 0.5476532858190966,
-          "gap": "DPS_GAP",
+          "absolute": 0.003750000000025011,
+          "relative": 0.000012577297977235127,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 163.28625,
-          "relative": 0.5476532858190966,
-          "gap": "DPS_GAP",
+          "absolute": 0.003750000000025011,
+          "relative": 0.000012577297977235127,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -50632,8 +50722,8 @@
       "id": "skill-poe1_triggersummonedancestorkaom",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 54.81804348386764,
+      "status": "PASS",
+      "maxRelErrPct": 0.0008597047773825756,
       "metrics": {
         "Speed": {
           "absolute": 0,
@@ -50648,21 +50738,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 132.84125,
-          "relative": 0.5481804348386764,
-          "gap": "DPS_GAP",
+          "absolute": 0.0012499999999988631,
+          "relative": 0.000005158228664271996,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 99.62843749999999,
-          "relative": 0.5481666795622383,
-          "gap": "DPS_GAP",
+          "absolute": 0.0015625000000056843,
+          "relative": 0.000008597047773825756,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 99.62843749999999,
-          "relative": 0.5481666795622383,
-          "gap": "DPS_GAP",
+          "absolute": 0.0015625000000056843,
+          "relative": 0.000008597047773825756,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -50731,8 +50821,8 @@
       "id": "skill-poe1_triggersummonedancestorkiloava",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 54.801865818039154,
+      "status": "PASS",
+      "maxRelErrPct": 0.003241596161939572,
       "metrics": {
         "Speed": {
           "absolute": 0,
@@ -50747,21 +50837,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 102.13937500000002,
-          "relative": 0.5480186581803915,
-          "gap": "DPS_GAP",
+          "absolute": 0.0006249999999852207,
+          "relative": 0.000003353375339869128,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 76.60453124999998,
-          "relative": 0.5480186581803914,
-          "gap": "DPS_GAP",
+          "absolute": 0.004531249999985221,
+          "relative": 0.00003241596161939572,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 76.60453124999998,
-          "relative": 0.5480186581803914,
-          "gap": "DPS_GAP",
+          "absolute": 0.004531249999985221,
+          "relative": 0.00003241596161939572,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -50830,8 +50920,8 @@
       "id": "skill-poe1_triggersummonedancestormaata",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 54.801865818039154,
+      "status": "PASS",
+      "maxRelErrPct": 0.003241596161939572,
       "metrics": {
         "Speed": {
           "absolute": 0,
@@ -50846,21 +50936,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 102.13937500000002,
-          "relative": 0.5480186581803915,
-          "gap": "DPS_GAP",
+          "absolute": 0.0006249999999852207,
+          "relative": 0.000003353375339869128,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 76.60453124999998,
-          "relative": 0.5480186581803914,
-          "gap": "DPS_GAP",
+          "absolute": 0.004531249999985221,
+          "relative": 0.00003241596161939572,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 76.60453124999998,
-          "relative": 0.5480186581803914,
-          "gap": "DPS_GAP",
+          "absolute": 0.004531249999985221,
+          "relative": 0.00003241596161939572,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -50929,8 +51019,8 @@
       "id": "skill-poe1_triggersummonedancestorrakiata",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 54.81804348386764,
+      "status": "PASS",
+      "maxRelErrPct": 0.0005158228664271996,
       "metrics": {
         "Speed": {
           "absolute": 0,
@@ -50945,21 +51035,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 132.84125,
-          "relative": 0.5481804348386764,
-          "gap": "DPS_GAP",
+          "absolute": 0.0012499999999988631,
+          "relative": 0.000005158228664271996,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 132.84125,
-          "relative": 0.5481804348386764,
-          "gap": "DPS_GAP",
+          "absolute": 0.0012499999999988631,
+          "relative": 0.000005158228664271996,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 132.84125,
-          "relative": 0.5481804348386764,
-          "gap": "DPS_GAP",
+          "absolute": 0.0012499999999988631,
+          "relative": 0.000005158228664271996,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -51028,8 +51118,8 @@
       "id": "skill-poe1_triggersummonedancestortawhanuku",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 54.79268711807291,
+      "status": "PASS",
+      "maxRelErrPct": 0.00027941624357729716,
       "metrics": {
         "Speed": {
           "absolute": 0,
@@ -51044,21 +51134,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 122.56062499999999,
-          "relative": 0.5479268711807291,
-          "gap": "DPS_GAP",
+          "absolute": 0.0006249999999852207,
+          "relative": 0.000002794162435772972,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 122.56062499999999,
-          "relative": 0.5479268711807291,
-          "gap": "DPS_GAP",
+          "absolute": 0.0006249999999852207,
+          "relative": 0.000002794162435772972,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 122.56062499999999,
-          "relative": 0.5479268711807291,
-          "gap": "DPS_GAP",
+          "absolute": 0.0006249999999852207,
+          "relative": 0.000002794162435772972,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -51127,8 +51217,8 @@
       "id": "skill-poe1_triggersummonedancestorutula",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 54.79268711807293,
+      "status": "PASS",
+      "maxRelErrPct": 0.0002794162435900036,
       "metrics": {
         "Speed": {
           "absolute": 0,
@@ -51143,21 +51233,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 122.56062499999999,
-          "relative": 0.5479268711807291,
-          "gap": "DPS_GAP",
+          "absolute": 0.0006249999999852207,
+          "relative": 0.000002794162435772972,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 91.92046875,
-          "relative": 0.5479268711807292,
-          "gap": "DPS_GAP",
+          "absolute": 0.0004687500000102318,
+          "relative": 0.0000027941624359000357,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 91.92046875,
-          "relative": 0.5479268711807292,
-          "gap": "DPS_GAP",
+          "absolute": 0.0004687500000102318,
+          "relative": 0.0000027941624359000357,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -59617,8 +59707,8 @@
       "id": "skill-poe1_vaallightningtrap",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 40.00021236758166,
+      "status": "PASS",
+      "maxRelErrPct": 0.1999999999979889,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -59651,9 +59741,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 470.8841666667,
-          "relative": 0.4000021236758166,
-          "gap": "DPS_GAP",
+          "absolute": 0.004166666700029964,
+          "relative": 0.0000035394596944284054,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -59722,8 +59812,8 @@
       "id": "skill-poe1_vaallightningtrapaltx",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 40.00021236758166,
+      "status": "PASS",
+      "maxRelErrPct": 0.1999999999979889,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -59756,9 +59846,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 470.8841666667,
-          "relative": 0.4000021236758166,
-          "gap": "DPS_GAP",
+          "absolute": 0.004166666700029964,
+          "relative": 0.0000035394596944284054,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -61259,8 +61349,8 @@
       "id": "skill-poe1_vaalsmite",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 43.996406962477856,
+      "status": "PASS",
+      "maxRelErrPct": 0.008805585256931273,
       "metrics": {
         "Speed": {
           "absolute": 0,
@@ -61275,21 +61365,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 448.1103125000001,
-          "relative": 0.4399580277329914,
-          "gap": "DPS_GAP",
+          "absolute": 0.08968749999996817,
+          "relative": 0.00008805585256931272,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 291.27570312500006,
-          "relative": 0.4399640696247786,
-          "gap": "DPS_GAP",
+          "absolute": 0.05429687499997726,
+          "relative": 0.00008201396078218767,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 291.27570312500006,
-          "relative": 0.4399640696247786,
-          "gap": "DPS_GAP",
+          "absolute": 0.05429687499997726,
+          "relative": 0.00008201396078218767,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -65183,8 +65273,8 @@
       "id": "skill-poe1_breachhandtrap",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 39.99999999999939,
+      "status": "PASS",
+      "maxRelErrPct": 0.1999999999979889,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -65217,9 +65307,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 129.09333333333,
-          "relative": 0.39999999999999386,
-          "gap": "DPS_GAP",
+          "absolute": 0.00333333332997654,
+          "relative": 0.00001032844452585181,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -65492,8 +65582,8 @@
       "id": "skill-poe1_wintertidebrand",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 100,
+      "status": "PASS",
+      "maxRelErrPct": 0.10000000000200049,
       "metrics": {
         "Speed": {
           "absolute": 0.0014285714285999784,
@@ -65526,9 +65616,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 1169.45,
-          "relative": 1,
-          "gap": "DPS_GAP",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -84844,10 +84934,94 @@
       "id": "support-poe1-catalog-poe1_generalscrysupport",
       "game": "poe1",
       "mode": "supports",
-      "reasonCode": "LUA_MIRAGE_SOURCE",
-      "status": "ERROR",
-      "maxRelErrPct": 0,
-      "metrics": {}
+      "status": "PASS",
+      "maxRelErrPct": 0.03669135531538297,
+      "metrics": {
+        "Speed": {
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
+          "comparison": "support-factor"
+        },
+        "SkillTriggerRate": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "AverageDamage": {
+          "absolute": 0.00016521437006739026,
+          "relative": 0.00033729149089142596,
+          "gap": null,
+          "comparison": "support-factor"
+        },
+        "TotalDPS": {
+          "absolute": 0.00026450382117437776,
+          "relative": 0.0003616328304165326,
+          "gap": null,
+          "comparison": "support-factor"
+        },
+        "CombinedDPS": {
+          "absolute": 0.0002683662231055539,
+          "relative": 0.0003669135531538297,
+          "gap": null,
+          "comparison": "support-factor"
+        },
+        "FullDPS": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "IgniteDPS": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "BleedDPS": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "TotalPoisonDPS": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "ImpaleDPS": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "CritChance": {
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
+          "comparison": "support-factor"
+        },
+        "CritMultiplier": {
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
+          "comparison": "support-factor"
+        },
+        "ManaCost": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "support-factor"
+        },
+        "LifeCost": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        }
+      }
     },
     {
       "id": "support-poe1-catalog-poe1_supportgenerosity",
@@ -90099,8 +90273,8 @@
       "id": "support-poe1-catalog-poe1_supportminefield",
       "game": "poe1",
       "mode": "supports",
-      "status": "GAP",
-      "maxRelErrPct": 48.148148148149005,
+      "status": "PASS",
+      "maxRelErrPct": 0.12234456678845063,
       "metrics": {
         "Speed": {
           "absolute": 0.002359502359491561,
@@ -90133,9 +90307,9 @@
           "comparison": "support-factor"
         },
         "CombinedDPS": {
-          "absolute": 0.9285714285714606,
-          "relative": 0.48148148148149006,
-          "gap": "DPS_GAP",
+          "absolute": 0.0000071030157140494765,
+          "relative": 0.0000036830451850626305,
+          "gap": null,
           "comparison": "support-factor"
         },
         "FullDPS": {
@@ -339994,13 +340168,13 @@
       "id": "skill-poe2_blackpowderblitzreservation",
       "game": "poe2",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
-      "maxRelErrPct": 100,
+      "status": "PASS",
+      "maxRelErrPct": 0.10000000000200049,
       "metrics": {
         "Speed": {
-          "absolute": 1.1428571428571144,
-          "relative": 0.799999999999996,
-          "gap": "SPEED_GAP",
+          "absolute": 0.0014285714285999784,
+          "relative": 0.0010000000000200049,
+          "gap": null,
           "comparison": "direct"
         },
         "SkillTriggerRate": {
@@ -340010,27 +340184,27 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 59.359306859750006,
-          "relative": 0.1636192295014296,
-          "gap": "DPS_GAP",
+          "absolute": 0.0006931402500072181,
+          "relative": 0.0000019105862187806376,
+          "gap": null,
           "comparison": "direct"
         },
         "AverageHit": {
-          "absolute": 59.359306859750006,
-          "relative": 0.1636192295014296,
-          "gap": "DPS_GAP",
+          "absolute": 0.0006931402500072181,
+          "relative": 0.0000019105862187806376,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 431.58043837108,
-          "relative": 0.8327321151627595,
-          "gap": "DPS_GAP",
+          "absolute": 0.0004383710800084373,
+          "relative": 8.458346213730311e-7,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 441.22055983022005,
-          "relative": 0.7675128814398294,
-          "gap": "DPS_GAP",
+          "absolute": 0.05055983021998145,
+          "relative": 0.00008794993821724597,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -340040,9 +340214,9 @@
           "comparison": "direct"
         },
         "IgniteDPS": {
-          "absolute": 9.640121459139998,
-          "relative": 0.17031980162974147,
-          "gap": "DPS_GAP",
+          "absolute": 0.050121459140001434,
+          "relative": 0.0008855362470588415,
+          "gap": null,
           "comparison": "direct"
         },
         "BleedDPS": {
@@ -340064,9 +340238,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 15,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -358675,8 +358849,8 @@
       "id": "skill-poe2_savagefury",
       "game": "poe2",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
-      "maxRelErrPct": 100,
+      "status": "PASS",
+      "maxRelErrPct": 0,
       "metrics": {
         "Spirit": {
           "absolute": 0,
@@ -358685,15 +358859,15 @@
           "comparison": "direct"
         },
         "SpiritReserved": {
-          "absolute": 30,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "SpiritUnreserved": {
-          "absolute": 30,
-          "relative": 0.09375,
-          "gap": "COST_RESOURCE_GAP",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         }
       }
@@ -363326,9 +363500,99 @@
       "id": "skill-poe2_summonspectre",
       "game": "poe2",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
-      "maxRelErrPct": 100,
+      "status": "PASS",
+      "maxRelErrPct": 0.4999999999995095,
       "metrics": {
+        "Speed": {
+          "absolute": 0.0033333333333300796,
+          "relative": 0.004999999999995095,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "SkillTriggerRate": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "AverageDamage": {
+          "absolute": 0.001533506599997736,
+          "relative": 0.000013602336874854612,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "TotalDPS": {
+          "absolute": 0.0010223377339997342,
+          "relative": 0.000013602336883741365,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "CombinedDPS": {
+          "absolute": 0.0010223377339997342,
+          "relative": 0.000013602336883741365,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "FullDPS": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "IgniteDPS": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "BleedDPS": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "TotalPoisonDPS": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "ImpaleDPS": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "CritChance": {
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "CritMultiplier": {
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "HitChance": {
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "ManaCost": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
+        "LifeCost": {
+          "absolute": 0,
+          "relative": null,
+          "gap": null,
+          "comparison": "direct"
+        },
         "Spirit": {
           "absolute": 0,
           "relative": 0,
@@ -363336,15 +363600,15 @@
           "comparison": "direct"
         },
         "SpiritReserved": {
-          "absolute": 50,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "SpiritUnreserved": {
-          "absolute": 50,
-          "relative": 0.16666666666666666,
-          "gap": "COST_RESOURCE_GAP",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         }
       }

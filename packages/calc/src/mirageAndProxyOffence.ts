@@ -1,3 +1,4 @@
+import { poe1AttachedBrands, poe1ProxyShowAverage } from './poe1/proxyDisplayPoe1.js';
 import type { ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
 /** Projectile sequences, proxy hit frequency and mirage contribution calculations. */
 import { type Build, type GemDefinition } from '@webpob/core';
@@ -229,6 +230,16 @@ export function computeProxySequence(input: ProxySequenceInput): ProxySequenceRe
       Math.max(0, Number(build.config.rawInputs?.witchhuntersPyreBurningDebuffs ?? 1) - 1));
   }
 
+  if (build.game === 'poe1' && activeSkillData) {
+    if (activeSkillData.showAverage) {
+      activeSkillData.showAverage = poe1ProxyShowAverage(true, effectiveSkillTypeSet,
+        effCooldown, Number(activeSkillData.trapCooldown));
+    }
+    if (activeDef.id === 'poe1_wintertidebrand') {
+      activeSkillData.attachedBrands = poe1AttachedBrands(skillDb.sum('BASE', 'BrandsAttachedLimit', flags, kwFlags),
+        Number(build.config.rawInputs?.BrandsAttachedToEnemy ?? build.config.rawInputs?.multiplierBrandsAttachedToEnemy));
+    }
+  }
   const attachedBrandsMult =
     effectiveSkillTypeSet.has('brand') && activeNameLower !== 'wintertide brand'
       ? Math.max(1, Math.round(skillDb.sum('BASE', 'BrandsAttachedLimit', flags, kwFlags)))
@@ -364,7 +375,7 @@ export function computeProxySequence(input: ProxySequenceInput): ProxySequenceRe
   ) {
     const heraldFreqInc = skillDb.sum(
       'INC',
-      ['HeraldStormFrequency', 'HeraldOfThunderHitFrequency', 'HitRate'],
+      ['HeraldStormFrequency', 'HeraldOfThunderHitFrequency', 'HitRate', 'PulseFrequencyPerPressure'],
       flags,
       kwFlags,
     );

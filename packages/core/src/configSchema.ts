@@ -228,6 +228,26 @@ function commonFields(game: GameId) {
 export const CONFIG_FIELDS = {
   poe1: {
     ...commonFields('poe1'),
+    nearbyNonGolemMinion: numericField({
+      ...poe1, id: 'poe1.nearbyNonGolemMinion', rawAliases: ['carrionGolemNearbyMinion'], max: 10, inherited: true,
+      labels: { zhCn: '附近非魔像召唤生物数量', en: 'Nearby non-golem minions', zhTw: '附近非魔像召喚物數量' },
+    }),
+    otherworldlyPressure: numericField({
+      ...poe1, id: 'poe1.otherworldlyPressure', rawAliases: ['heraldOfTheHivePressure'], max: 50,
+      labels: { zhCn: '异界压力层数', en: 'Otherworldly Pressure stacks', zhTw: '異界壓力層數' },
+    }),
+    raisedSpider: numericField({
+      ...poe1, id: 'poe1.raisedSpider', rawAliases: ['raiseSpidersSpiderCount'], max: 20, storageMax: Infinity,
+      labels: { zhCn: '蜘蛛数量', en: 'Raised spiders', zhTw: '蜘蛛數量' },
+    }),
+    spectralWolfCount: numericField({
+      ...poe1, id: 'poe1.spectralWolfCount', rawAliases: ['configSpectralWolfCount'], max: 10, storageMax: Infinity,
+      labels: { zhCn: '幽狼数量', en: 'Spectral wolves', zhTw: '幽狼數量' },
+    }),
+    nearbyEnemies: numericField({
+      ...poe1, id: 'poe1.nearbyEnemies', rawAliases: ['multiplierNearbyEnemies'], max: 100, storageMax: Infinity,
+      labels: { zhCn: '附近敌人数量', en: 'Nearby enemies', zhTw: '附近敵人數量' },
+    }),
     trinityResonance: POE1_TRINITY_RESONANCE_CONFIG_SPEC,
     unholyResonance: POE1_UNHOLY_RESONANCE_CONFIG_SPEC,
     bloodCharges: POE1_BLOOD_CHARGES_CONFIG_SPEC,
@@ -246,6 +266,10 @@ export const CONFIG_FIELDS = {
   },
   poe2: {
     ...commonFields('poe2'),
+    locustStacks: numericField({
+      ...poe2, id: 'poe2.locustStacks', rawAliases: ['multiplierLocustStacks', 'locustStacks'], max: 50,
+      labels: { zhCn: '蝗虫层数', en: 'Locust stacks', zhTw: '蝗蟲層數' },
+    }),
     festeringWounds: FESTERING_WOUNDS_CONFIG_SPEC,
     trinityResonance: POE2_TRINITY_RESONANCE_CONFIG_SPEC,
     bloodCharges: POE2_BLOOD_CHARGES_CONFIG_SPEC,

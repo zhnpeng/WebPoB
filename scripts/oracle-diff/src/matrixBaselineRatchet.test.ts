@@ -14,7 +14,20 @@ const gaps = new Set([null, 'MINOR_GAP', 'ZERO_VS_NONZERO', 'SPEED_GAP', 'DPS_GA
   'CRIT_HIT_GAP', 'COST_RESOURCE_GAP', 'DEFENCE_GAP']);
 type Probe = MatrixReport['probes'][number];
 
+const skillAndCarrierFixes = [
+  'skill-poe1_banealtx', 'skill-poe1_frostbombalty', 'skill-poe1_wintertidebrand', 'skill-poe1_icetrap',
+  'skill-poe1_summoncarriongolem', 'skill-poe1_triggersummonedancestorahuana', 'skill-poe1_frozensweep', 'support-poe1-catalog-poe1_generalscrysupport',
+  'skill-poe2_blackpowderblitzreservation', 'skill-poe2_summonspectre',
+];
+
 describe('versioned Oracle matrix', () => {
+  it('keeps the full catalog and the corrected skill and parent probes passing', () => {
+    expect(baseline.probes).toHaveLength(4347);
+    for (const id of skillAndCarrierFixes) {
+      expect(baseline.probes.find(p => p.id === id)?.status, id).toBe('PASS');
+    }
+  });
+
   it('pins both checkouts, trees and worker data without private paths, tokens or diagnostics', () => {
     expect(Object.keys(baseline).sort()).toEqual(['capabilities', 'probes', 'revisions', 'treeVersions', 'version']);
     expect(baseline.version).toBe(2);
@@ -75,11 +88,11 @@ describe('versioned Oracle matrix', () => {
     }));
     // PASS, GAP, MINOR_GAP, ZERO_MISMATCH, SKIP, ERROR
     expect(counts).toEqual([
-      ['poe1', 'skills', 488, 123, 1, 34, 178, 2],
-      ['poe1', 'supports', 265, 29, 0, 8, 1, 3],
+      ['poe1', 'skills', 524, 89, 1, 33, 178, 1],
+      ['poe1', 'supports', 267, 28, 0, 8, 1, 2],
       ['poe1', 'uniques', 1193, 82, 0, 24, 0, 5],
       ['poe1', 'mechanics', 14, 0, 0, 0, 0, 0],
-      ['poe2', 'skills', 351, 18, 0, 69, 180, 0],
+      ['poe2', 'skills', 354, 18, 0, 66, 180, 0],
       ['poe2', 'supports', 690, 12, 4, 2, 51, 0],
       ['poe2', 'uniques', 478, 16, 1, 13, 0, 1],
       ['poe2', 'mechanics', 11, 0, 0, 0, 0, 0],
@@ -146,6 +159,8 @@ const hasOracle = games.every(game => {
 
 it.runIf(hasOracle)('ratchets both live LuaJIT catalogs against the pinned baseline', async () => {
   const ids = [
+    ...skillAndCarrierFixes, 'skill-poe2_blinkreservation',
+    'support-poe1-catalog-poe1_supportbrandsupport', 'support-poe1-catalog-poe1_supporttriggerbowskillonbowattack',
     'skill-poe1_fireball', 'support-poe1-fasterattacks', 'unique-poe1-Astramentis-Onyx%20Amulet',
     'skill-poe2_fireball', 'support-poe2-rapidcastingi', 'unique-poe2-Goldrim-Felt%20Cap',
     'skill-poe1_animateweaponaltx', 'skill-poe1_manifestdancingdervishes', 'skill-poe1_vaalflickerstrike',
@@ -164,6 +179,19 @@ it.runIf(hasOracle)('ratchets both live LuaJIT catalogs against the pinned basel
   expect(shard.probes.map(p => p.id).sort()).toEqual(ids.sort());
   expect(shard.capabilities).toEqual(baseline.capabilities);
   const lookup = (id: string) => report.results.find(row => row.id === id)!;
+  for (const id of skillAndCarrierFixes) expect(lookup(id).status, id).toBe('PASS');
+  expect(lookup('skill-poe1_banealtx').web?.CombinedDPS).toBeCloseTo(1179.71);
+  expect(lookup('skill-poe1_frostbombalty').web?.AverageDamage).toBeCloseTo(4021.35);
+  expect(lookup('skill-poe1_frozensweep').oracle?.skillId).toBe('FrozenSweep');
+  expect(lookup('skill-poe2_summonspectre').web?.SpiritReserved).toBe(50);
+  expect(lookup('skill-poe2_blackpowderblitzreservation').web?.IgniteDPS).toBeCloseTo(56.6, 0);
+  expect(lookup('skill-poe2_blinkreservation').activation?.differences).toContainEqual(
+    expect.objectContaining({ metric: 'Speed' }));
+  for (const suffix of ['supportbrandsupport', 'supporttriggerbowskillonbowattack']) {
+    const parent = lookup('support-poe1-catalog-poe1_' + suffix).carrier!;
+    expect(parent.oracle?.ok, parent.reason).toBe(true);
+    expect(parent.webSkill).toBeTruthy();
+  }
   for (const id of ['skill-poe1_animateweaponaltx', 'skill-poe1_manifestdancingdervishes', 'skill-poe1_vaalflickerstrike']) {
     const row = lookup(id);
     expect(row.oracle?.TotalDPS).toBeGreaterThan(0);

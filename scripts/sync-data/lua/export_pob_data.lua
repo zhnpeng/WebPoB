@@ -567,6 +567,24 @@ local function extractLevelSnapshot(ge, ss, level)
     out.sdata = { manaMultiplier = lvl.manaMultiplier }
   end
   if isPoe2 then
+    if stats.always_ignite and stats.always_ignite ~= 0 then
+      out.cmods = { { n = "EnemyIgniteChance", t = "BASE", v = 100 } }
+      if stats["global_chance_to_blind_on_hit_%"] then
+        table.insert(out.cmods, { n = "BlindChance", t = "BASE", v = stats["global_chance_to_blind_on_hit_%"] })
+      end
+      local conversion = stats["active_skill_base_physical_damage_%_to_convert_to_fire"]
+      if conversion then
+        table.insert(out.cmods, { n = "SkillPhysicalDamageConvertToFire", t = "BASE", v = conversion })
+      end
+    end
+    -- CalcOffence.lua handles fixed animation time before the cooldown-limited cast branch.
+    if stats.spell_cast_time_cannot_be_modified and stats.action_attack_or_cast_time_uses_animation_length then
+      out.cmods = out.cmods or {}
+      table.insert(out.cmods, { n = "CooldownDoesNotLimitSkillSpeed", t = "FLAG", v = true })
+      if lvl.critChance and stats.secondary_minimum_base_physical_damage then
+        table.insert(out.cmods, { n = "CritChance", t = "OVERRIDE", v = lvl.critChance })
+      end
+    end
     -- Compact flags use WebPoB's bit layout (Hit = 4, Ignite = 131072).
     local hit = stats["support_stronger_ignites_hit_damage_+%_final"]
     local ignite = stats["support_stronger_ignites_ignite_effect_+%_final"]
@@ -763,7 +781,8 @@ local function extractLevelSnapshot(ge, ss, level)
               end
             end
           end
-          local value = sv
+          -- Boolean stats use the value supplied by SkillStatMap, not the presence bit.
+          local value = sk == "always_ignite" and (mapEntry.value or 100) or sv
           if isPoe2 and sk == "base_number_of_projectiles" and type(m) == "table" and m.name == "ProjectileCount" then
             value = value + (mapEntry.base or 0)
           end
@@ -805,11 +824,16 @@ end
 
 -- PoE 2 reuses enum values for renamed types. The reverse lookup built by
 -- pairs() can return either alias, so prefer the 1.0 names on both sides.
-local poe2TypeNames = {}
+local canonicalTypes = {}
+for name, id in pairs(SkillType) do canonicalTypes[id] = name end
 if isPoe2 and type(SkillType) == "table" then
   for _, name in ipairs({ "Hit", "ShieldSkill", "Strike", "TriggersOtherSkill", "TriggeredByTrap" }) do
-    if SkillType[name] then poe2TypeNames[SkillType[name]] = name end
+    if SkillType[name] then canonicalTypes[SkillType[name]] = name end
   end
+end
+
+local function symbolicType(id)
+  return assert(canonicalTypes[id], "Unknown "..game.." SkillType: "..tostring(id))
 end
 
 local function typeNames(types, ordered)
@@ -818,11 +842,11 @@ local function typeNames(types, ordered)
   if ordered then
     -- Support expressions are postfix programs. Preserve order and repeats.
     for _, id in ipairs(types) do
-      names[#names + 1] = assert(poe2TypeNames[id] or SkillTypeName[id])
+      names[#names + 1] = symbolicType(id)
     end
   else
     for id, enabled in pairs(types) do
-      if enabled then names[#names + 1] = assert(poe2TypeNames[id] or SkillTypeName[id]) end
+      if enabled then names[#names + 1] = symbolicType(id) end
     end
     table.sort(names)
   end
@@ -873,10 +897,11 @@ local function exportAdditionalEffect(effect)
     rec.tags = rec.stypes or emptyArray
     if not ss or effect.hideFromSideBar then return rec end
   else
-    rec.stypes = effect.skillTypes
-    rec.reqTypes = effect.requireSkillTypes
-    rec.excTypes = effect.excludeSkillTypes
-    rec.addTypes = effect.addSkillTypes
+    rec.stypes = typeNames(effect.skillTypes)
+    rec.mstypes = typeNames(effect.minionSkillTypes)
+    rec.reqTypes = typeNames(effect.requireSkillTypes, true)
+    rec.excTypes = typeNames(effect.excludeSkillTypes, true)
+    rec.addTypes = typeNames(effect.addSkillTypes, true)
   end
   if not effect.levels then return rec end
   local target = effect.levels[20] and 20 or 1
@@ -994,10 +1019,11 @@ for _, gemKey in ipairs(gemKeys) do
           end
           exportPoe2Compatibility(rec, ge, additional)
         else
-          rec.stypes = ge.skillTypes
-          rec.reqTypes = ge.requireSkillTypes
-          rec.excTypes = ge.excludeSkillTypes
-          rec.addTypes = ge.addSkillTypes
+          rec.stypes = typeNames(ge.skillTypes)
+          rec.mstypes = typeNames(ge.minionSkillTypes)
+          rec.reqTypes = typeNames(ge.requireSkillTypes, true)
+          rec.excTypes = typeNames(ge.excludeSkillTypes, true)
+          rec.addTypes = typeNames(ge.addSkillTypes, true)
         end
         if ge.skillData then
           rec.sdata = {}

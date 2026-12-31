@@ -265,6 +265,15 @@ export function poe1SpiderWeapon(gemLevel: number, requirements: readonly number
   };
 }
 
+// Data/Minions.lua Ancestral*Minion. The default attack ignores attack speed
+// when calculating its base damage and uses the actor's level up to 85.
+// MeleeAtAnimationSpeedUnique has a 25% less attack speed modifier.
+const ancestorMelee = new Set(['akoya', 'kaom', 'kiloava', 'maata', 'utula']);
+const ancestorDamage = new Map<string, number>([
+  ['ahuana', 1.3], ['akoya', 1.2], ['ikiaho', 1.2], ['kahuturoa', 1.6], ['kaom', 1.3],
+  ['kiloava', 1], ['maata', 1], ['rakiata', 1.3], ['tawhanuku', 1.2], ['utula', 1.2],
+]);
+
 /** Selected monster skills use their own flags, base damage and cooldowns. */
 export function resolvePoe1SelectedMinion(
   gem: GemInstance | undefined,
@@ -274,6 +283,25 @@ export function resolvePoe1SelectedMinion(
   playerLevel = 85,
 ): Poe1SelectedMinion | undefined {
   if (!gem) return undefined;
+  // BoneGolemMultiAttack averages the last four of six combo hits. The catalog
+  // already includes its 160% base multiplier. Other selected actions do not use the combo.
+  if (/^poe1_summoncarriongolem(?:alt[xy])?$/.test(gem.gemId) && (gem.skillMinionSkill ?? 1) === 1) {
+    for (const [name, value] of [['Speed', 200], ['Damage', 20]] as const) {
+      db.addMod({ name, type: 'MORE', value: Math.floor(value / 1.5), flags: ModFlag.Attack,
+        keywordFlags: 0, source: 'Minion: BoneGolemMultiAttack' });
+    }
+    return undefined;
+  }
+  const ancestor = /^poe1_triggersummonedancestor([a-z]+)$/.exec(gem.gemId)?.[1];
+  const multiplier = ancestor && ancestorDamage.get(ancestor);
+  if (multiplier && !gem.skillMinionSkill) {
+    const damage = POE1_ALLY_DAMAGE[Math.max(1, Math.min(85, playerLevel)) - 1]! * multiplier;
+    return { profile: {
+      physicalMin: Math.round(damage * 0.8), physicalMax: Math.round(damage * 1.2),
+      attacksPerSecond: ancestorMelee.has(ancestor) ? 0.75 : 1, critChance: 5, critMultiplier: 130, baseLevel: gemLevel,
+      modFlags: ModFlag.Attack | ModFlag.Hit | (ancestor === 'ahuana' ? ModFlag.Projectile : ModFlag.Melee),
+    } };
+  }
   const monster = gem.skillMinion ?? (gem.skillMinionSkill === 2 && /^poe1_summonragingspirit(?:altx)?$/.test(gem.gemId)
     ? 'SummonedRagingSpirit' : undefined);
   if (!monster) return undefined;

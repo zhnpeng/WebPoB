@@ -1,6 +1,11 @@
 /** Server-tick quantization and cadence for triggered skills. */
 import { clamp, POB_SERVER_TICK_SEC } from './actorRuntimeTypes.js';
 
+/** Cooldown-limited commands and triggers resume on the first eligible server tick. */
+export function cooldownTicks(seconds: number, tick = POB_SERVER_TICK_SEC): number {
+  return Math.max(1, Math.ceil(seconds / tick - 1e-9));
+}
+
 export interface TriggeredSkillRateInput {
   /** Base trigger cooldown in seconds (e.g. `0.15` for PoE 1 Cast On Critical Strike). */
   cooldown: number;
@@ -91,7 +96,7 @@ export function computeTriggeredSkillRate(input: TriggeredSkillRateInput): Trigg
 
   const rawCooldown = input.cooldown / cdrFactor;
   // Subtract tiny IEEE-754 epsilon so exact multiples like 0.297 / 0.033 don't round up to 10 ticks
-  const serverTicks = Math.max(1, Math.ceil(rawCooldown / serverTickSec - 1e-9));
+  const serverTicks = cooldownTicks(rawCooldown, serverTickSec);
   const effectiveCooldown = serverTicks * serverTickSec;
   const triggerCap = 1 / effectiveCooldown;
   const effectiveTriggerRate = Math.min(triggerCap, attackCritRate) / linked;

@@ -1,4 +1,4 @@
-import { applyEmbankmentAuras } from './poe2/gemTagProducersPoe2.js';
+import { applyEmbankmentAuras, applyPoe2BlockSupport } from './poe2/gemTagProducersPoe2.js';
 import { MECHANIC_SOURCE } from './modDb.js';
 import { applySelfCurses } from './poe2/itemCurses.js';
 import { collectPoe2ExposureEffects } from './poe2/exposure.js';
@@ -538,11 +538,13 @@ function primePoe1SummonedMinionCounts(
   const phantasmLimByLv = (lv: number): number =>
     lv <= 3 ? 5 : lv <= 6 ? 6 : lv <= 9 ? 7 : lv <= 12 ? 8 : lv <= 16 ? 9 : lv <= 20 ? 10 : lv <= 25 ? 11 : lv <= 31 ? 12 : 13;
   const CONG_MORES = [30, 34, 38, 42, 44, 46, 48, 50, 52, 54, 56, 58, 60, 62, 64];
-  let totalNonVaalMinions = primePoe1GolemCounts(build, db, darkMonarchOnlyType);
+  const golems = primePoe1GolemCounts(build, db, darkMonarchOnlyType);
+  let totalNonVaalMinions = golems;
   let basePhantasmSum = 0;
   let hasTriggeredPhantasm = false;
   let bestPhantasmCong = 0;
   const countsByMinion = new Map<string, number>();
+  const globalEffects = new Set<string>();
   // Item-granted skills (e.g. Soulwrest `Triggered Summon Phantasm` in Weapon 1) are automatically
   // supported by all support gems socketed in the same item slot, even in separate unlinked groups.
   const slotCongMore = new Map<string, number>();
@@ -588,6 +590,14 @@ function primePoe1SummonedMinionCounts(
     for (const gm of grp.gems) {
       if (!gm.enabled || gm.enableGlobal1 === false) continue;
       let gd = getGemById('poe1', gm.gemId);
+      // These triggered item skills grant a global player effect without a Buff skill type.
+      if (gd && (gd.id === 'poe1_raisespiders' || gd.id === 'poe1_shieldshatter') && !globalEffects.has(gd.id)) {
+        globalEffects.add(gd.id);
+        const mods = resolveGemLevelEntry(gd, gemLevel(gm, gd))?.compiledMods ?? gd.compiledMods ?? [];
+        for (const mod of mods) {
+          if (mod.target === 'player') db.addMod({ ...mod, source: 'Aura/Buff: ' + gd.name.en });
+        }
+      }
       if (gd?.name.en.startsWith('Vaal ')) {
         const vaalDomination = gd.id === 'poe1_vaaldomination';
         const baseId = vaalDomination ? 'poe1_dominatingblowaltx' : gd.id.replace(/^poe1_vaal/, 'poe1_');
@@ -629,6 +639,11 @@ function primePoe1SummonedMinionCounts(
     if (hasDarkMonarchPhantasmDouble && phMore < 1.99) phMore *= 2;
     if (bestPhantasmCong > 0) phMore *= 1 + bestPhantasmCong / 100;
     totalNonVaalMinions += Math.floor((basePhantasmSum + db.sum('BASE', 'ActivePhantasmLimit')) * phMore + 1e-9);
+  }
+  // An explicit zero is a positioning choice. Only infer from eligible active groups when absent.
+  const nearby = CONFIG_FIELDS.poe1.nearbyNonGolemMinion.resolve(build.config);
+  if (nearby.state === 'absent') {
+    db.setMultiplier('NearbyNonGolemMinion', Math.min(10, Math.max(0, totalNonVaalMinions - golems)));
   }
   for (const stat of ['NonVaalSummonedMinion', 'SummonedMinion'] as const) {
     const count = db.getEvalContext().multipliers[stat] ?? totalNonVaalMinions;
@@ -1382,7 +1397,10 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   if (shieldLocalArmour > 0) db.setStat('ShieldArmour', shieldLocalArmour);
   if (shieldLocalEvasion > 0) db.setStat('ShieldEvasion', shieldLocalEvasion);
   mergeEnemyConditions(cfg, db, auraEnemyDb);
-  if (build.game === 'poe2') applyEmbankmentAuras(build, db);
+  if (build.game === 'poe2') {
+    applyEmbankmentAuras(build, db);
+    applyPoe2BlockSupport(build, db);
+  }
   if (typeof cfg.rawInputs?.multiplierMinionsInPresence === 'number') {
     const mpc = Math.max(0, cfg.rawInputs.multiplierMinionsInPresence);
     db.setMultiplier('MinionPresenceCount', mpc);

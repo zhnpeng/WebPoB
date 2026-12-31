@@ -1809,10 +1809,19 @@ function synthesizeGemDefinition(
   game: GameId,
   entry: CompactGemsPayload['gems'][number],
 ): GemDefinition {
+  // Keep postfix order and duplicates. A bad restriction must never turn into an unrestricted support.
+  for (const key of ['stypes', 'mstypes', 'reqTypes', 'excTypes', 'addTypes'] as const) {
+    const tokens = entry[key];
+    if (tokens !== undefined && (!Array.isArray(tokens) ||
+        tokens.some(token => typeof token !== 'string' || !/^[A-Za-z][A-Za-z0-9_]*$/.test(token)))) {
+      throw new TypeError(`Invalid symbolic SkillType in ${entry.id}.${key}`);
+    }
+  }
   const tagSet = new Set(entry.tags.map((t) => t.toLowerCase()));
   const stypeSet = new Set((entry.stypes ?? []).map((t) => t.toLowerCase()));
+  const heraldHive = game === 'poe1' && entry.id === 'poe1_heraldofthebreach';
   const heraldStorm = game === 'poe1' && entry.id === 'poe1_heraldofthunder';
-  const secondaryHerald = heraldStorm || (game === 'poe1' && entry.id === 'poe1_heraldofice');
+  const secondaryHerald = heraldStorm || heraldHive || (game === 'poe1' && entry.id === 'poe1_heraldofice');
   const isSpell = tagSet.has('spell') && !secondaryHerald;
   const isAttack = tagSet.has('attack') || (entry.cat !== 'support' && stypeSet.has('attack'));
   const hasMinionProfile = Boolean(entry.mb);

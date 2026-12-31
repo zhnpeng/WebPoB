@@ -70,8 +70,13 @@ export function isPoe2LineageSupport(
   );
 }
 
+function validSkillType(token: unknown): boolean {
+  return typeof token === 'string' && /^[A-Za-z][A-Za-z0-9_ -]*$/.test(token.trim());
+}
+
 /** Canonical case/separator-insensitive key for PoB `SkillType` & gem tag tokens. */
 export function normalizeSkillTypeToken(token: string): string {
+  if (typeof token !== 'string') return '';
   return token.trim().toLowerCase().replace(/[\s_-]+/g, '');
 }
 
@@ -123,6 +128,7 @@ export function doesTypeExpressionMatch(
   const stack: boolean[] = [];
 
   for (const rawToken of checkTypes) {
+    if (!validSkillType(rawToken)) return false;
     const upper = rawToken.trim().toUpperCase();
     if (upper === 'AND') {
       const b = stack.pop() ?? false;
@@ -438,6 +444,11 @@ export function canSupportActiveSkill(
     return false;
   }
 
+  // Fail closed for stale embedded effects, including malformed exclusions under NOT.
+  if ([support.requireSkillTypes, support.excludeSkillTypes, support.addSkillTypes,
+    active.skillTypes, active.minionSkillTypes].some(list => list && (!Array.isArray(list) || !list.every(validSkillType)))) {
+    return false;
+  }
   const activeFromItem = opts.activeIsFromItem ?? Boolean(active.fromItem);
   if (support.supportGemsOnly && activeFromItem) {
     return false;
