@@ -29,6 +29,16 @@ function mkMod(
   return { name, type, value, flags, keywordFlags, source };
 }
 
+function nonChaosToChaos(pct: number, source: string, flags = 0): Mod[] {
+  return ['Physical', 'Lightning', 'Cold', 'Fire'].map(type =>
+    mkMod(`${type}DamageConvertToChaos`, 'BASE', pct, source, flags));
+}
+
+function elementalAilmentChance(type: ModType, value: number, source: string, tags: ModTag[]): Mod[] {
+  return ['IgniteChance', 'FreezeChance', 'ShockChance'].map(name =>
+    ({ ...mkMod(name, type, value, source), tags }));
+}
+
 function perTribute(mod: Mod, divisor: string): Mod {
   return { ...mod, tags: [{ type: 'Multiplier', var: 'Tribute', div: Number(divisor) }] };
 }
@@ -419,11 +429,27 @@ const rules: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('WildwoodEmpowermentsFromCharms', 'FLAG', true, src)] },
   { pattern: /^Chaos Incarnate$/i,
     build: (_, src) => [
-      mkMod('NonChaosDamageConvertToChaos', 'BASE', 100, src, ModFlag.Attack),
+      ...nonChaosToChaos(100, src, ModFlag.Attack),
       mkMod('ChaosCanIgnite', 'FLAG', true, src, ModFlag.Attack),
       mkMod('IgniteToChaos', 'FLAG', true, src, ModFlag.Attack),
       mkMod('SkillData', 'LIST', 'IgniteToChaos=true', src, ModFlag.Attack),
     ] },
+  { pattern: /^All Attack Damage Converted to Chaos Damage$/i,
+    build: (_, src) => nonChaosToChaos(100, src, ModFlag.Attack) },
+  { pattern: /^(\d+(?:\.\d+)?)% of Non-Chaos (Attack )?Damage Converted to Chaos Damage$/i,
+    build: (m, src) => nonChaosToChaos(Number(m[1]), src, m[2] ? ModFlag.Attack : 0) },
+  { pattern: /^(?:You )?take no Extra Damage from Critical (?:Hits|Strikes)$/i,
+    build: (_, src) => [
+      mkMod('NoExtraDamageFromCrits', 'FLAG', true, src),
+      mkMod('ReduceCritExtraDamage', 'BASE', 100, src),
+    ] },
+  { pattern: /^Spells (?:which|that) cost Life Gain (\d+(?:\.\d+)?)% of Damage as Extra Physical Damage$/i,
+    build: (m, src) => [{
+      ...mkMod('DamageGainAsPhysical', 'BASE', Number(m[1]), src, ModFlag.Spell),
+      tags: [{ type: 'Condition', var: 'SpellCostsLife' }],
+    }] },
+  { pattern: /^(?:Gain|Grants)\s+Onslaught\s+during\s+Effect$/i,
+    build: (_, src) => [mkMod('Condition:Onslaught', 'FLAG', true, src)] },
   { pattern: /^Inevitable Attack Critical Hits$/i,
     build: (_, src) => [mkMod('InevitableCriticalHits', 'FLAG', true, src, ModFlag.Attack)] },
   { pattern: /^Hits with this Weapon penetrate infinite (Fire|Cold|Lightning|Chaos|Elemental) Resistance of ([a-z]+) monsters$/i,
@@ -1431,8 +1457,11 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('CharmFreeUseChance', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^Gain Physical Thorns damage equal to (\d+)% of Item Armour on Equipped Body Armour$/i,
-    build: (m, src) => [mkMod('ThornsPhysicalFromBodyArmour', 'BASE', Number(m[1]), src)],
+    pattern: /^Gain Physical Thorns damage equal to (\d+)% of (?:Item )?Armour on Equipped Body Armour$/i,
+    build: (m, src) => ['ThornsPhysicalMin', 'ThornsPhysicalMax'].map(name => ({
+      ...mkMod(name, 'BASE', 1, src),
+      tags: [{ type: 'PercentStat', stat: 'BodyArmourArmour', percent: Number(m[1]) }],
+    })),
   },
   {
     pattern: /^Gain no inherent bonus from (Strength|Dexterity|Intelligence)$/i,
@@ -4895,12 +4924,12 @@ const rules: readonly Poe2ParserRule[] = [
   },
   // Wyvern's Breath / Shapeshifting Elemental Ailment Chance (and other conditional Elemental Ailment Chance lines)
   {
-    pattern: /^(\d+)% (increased|reduced) chance to inflict Elemental Ailments(?: (if|while|against|for|per) .+)$/i,
+    pattern: /^\+?(\d+(?:\.\d+)?)% (?:(increased|reduced) )?chance to inflict Elemental Ailments(?: (?:if|while|against|for|per) .+)?$/i,
     build: (m, src) => {
       const { baseLine, tags } = parseConditionalSuffix(m[0]);
-      if (tags.length === 0 || baseLine === m[0]) return [];
-      const { type, value } = signedVal(m[1]!, m[2]!);
-      return [{ ...mkMod('ElementalAilmentChance', type, value, src), tags }];
+      if (!/Elemental Ailments$/i.test(baseLine)) return [];
+      const { type, value } = m[2] ? signedVal(m[1]!, m[2]) : { type: 'BASE' as const, value: Number(m[1]) };
+      return elementalAilmentChance(type, value, src, tags);
     },
   },
   // Bleeding Chance on Critical Hit with Attacks/Spells
@@ -5408,8 +5437,11 @@ const rules: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('NoInherentManaRegen', 'FLAG', true, src)],
   },
   {
-    pattern: /^Regenerate Mana equal to (\d+(?:\.\d+)?)% of maximum Life per second$/i,
-    build: (m, src) => [mkMod('ManaRegenFromLifePct', 'BASE', Number(m[1]), src)],
+    pattern: /^(?:Regenerate Mana equal to (\d+(?:\.\d+)?)% of maximum Life per second|Regenerate Mana per second equal to (\d+(?:\.\d+)?)% of maximum Life)$/i,
+    build: (m, src) => [{
+      ...mkMod('ManaRegen', 'BASE', 1, src),
+      tags: [{ type: 'PercentStat', stat: 'Life', percent: Number(m[1] ?? m[2]) }],
+    }],
   },
   // Wave 4V: Open Weakness presence speed, Lich Eternal Life, Rage regeneration & Armour defend rules
   {
@@ -5600,7 +5632,7 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('EquippedRingBonusEffect', 'INC', Number(m[1]), src)],
   },
   {
-    pattern: /^Your Critical Hit Chance cannot be Rerolled$/i,
+    pattern: /^Your Critical (?:Hit|Strike) Chance cannot be Rerolled$/i,
     build: (_, src) => [mkMod('CritChanceCannotBeRerolled', 'FLAG', true, src)],
   },
   {
@@ -5608,8 +5640,8 @@ const rules: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('BlockChanceIsLucky', 'FLAG', true, src)],
   },
   {
-    pattern: /^Enemies in your Presence Resist Elemental Damage based on their Lowest Resistance$/i,
-    build: (_, src) => [mkMod('EnemyResistElementalBasedOnLowest', 'FLAG', true, src)],
+    pattern: /^(?:Enemies in your Presence Resist Elemental Damage based on their Lowest (?:Elemental )?Resistance|Enemy Elemental Resistances are equal to their lowest Elemental Resistance)$/i,
+    build: (_, src) => [mkMod('EnemyResistLowestElement', 'FLAG', true, src)],
   },
   {
     pattern: /^Allies in your Presence Regenerate (\d+(?:\.\d+)?)% of their Maximum Life per second$/i,
@@ -6001,12 +6033,7 @@ const rules: readonly Poe2ParserRule[] = [
     pattern: /^(\d+)% (increased|reduced) Elemental Ailment Application if you have Shapeshifted to an Animal form Recently$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
-      return [
-        {
-          ...mkMod('ElementalAilmentChance', type, value, src),
-          tags: [{ type: 'Condition', var: 'ShapeshiftedToAnimalRecently' }],
-        },
-      ];
+      return elementalAilmentChance(type, value, src, [{ type: 'Condition', var: 'ShapeshiftedToAnimalRecently' }]);
     },
   },
   {

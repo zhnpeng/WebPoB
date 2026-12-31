@@ -28,6 +28,36 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
     expect(POE2_EXTRA_MOD_RULES.length).toBeGreaterThanOrEqual(150);
   });
 
+  it.each([
+    ['All Attack Damage Converted to Chaos Damage', 100, ModFlag.Attack],
+    ['100% of Non-Chaos Attack Damage Converted to Chaos Damage', 100, ModFlag.Attack],
+    ['25% of Non-Chaos Damage Converted to Chaos Damage', 25, 0],
+  ])('expands %s into source-specific damage conversions', (line, value, flags) => {
+    expect(parseModLine(line, 'Conversion', { game: 'poe2' })).toEqual(
+      ['Physical', 'Lightning', 'Cold', 'Fire'].map(type =>
+        expect.objectContaining({ name: `${type}DamageConvertToChaos`, type: 'BASE', value, flags })),
+    );
+  });
+
+  it.each([
+    ['+12% chance to inflict Elemental Ailments', 'BASE', 12],
+    ['40% increased chance to inflict Elemental Ailments', 'INC', 40],
+    ['20% reduced chance to inflict Elemental Ailments', 'INC', -20],
+  ])('parses %s for Ignite, Freeze, and Shock', (line, type, value) => {
+    expect(parseModLine(line, 'Ailments', { game: 'poe2' })).toEqual(
+      ['IgniteChance', 'FreezeChance', 'ShockChance'].map(name => expect.objectContaining({ name, type, value })),
+    );
+  });
+
+  it.each([
+    'Enemies in your Presence Resist Elemental Damage based on their Lowest Resistance',
+    'Enemy Elemental Resistances are equal to their lowest Elemental Resistance',
+  ])('parses %s using the Sacred Flame equipment flag', line => {
+    expect(parseModLine(line, 'Sacred Flame', { game: 'poe2' })).toEqual([
+      expect.objectContaining({ name: 'EnemyResistLowestElement', type: 'FLAG', value: true }),
+    ]);
+  });
+
   describe('P0 PoE 2 Keystones', () => {
     it('parses Chaos Inoculation (PoE 2 two-line wording)', () => {
       const mods = parseModLines(
@@ -1431,14 +1461,14 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
           '40% increased chance to inflict Elemental Ailments if you have Shapeshifted to an Animal form Recently',
           "Tree: Wyvern's Breath",
         ),
-      ).toEqual([
+      ).toEqual(['IgniteChance', 'FreezeChance', 'ShockChance'].map(name =>
         expect.objectContaining({
-          name: 'ElementalAilmentChance',
+          name,
           type: 'INC',
           value: 40,
           tags: [{ type: 'Condition', var: 'ShapeshiftedToAnimalRecently|Shapeshifted' }],
         }),
-      ]);
+      ));
       expect(
         parseModLine('10% chance to inflict Bleeding on Critical Hit with Attacks', 'Tree: Bleed Crit'),
       ).toEqual([
@@ -1859,7 +1889,8 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
         expect.objectContaining({ name: 'NoInherentManaRegen', type: 'FLAG', value: true }),
       ]);
       expect(parseModLine('Regenerate Mana equal to 6% of maximum Life per second', 'Tree')).toEqual([
-        expect.objectContaining({ name: 'ManaRegenFromLifePct', type: 'BASE', value: 6 }),
+        expect.objectContaining({ name: 'ManaRegen', type: 'BASE', value: 1,
+          tags: [{ type: 'PercentStat', stat: 'Life', percent: 6 }] }),
       ]);
 
       // gemBonus.ts plural & spelling normalization (Warcries/Totems/Minions/Golems/Channelled)
@@ -2376,14 +2407,14 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
           '40% increased Elemental Ailment Application if you have Shapeshifted to an Animal form Recently',
           'Tree:35417',
         ),
-      ).toEqual([
+      ).toEqual(['IgniteChance', 'FreezeChance', 'ShockChance'].map(name =>
         expect.objectContaining({
-          name: 'ElementalAilmentChance',
+          name,
           type: 'INC',
           value: 40,
           tags: [{ type: 'Condition', var: 'ShapeshiftedToAnimalRecently' }],
         }),
-      ]);
+      ));
       expect(
         parseModLine(
           'Enemies Ignited by you permanently take 1% increased Fire Damage for each second they have ever been Ignited by you, up to a maximum of 10%',
