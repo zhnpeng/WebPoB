@@ -317,4 +317,41 @@ describe('PoE 1 global buffs and minion skills', () => {
     expect(calculateBuild(configure(build, { overrideBloodCharges: 99 })).offence.averageHit / zero.averageHit)
       .toBeCloseTo(1.75, 3);
   });
+
+  it.each(['poe1_vaalreap', 'poe1_vaalreapaltx'])('grants +4 maximum Blood Charges from a separate %s primary buff', id => {
+    const base = structuredClone(fromOracle('poe1_reap_three_blood_charges'));
+    delete base.config.rawInputs!.overrideBloodCharges;
+    delete base.config.rawInputs!.multiplierBloodCharges;
+    const baseOff = calculateBuild(base).offence;
+    expect(baseOff.averageHit).toBeCloseTo(531.06, 1);
+    expect(baseOff.lifeCost).toBe(92);
+
+    const withVaal = structuredClone(base);
+    withVaal.skills.push({
+      id: 'vaal-reap-buff',
+      label: '',
+      enabled: true,
+      gems: [gem(id, { enableGlobal1: true, enableGlobal2: false })],
+    });
+    const vaalOff = calculateBuild(withVaal).offence;
+    expect(runCalcSetup(withVaal).db.getEvalContext().multipliers.BloodCharge).toBe(9);
+    expect(vaalOff.averageHit).toBeCloseTo(713.39, 1);
+    expect(vaalOff.lifeCost).toBe(128);
+
+    // Duplicate Vaal Reap gems do not stack past +4 maximum Blood Charges, and disabling enableGlobal1 restores 5 charges.
+    const dupVaal = structuredClone(withVaal);
+    dupVaal.skills.push({
+      id: 'vaal-reap-dup',
+      label: '',
+      enabled: true,
+      gems: [gem('poe1_vaalreap', { enableGlobal1: true, enableGlobal2: false })],
+    });
+    expect(runCalcSetup(dupVaal).db.getEvalContext().multipliers.BloodCharge).toBe(9);
+
+    withVaal.skills[1]!.gems[0]!.enableGlobal1 = false;
+    const disabledOff = calculateBuild(withVaal).offence;
+    expect(runCalcSetup(withVaal).db.getEvalContext().multipliers.BloodCharge).toBe(5);
+    expect(disabledOff.averageHit).toBeCloseTo(531.06, 1);
+    expect(disabledOff.lifeCost).toBe(92);
+  });
 });

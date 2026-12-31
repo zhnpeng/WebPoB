@@ -42,14 +42,52 @@ function collectLiteralSources() {
     const name = relative(calcDir, path);
     const domain = name.split(/[\\/]/)[0];
     const game = domain === 'poe1' || domain === 'poe2' ? domain : undefined;
+    const varDecls = new Map<string, ts.Expression>();
+    const collectVars = (node: ts.Node) => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+        varDecls.set(node.name.text, node.initializer);
+      }
+      ts.forEachChild(node, collectVars);
+    };
+    collectVars(file);
+    const extractLiterals = (expr: ts.Expression, depth = 0): string[] => {
+      if (depth > 4) return [];
+      if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) return [expr.text];
+      if (ts.isParenthesizedExpression(expr)) return extractLiterals(expr.expression, depth + 1);
+      if (ts.isConditionalExpression(expr)) {
+        return [...extractLiterals(expr.whenTrue, depth + 1), ...extractLiterals(expr.whenFalse, depth + 1)];
+      }
+      if (
+        ts.isBinaryExpression(expr) &&
+        (expr.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+          expr.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+      ) {
+        return [...extractLiterals(expr.left, depth + 1), ...extractLiterals(expr.right, depth + 1)];
+      }
+      if (ts.isIdentifier(expr) && varDecls.has(expr.text)) {
+        return extractLiterals(varDecls.get(expr.text)!, depth + 1);
+      }
+      return [];
+    };
     const visit = (node: ts.Node) => {
-      if (ts.isPropertyAssignment(node) &&
-          (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) && node.name.text === 'source' &&
-          (ts.isStringLiteral(node.initializer) || ts.isNoSubstitutionTemplateLiteral(node.initializer))) {
-        const { text } = node.initializer;
+      let expr: ts.Expression | undefined;
+      if (
+        ts.isPropertyAssignment(node) &&
+        (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) &&
+        node.name.text === 'source'
+      ) {
+        expr = node.initializer;
+      } else if (ts.isShorthandPropertyAssignment(node) && node.name.text === 'source' && varDecls.has('source')) {
+        expr = varDecls.get('source');
+      }
+      if (expr) {
         const { line } = file.getLineAndCharacterOfPosition(node.getStart(file));
-        const key = `${game ?? 'shared'}:${text}`;
-        if (!sources.has(key)) sources.set(key, { source: text, location: `${name}:${line + 1}`, game });
+        for (const text of extractLiterals(expr)) {
+          // Internal breakdown routing tags (`calcOffence.ts:3850` `'mine'|'skill'|'twoHand'|'weapon'`) are never displayed as provenance labels.
+          if (text === 'mine' || text === 'skill' || text === 'twoHand' || text === 'weapon') continue;
+          const key = `${game ?? 'shared'}:${text}`;
+          if (!sources.has(key)) sources.set(key, { source: text, location: `${name}:${line + 1}`, game });
+        }
       }
       ts.forEachChild(node, visit);
     };
@@ -227,6 +265,17 @@ const templateSources = [
   ['poe1', 'Parent: AllyPhysicalMin'],
   ['poe2', 'Spectre: Screech (Primal Thunderbird)'],
   ['poe1', 'Tree: Iron Grip'],
+  ['poe2', 'Soul Eater (10 stacks)'],
+  ['poe1', 'Soul Eater (45 stacks)'],
+  ['poe2', 'Shield Block Override'],
+  ['poe1', 'Determined Survivor (Shield Block Override)'],
+  ['poe1', 'Aura/Buff: Defiance Banner (Rallying Icon)'],
+  ['poe2', 'Aura/Buff: Defiance Banner (Rallying Icon)'],
+  ['poe2', 'Focus Effect (-50% Focus: Antler Focus)'],
+  ['poe2', "Prospero's Coin: Hulking Form"],
+  ['poe2', 'Body Armour: The Iron Fortress'],
+  ['poe1', 'Necromantic Aegis (Shield): The Iron Fortress'],
+  ['poe1', 'Custom Modifiers (Allocates Iron Grip)'],
 ] as const;
 
 describe('with official source catalogs', () => {
@@ -254,5 +303,23 @@ describe('with official source catalogs', () => {
     const context = contexts.get(game);
     expect(findLeaks(source, 'template', game, context)).toEqual([]);
     expect(localizeBreakdownSource(source, 'en', game, context)).toBe(source);
+  });
+
+  it('localizes PoE 2 Soul Eater, Shield Block Override, and Rallying Icon with official CJK terms', () => {
+    const poe2Ctx = contexts.get('poe2');
+    const poe1Ctx = contexts.get('poe1');
+    expect(localizeBreakdownSource('Soul Eater (10 stacks)', 'zh-CN', 'poe2', poe2Ctx)).toBe('噬魂者 (10 层)');
+    expect(localizeBreakdownSource('Soul Eater (10 stacks)', 'zh-TW', 'poe2', poe2Ctx)).toBe('噬魂者 (10 層)');
+    expect(localizeBreakdownSource('Shield Block Override', 'zh-CN', 'poe2', poe2Ctx)).toBe('盾牌格挡率覆盖');
+    expect(localizeBreakdownSource('Shield Block Override', 'zh-TW', 'poe2', poe2Ctx)).toBe('盾牌格擋率覆蓋');
+    expect(localizeBreakdownSource('Determined Survivor (Shield Block Override)', 'zh-CN', 'poe1', poe1Ctx)).toBe(
+      '坚毅求存 (盾牌格挡率覆盖)',
+    );
+    expect(localizeBreakdownSource('Aura/Buff: Defiance Banner (Rallying Icon)', 'zh-CN', 'poe1', poe1Ctx)).toBe(
+      '光环/增益: 抗争之旗 (集结之兆)',
+    );
+    expect(localizeBreakdownSource('Aura/Buff: Defiance Banner (Rallying Icon)', 'zh-CN', 'poe2', poe2Ctx)).toBe(
+      '光环/增益: 抗争战旗 (奋发的偶像)',
+    );
   });
 });

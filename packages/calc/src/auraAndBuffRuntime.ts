@@ -1926,8 +1926,8 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
 
       const subGems: Array<{ def: GemDefinition; fromVaalGem: boolean }> = [];
       if (build.game === 'poe1' && /^Vaal\s+/i.test(rawDef.name.en)) {
-        // Cleave and Blight put the Vaal buff in the primary granted-effect slot.
-        const vaalFirst = rawDef.name.en === 'Vaal Blight' || /^poe1_vaalcleave(?:altx)?$/.test(rawDef.id);
+        // Blight, Cleave, and Reap put the Vaal buff in the primary granted-effect slot (`enableGlobal1`).
+        const vaalFirst = /^poe1_vaal(?:blight|cleave|reap)(?:alt[xy])?$/.test(rawDef.id);
         if ((vaalFirst ? gemInst.enableGlobal2 : gemInst.enableGlobal1) !== false) {
           const baseName = rawDef.name.en
             .replace(/^Vaal\s+Impurity\s+of\s+/i, 'Purity of ')
@@ -2146,9 +2146,10 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         const isReaperBuff = build.game === 'poe1' && Boolean(def.compiledMods?.some(isReaperMinionPenalty));
         const isGlobalBuff =
           isReaperBuff ||
-          (build.game === 'poe1' && ['vaal cleave', 'vaal cleave of rage', 'siphoning trap', 'summon holy relic'].includes(lowerGemName)) ||
+          (build.game === 'poe1' &&
+            (['siphoning trap', 'summon holy relic'].includes(lowerGemName) ||
+              /^poe1_vaal(?:blight|cleave|reap)(?:alt[xy])?$/.test(def.id))) ||
           (build.game === 'poe2' && ['mana tempest', 'mana battery', 'attrition'].includes(lowerGemName)) ||
-          (build.game === 'poe1' && lowerGemName === 'vaal blight') ||
           isItemGuard ||
           (build.game === 'poe1' && (tags.has('buff') || (isPoe1ItemSkill && skillTypes.has('buff'))) &&
             Boolean(def.compiledMods?.some(mod => mod.target === 'player'))) ||
@@ -2271,7 +2272,8 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         };
 
         const buffId = isReaperBuff ? 'Summon Reaper debuff' :
-          /^poe1_vaalcleave(?:altx)?$/.test(def.id) ? 'Vaal Cleave buff' : def.id;
+          /^poe1_vaalcleave(?:altx)?$/.test(def.id) ? 'Vaal Cleave buff' :
+          /^poe1_vaalreap(?:altx)?$/.test(def.id) ? 'Vaal Reap buff' : def.id;
         const prev = deduped.get(buffId);
         const multiplier = candidate.zeroSocketedReservation ? 0 : candidate.enlightenMult;
         const previousMultiplier = prev?.zeroSocketedReservation ? 0 : prev?.enlightenMult ?? 1;

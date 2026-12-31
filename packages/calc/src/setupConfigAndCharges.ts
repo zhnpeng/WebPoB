@@ -602,6 +602,14 @@ function primePoe1SummonedMinionCounts(
   }
 }
 
+export function syncPoe1BloodCharges(cfg: BuildConfig, db: ModDB): void {
+  const bloodMax = Math.max(0, 5 + db.sum('BASE', 'BloodChargesMax'));
+  const blood = cfg.rawInputs?.useBloodCharges === false ? 0 : Math.min(bloodMax,
+    configCount(cfg, 'overrideBloodCharges') ?? configCount(cfg, 'multiplierBloodCharges') ?? bloodMax);
+  db.setMultiplier('BloodCharge', blood);
+  db.setStat('BloodChargesMax', bloodMax);
+}
+
 export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPrimingResult {
   const {
     build, cfg, db, flaskEval,
@@ -635,11 +643,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     db.setMultiplier('EnemyPresenceSeconds', presence);
     auraEnemyDb.setMultiplier('EnemyPresenceSeconds', presence);
   } else {
-    const bloodMax = Math.max(0, 5 + db.sum('BASE', 'BloodChargesMax'));
-    const blood = cfg.rawInputs?.useBloodCharges === false ? 0 : Math.min(bloodMax,
-      configCount(cfg, 'overrideBloodCharges') ?? configCount(cfg, 'multiplierBloodCharges') ?? bloodMax);
-    db.setMultiplier('BloodCharge', blood);
-    db.setStat('BloodChargesMax', bloodMax);
+    syncPoe1BloodCharges(cfg, db);
     db.setMultiplier('SteelShardConsumed', Math.min(12,
       configCount(cfg, 'multiplierSteelShardConsumed') ?? configCount(cfg, 'shardsConsumed') ?? 0));
   }

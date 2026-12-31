@@ -292,6 +292,7 @@ const ITEM_NAME_PROVENANCE_PREFIX_RE =
 const QUALIFIER_TAG_LABELS: Record<string, [string, string, string]> = {
   'strength requirements': ['力量需求', 'Strength Requirements', '力量需求'],
   'essence of virtue': ['美德精华', 'Essence of Virtue', '美德精髓'],
+  'shield block override': ['盾牌格挡率覆盖', 'Shield Block Override', '盾牌格擋率覆蓋'],
   'projectile speed': ['投射物速度', 'Projectile Speed', '投射物速度'],
   'attack speed': ['攻击速度', 'Attack Speed', '攻擊速度'],
   'cast speed': ['施法速度', 'Cast Speed', '施放速度'],
@@ -823,6 +824,30 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string?]> = {
   'decay inflicted': ['施加腐朽', 'Decay Inflicted', '施加腐朽'],
   'no decay inflicted': ['未施加腐朽', 'No Decay Inflicted', '未施加腐朽'],
   'fully broken armour': ['完全破甲', 'Fully Broken Armour', '完全破甲'],
+  'soul eater': ['噬魂者', 'Soul Eater', '噬魂者'],
+  'shield block override': ['盾牌格挡率覆盖', 'Shield Block Override', '盾牌格擋率覆蓋'],
+  'determined survivor': ['坚毅求存', 'Determined Survivor', '堅毅求存'],
+  'the scales of justice': ['正义之鳞', 'The Scales of Justice', '正義之鱗'],
+  'unholy trinity': ['不洁三体（辅）', 'Unholy Trinity', '不潔三體輔助'],
+  'shock effect': ['感电效果', 'Shock Effect', '感電效果'],
+  'skill maximum shock effect': ['技能最大感电效果', 'Skill maximum shock effect', '技能最大感電效果'],
+  'pinnacle boss': ['巅峰首领', 'Pinnacle Boss', '巔峰頭目'],
+  'map boss': ['地图首领', 'Map Boss', '地圖頭目'],
+  jewel: ['珠宝', 'Jewel', '珠寶'],
+  'skittering stone': ['飞掠石', 'Skittering Stone', '飛掠之石'],
+  'guardian turtle': ['守护之龟', 'Guardian Turtle', '守護之龜'],
+  'minions gain added resistances from player': [
+    '召唤生物获得角色抗性加成',
+    'Minions gain added Resistances from player',
+    '召喚物獲得角色抗性加成',
+  ],
+  'hulking form': ['雄伟英姿', 'Hulking Form', '雄偉英姿'],
+  'weeping wounds': ['泣血创伤', 'Weeping Wounds', '泣血創傷'],
+  'mana burn': ['魔力燃烧', 'Mana Burn', '魔力燃燒'],
+  pin: ['定身', 'Pin', '定身'],
+  'focus effect': ['法器效果', 'Focus Effect', '法器效果'],
+  'thaumaturgical infusion': ['奇术灌注', 'Thaumaturgical Infusion', '奇術灌注'],
+  'silver flask': ['真银药剂', 'Silver Flask', '真銀藥劑'],
 };
 
 const ITEM_SOURCE_LABELS: Record<string, [string, string, string?]> = {
@@ -885,6 +910,7 @@ const PREFIX_PROVENANCE_LABELS: ReadonlyArray<[string, [string, string, string]]
   ['Elemental Relic: ', ['元素圣物', 'Elemental Relic', '元素聖物']],
   ['Minion keystone: ', ['召唤物核心天赋', 'Minion keystone', '召喚物核心天賦']],
   ['Lightning Mastery: ', ['闪电专精', 'Lightning Mastery', '閃電專精']],
+  ["Prospero's Coin: ", ['普洛斯彼罗的硬币', "Prospero's Coin", '普洛斯彼羅的硬幣']],
   ['Item: ', ['装备', 'Item', '裝備']],
   ['Custom Mod: ', ['自定义词缀', 'Custom Mod', '自訂詞綴']],
 ];
@@ -952,13 +978,32 @@ function localizeTattooName(name: string, locale: Locale): string {
   return name;
 }
 
-function localizeProvenanceQualifier(text: string, locale: Locale, game?: GameId): string | undefined {
+function localizeProvenanceQualifier(
+  text: string,
+  locale: Locale,
+  game?: GameId,
+  context?: BreakdownSourceContext,
+): string | undefined {
   const key = text.toLowerCase();
   if (key === 'bonechill') return uiText(locale, '彻骨', text, '刺骨');
+  if (key === 'rallying icon') {
+    return game === 'poe2'
+      ? uiText(locale, '奋发的偶像', text, '奮發的偶像')
+      : uiText(locale, '集结之兆', text, '集結之兆');
+  }
   const exact = ownLabel(QUALIFIER_TAG_LABELS, key) ??
     ownLabel(EXACT_PROVENANCE_LABELS, key) ??
     ownLabel(ITEM_SOURCE_LABELS, key);
   if (exact) return uiText(locale, ...exact);
+  const allocates = text.match(/^Allocates\s+(.+)$/i);
+  if (allocates) {
+    const node = localizePassiveNodeName(allocates[1]!.trim(), locale, context);
+    return uiText(locale, `分配 ${node}`, text, `配置 ${node}`);
+  }
+  if (context) {
+    const passiveLoc = localizePassiveNodeName(text, locale, context);
+    if (passiveLoc !== text) return passiveLoc;
+  }
 
   if (/^(?:Lv\.\d+|[+-]?\d+(?:\.\d+)?%|×?\d+)$/.test(text)) return text;
   if (key === 'second form lv/qual') return uiText(locale, '第二形态等级／品质', text, '第二型態等級／品質');
@@ -1008,6 +1053,8 @@ function localizeSlotName(slot: string, locale: Locale): string {
   if (KNOWN_SLOTS.includes(slot as EquipmentSlotId)) {
     return getSlotLabel(locale, slot as EquipmentSlotId);
   }
+  if (slot.toLowerCase() === 'focus') return uiText(locale, '法器', 'Focus', '法器');
+  if (slot.toLowerCase() === 'shield') return uiText(locale, '盾牌', 'Shield', '盾牌');
   const extraSlot = slot.match(/^(Quiver|Arm)(?: (\d+))?$/);
   if (extraSlot) {
     const label = extraSlot[1] === 'Quiver' ? uiText(locale, '箭袋', 'Quiver', '箭袋') : uiText(locale, '手臂', 'Arm', '手臂');
@@ -1463,6 +1510,7 @@ function peelTrailingProvenanceSuffixes(
   input: string,
   locale: Locale,
   game?: GameId,
+  context?: BreakdownSourceContext,
 ): { core: string; suffix: string } {
   let core = input.trim();
   const localizedSuffixes: string[] = [];
@@ -1708,7 +1756,7 @@ function peelTrailingProvenanceSuffixes(
       const local = stage ? uiText(locale, `${stage[1]} 第 ${stage[2]} 阶段加成`, text, `${stage[1]} 第 ${stage[2]} 階段加成`)
         : minAttribute ? uiText(locale, `力量与智慧中的较低值 = ${minAttribute[1]}`, text, `力量與智慧中的較低值 = ${minAttribute[1]}`)
         : exposure ? uiText(locale, `基础 ${exposure[1]}`, text, `基礎 ${exposure[1]}`)
-        : localizeProvenanceQualifier(text, locale, game);
+        : localizeProvenanceQualifier(text, locale, game, context);
       if (local && !/^×?\d+$/.test(text)) {
         const compact = /^(Strength Requirements|Essence of Virtue)$/i.test(text);
         localizedSuffixes.unshift(compact ? `（${local}）` : ` (${local})`);
@@ -2038,6 +2086,7 @@ function localizeCoreSource(
         prefix === 'Mastery: ' ||
         prefix === 'Anoint: ' ||
         prefix === 'Minion keystone: ' ||
+        prefix === "Prospero's Coin: " ||
         prefix === 'Keystone: ';
       const isSpectrePrefixed = prefix === 'Spectre: ' || prefix === 'Companion: ' || prefix === 'Monster: ' || prefix === 'Minion: ';
       const className = prefix === 'Class: ' && game
@@ -2062,6 +2111,22 @@ function localizeCoreSource(
                   : rest;
       const sep = prefix === 'Item: ' && locale !== 'en' ? '：' : ': ';
       return `${uiText(locale, ...tuple)}${sep}${localizedRest}`;
+    }
+  }
+
+  const mNecroAegis = core.match(/^Necromantic Aegis \(([^)]+)\):\s*(.+)$/i);
+  if (mNecroAegis) {
+    const rawSlot = mNecroAegis[1]!;
+    const slotText = localizeSlotName(rawSlot, locale);
+    const locItem = localizeItemNameIfKnown(mNecroAegis[2]!, locale, game, rawSlot, context);
+    return `${uiText(locale, '灵能护盾', 'Necromantic Aegis', '靈能護盾')} (${slotText}): ${locItem}`;
+  }
+
+  for (const slot of KNOWN_SLOTS) {
+    const slotPrefix = `${slot}: `;
+    if (core.startsWith(slotPrefix)) {
+      const rest = core.slice(slotPrefix.length).trim();
+      return `${localizeSlotName(slot, locale)}: ${localizeItemNameIfKnown(rest, locale, game, slot, context)}`;
     }
   }
 
@@ -2289,6 +2354,6 @@ export function localizeBreakdownSource(
 ): string {
   const cleaned = stripPoe2Markup(rawSource).replace(/\bFourUnique\w+\b/gi, id => plannerUniqueLabel(id, locale, context));
   if (locale === 'en') return cleaned;
-  const { core, suffix } = peelTrailingProvenanceSuffixes(cleaned, locale, game ?? context?.build?.game);
+  const { core, suffix } = peelTrailingProvenanceSuffixes(cleaned, locale, game ?? context?.build?.game, context);
   return stripPoe2Markup(`${localizeCoreSource(core, locale, game, context)}${suffix}`);
 }
