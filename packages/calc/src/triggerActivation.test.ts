@@ -116,3 +116,19 @@ it('requires both a payload and a wand attack for PoE 1 Spellslinger', () => {
   build.skills[1]!.slot = 'Weapon 1 Swap';
   expect(calculateBuild(build).offence.triggerRate).toBe(0);
 });
+
+it('keeps independent clocks and excludes blocked mirrors before selecting an item grant', () => {
+  const blocked = { ...action('a', 2), sourceItemId: 'wand' };
+  const live = { ...action('b', 3), sourceItemId: 'wand', cooldownKey: 'shared' };
+  const second = { ...live, instance: 'c', slot: 2 };
+  const subscriber = action('d');
+  const summary = solveTriggerActivation({ game: 'poe2', activeSet: 1, actions: [blocked, live, second, subscriber],
+    edges: [edge(live, subscriber)], reservations: [{ owner: activationKey(blocked), resource: 'spirit',
+      units: 1, free: 0, requested: 10, paid: 0, deficit: 10, blocks: true }] });
+  const [a, b, c, d] = [blocked, live, second, subscriber].map(entry => summary.byKey[activationKey(entry)]!);
+  expect(a!.grantOwnerKey).toBe(b!.grantOwnerKey);
+  expect(a!.cooldownKey).not.toBe(b!.cooldownKey);
+  expect(b!.cooldownKey).toBe(c!.cooldownKey);
+  expect(b!.grantOwnerKey).not.toBe(c!.grantOwnerKey);
+  expect(d!.events.hits).toBe(3);
+});

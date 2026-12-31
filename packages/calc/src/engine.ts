@@ -1,14 +1,8 @@
+import { synthesizeUnmountedTreeSkillGroups } from './grantedSkills.js';
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
-/**
- * Pure TypeScript Path of Building calculation engine (5-Stage Pipeline Orchestrator).
- *
- * Pipeline stages:
- *   1. `calcSetup.ts`       — Character base, passive tree/jewels/timeless/tattoos, items/runes/flasks, auras/curses, config
- *   2. `calcDefence.ts`     — Attributes, resource pools & conversions, mitigation, EHP & post-pool unique mechanics
- *   3. `calcOffence.ts`     — Active skill selection, support resolution, hits/crit/ailments/DoT/totems/meta/minions
- *   4. `calcBreakdown.ts`   — Post-offence leech caps, transparent Calcs Breakdown rows & tree node power deltas
- *   5. `calcSharedHelpers.ts` — Shared equipment, weapon-set, attribute/charge scaling & gem curve helpers
- */
+// Setup evaluates seed → presence_preliminary → preCurse → effects.
+// Resolve pools_conditions before defence_activation_offence. A changed
+// ally signature restarts from the same immutable weapon-set seed.
 import {
   getWeaponSlotsForSet,
   isShieldItemType,
@@ -230,10 +224,8 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
           break;
         }
         if (hasWeaponConstraint && !isSetWeaponCompatible(resolvedWeaponSet) && isSetWeaponCompatible(altSet)) {
-          return calculateBuildSingleWeaponSet({
-            ...inputBuild,
-            activeWeaponSet: altSet,
-          }, inputBuild.activeWeaponSet);
+          resolvedWeaponSet = altSet;
+          break;
         }
       }
     }
@@ -268,11 +260,46 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
   return calculateBuildSingleWeaponSet(inputBuild);
 }
 
+const poolConditions = ['LowMana', 'LowLife', 'FullLife'] as const;
+
+// A reservation can flip a condition after the first pool estimate. Rebuild
+// only when a pool modifier depends on a changed input. Never reuse a DB to
+// which defence has already appended conversions or recovery modifiers.
+export function evaluateDefencePhase(build: Build, checkpoint: () => CalcSetupResult) {
+  let setup = checkpoint();
+  let seen = 0;
+  for (;;) {
+    const { db } = setup;
+    const signature = () => poolConditions.reduce((mask, name, i) =>
+      db.getEvalContext().conditions[name] ? mask | (1 << i) : mask, 0);
+    const before = signature();
+    const def = runCalcDefence(build, setup);
+    const after = signature();
+    if (before === after) return { setup, def };
+    const changed = (name?: string) => poolConditions.some((key, i) =>
+      (key === name || 'On' + key === name) && ((before ^ after) & (1 << i)));
+    const affected = ['Armour', 'Evasion', 'EnergyShield', 'Life', 'Mana', 'Spirit'].some(name =>
+      db.rawMods(name).some(mod => changed(mod.condition?.var) ||
+        mod.tags?.some(tag => tag.type === 'Condition' && (changed(tag.var) || tag.varList?.some(changed)))));
+    if (!affected) return { setup, def };
+    seen |= 1 << before;
+    if (seen & (1 << after)) {
+      setup.warnings.push({ code: 'pool_condition_cycle', message: {
+        en: 'Resource conditions did not stabilize. Check your reservations.',
+        zh: '资源状态无法稳定，请检查保留设置。', zhTw: '資源狀態無法穩定，請檢查保留設定。',
+      } });
+      return { setup, def };
+    }
+    setup = checkpoint();
+    poolConditions.forEach((name, i) => setup.db.setCondition(name, Boolean(after & (1 << i))));
+  }
+}
+
 function calculateBuildSingleWeaponSet(build: Build, defaultWeaponSet = build.activeWeaponSet): CalcOutput {
-  setReservationDefaultWeaponSet(build, defaultWeaponSet);
   const evaluate = prepareCalcSetup(build);
-  const setup = evaluate();
-  const def = runCalcDefence(build, setup);
+  build = evaluate.build;
+  setReservationDefaultWeaponSet(build, defaultWeaponSet);
+  const { setup, def } = evaluateDefencePhase(build, evaluate);
   return finishPreparedCalculation(build, setup, def, undefined, evaluate, defaultWeaponSet);
 }
 
@@ -309,10 +336,9 @@ function finishPreparedCalculation(build: Build, setup: CalcSetupResult, def: Ca
       } });
       break;
     }
-    evaluate ??= prepareCalcSetup(build);
+    const replay = evaluate ??= prepareCalcSetup(build);
     life = nextLife;
-    setup = evaluate(detected, life);
-    def = runCalcDefence(build, setup);
+    ({ setup, def } = evaluateDefencePhase(build, () => replay(detected, life)));
     coverage = undefined;
   }
   const offence = computeOffence(
@@ -401,7 +427,7 @@ export interface PreparedBuildOffenceRunner {
 
 /** Prepare immutable setup once; every candidate gets isolated modifier and actor buses. */
 export function prepareBuildOffenceRunner(build: Build, suppliedBaseline?: CalcOutput): PreparedBuildOffenceRunner {
-  const canReuse = canReuseSetup(build);
+  const canReuse = canReuseSetup(build) && !synthesizeUnmountedTreeSkillGroups(build).length;
   const diagnostics = { setupRuns: 1, reusedCandidates: 0, fullCandidates: 0 };
   if (!canReuse) {
     const baseline = suppliedBaseline ?? calculateBuild(build);
@@ -410,13 +436,11 @@ export function prepareBuildOffenceRunner(build: Build, suppliedBaseline?: CalcO
     return { baseline, diagnostics, canReuse, canReuseNodes: false, evaluateSkills: skills => full({ ...build, skills }), evaluateNodeMods: full };
   }
   setReservationDefaultWeaponSet(build, build.activeWeaponSet);
-  const initial = runCalcSetup(build);
+  const { setup: prepared, def: defence } = evaluateDefencePhase(build, prepareCalcSetup(build));
   const isolate = (source: CalcSetupResult): CalcSetupResult => ({ ...source,
     db: source.db.createChild(), auraMinionDb: source.auraMinionDb.clone(),
     auraEnemyDb: source.auraEnemyDb.clone(), warnings: [...source.warnings],
   });
-  const prepared = initial;
-  const defence = runCalcDefence(build, prepared);
   // Preserve bit-for-bit addition order: fractional/tag-scaled INC buckets keep the full pipeline.
   const orderSensitiveIncNames = new Set(prepared.db.entriesByPrefix('').filter(([, mods]) =>
     mods.some(mod => mod.type === 'INC' && (!Number.isSafeInteger(mod.value) || mod.tags?.length || mod.condition)))

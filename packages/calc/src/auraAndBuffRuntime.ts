@@ -150,6 +150,8 @@ export interface WatchersEyeEvaluatedLine {
 }
 
 export interface AuraAndWatchersEyeContext {
+  /** Republish scalar charge values after non-curse buffs and before clipping curses. */
+  refreshChargeLimits?: () => void;
   build: Build;
   activeFlaskSlots?: readonly EquipmentSlotId[];
   companionPresenceGroups?: Build['skills'];

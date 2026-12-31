@@ -526,20 +526,23 @@ function evalSingleConditionVar(varExpr: string, ctx?: ModEvalContext): boolean 
   }
   if (varExpr === 'AtMaxPowerCharges' || varExpr === 'HaveMaximumPowerCharges') {
     if (ctx.conditions.AtMaxPowerCharges || ctx.conditions.HaveMaximumPowerCharges) return true;
-    const cur = ctx.multipliers.PowerCharge ?? ctx.multipliers.PowerCharges ?? 0;
-    const max = ctx.multipliers.PowerChargeMax ?? ctx.multipliers.MaxPowerCharge ?? 0;
+    const cur = resolveMultiplierValue('PowerCharge', ctx);
+    const max = ctx.multipliers.PowerChargeMax ?? ctx.multipliers.MaxPowerCharge ??
+      ctx.multipliers.PowerChargesMax ?? ctx.stats.PowerChargesMax ?? 0;
     return cur > 0 && max > 0 && cur >= max;
   }
   if (varExpr === 'AtMaxFrenzyCharges' || varExpr === 'HaveMaximumFrenzyCharges') {
     if (ctx.conditions.AtMaxFrenzyCharges || ctx.conditions.HaveMaximumFrenzyCharges) return true;
-    const cur = ctx.multipliers.FrenzyCharge ?? ctx.multipliers.FrenzyCharges ?? 0;
-    const max = ctx.multipliers.FrenzyChargeMax ?? ctx.multipliers.MaxFrenzyCharge ?? 0;
+    const cur = resolveMultiplierValue('FrenzyCharge', ctx);
+    const max = ctx.multipliers.FrenzyChargeMax ?? ctx.multipliers.MaxFrenzyCharge ??
+      ctx.multipliers.FrenzyChargesMax ?? ctx.stats.FrenzyChargesMax ?? 0;
     return cur > 0 && max > 0 && cur >= max;
   }
   if (varExpr === 'AtMaxEnduranceCharges' || varExpr === 'HaveMaximumEnduranceCharges') {
     if (ctx.conditions.AtMaxEnduranceCharges || ctx.conditions.HaveMaximumEnduranceCharges) return true;
-    const cur = ctx.multipliers.EnduranceCharge ?? ctx.multipliers.EnduranceCharges ?? 0;
-    const max = ctx.multipliers.EnduranceChargeMax ?? ctx.multipliers.MaxEnduranceCharge ?? 0;
+    const cur = resolveMultiplierValue('EnduranceCharge', ctx);
+    const max = ctx.multipliers.EnduranceChargeMax ?? ctx.multipliers.MaxEnduranceCharge ??
+      ctx.multipliers.EnduranceChargesMax ?? ctx.stats.EnduranceChargesMax ?? 0;
     return cur > 0 && max > 0 && cur >= max;
   }
   if (varExpr === 'AtMaxRage' || varExpr === 'HaveMaximumRage') {

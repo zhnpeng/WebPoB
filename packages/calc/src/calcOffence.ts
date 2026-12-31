@@ -1,3 +1,4 @@
+import { resolveOffencePresentation } from './offencePresentation.js';
 import { linkAttackClock, type AttackSource } from './poe1/activationPoe1.js';
 import { externalItemTriggers } from './poe2/activationPoe2.js';
 import { combinePoe2WeaponHits } from './poe2/dualWieldHits.js';
@@ -16,11 +17,10 @@ export { resolveDynamicSupportModFlags } from './activeSkillResolver.js';
 import { resolveActiveSkill, resolveGroupActiveCandidates } from './activeSkillResolver.js';
 import { computeReservationAmounts } from './auraAndBuffRuntime.js';
 import { grantSourceId } from './grantedEffects.js';
-import { activationKey, groupActivation, solveTriggerActivation, type Identity, type Action,
+import { activationKey, groupActivation, solveTriggerActivation, candidateIdentity, type Action,
   type Edge, type TriggerActivationSummary, type ReservationIntent, settleReservations } from './triggerActivation.js';
 import type { CalcSetupResult } from './calcSetup.js';
 import type { CalcDefenceResult } from './calcDefence.js';
-import type { GroupActiveSkill } from './poe2/poe2SupportGrantedSkills.js';
 import { collectSquireSupportsForMainHand } from './multiPartAndMetaRuntime.js';
 import { buildOffenceBaseBuses, aggregateFullDps } from './fullDpsAggregator.js';
 import type { FullDpsGroupComponents } from './offenceRuntimeTypes.js';
@@ -425,17 +425,6 @@ export function* poe2EnergySourceCandidates(
 
 type Group = Build['skills'][number];
 
-function candidateIdentity(build: Build, group: Group, { def, inst, grant, supportInstanceId }: GroupActiveSkill): Identity {
-  const types = def.skillTypes ?? [];
-  const executor = types.includes('RemoteMined') ? 'mine' : types.includes('Trapped') || types.includes('ThrowsTrap') ? 'trap' :
-    types.includes('SummonsTotem') || types.includes('Totem') ? 'totem' : types.includes('Brand') ? 'brand' :
-    types.includes('Companion') ? 'companion' : def.minionBase && def.id !== 'poe2_skyfall' ? 'minion' : 'player';
-  return { game: build.game, treeVersion: build.tree.treeVersion, weaponSet: build.activeWeaponSet,
-    groupId: group.id, instance: inst.instanceId, slot: grant?.slot ?? 1,
-    variant: inst.variantId, effectId: grant?.effectId ?? def.grantedEffectId ?? def.id,
-    part: inst.skillPart ?? group.skillPart, statSet: inst.statSetIndex ?? group.statSetIndex, supportInstanceId, executor };
-}
-
 /** Collect unrounded producer events once per weapon-set evaluation. The
  * solver receives only values, never the temporary kernel cache or actor DBs. */
 export function prepareTriggerActivation(build: Build, setup: CalcSetupResult, defence: CalcDefenceResult,
@@ -493,6 +482,12 @@ export function prepareTriggerActivation(build: Build, setup: CalcSetupResult, d
         reason: !group.enabled ? 'disabled' : !valid ? 'wrong_set' : undefined,
         cadence: { kind: identity.executor === 'player' ? 'native' : 'proxy', useHz: 0 },
       };
+      // A sustained storm has periodic hits even without a player use
+      // clock. Preserve the separate event when no meta source is needed.
+      if (def.id === 'poe2_stormcaster' && (grant?.slot ?? 1) === 1) {
+        const interval = Number(def.skillData?.hitTimeOverride);
+        if (interval > 0) action.events = { hits: 1 / interval };
+      }
       if (energy && !def.skillData?.fromSupport) {
         action.cadence = { kind: 'trigger', triggerHz: energy.triggerRate, capHz: energy.triggerRateCap,
           source: energy.sourceKey, energy: { cost: energy.energyCostTotal, capacity: energy.capacity,
@@ -1049,7 +1044,7 @@ export function computeGroupOffence(
         const critChance = mainWeapon ? resolveItemEffectiveStats(mainWeapon, 'poe1').weaponStats?.critChance : undefined;
         if (critChance !== undefined) resolvedMinionBase = { ...resolvedMinionBase, critChance };
       }
-      groupMinionDb.setMultiplier('ParentPowerChargeMax', 3 + skillDb.sum('BASE', ['MaxPowerCharges', 'PowerChargesMax']));
+      groupMinionDb.setMultiplier('ParentPowerChargeMax', skillDb.getEvalContext().stats.PowerChargesMax ?? 3);
       groupMinionDb.setCondition('EnemyHasDeathmark', Boolean(raw.deathmarkDeathmarkActive));
       if (Number(raw.multiplierNearbyCorpse ?? 0) > 0) groupMinionDb.setCondition('CorpseNearby', true);
       for (const [key, value] of Object.entries(skillDb.getEvalContext().multipliers)) {
@@ -3528,9 +3523,6 @@ export function computeGroupOffence(
   if (eaBarrageProjToCancel > 1) dpsMult /= eaBarrageProjToCancel;
   // Keep cycle frequency exact. MORE buckets would round 1/3 to 0.33.
   hitRateForDps *= strikesPerUse * repeatRate;
-  if (activeDef.id === 'poe2_stormcaster' && hasDirectDamage) {
-    hitRateForDps *= 1 + Math.max(0, skillDb.sum('BASE', 'ActiveStormLimit'));
-  }
   if (cannotUseSkill || externalPreview) {
     hitRateForDps = 0;
     dpsMult = 0;
@@ -3827,6 +3819,53 @@ export function computeGroupOffence(
     (!castingBuff && !castingBuffPart && !placingForge && !placingTotem && !explicitHitFalsePoe2 &&
       (effectiveCanHit || effectiveSkillTypeSet.has('damage') || effectiveSkillTypeSet.has('hit'))) ||
     isFakeHitPoe2;
+  const hasHitTimeOverride =
+    typeof activeSkillData?.hitTimeOverride === 'number' && activeSkillData.hitTimeOverride > 0;
+  const selfCastCooldownDisablesAvg =
+    Boolean(baseSkillCooldown > 0) &&
+    !isTrapSkill &&
+    !isMineSkill &&
+    !(build.game === 'poe2' && Boolean(activeSkillData?.channelRelease));
+  const warcryMaxHitShowAvg =
+    (build.game === 'poe2' || isExertableMelee) &&
+    Boolean(
+      skillDb.getEvalContext().conditions.WarcryMaxHit ||
+        String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX',
+    );
+  const continuousThrow = build.game === 'poe1' && (isTrapSkill || isMineSkill) &&
+    baseSkillCooldown <= 0 && !activeSkillData?.trapCooldown;
+  const defaultShowAverage = (externalPreview && (Boolean(activeSkillData?.showAverage) ||
+    activeDef.id === 'poe2_triggeredexplosivetransmutationexplosionplayer' ||
+    activeDef.id === 'poe2_triggeredelementaldischargeplayer')) || !continuousThrow &&
+    activeDef.id !== 'poe2_infernalstep' &&
+    !hollowFormChannel && !sustainedFocus && !sustainedResonance &&
+    (Boolean(activeSkillData?.showAverage) || warcryMaxHitShowAvg) &&
+    triggerRate === undefined &&
+    !isPoe2CrossbowNonGrenade &&
+    (!hasHitTimeOverride || (build.game === 'poe1' && Boolean(activeSkillData?.requiresManaReservation))) &&
+    (!selfCastCooldownDisablesAvg || (build.game === 'poe1' && Boolean(activeSkillData?.requiresManaReservation)));
+  const heraldStormInterval = activeSkillData?.repeatFrequency;
+  const heraldStormSpeed = activeDef.id === 'poe1_heraldofthunder' && hitRateForDps > 0 &&
+    typeof heraldStormInterval === 'number' && heraldStormInterval > 0
+    ? Math.round(hitRateForDps * 100) / 100 : undefined;
+  const isPoe1InstantBuffDisplayZeroSpeed =
+    build.game === 'poe1' &&
+    heraldStormSpeed === undefined &&
+    !isAttack &&
+    effectiveSkillTypeSet.has('instant') &&
+    effectiveSkillTypeSet.has('buff') &&
+    triggerRate === undefined;
+  const defaultDisplaySpeed = heraldStormSpeed ?? (isPoe1InstantBuffDisplayZeroSpeed ? 0 : speed);
+  // A sustained storm has a hit interval but no player cast clock. Its
+  // capacity says nothing about simultaneous coverage of a single target.
+  const storm = activeDef.id === 'poe2_stormcaster';
+  const presentation = resolveOffencePresentation({
+    game: build.game, activeDef, activeSkillData, effectiveSkillTypeSet, isAttack,
+    externalPreview, effCooldown, hitRateForDps,
+    defaultShowAverage: storm || defaultShowAverage,
+    defaultDisplaySpeed: storm ? 0 : defaultDisplaySpeed,
+  });
+  const { displaySpeed } = presentation;
   const dotResult = computeAuthenticAilmentAndSkillDots({
     game: build.game,
     skillDb,
@@ -3838,7 +3877,8 @@ export function computeGroupOffence(
     hitDamageRangeByType: hasAilmentDamageSource ? damageByType : undefined,
     flags,
     keywordFlags: kwFlags,
-    speed: externalPreview && effCooldown && effCooldown > 0 ? 1 / effCooldown : hitRateForDps,
+    speed: presentation.ailmentRate,
+    singleApplicationPreview: presentation.ailmentSinglePreview,
     isGrenade: build.game === 'poe2' && effectiveSkillTypeSet.has('grenade'),
     hitChancePct: hitChance,
     critChancePct: critChance,
@@ -3949,19 +3989,6 @@ export function computeGroupOffence(
     : 0;
   const reservationDpsMult = cannotUseSkill ? 1 : 100 / (100 - enemyReservationPct);
 
-  const hasHitTimeOverride =
-    typeof activeSkillData?.hitTimeOverride === 'number' && activeSkillData.hitTimeOverride > 0;
-  const selfCastCooldownDisablesAvg =
-    Boolean(baseSkillCooldown > 0) &&
-    !isTrapSkill &&
-    !isMineSkill &&
-    !(build.game === 'poe2' && Boolean(activeSkillData?.channelRelease));
-  const warcryMaxHitShowAvg =
-    (build.game === 'poe2' || isExertableMelee) &&
-    Boolean(
-      skillDb.getEvalContext().conditions.WarcryMaxHit ||
-        String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX',
-    );
   const pureNonHitDotPoe2 =
     build.game === 'poe2' &&
     !effectiveCanHit &&
@@ -3971,19 +3998,7 @@ export function computeGroupOffence(
   const poisonWithoutHitPoe2 = isFakeHitPoe2 && isAttack && poisonDps > 0 &&
     (effectiveSkillTypeSet.has('createsgascloud') || activeSkillData?.poisonsWithoutHit ||
       activeSkillData?.poisonDurationIsSkillDuration);
-  const continuousThrow = build.game === 'poe1' && (isTrapSkill || isMineSkill) &&
-    baseSkillCooldown <= 0 && !activeSkillData?.trapCooldown;
-  const showAverage = (externalPreview && (Boolean(activeSkillData?.showAverage) ||
-    activeDef.id === 'poe2_triggeredexplosivetransmutationexplosionplayer' ||
-    activeDef.id === 'poe2_triggeredelementaldischargeplayer')) || !continuousThrow &&
-    activeDef.id !== 'poe2_infernalstep' &&
-    !hollowFormChannel && !sustainedFocus && !sustainedResonance &&
-    !pureNonHitDotPoe2 && !poisonWithoutHitPoe2 &&
-    (Boolean(activeSkillData?.showAverage) || warcryMaxHitShowAvg) &&
-    triggerRate === undefined &&
-    !isPoe2CrossbowNonGrenade &&
-    (!hasHitTimeOverride || (build.game === 'poe1' && Boolean(activeSkillData?.requiresManaReservation))) &&
-    (!selfCastCooldownDisablesAvg || (build.game === 'poe1' && Boolean(activeSkillData?.requiresManaReservation)));
+  const showAverage = presentation.showAverage && (externalPreview || (!pureNonHitDotPoe2 && !poisonWithoutHitPoe2));
   // Upstream PoB 2 CalcOffence.lua:4819: fakeHit damage feeds ailments only; AverageHit and HitDPS are 0.
   const effectiveAvgHit = isFakeHitPoe2 || cannotUseSkill ? 0 : avgHitWithCrit;
   const effectiveHitDps = isFakeHitPoe2 || cannotUseSkill ? 0 : hitDps;
@@ -4008,18 +4023,6 @@ export function computeGroupOffence(
           )) *
           cullMult * reservationDpsMult,
       );
-  const heraldStormInterval = activeSkillData?.repeatFrequency;
-  const heraldStormSpeed = activeDef.id === 'poe1_heraldofthunder' && hitRateForDps > 0 &&
-    typeof heraldStormInterval === 'number' && heraldStormInterval > 0
-    ? Math.round(hitRateForDps * 100) / 100 : undefined;
-  const isPoe1InstantBuffDisplayZeroSpeed =
-    build.game === 'poe1' &&
-    heraldStormSpeed === undefined &&
-    !isAttack &&
-    effectiveSkillTypeSet.has('instant') &&
-    effectiveSkillTypeSet.has('buff') &&
-    triggerRate === undefined;
-  const displaySpeed = heraldStormSpeed ?? (isPoe1InstantBuffDisplayZeroSpeed ? 0 : speed);
   const manaCost = resolvedManaCost;
   const manaPerSecond =
     resolvedManaPerSecond !== undefined

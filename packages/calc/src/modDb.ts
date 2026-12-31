@@ -380,13 +380,34 @@ export class ModDB {
 
   clone(): ModDB {
     const copy = new ModDB();
+    // Keep reference-based override priority and inherited MORE membership
+    // attached to the copied records, including flattened child scopes.
+    const inherited = this.getInheritedMoreMods();
+    const copies = this.parent || this.overridePriorities || inherited ? new Map<Mod, Mod>() : undefined;
+    function copyMod(mod: Mod) {
+      const existing = copies?.get(mod);
+      if (existing) return existing;
+      const record = { ...mod };
+      if (mod.condition) record.condition = { ...mod.condition };
+      if (mod.tags) record.tags = mod.tags.map(tag => {
+        const result = { ...tag };
+        // Only lists and distance ramps contain nested mutable data.
+        for (const key in result) {
+          const field = Reflect.get(result, key);
+          if (Array.isArray(field)) Reflect.set(result, key, field.map(v => Array.isArray(v) ? [...v] : v));
+        }
+        return result;
+      });
+      copies?.set(mod, record);
+      return record;
+    }
     const chain: ModDB[] = [];
     for (let db: ModDB | undefined = this; db; db = db.parent) chain.push(db);
     for (let i = chain.length - 1; i >= 0; i--) {
       for (const [key, list] of chain[i]!.store) {
         const bucket = copy.store.get(key);
-        if (bucket) bucket.push(...list);
-        else copy.store.set(key, [...list]);
+        if (bucket) bucket.push(...list.map(copyMod));
+        else copy.store.set(key, list.map(copyMod));
       }
     }
     for (let db: ModDB | undefined = this; db; db = db.parent) {
@@ -400,15 +421,27 @@ export class ModDB {
         const overrides = [...db.store.values()].flat().filter(mod => mod.type === 'OVERRIDE');
         const ranks = [...new Set(overrides.map(mod => db.overridePriorities?.get(mod) ?? 0))].sort((a, b) => a - b);
         for (const rank of ranks) {
-          for (const mod of overrides) if ((db.overridePriorities?.get(mod) ?? 0) === rank) priorities.set(mod, nextPriority);
+          for (const mod of overrides) if ((db.overridePriorities?.get(mod) ?? 0) === rank) priorities.set(copyMod(mod), nextPriority);
           nextPriority++;
         }
       }
       copy.overridePriorities = priorities.size ? priorities : null;
     }
-    const inherited = this.getInheritedMoreMods();
-    copy.inheritedMoreMods = inherited ? new Set(inherited) : null;
-    copy.setEvalContext(this.evalContext);
+    copy.inheritedMoreMods = inherited ? new Set([...inherited].map(copyMod)) : null;
+    const ctx = this.evalContext;
+    // Actor rows may be live query proxies, which structuredClone cannot copy.
+    function copyActors<T>(rows: Record<string, Record<string, T>>) {
+      return Object.fromEntries(Object.entries(rows).map(([actor, row]) => [actor, { ...row }]));
+    }
+    copy.setEvalContext({
+      ...ctx,
+      ...(ctx.actorStats && { actorStats: copyActors(ctx.actorStats) }),
+      ...(ctx.actorConditions && { actorConditions: copyActors(ctx.actorConditions) }),
+      ...(ctx.items && { items: structuredClone(ctx.items) }),
+      ...(ctx.baseFlags && { baseFlags: { ...ctx.baseFlags } }),
+      ...(ctx.skillNameAliases && { skillNameAliases: [...ctx.skillNameAliases] }),
+      ...(ctx.monsterTags && { monsterTags: [...ctx.monsterTags] }),
+    });
     return copy;
   }
 

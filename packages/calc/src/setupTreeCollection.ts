@@ -1,4 +1,4 @@
-import { sourceIds } from './modProvenance.js';
+import { passiveLineKey, semanticStat, sourceIds } from './modProvenance.js';
 import { refreshPoe2ItemRunesFromDataset } from './poe2/poe2RuneRuntime.js';
 /** Character, passive tree, cluster and socketed-jewel setup collection. */
 import type {
@@ -181,7 +181,7 @@ export function resolveActiveTreeNodes(build: Build, tree: PassiveTreeData): Set
 function recoverPassiveMods(
   parsed: Mod[], game: Build['game'], nodeId: number, source: string, version: string,
 ): void {
-  const sameScope = (a: Mod, b: Mod) => a.name === b.name && a.type === b.type &&
+  const sameScope = (a: Mod, b: Mod) => semanticStat(a.name) === semanticStat(b.name) && a.type === b.type &&
     a.flags === b.flags && a.keywordFlags === b.keywordFlags;
   if (game !== 'poe2' || !/^1[._]0(?:$|[._])/.test(version)) {
     // Historical tables have no condition evidence. Prefer a live grant in the same scope.
@@ -192,12 +192,9 @@ function recoverPassiveMods(
   const structured = poe2PassiveMods(nodeId, source, version);
   // Subtract occurrences, not just names. A conditional grant and an unconditional
   // grant can legitimately have the same name, value and flags on a single node.
-  const remaining = [...parsed];
+  const remaining = parsed.map(passiveLineKey);
   for (const mod of structured) {
-    const index = remaining.findIndex(other => sameScope(mod, other) &&
-      other.value === mod.value && other.target === mod.target &&
-      JSON.stringify(other.condition) === JSON.stringify(mod.condition) && other.omniDiv === mod.omniDiv &&
-      JSON.stringify(other.tags ?? []) === JSON.stringify(mod.tags ?? []));
+    const index = remaining.indexOf(passiveLineKey(mod));
     if (index < 0) parsed.push(mod);
     else remaining.splice(index, 1);
   }

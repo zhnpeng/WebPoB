@@ -42,18 +42,22 @@ it('selects the lightning grant ahead of conflicting cold aliases and uses its o
   expect(offence.hitDps / offence.averageHit).toBeCloseTo(5, 2);
 });
 
-it('gates the storm condition by weapon set and applies one extra limit to the hit frequency once', () => {
+it.each([0, 1])('gates Storm Caster by weapon set and separates capacity +%i from hit frequency', limit => {
   const build = single('poe2_stormcaster');
+  build.level = 90;
+  build.config = xmlToBuild('<PathOfBuilding2><Build level="90"/><Tree><Spec treeVersion="1_0"/></Tree><Config/></PathOfBuilding2>').config;
   const group = build.skills[0]!;
+  group.slot = 'Body Armour';
+  group.gems[0]!.skillIdAttr = 'ByrnabasTornadoColdPlayer';
   group.weaponSets = [2];
   expect(runCalcSetup(build).db.getEvalContext().conditions.EnemyInYourStorm).toBeFalsy();
   group.weaponSets = [1];
   const setup = runCalcSetup(build);
   for (const db of [setup.db, setup.auraEnemyDb]) expect(db.getEvalContext().conditions.EnemyInYourStorm).toBe(true);
-  setup.db.addMod({ name: 'ActiveStormLimit', type: 'BASE', value: 1, source: 'Storm Limit', flags: 0, keywordFlags: 0 });
+  setup.db.addMod({ name: 'ActiveStormLimit', type: 'BASE', value: limit, source: 'Storm Limit', flags: 0, keywordFlags: 0 });
   const result = computeOffence(build, setup.db, runCalcDefence(build, setup).defence);
-  expect(result.hitDps / result.averageHit).toBeCloseTo(10, 2);
-  expect(result.fullDps).toBeCloseTo(result.totalDps, 1);
+  expect(result).toMatchObject({ speed: 0, showAverage: true, totalDps: 59.64, hitDps: 298.2, fullDps: 298.2 });
+  expect(result.hitDps / result.averageHit).toBeCloseTo(5, 2);
   group.enabled = false;
   expect(runCalcSetup(build).auraEnemyDb.getEvalContext().conditions.EnemyInYourStorm).toBeFalsy();
 });
@@ -109,7 +113,7 @@ it.each([false, true])('calculates the linked storm, wand hit and explosion with
   const linked = calculateBuild(build).offence;
   expect(linked.mainSkillName.en).toBe('Storm Caster');
   expect(linked.averageHit).toBeGreaterThan(0);
-  expect([5, 10]).toContain(Math.round(linked.hitDps / linked.averageHit));
+  expect(linked.hitDps / linked.averageHit).toBeCloseTo(5, 2);
   storm.gems = storm.gems.slice(0, 1);
   expect(linked.hitDps).toBeGreaterThan(calculateBuild(build).offence.hitDps);
   const buff = build.skills[10]!;

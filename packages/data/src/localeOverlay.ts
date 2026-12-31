@@ -106,7 +106,7 @@ export function applyLocaleOverlayToClasses(game: GameId, classes: CharacterClas
 const nativeTreeLocales = new WeakMap<PassiveTreeData, Array<() => void>>();
 
 function restoreNativeTreeLocale(tree: PassiveTreeData): Array<() => void> {
-  for (const reset of nativeTreeLocales.get(tree) ?? []) reset();
+  for (const reset of (nativeTreeLocales.get(tree) ?? []).reverse()) reset();
   const restore: Array<() => void> = [];
   nativeTreeLocales.set(tree, restore);
   return restore;
@@ -154,22 +154,26 @@ const corrections: Record<string, TreeCorrection[]> = {
   ],
 };
 
-function correctTreeStats(tree: PassiveTreeData, version: string, locale: 'zh-CN' | 'zh-TW') {
+function correctTreeStats(tree: PassiveTreeData, version: string, locale: 'zh-CN' | 'zh-TW', restore: Array<() => void>) {
   const field = locale === 'zh-CN' ? 'statsZh' : 'statsZhTw';
   for (const [id, index, before, after] of corrections[[tree.game, version, locale].join('/')] ?? []) {
     const lines = tree.nodes[id]?.[field];
     const line = lines?.[index];
     if (!lines || !line) continue;
-    if (line === before) lines[index] = after;
-    else if ([17818, 23090, 56116, 58932].includes(id) && line.includes(before) && !line.includes(after)) {
-      lines[index] = line.replace(before, after);
+    const corrected = line === before ? after :
+      [17818, 23090, 56116, 58932].includes(id) && !line.includes(after) ? line.replace(before, after) : line;
+    if (corrected !== line) {
+      restore.push(() => { if (lines[index] === corrected) lines[index] = line; });
+      lines[index] = corrected;
     }
   }
 }
 
 export function applyLocaleOverlayToTree(tree: PassiveTreeData): void {
   const version = normalizeTreeVersion(tree.version);
-  correctTreeStats(tree, version, 'zh-CN');
+  const restore = restoreNativeTreeLocale(tree);
+  correctTreeStats(tree, version, 'zh-CN', restore);
+  correctTreeStats(tree, version, 'zh-TW', restore);
   const pack = overlayCache[tree.game]['zh-TW'];
   if (!pack) return;
   const scoped = pack.treeOverlays?.[version] ??
@@ -178,7 +182,6 @@ export function applyLocaleOverlayToTree(tree: PassiveTreeData): void {
   // cannot inherit it. Missing exact scopes fall back to the current tree's native text.
   const [major, minor] = version.split('_').map(Number);
   const newerPoe2 = tree.game === 'poe2' && (Number(major) >= 1 || (major === 0 && Number(minor) > 5));
-  const restore = tree.game === 'poe2' ? restoreNativeTreeLocale(tree) : undefined;
   const nodePack = tree.game === 'poe1' ? pack : scoped ?? (newerPoe2 ? undefined : pack);
   if (!nodePack) return;
   for (const node of Object.values(tree.nodes)) {
@@ -186,14 +189,14 @@ export function applyLocaleOverlayToTree(tree: PassiveTreeData): void {
     const twName = scoped?.nodes[key] ?? nodePack.nodes[key];
     if (twName) {
       const previous = node.name.zhTw;
-      restore?.push(() => { node.name.zhTw = previous; });
+      restore.push(() => { node.name.zhTw = previous; });
       node.name.zhTw = twName;
     }
     // A new grant can shift every subsequent effect, even when the node ID is stable.
     const twStats = scoped?.nodeStats[key] ?? nodePack.nodeStats[key];
     if (twStats && twStats.length > 0) {
       const previous = node.statsZhTw;
-      restore?.push(() => { node.statsZhTw = previous; });
+      restore.push(() => { node.statsZhTw = previous; });
       node.statsZhTw = traditionalStats(twStats, node);
     }
     if (node.masteryEffects) {
@@ -201,7 +204,7 @@ export function applyLocaleOverlayToTree(tree: PassiveTreeData): void {
         const twMe = scoped?.masteries?.[String(me.id)] ?? nodePack.masteries?.[String(me.id)];
         if (twMe && twMe.length > 0) {
           const previous = me.statsZhTw;
-          restore?.push(() => { me.statsZhTw = previous; });
+          restore.push(() => { me.statsZhTw = previous; });
           me.statsZhTw = traditionalStats(twMe, me);
         }
       }
@@ -213,19 +216,19 @@ export function applyLocaleOverlayToTree(tree: PassiveTreeData): void {
         const twOptName = scoped?.nodes[shadowKey] ?? nodePack.nodes[shadowKey];
         if (twOptName) {
           const previous = opt.nameZhTw;
-          restore?.push(() => { opt.nameZhTw = previous; });
+          restore.push(() => { opt.nameZhTw = previous; });
           opt.nameZhTw = twOptName;
         }
         const twOptStats = scoped?.nodeStats[shadowKey] ?? nodePack.nodeStats[shadowKey];
         if (twOptStats && twOptStats.length === opt.stats.length) {
           const previous = opt.statsZhTw;
-          restore?.push(() => { opt.statsZhTw = previous; });
+          restore.push(() => { opt.statsZhTw = previous; });
           opt.statsZhTw = traditionalStats(twOptStats, opt);
         }
       }
     }
   }
-  correctTreeStats(tree, version, 'zh-TW');
+  correctTreeStats(tree, version, 'zh-TW', restore);
 }
 
 export function applyLocaleOverlayToGems(game: GameId, gems: GemDefinition[]): void {

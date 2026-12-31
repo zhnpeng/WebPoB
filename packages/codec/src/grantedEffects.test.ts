@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { getGemById, registerGemsData } from '@webpob/data';
 import { expect, it } from 'vitest';
 import { buildToPobXml, xmlToBuild } from './pobCode.js';
 
@@ -31,4 +33,32 @@ it('keeps omitted defaults sparse when editing legacy switches beside higher slo
     'enableGlobal2="true"', 'enableGlobal4="false"', 'enableGlobal10="true"',
   ]);
   expect(xmlToBuild(xml).skills[0]!.gems[0]!.enableGlobalSlots).toEqual({ 2: true, 4: false, 10: true });
+});
+
+it('preserves empty imported maps and the selected effect when adding a support to a sparse XML group', () => {
+  registerGemsData('poe2', JSON.parse(readFileSync(
+    new URL('../../../apps/web/public/data/poe2-gems.json', import.meta.url), 'utf8')));
+  const build = xmlToBuild(`<PathOfBuilding2><Build level="90"/><Tree><Spec treeVersion="1_0"/></Tree>
+    <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1">
+    <Gem gemId="poe2_spark" nameSpec="Spark" level="20" enabled="true"/>
+    <Gem gemId="poe2_darkeffigy" nameSpec="Dark Effigy" level="20" enabled="true"
+      enableGlobal1="false" enableGlobal2="true" enableGlobal5="false"/>
+    </Skill></SkillSet></Skills><Items/><Config/></PathOfBuilding2>`);
+  const group = build.skills[0]!;
+  expect(group.gems[0]!.enableGlobalSlots).toEqual({});
+  group.gems.splice(1, 0, { instanceId: 'new', gemId: 'poe2_decayinghexsupport', level: 1, quality: 0, enabled: true });
+  group.gems[2]!.enableGlobal1 = true;
+  group.mainActiveSkillIndex = 3;
+  const effect = (g: typeof group) => g.gems.flatMap(gem =>
+    getGemById('poe2', gem.gemId)!.grants!.filter(grant => !grant.support &&
+      (!grant.global || (gem.enableGlobalSlots?.[grant.slot] ?? (gem.enableGlobalSlots === undefined || grant.slot === 1))))
+      .map(grant => grant.effectId))[g.mainActiveSkillIndex! - 1];
+  expect(effect(group)).toBe('DarkEffigyProjectilePlayer');
+  const xml = buildToPobXml(build);
+  expect(xml.match(/enableGlobal\d+="\w+"/g)).toEqual([
+    'enableGlobal2="true"', 'enableGlobal1="false"', 'enableGlobal2="true"', 'enableGlobal5="false"',
+  ]);
+  const restored = xmlToBuild(xml).skills[0]!;
+  expect(restored.gems.map(gem => gem.enableGlobalSlots)).toEqual([{}, { 2: true }, { 1: false, 2: true, 5: false }]);
+  expect(effect(restored)).toBe(effect(group));
 });

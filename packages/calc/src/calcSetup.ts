@@ -1,7 +1,8 @@
+import { synthesizeUnmountedTreeSkillGroups } from './grantedSkills.js';
 import { isSkillGroupValidForActiveWeaponSet } from './skillGroupEligibility.js';
 import { activeGrants, grantDefinition, hasEnabledEffect } from './grantedEffects.js';
 import { collectSetupEquipment } from './setupCollectionRuntime.js';
-import { extraMaxCharges, primeCombatStancesAndResources, primeSetupConfig } from './setupConfigAndCharges.js';
+import { primePreCurseCharges, primeCombatStancesAndResources, primeSetupConfig } from './setupConfigAndCharges.js';
 import { primePoe1GemTags, waveExposure } from './poe1/gemTagProducersPoe1.js';
 import { confluxOption, primePoe2GemTags } from './poe2/gemTagProducersPoe2.js';
 import { collectSetupTree } from './setupTreeCollection.js';
@@ -124,8 +125,11 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
 /** The tree, equipment and configuration above the first presence read are
  * invariant for a weapon set. Each replay starts with clean actor databases. */
 export function prepareCalcSetup(build: Build) {
-  const seed = collectSetupSeed(build);
-  return (allies?: DetectedAllyPresence, companionLife?: number) => evaluatePresence(seed, allies, companionLife);
+  const virtual = synthesizeUnmountedTreeSkillGroups(build);
+  const prepared = virtual.length ? { ...build, skills: [...build.skills, ...virtual] } : build;
+  const seed = collectSetupSeed(prepared);
+  const evaluate = (allies?: DetectedAllyPresence, companionLife?: number) => evaluatePresence(seed, allies, companionLife);
+  return Object.assign(evaluate, { build: prepared });
 }
 
 function collectSetupSeed(build: Build) {
@@ -1284,17 +1288,6 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
     db.addMod({ name: 'OfferingsAffectPlayer', type: 'FLAG', value: true, flags: 0, keywordFlags: 0,
       source: 'Triggered Offerings affect you' });
   }
-  if (build.game === 'poe1') {
-    const preMaxPower = Math.max(0, Math.round(3 + extraMaxCharges(db, 'Power')));
-    const preMaxFrenzy = Math.max(0, Math.round(3 + extraMaxCharges(db, 'Frenzy')));
-    const preMaxEndurance = Math.max(0, Math.round(3 + extraMaxCharges(db, 'Endurance')));
-    db.setStat('PowerChargesMax', preMaxPower);
-    db.setStat('FrenzyChargesMax', preMaxFrenzy);
-    db.setStat('EnduranceChargesMax', preMaxEndurance);
-    db.setMultiplier('PowerChargesMax', preMaxPower);
-    db.setMultiplier('FrenzyChargesMax', preMaxFrenzy);
-    db.setMultiplier('EnduranceChargesMax', preMaxEndurance);
-  }
   if (build.game === 'poe2') db.setCondition('GemlingQuality', db.flag('GemlingQuality'));
   primeCombatStancesAndResources(cfg, db, auraEnemyDb);
   if (build.game === 'poe2') {
@@ -1369,6 +1362,9 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
     db.setMultiplier('EnemyAffectedBySiphoningTrap', Number.isFinite(siphoningTargets) ? Math.max(0, siphoningTargets) : 0);
     db.setCondition('SiphoningTrapSiphoning', Boolean(raw?.conditionSiphoningTrapSiphoning ?? siphoningTargets > 0));
   }
+  const refreshChargeLimits = primePreCurseCharges({
+    build, cfg, db, allAllocatedNodeDefs, nonFlaskEquippedForUniques, initialMainGroup, uniqueGearResult,
+  });
   // Reservation consumes native PoB keys directly. Normalize aliases on a private copy.
   const auraInputs = { ...cfg.rawInputs };
   const bannerValour = numeric.bannerValour.storedValue(cfg);
@@ -1377,6 +1373,7 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
     auraInputs.elementalConfluxElement = confluxOption(auraInputs);
   }
   const auraEval = evaluateAurasAndWatchersEye({
+    refreshChargeLimits,
     build: { ...build, skills: attackAuraSkills.filter((g) => g.source !== 'Mercenary'),
       config: { ...cfg, rawInputs: auraInputs } },
     activeFlaskSlots: flaskEval.activeSlots,

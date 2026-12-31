@@ -1,5 +1,5 @@
 import { getWeaponSetForSlot, isSlotActiveForWeaponSet } from '@webpob/core';
-import type { Build, GameId, GemInstance, ModOrigin, ModType } from '@webpob/core';
+import type { Build, GameId, GemInstance, Mod, ModOrigin, ModType } from '@webpob/core';
 import { getGemById } from '@webpob/data';
 import { grantSourceId, orderedActiveEffects } from './grantedEffects.js';
 import type { EvaluatedStat, ModDB } from './modDb.js';
@@ -85,6 +85,35 @@ export function fromMechanic(mod: Source, mechanic: string): boolean {
   } catch {
     return false;
   }
+}
+
+const aliases: Record<string, string> = {
+  ColdTakenAsFire: 'ColdDamageTakenAsFire',
+  LightningTakenAsFire: 'LightningDamageTakenAsFire',
+  PhysTakenAsChaos: 'PhysicalDamageTakenAsChaos',
+  PhysTakenAsFire: 'PhysicalDamageTakenAsFire',
+};
+
+export function semanticStat(name: string): string {
+  return aliases[name] ?? name;
+}
+
+// Object property order differs between the parser and compiled tables.
+// Preserve array order and compare each occurrence separately.
+export function passiveLineKey(mod: Mod): string {
+  return JSON.stringify([semanticStat(mod.name), mod.type, mod.value, mod.flags, mod.keywordFlags,
+    mod.actor ?? 'player', mod.target ?? 'player', mod.condition, mod.omniDiv, mod.tags ?? []],
+    (_key, value) => value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+}
+
+export function treeOwnsStat(db: ModDB, stat: string, sourceId: string, nodeId: number,
+  type?: ModType, target: Mod['target'] = 'player'): boolean {
+  const name = semanticStat(stat);
+  const names = [name, ...Object.keys(aliases).filter(alias => aliases[alias] === name)];
+  return names.some(key => db.rawMods(key).some(mod => mod.sourceId === sourceId &&
+    (mod.sourceNodeId === undefined || mod.sourceNodeId === nodeId) &&
+    (mod.actor ?? 'player') === 'player' && (mod.target ?? 'player') === target && (!type || mod.type === type)));
 }
 
 /** Raw ownership prevents fallbacks even while a conditional line is inactive. */

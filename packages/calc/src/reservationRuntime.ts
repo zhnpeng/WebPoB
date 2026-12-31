@@ -256,7 +256,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         (lowerCurseMark === 'freezing mark' ||
           lowerCurseMark === 'voltaic mark' ||
           lowerCurseMark === 'pounce');
-      if (build.game === 'poe1' && appliedHexCount + appliedMarkCount >= curseLimit) return;
+      if (build.game === 'poe1' && !cand.ignoresCurseLimit && appliedHexCount + appliedMarkCount >= curseLimit) return;
       if (appliedCurseNamesLower.has(lowerCurseMark) && build.game === 'poe1') return;
       if (isMark) {
         if (appliedMarkCount >= 1 && !isPoe2SecondaryMarkBuff) return;
@@ -2109,15 +2109,12 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
   }
 
   // PASS 3: Resolve CurseLimit (including EnemyCurseLimit from Whispers of Doom / Sublime Vision / gear) and evaluate Curses/Marks
+  if (curseCandidates.length || curseOnHitEntries.length) ctx.refreshChargeLimits?.();
   curseLimit = playerDb.flag('CurseLimitIsMaximumPowerCharges')
-    ? Math.max(
-        1,
-        3 + Math.round(playerDb.sum('BASE', ['MaxPowerCharges', 'PowerChargesMax'])),
-      )
-    : Math.max(
-        1,
-        1 + Math.round(playerDb.sum('BASE', ['AdditionalCurse', 'CurseLimit', 'EnemyCurseLimit'])),
-      );
+    ? playerDb.getEvalContext().stats.PowerChargesMax ?? 3
+    : Math.max(0, Math.round(playerDb.override('EnemyCurseLimit') ??
+        (1 + playerDb.sum('BASE', ['AdditionalCurse', 'CurseLimit', 'EnemyCurseLimit']))));
+  playerDb.setStat('EnemyCurseLimit', curseLimit);
 
   for (const cand of curseCandidates) {
     evaluateCandidate(cand);
@@ -2379,12 +2376,8 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
               spellSpdInc += Math.floor(20 * onslaughtEff + 1e-9);
             }
           }
-          if (build.config.useFrenzyCharges && !hasStatSource(playerDb, 'Speed', 'INC', 'Frenzy')) {
-            const frenzyCount = Math.max(
-              0,
-              build.config.frenzyCharges ?? (3 + playerDb.sum('BASE', 'FrenzyChargesMax')),
-            );
-            spellSpdInc += frenzyCount * 4;
+          if (!hasStatSource(playerDb, 'Speed', 'INC', 'Frenzy')) {
+            spellSpdInc += (playerDb.getEvalContext().stats.FrenzyCharges ?? 0) * 4;
           }
           let echoSpeedMult = 1;
           let repeats = 1;

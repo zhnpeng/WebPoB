@@ -7,7 +7,7 @@ import { splitModDBIntoActorBuses } from './actorBusRuntime.js';
 import { applyPoe1VersatileCombatantCaps } from './reservationAndPoolKeystones.js';
 import {
   equipmentSlot, equipmentSpirit, fireOnly, fromMechanic, hasRawSourceMod, hasSourceMod,
-  itemOrigin, sourceIds,
+  itemOrigin, passiveLineKey, sourceIds, treeOwnsStat,
 } from './modProvenance.js';
 
 const base = (name: string, value: number, sourceId?: string): Mod => ({
@@ -143,4 +143,28 @@ describe('passive scope and ownership', () => {
     db.setEvalContext({ ...db.getEvalContext(), skillTypes: { TotemsAreBallistae: true } });
     expect(db.sum('INC', 'CritDamageBonusInc', 0, KeywordFlag.Totem)).toBe(30);
   });
+});
+
+it('matches raw tree semantics without claiming another actor, version, variant or same-name item', () => {
+  const db = new ModDB();
+  const id = sourceIds.tree('poe2', '1_0', 18348, 4, 'Altered Flesh');
+  const line: Mod = { ...base('ColdDamageTakenAsFire', 20, id), sourceNodeId: 18348,
+    tags: [{ type: 'Condition', var: 'Near' }] };
+  db.addMods([
+    { ...line, sourceId: sourceIds.item('poe2', 'Amulet', 'Altered Flesh') },
+    { ...line, sourceId: sourceIds.tree('poe2', '0_5', 18348, 4, 'Altered Flesh') },
+    { ...line, sourceId: sourceIds.tree('poe2', '1_0', 18348, 5, 'Altered Flesh') },
+    { ...line, target: 'enemy' }, { ...line, actor: 'minion' }, { ...line, sourceNodeId: 2 },
+  ]);
+  const owns = () => treeOwnsStat(db, 'ColdTakenAsFire', id, 18348, 'BASE');
+  expect(owns()).toBe(false);
+  db.addMod(line);
+  expect(owns()).toBe(true);
+  expect(db.sum('BASE', line.name)).toBe(0);
+  db.setCondition('Near', true);
+  expect(owns()).toBe(true);
+  expect(db.sum('BASE', line.name)).toBeGreaterThan(0);
+  expect(passiveLineKey(line)).toBe(passiveLineKey({ ...line, name: 'ColdTakenAsFire',
+    tags: [{ var: 'Near', type: 'Condition' }] }));
+  expect(passiveLineKey(line)).not.toBe(passiveLineKey({ ...line, tags: [] }));
 });

@@ -122,7 +122,7 @@ const POE1_NON_VAAL_MINION_LIMITS: Record<string, { kind: string; base: number |
 export function extraMaxCharges(db: ModDB, charge: 'Power' | 'Frenzy' | 'Endurance'): number {
   const stat = 'Max' + charge + 'Charges';
   const override = db.override([stat, charge + 'ChargesMax']);
-  return override === null ? db.sum('BASE', stat) : override - 3;
+  return override === null ? db.sum('BASE', [stat, charge + 'ChargesMax']) : override - 3;
 }
 
 export function elementalAvoidStats(build: Build, db: ModDB): readonly string[] {
@@ -660,6 +660,127 @@ export function syncPoe1BloodCharges(cfg: BuildConfig, db: ModDB): void {
     db.getEvalContext().conditions.Combat === false ? bloodMax : spec.resolve(cfg, { maxOverride: bloodMax }).value;
   db.setMultiplier('BloodCharge', blood);
   db.setStat('BloodChargesMax', bloodMax);
+}
+
+function usesAttackShrines(build: Build, initialMainGroup?: SkillGroup) {
+  return build.game === 'poe1' && Boolean(initialMainGroup?.gems.some((gem) =>
+    gem.enabled && ((getGemById('poe1', gem.gemId)?.modFlags ?? 0) & ModFlag.Attack)));
+}
+
+type ChargeInput = Pick<SetupConfigPrimingInput, 'build' | 'cfg' | 'db' | 'allAllocatedNodeDefs' |
+  'initialMainGroup' | 'nonFlaskEquippedForUniques' | 'uniqueGearResult'>;
+
+export function primePreCurseCharges(input: ChargeInput) {
+  const { build, cfg, db, initialMainGroup } = input;
+  const attackShrines = usesAttackShrines(build, initialMainGroup);
+  if (attackShrines && cfg.rawInputs?.buffResonatingShrine) {
+    const shrineEffMult = Math.max(0, 1 + db.sum('INC', ['ShrineBuffEffect', 'BuffEffectOnSelf']) / 100);
+    for (const charge of ['Power', 'Frenzy', 'Endurance']) db.addMod({ name: `Max${charge}Charges`,
+      type: 'BASE', value: Math.floor(shrineEffMult), flags: 0, keywordFlags: 0, source: 'Resonating Shrine' });
+  }
+  publishCharges(input, false);
+  return () => { publishCharges(input, false); };
+}
+
+// Preliminary and final passes replace scalar values. Only the final pass
+// adds the conversion modifier and the downstream charge bonuses.
+function publishCharges(input: ChargeInput, final: boolean) {
+  const { build, db, cfg, allAllocatedNodeDefs, nonFlaskEquippedForUniques, uniqueGearResult } = input;
+  const numeric = CONFIG_FIELDS[build.game];
+  const hasMasterfulForm = allAllocatedNodeDefs.some(
+    (n) => n.name.en.trim().toLowerCase() === 'masterful form',
+  );
+  const hasBadgeOfBrotherhood = (build.game === 'poe1' && db.flag('BadgeOfTheBrotherhood')) || nonFlaskEquippedForUniques.some(
+    (e) => e.item.name.trim().toLowerCase() === 'badge of the brotherhood',
+  );
+  const configuredChargeCount = (charge: 'Power' | 'Frenzy' | 'Endurance', value: number): number | undefined => {
+    const override = Number(cfg.rawInputs?.[`override${charge}Charges`]);
+    return Number.isFinite(override) ? Math.max(0, override) : value !== 3 ? value : undefined;
+  };
+  const baseMaxRage = 30;
+  const lifeIncToRagePct = build.game === 'poe1' ? db.sum('BASE', 'LifeIncAppliesToMaximumRagePct') : 0;
+  let convertedRage = 0;
+  if (lifeIncToRagePct > 0) {
+    const maximumRage = baseMaxRage + db.sum('BASE', 'MaximumRage');
+    const convertedInc = db.sum('INC', 'Life') * lifeIncToRagePct / 100;
+    convertedRage = Math.floor(maximumRage * (1 + convertedInc / 100) + 1e-9) - maximumRage;
+    if (final) db.addMod({
+      name: 'MaximumRage', type: 'BASE', value: convertedRage, flags: 0, keywordFlags: 0,
+      source: 'Maximum Life increases and reductions applied to Maximum Rage',
+    });
+  }
+  // Older editor builds used the configured count as the only evidence of
+  // extra capacity. Never let this fallback replace a real cap or transfer.
+  function extra(charge: 'Power' | 'Frenzy' | 'Endurance', enabled: boolean, count: number) {
+    const delta = extraMaxCharges(db, charge);
+    return enabled && count > 3 && !delta && cfg.rawInputs?.[`override${charge}Charges`] === undefined &&
+      !db.rawMods(`Max${charge}Charges`).length && !db.rawMods(`${charge}ChargesMax`).length
+      ? Math.round(count) - 3 : delta;
+  }
+  const explicitRage = numeric.rage.storedValue(cfg);
+  const chargesAndRage = resolveEffectiveChargesAndRage({
+    baseMaxPower: 3,
+    extraMaxPower: extra('Power', cfg.usePowerCharges, cfg.powerCharges),
+    baseMaxFrenzy: 3,
+    extraMaxFrenzy: extra('Frenzy', cfg.useFrenzyCharges, cfg.frenzyCharges),
+    baseMaxEndurance: 3,
+    extraMaxEndurance: extra('Endurance', cfg.useEnduranceCharges, cfg.enduranceCharges),
+    masterfulForm: hasMasterfulForm || db.flag('MaxEnduranceEqualsMaxFrenzy'),
+    badgeOfTheBrotherhood: hasBadgeOfBrotherhood || db.flag('MaxFrenzyEqualsMaxPower'),
+    usePowerCharges: cfg.usePowerCharges,
+    countAsMaxPower: uniqueGearResult.ralakeshCharges.power || db.flag('CountAsMaxPowerCharges'),
+    explicitPowerCharges: configuredChargeCount('Power', cfg.powerCharges),
+    useFrenzyCharges: cfg.useFrenzyCharges,
+    countAsMaxFrenzy: uniqueGearResult.ralakeshCharges.frenzy || db.flag('CountAsMaxFrenzyCharges'),
+    explicitFrenzyCharges: configuredChargeCount('Frenzy', cfg.frenzyCharges),
+    useEnduranceCharges: cfg.useEnduranceCharges,
+    countAsMaxEndurance: uniqueGearResult.ralakeshCharges.endurance || db.flag('CountAsMaxEnduranceCharges'),
+    explicitEnduranceCharges: configuredChargeCount('Endurance', cfg.enduranceCharges),
+    baseMaxRage,
+    extraMaxRage: db.sum('BASE', 'MaximumRage') + (final ? 0 : convertedRage),
+    useRage: cfg.rawInputs?.useRage !== false && (cfg.rawInputs?.useRage === true || explicitRage !== undefined),
+    explicitRage,
+  });
+
+  const { maxPower, maxFrenzy, maxEndurance } = chargesAndRage;
+  function publish(name: 'Power' | 'Frenzy' | 'Endurance', max: number, effective: number,
+    enabled: boolean, explicit: number, converted = false) {
+    const min = Math.min(max, Math.max(0, Math.round(db.override(`Min${name}Charges`) ??
+      db.sum('BASE', [`Min${name}Charges`, `${name}ChargesMin`]))));
+    const current = Math.max(min, enabled ? Math.min(max, Math.floor(configuredChargeCount(name, explicit) ?? max)) : 0);
+    const removable = converted ? 0 : current - min;
+    const active = Math.max(min, effective);
+    const ordinary = converted ? 0 : active;
+    for (const alias of [`${name}ChargesMax`, `${name}ChargeMax`, `Max${name}Charge`, `Max${name}Charges`]) {
+      db.setStat(alias, max);
+      db.setMultiplier(alias, max);
+    }
+    db.setStat(`${name}ChargesMin`, min);
+    db.setStat(`${name}ChargesCurrent`, converted ? 0 : current);
+    db.setStat(`${name}Charges`, ordinary);
+    db.setMultiplier(`${name}Charge`, ordinary);
+    db.setMultiplier(`${name}Charges`, ordinary);
+    db.setMultiplier(`Removable${name}Charge`, removable);
+    if (build.game === 'poe2') {
+      const key = `Consumed${name}ChargeRecently`;
+      const explicitCondition = cfg.rawInputs?.['condition' + key];
+      db.setCondition(key, explicitCondition === true || (removable > 0 && explicitCondition !== false));
+    }
+    return active;
+  }
+  const activePower = publish('Power', maxPower, chargesAndRage.power, cfg.usePowerCharges, cfg.powerCharges);
+  const convertsFrenzyToAffliction = build.game === 'poe1' && db.flag('AfflictionChargesInsteadOfFrenzy');
+  const countsAsMaxFrenzy = uniqueGearResult.ralakeshCharges.frenzy || db.flag('CountAsMaxFrenzyCharges');
+  const activeFrenzy = publish('Frenzy', maxFrenzy, chargesAndRage.frenzy, cfg.useFrenzyCharges, cfg.frenzyCharges,
+    convertsFrenzyToAffliction && !countsAsMaxFrenzy);
+  const ordinaryFrenzy = convertsFrenzyToAffliction && !countsAsMaxFrenzy ? 0 : activeFrenzy;
+  const activeEndurance = publish('Endurance', maxEndurance, chargesAndRage.endurance, cfg.useEnduranceCharges, cfg.enduranceCharges);
+  db.setMultiplier('Rage', chargesAndRage.rage);
+  db.setStat('Rage', chargesAndRage.rage);
+  db.setMultiplier('RageMax', chargesAndRage.maxRage);
+  db.setCondition('HaveMaximumRage', chargesAndRage.maxRage > 0 && chargesAndRage.rage >= chargesAndRage.maxRage);
+  return { maxPower, maxFrenzy, maxEndurance, activePower, activeFrenzy, activeEndurance,
+    ordinaryFrenzy, convertsFrenzyToAffliction, chargesAndRage };
 }
 
 export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPrimingResult {
@@ -1334,6 +1455,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     }
   }
   db.setCondition('LowLife', Boolean(cfg.conditionLowLife));
+  if (cfg.rawInputs?.conditionLowMana) db.setCondition('LowMana', true);
   db.setCondition(
     'FullLife',
     Boolean(cfg.conditionFullLife) ||
@@ -1522,8 +1644,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   // Shrine buffs granted by items (Blunderbore, The Gull) & Config (CalcPerform.lua:142-235)
   // A regular shrine suppresses the corresponding lesser shrine (CalcSetup).
   // Their magnitudes scale with ShrineBuffEffect + BuffEffectOnSelf.
-  const attackShrines = build.game === 'poe1' && Boolean(initialMainGroup?.gems.some((gem) =>
-    gem.enabled && ((getGemById('poe1', gem.gemId)?.modFlags ?? 0) & ModFlag.Attack)));
+  const attackShrines = usesAttackShrines(build, initialMainGroup);
   const shrineEffMult = Math.max(0, 1 + db.sum('INC', ['ShrineBuffEffect', 'BuffEffectOnSelf']) / 100);
   if (db.sum('BASE', 'ShrineBuff:LesserMassive') > 0 && db.sum('BASE', 'ShrineBuff:Massive') <= 0) {
     const pct = Math.floor(20 * shrineEffMult + 1e-9);
@@ -1559,10 +1680,6 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       flags: ModFlag.Attack, keywordFlags: 0, source: 'Echoing Shrine' });
     db.addMod({ name: 'RepeatCount', type: 'BASE', value: Math.floor(shrineEffMult),
       flags: ModFlag.Attack, keywordFlags: 0, source: 'Echoing Shrine' });
-  }
-  if (attackShrines && cfg.rawInputs?.buffResonatingShrine) {
-    for (const charge of ['Power', 'Frenzy', 'Endurance']) db.addMod({ name: `Max${charge}Charges`,
-      type: 'BASE', value: Math.floor(shrineEffMult), flags: 0, keywordFlags: 0, source: 'Resonating Shrine' });
   }
   if (db.sum('BASE', 'ShrineBuff:LesserImpenetrable') > 0 && db.sum('BASE', 'ShrineBuff:Impenetrable') <= 0) {
     const pct = Math.floor(50 * shrineEffMult + 1e-9);
@@ -1873,117 +1990,8 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     db.addMod({ name: 'MinionSpeed', type: 'INC', value: speedBonus, flags: 0, keywordFlags: 0, source: 'Ascendancy: Commander of Darkness' });
   }
 
-  const hasMasterfulForm = allAllocatedNodeDefs.some(
-    (n) => n.name.en.trim().toLowerCase() === 'masterful form',
-  );
-  const hasBadgeOfBrotherhood = (build.game === 'poe1' && db.flag('BadgeOfTheBrotherhood')) || nonFlaskEquippedForUniques.some(
-    (e) => e.item.name.trim().toLowerCase() === 'badge of the brotherhood',
-  );
-  const attackChargeOverride = (charge: 'Power' | 'Frenzy' | 'Endurance', value: number): number | undefined => {
-    const override = build.game === 'poe2' || attackShrines ? Number(cfg.rawInputs?.[`override${charge}Charges`]) : NaN;
-    return Number.isFinite(override) ? Math.max(0, override) : value !== 3 ? value : undefined;
-  };
-  const baseMaxRage = 30;
-  const lifeIncToRagePct = build.game === 'poe1' ? db.sum('BASE', 'LifeIncAppliesToMaximumRagePct') : 0;
-  if (lifeIncToRagePct > 0) {
-    const maximumRage = baseMaxRage + db.sum('BASE', 'MaximumRage');
-    const convertedInc = db.sum('INC', 'Life') * lifeIncToRagePct / 100;
-    const convertedRage = Math.floor(maximumRage * (1 + convertedInc / 100) + 1e-9) - maximumRage;
-    db.addMod({
-      name: 'MaximumRage', type: 'BASE', value: convertedRage, flags: 0, keywordFlags: 0,
-      source: 'Maximum Life increases and reductions applied to Maximum Rage',
-    });
-  }
-  const extraMaxPowerVal = extraMaxCharges(db, 'Power');
-  const extraMaxFrenzyVal = extraMaxCharges(db, 'Frenzy');
-  const extraMaxEnduranceVal = extraMaxCharges(db, 'Endurance');
-  const explicitRage = numeric.rage.storedValue(cfg);
-  const chargesAndRage = resolveEffectiveChargesAndRage({
-    baseMaxPower: 3,
-    extraMaxPower: extraMaxPowerVal,
-    baseMaxFrenzy: 3,
-    extraMaxFrenzy: extraMaxFrenzyVal,
-    baseMaxEndurance: 3,
-    extraMaxEndurance: extraMaxEnduranceVal,
-    masterfulForm: hasMasterfulForm || db.flag('MaxEnduranceEqualsMaxFrenzy'),
-    badgeOfTheBrotherhood: hasBadgeOfBrotherhood || db.flag('MaxFrenzyEqualsMaxPower'),
-    usePowerCharges: cfg.usePowerCharges,
-    countAsMaxPower: uniqueGearResult.ralakeshCharges.power || db.flag('CountAsMaxPowerCharges'),
-    explicitPowerCharges: attackChargeOverride('Power', cfg.powerCharges),
-    useFrenzyCharges: cfg.useFrenzyCharges,
-    countAsMaxFrenzy: uniqueGearResult.ralakeshCharges.frenzy || db.flag('CountAsMaxFrenzyCharges'),
-    explicitFrenzyCharges: attackChargeOverride('Frenzy', cfg.frenzyCharges),
-    useEnduranceCharges: cfg.useEnduranceCharges,
-    countAsMaxEndurance: uniqueGearResult.ralakeshCharges.endurance || db.flag('CountAsMaxEnduranceCharges'),
-    explicitEnduranceCharges: attackChargeOverride('Endurance', cfg.enduranceCharges),
-    baseMaxRage,
-    extraMaxRage: db.sum('BASE', 'MaximumRage'),
-    useRage: cfg.rawInputs?.useRage !== false && (cfg.rawInputs?.useRage === true || explicitRage !== undefined),
-    explicitRage,
-  });
-
-  const maxPower =
-    cfg.usePowerCharges && cfg.powerCharges > 3 && extraMaxPowerVal === 0
-      ? Math.round(cfg.powerCharges)
-      : chargesAndRage.maxPower;
-  const maxFrenzy =
-    cfg.useFrenzyCharges && cfg.frenzyCharges > 3 && extraMaxFrenzyVal === 0
-      ? Math.round(cfg.frenzyCharges)
-      : chargesAndRage.maxFrenzy;
-  const maxEndurance =
-    cfg.useEnduranceCharges && cfg.enduranceCharges > 3 && extraMaxEnduranceVal === 0
-      ? Math.round(cfg.enduranceCharges)
-      : chargesAndRage.maxEndurance;
-  const minPower = Math.min(maxPower, Math.max(0, Math.round(db.sum('BASE', 'MinPowerCharges'))));
-  const minFrenzy = Math.min(maxFrenzy, Math.max(0, Math.round(db.sum('BASE', 'MinFrenzyCharges'))));
-  const minEndurance = Math.min(maxEndurance, Math.max(0, Math.round(db.sum('BASE', 'MinEnduranceCharges'))));
-  const activePower = Math.max(
-    cfg.usePowerCharges && cfg.powerCharges > 3 && extraMaxPowerVal === 0
-      ? Math.round(cfg.powerCharges)
-      : chargesAndRage.power,
-    minPower,
-  );
-  const activeFrenzy = Math.max(
-    cfg.useFrenzyCharges && cfg.frenzyCharges > 3 && extraMaxFrenzyVal === 0
-      ? Math.round(cfg.frenzyCharges)
-      : chargesAndRage.frenzy,
-    minFrenzy,
-  );
-  const activeEndurance = Math.max(
-    cfg.useEnduranceCharges && cfg.enduranceCharges > 3 && extraMaxEnduranceVal === 0
-      ? Math.round(cfg.enduranceCharges)
-      : chargesAndRage.endurance,
-    minEndurance,
-  );
-
-  db.setMultiplier('PowerCharge', activePower);
-  db.setMultiplier('FrenzyCharge', activeFrenzy);
-  db.setMultiplier('EnduranceCharge', activeEndurance);
-  db.setStat('PowerCharges', activePower);
-  db.setStat('FrenzyCharges', activeFrenzy);
-  db.setStat('EnduranceCharges', activeEndurance);
-  db.setStat('PowerChargesMax', maxPower);
-  db.setStat('FrenzyChargesMax', maxFrenzy);
-  db.setStat('EnduranceChargesMax', maxEndurance);
-  db.setMultiplier('PowerChargesMax', maxPower);
-  db.setMultiplier('FrenzyChargesMax', maxFrenzy);
-  db.setMultiplier('EnduranceChargesMax', maxEndurance);
-  db.setMultiplier('RemovablePowerCharge', Math.max(0, activePower - minPower));
-  db.setMultiplier('RemovableFrenzyCharge', Math.max(0, activeFrenzy - minFrenzy));
-  db.setMultiplier('RemovableEnduranceCharge', Math.max(0, activeEndurance - minEndurance));
-  if (build.game === 'poe2') {
-    if (activePower - minPower >= 1 && cfg.rawInputs?.conditionConsumedPowerChargeRecently !== false) {
-      db.setCondition('ConsumedPowerChargeRecently', true);
-    }
-    if (activeFrenzy - minFrenzy >= 1 && cfg.rawInputs?.conditionConsumedFrenzyChargeRecently !== false) {
-      db.setCondition('ConsumedFrenzyChargeRecently', true);
-    }
-    if (activeEndurance - minEndurance >= 1 && cfg.rawInputs?.conditionConsumedEnduranceChargeRecently !== false) {
-      db.setCondition('ConsumedEnduranceChargeRecently', true);
-    }
-  }
-  db.setMultiplier('Rage', chargesAndRage.rage);
-  db.setStat('Rage', chargesAndRage.rage);
+  const { maxPower, maxFrenzy, maxEndurance, activePower, activeFrenzy, activeEndurance,
+    ordinaryFrenzy, convertsFrenzyToAffliction, chargesAndRage } = publishCharges(input, true);
   // PoE 1 Berserk gem (`poe1_berserk`) grants `40 + (lv - 1) + floor(qual * 0.5)%` increased Rage Effect
   // (must be injected BEFORE effRageEffect & Crave the Slaughter so both MORE Attack Damage and Attack Speed scale!).
   if (build.game === 'poe1' && chargesAndRage.rage > 0) {
@@ -2162,9 +2170,6 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       db.setCondition('HitRecently', true);
     }
   }
-  db.setMultiplier('RageMax', chargesAndRage.maxRage);
-  db.setCondition('HaveMaximumRage',
-    chargesAndRage.maxRage > 0 && chargesAndRage.rage >= chargesAndRage.maxRage);
   if (effRageEffect > 0 && !db.flag('NoRageEffect')) {
     const grantsSpell =
       db.flag('Condition:RageSpellDamage') || db.flag('RageSpellDamage');
@@ -2201,9 +2206,6 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       });
     }
   }
-  const convertsFrenzyToAffliction = build.game === 'poe1' && db.flag('AfflictionChargesInsteadOfFrenzy');
-  const countsAsMaxFrenzy = uniqueGearResult.ralakeshCharges.frenzy || db.flag('CountAsMaxFrenzyCharges');
-  const ordinaryFrenzy = convertsFrenzyToAffliction && !countsAsMaxFrenzy ? 0 : activeFrenzy;
   if (build.game === 'poe1' && activeFrenzy > 0) {
     // Gaining alternate charges is independent of Ralakesh's counted ordinary charges.
     if (convertsFrenzyToAffliction && cfg.useFrenzyCharges) {
@@ -2222,8 +2224,6 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       db.addMod({ name: 'Speed', type: 'INC', value: ordinaryFrenzy * 4, flags: ModFlag.Spell, keywordFlags: 0, source: `Frenzy Charges (${ordinaryFrenzy})` });
       db.addMod({ name: 'Damage', type: 'MORE', value: ordinaryFrenzy * 4, flags: 0, keywordFlags: 0, source: `Frenzy Charges (${ordinaryFrenzy})` });
     }
-    db.setMultiplier('FrenzyCharge', ordinaryFrenzy);
-    db.setStat('FrenzyCharges', ordinaryFrenzy);
   }
   if (build.game === 'poe1' && activeEndurance > 0) {
     // Official PoE 1 3.25+ / 3.30 Endurance Charges: +4% Phys & Ele Damage Reduction per charge (no longer +4% Ele Res)

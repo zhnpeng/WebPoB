@@ -1,17 +1,19 @@
 import { computeTriggeredSkillRate } from './triggerCadenceEngine.js';
-import type { CalcAllyPresenceState, GameId, WeaponSetId } from '@webpob/core';
+import type { GroupActiveSkill } from './poe2/poe2SupportGrantedSkills.js';
+import type { Build, CalcAllyPresenceState, GameId, SkillGroup, WeaponSetId } from '@webpob/core';
 
 export type Key = string;
 export type Actor = 'player' | 'companion' | 'minion' | 'totem' | 'trap' | 'mine' | 'brand' | 'mirage';
 export type Reason = 'disabled' | 'wrong_set' | 'missing_grant' | 'weapon_requirement'
   | 'unbound' | 'invalid_payload' | 'no_source' | 'no_event' | 'capacity'
-  | 'spirit' | 'mana' | 'life' | 'full_mana' | 'condition' | 'no_ammo' | 'cycle';
+  | 'spirit' | 'mana' | 'life' | 'full_mana' | 'condition' | 'no_ammo' | 'cycle' | 'duplicate_grant';
 
 export interface Identity {
   game: GameId;
   treeVersion?: string;
   weaponSet: WeaponSetId;
   groupId: string;
+  sourceItemId?: string;
   instance: string;
   variant?: string;
   slot: number;
@@ -23,9 +25,30 @@ export interface Identity {
   branch?: string;
 }
 
+export function candidateIdentity(build: Build, group: SkillGroup, { def, inst, grant, supportInstanceId }: GroupActiveSkill): Identity {
+  const types = def.skillTypes ?? [];
+  const executor = types.includes('RemoteMined') ? 'mine' : types.includes('Trapped') || types.includes('ThrowsTrap') ? 'trap' :
+    types.includes('SummonsTotem') || types.includes('Totem') ? 'totem' : types.includes('Brand') ? 'brand' :
+    types.includes('Companion') ? 'companion' : def.minionBase && def.id !== 'poe2_skyfall' ? 'minion' : 'player';
+  return { game: build.game, treeVersion: build.tree.treeVersion, weaponSet: build.activeWeaponSet,
+    sourceItemId: !supportInstanceId && (inst.fromItem || (group.sourceItemId && !group.gems.some(gem => gem.fromItem)))
+      ? group.sourceItemId ?? (group.slot && build.equipped[group.slot]) ?? group.source?.match(/^Item:([^:]+)/i)?.[1]
+      : undefined,
+    groupId: group.id, instance: inst.instanceId, slot: grant?.slot ?? 1,
+    variant: inst.variantId, effectId: grant?.effectId ?? def.grantedEffectId ?? def.id,
+    part: inst.skillPart ?? group.skillPart, statSet: inst.statSetIndex ?? group.statSetIndex, supportInstanceId, executor };
+}
+
 export function activationKey(id: Identity): Key {
   return JSON.stringify([id.game, id.treeVersion, id.weaponSet, id.groupId, id.instance,
     id.variant, id.slot, id.effectId, id.part ?? 1, id.statSet ?? 1, id.supportInstanceId, id.executor, id.branch]);
+}
+
+// A socketed action belongs to one editor instance. Item grants instead
+// belong to the equipped instance, independently of how many groups mount it.
+export function grantOwnerKey(id: Identity): Key | undefined {
+  return id.sourceItemId && JSON.stringify(['item', id.game, id.weaponSet, id.sourceItemId,
+    id.slot, id.effectId, id.variant, id.part ?? 1, id.statSet ?? 1, id.branch]);
 }
 
 export interface Events {
@@ -96,6 +119,9 @@ export interface Edge {
 
 export interface Activation {
   key: Key;
+  actionKey: Key;
+  grantOwnerKey?: Key;
+  cooldownKey: Key;
   owner: Actor;
   executor: Actor;
   parent?: Key;
@@ -148,6 +174,7 @@ export interface Action extends Identity {
   canGenerate?: boolean;
   fullDps?: boolean;
   contributionKey?: Key;
+  cooldownKey?: Key;
   events?: Partial<Events>;
   // Linked actions whose cadence is determined by incoming trigger edges.
   linked?: boolean;
@@ -228,6 +255,26 @@ function eventRate(source: Activation, edge: Edge, cap: number) {
 
 /** Numerical inputs only. No build, actor buses or caches survive the solve. */
 export function solveTriggerActivation(input: ActivationInput): TriggerActivationSummary {
+  const resolved = solveActions(input);
+  // Arbitrate after reservations and trigger dependencies have been evaluated.
+  // Re-solve only for mirrors so rejected producers cannot feed downstream events.
+  const carriers = new Map<Key, Activation>();
+  const duplicates = new Set<Key>();
+  for (const key of resolved.order) {
+    const node = resolved.byKey[key]!;
+    if (!node.grantOwnerKey || !node.usable || !node.count) continue;
+    const prior = carriers.get(node.grantOwnerKey);
+    if (!prior || (node.fullDps && !prior.fullDps)) {
+      if (prior) duplicates.add(prior.key);
+      carriers.set(node.grantOwnerKey, node);
+    } else duplicates.add(key);
+  }
+  if (!duplicates.size) return resolved;
+  return solveActions({ ...input, actions: input.actions.map(action => duplicates.has(activationKey(action))
+    ? { ...action, reason: 'duplicate_grant', fullDps: false } : action) });
+}
+
+function solveActions(input: ActivationInput) {
   const actions = new Map(input.actions.map(a => [activationKey(a), a]));
   const order = [...actions.keys()].sort();
   const groups: Record<string, Key[]> = Object.create(null);
@@ -301,14 +348,16 @@ export function solveTriggerActivation(input: ActivationInput): TriggerActivatio
         const events = usable ? { ...emptyEvents(), uses, hits, crits: hits * (action.critProbability ?? 0), ...action.events } : emptyEvents();
         const count = usable ? Math.max(0, Math.min(action.count ?? 1, action.limit ?? Infinity)) : 0;
         const ally = action.executor === 'minion' || action.executor === 'companion';
+        const grant = grantOwnerKey(action);
         wave.set(key, {
+          actionKey: key, grantOwnerKey: grant, cooldownKey: action.cooldownKey ?? key,
           key, sourceId: action.sourceId, executor: action.executor, owner: action.owner ?? 'player',
           parent: action.parent, enabled: reason !== 'disabled', usable, reason, details: reason ? [reason] : [],
           canGenerate: usable && count > 0 && action.canGenerate !== false,
           canDamage: usable && count > 0 && action.canDamage !== false,
           cadence, events, reservationKeys, count, limit: action.limit, temporary: Boolean(action.temporary),
           nearby: ally ? count : 0, sacrificeable: ally && !action.temporary ? count : 0,
-          fullDps: Boolean(action.fullDps), contributionKey: action.contributionKey ?? key,
+          fullDps: Boolean(action.fullDps), contributionKey: grant ?? action.contributionKey ?? key,
         });
       }
       if (!wave.size) {

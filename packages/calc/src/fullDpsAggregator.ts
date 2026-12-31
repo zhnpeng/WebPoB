@@ -1,4 +1,4 @@
-import { groupActivation } from './triggerActivation.js';
+import { candidateIdentity, grantOwnerKey, groupActivation } from './triggerActivation.js';
 import { chargePlagueBearer, type PoisonOutput } from './poe2/poe2Sync2779Mechanics.js';
 import { computePoe2DecaySummary } from './poe2/poe2Decay.js';
 import { appendDecayBreakdowns } from './offenceBreakdown.js';
@@ -353,6 +353,11 @@ export function aggregateFullDps(
   // take the strongest source; total combined DoT is capped at PoE's 32-bit/min cap;
   // highest culling & enemy reservation multipliers apply to the aggregated Full DPS.
   const fullDpsGroups = build.skills.filter(group => group.includeInFullDps && valid(group));
+  // Direct computeOffence callers can omit the graph. Keep their selection
+  // deterministic too, without changing ordinary socket display order.
+  if (!activation && fullDpsGroups.some(group => group.sourceItemId)) {
+    fullDpsGroups.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  }
   if (fullDpsGroups.length > 0) {
     const total: DpsTotals = {
       hitAndProxyDps: 0, stackingDotDps: 0, igniteDps: 0, bleedDps: 0,
@@ -422,8 +427,11 @@ export function aggregateFullDps(
         const res = evaluated.get(activeIndex);
         if (!res || res.activeCount <= 0) continue;
         const node = groupActivation(activation, originalGroup.id, activeIndex);
-        if (node && included.has(node.contributionKey)) continue;
-        if (node) included.add(node.contributionKey);
+        const entry = entries[activeIndex - 1];
+        const owner = node?.grantOwnerKey ?? node?.contributionKey ??
+          (entry && grantOwnerKey(candidateIdentity(build, originalGroup, entry)));
+        if ((node?.grantOwnerKey && !node.usable) || (owner && included.has(owner))) continue;
+        if (owner) included.add(owner);
         const name = res.offence.mainSkillName;
         const contribute = (group: ReturnType<typeof countAwareGroupDps>, groupId: string, skillName: typeof name) => {
           const source = { groupId, label: originalGroup.label, skillName };

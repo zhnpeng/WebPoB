@@ -1,4 +1,4 @@
-import { derivedId, fireOnly, fromMechanic, hasRawSourceMod, hasSourceMod, hasPerStatMod } from '../modProvenance.js';
+import { derivedId, fireOnly, fromMechanic, hasRawSourceMod, sourceIds, treeOwnsStat, hasPerStatMod } from '../modProvenance.js';
 import {
   MANIFOLD_MASTER_NODE_ID,
   KeywordFlag,
@@ -104,6 +104,14 @@ export function applyPoe2PreStatAscendancies(
   treeVersion?: string,
   overriddenNodeIds?: ReadonlySet<number>,
 ): void {
+  function owns(mechanic: string, stat: string, type?: ModType): boolean {
+    const node = nodes.get(mechanic);
+    if (!node) return false;
+    if (overriddenNodeIds?.has(node.id)) return true;
+    const id = sourceIds.tree('poe2', treeVersion ?? '', node.id, undefined, node.name.en);
+    return treeOwnsStat(db, stat, id, node.id, type);
+  }
+
   // Maximum one Coin buff, independent of Titan's small-passive effect.
   if (db.flag('HasProsperoHulkingForm')) {
     const source = "Prospero's Coin: Hulking Form";
@@ -119,10 +127,12 @@ export function applyPoe2PreStatAscendancies(
     const esDivisor = extractNumberFromStats(leadMe.stats, /every (\d+) (?:Item )?Energy Shield/i, 8);
     const evaDivisor = extractNumberFromStats(leadMe.stats, /every (\d+) (?:Item )?Evasion Rating/i, 20);
     const bonusSpirit = Math.floor(bodyEs / esDivisor) + Math.floor(bodyEva / evaDivisor);
-    if (bonusSpirit > 0 && !hasRawSourceMod(db, 'Spirit', 'lead me through grace...')) {
+    if (bonusSpirit > 0 && !owns('lead me through grace...', 'Spirit', 'BASE')) {
       addMod(db, 'Spirit', 'BASE', bonusSpirit, src);
     }
-    addMod(db, 'NoSpiritFromEquipment', 'FLAG', true, src);
+    if (!owns('lead me through grace...', 'NoSpiritFromEquipment', 'FLAG')) {
+      addMod(db, 'NoSpiritFromEquipment', 'FLAG', true, src);
+    }
   }
 
   if (nodes.has('...and protect me from harm')) {
@@ -134,7 +144,7 @@ export function applyPoe2PreStatAscendancies(
   }
 
   // --- PoE 2 Blood Mage ---
-  if (nodes.has('sunder the flesh')) {
+  if (nodes.has('sunder the flesh') && !owns('sunder the flesh', 'SpellBaseCritOverride')) {
     const src = 'Ascendancy: Sunder the Flesh';
     addMod(db, 'SpellBaseCritOverride', 'OVERRIDE', 15, src, ModFlag.Spell);
   }
@@ -144,11 +154,12 @@ export function applyPoe2PreStatAscendancies(
   }
 
   // --- PoE 2 Infernalist ---
-  if (nodes.has('altered flesh')) {
-    const src = 'Ascendancy: Altered Flesh';
-    addMod(db, 'ColdTakenAsFire', 'BASE', 20, src);
-    addMod(db, 'LightningTakenAsFire', 'BASE', 20, src);
-    addMod(db, 'PhysTakenAsChaos', 'BASE', 20, src);
+  // 1.0 redirects physical damage to fire. Only legacy data can need
+  // the old physical-to-chaos fallback, independently for each missing line.
+  if (nodes.has('altered flesh') && (!treeVersion || /^0[._]5$/.test(treeVersion))) {
+    for (const name of ['ColdTakenAsFire', 'LightningTakenAsFire', 'PhysTakenAsChaos']) {
+      if (!owns('altered flesh', name, 'BASE')) addMod(db, name, 'BASE', 20, 'Ascendancy: Altered Flesh');
+    }
   }
 
   // --- PoE 2 Deadeye ---
@@ -214,21 +225,18 @@ export function applyPoe2PreStatAscendancies(
   }
 
   // --- PoE 2 Oracle ---
-  if (nodes.has('forced outcome')) {
+  if (nodes.has('forced outcome') && !owns('forced outcome', 'InevitableCriticalHits', 'FLAG')) {
     addMod(db, 'InevitableCriticalHits', 'FLAG', true, 'Ascendancy: Forced Outcome');
   }
 
   // --- PoE 2 Shaman ---
   if (nodes.has('turning of the seasons')) {
     const src = 'Ascendancy: Turning of the Seasons';
-    if (!hasSourceMod(db, 'ExposureInPresence', 'turning of the seasons')) {
+    if (!owns('turning of the seasons', 'ExposureInPresence')) {
       addMod(db, 'ExposureInPresence', 'FLAG', true, src);
     }
-    if (!hasSourceMod(db, 'DamageGainAsFire', 'turning of the seasons')) {
-      const eachEle = 10 / 3;
-      addMod(db, 'DamageGainAsFire', 'BASE', eachEle, src);
-      addMod(db, 'DamageGainAsCold', 'BASE', eachEle, src);
-      addMod(db, 'DamageGainAsLightning', 'BASE', eachEle, src);
+    for (const name of ['DamageGainAsFire', 'DamageGainAsCold', 'DamageGainAsLightning']) {
+      if (!owns('turning of the seasons', name, 'BASE')) addMod(db, name, 'BASE', 10 / 3, src);
     }
   }
 
@@ -272,7 +280,7 @@ export function applyPoe2PreStatAscendancies(
 
   if (nodes.has('force of will')) {
     const src = 'Ascendancy: Force of Will';
-    if (!hasSourceMod(db, 'DamageTakenFromManaBeforeLife', 'force of will')) {
+    if (!owns('force of will', 'DamageTakenFromManaBeforeLife', 'BASE')) {
       addMod(db, 'DamageTakenFromManaBeforeLife', 'BASE', 20, src);
     }
   }
@@ -408,7 +416,8 @@ export function applyPoe2PreStatAscendancies(
   }
 
   // --- PoE 2 Master at Arms ---
-  if (allocatedNodes.some(node => node.id === MANIFOLD_MASTER_NODE_ID) || nodes.has('manifold master')) {
+  if ((allocatedNodes.some(node => node.id === MANIFOLD_MASTER_NODE_ID) || nodes.has('manifold master')) &&
+      !owns('manifold master', 'AdditionalWeaponSet', 'FLAG')) {
     addMod(db, 'AdditionalWeaponSet', 'FLAG', true, 'Ascendancy: Manifold Master');
   }
 
