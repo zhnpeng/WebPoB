@@ -59,6 +59,8 @@ export interface AuthenticDotInput {
   rawCritMultiplierPct?: number;
   /** Hits per skill use (default 1; e.g. 2 for Double Strike or multi-proj shotguns). */
   hitsPerUse?: number;
+  /** Single-application preview mode (e.g. unsourced attack trigger with global cooldown but no per-hand attack clock). */
+  singleApplicationPreview?: boolean;
   /** Whether the skill is an Attack (used for PoE 1 Bleed gating; defaults to `(flags & ModFlag.Attack) !== 0`). */
   isAttack?: boolean;
   /** Whether the skill has the `Duration` tag (so generic Skill Effect Duration scales Poison). */

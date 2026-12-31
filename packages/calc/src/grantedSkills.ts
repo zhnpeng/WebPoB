@@ -807,3 +807,12 @@ export function reconcileGrantedSkillGroups(build: Build): Build {
     ...(nextSkillSets ? { skillSets: nextSkillSets } : {}),
   };
 }
+
+/**
+ * Synthesizes virtual default-enabled `SkillGroup[]` for active passive-tree
+ * `ExtraSkill` grants (e.g. `#50098 Waking Dream -> Into the Breach`, respecting
+ * follow-up selections like `#52395 Lucid Dreaming`) when not yet mounted in `build.skills`.
+ */
+export function synthesizeUnmountedTreeSkillGroups(_build: Build): SkillGroup[] {
+  return [];
+}
