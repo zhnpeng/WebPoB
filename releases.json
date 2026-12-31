@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.97",
+      "tag": "v0.9.97",
+      "commit": "4266cba6",
+      "deploymentId": "6989f0df-649e-4ea8-8146-9823ef698e37",
+      "previewUrl": "https://6989f0df.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Close dual-game modifier scaling and unique calculation gaps, wire PoE 2 Smart Config combat controls and alternate weapon-set / Timeless conquest detection, and add 250+ official zh-CN and zh-TW item modifier templates",
+      "status": "active",
+      "deployedAt": "2026-12-31T05:35:57.985Z"
+    },
+    {
       "version": "0.9.96",
       "tag": "v0.9.96",
       "commit": "7185ebca",
@@ -11,7 +22,7 @@
       "previewUrl": "https://207c7b21.webpob.pages.dev",
       "branch": "main",
       "notes": "Exact Timeless Jewel seed, conqueror, and Militant Faith Devotion market searches across Items & sub-sockets, inline CN/Intl Trade2 switcher in PoE 2 Jewel Workshop, and official CN/TW conqueror & Historic label parity",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-31T02:26:57.939Z"
     },
     {
@@ -1675,5 +1686,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-31T02:26:57.939Z"
+  "updatedAt": "2026-12-31T05:35:57.985Z"
 }
