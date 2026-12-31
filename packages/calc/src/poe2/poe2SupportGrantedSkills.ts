@@ -1,9 +1,9 @@
 import { activeGrants, orderedActiveEffects } from '../grantedEffects.js';
 import type { GrantV1 } from '@webpob/core';
 import { itemPustule, poisonSecondary, poisonSpores } from './poe2Sync2779Mechanics.js';
-import { ModFlag, type CompiledGemMod, type GameId, type GemDefinition, type GemInstance, type GemLevelStats, type SkillGroup, type DamageType } from '@webpob/core';
+import { KeywordFlag, ModFlag, type CompiledGemMod, type GameId, type GemDefinition, type GemInstance, type GemLevelStats, type SkillGroup, type DamageType } from '@webpob/core';
 import { canSupportActiveSkill } from '../supportCompatibility.js';
-import { getPoe2SecondaryGrantedEffect, isPoe2MetaGemDefinition } from '../multiPartAndMetaRuntime.js';
+import { getPoe2SecondaryGrantedEffect, getPoe2SecondarySkillData, isPoe2MetaGemDefinition } from '../multiPartAndMetaRuntime.js';
 import {
   SKITTERING_STONE,
   isPoe2SpectreOrCompanionGemId,
@@ -613,7 +613,13 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
     const direct = lookup(id);
     const existing = direct?.id === id ? direct :
       grants?.find(g => g.effectId === id)?.effect ?? lookup(`poe2_${id.toLowerCase()}`) ?? direct;
-    if (!metadata) return existing ? [existing] : [];
+    if (!metadata) {
+      if (!existing) return [];
+      // The catalog supplies the damage curve, but some triggers (e.g. cursed
+      // ground frogs) also need runtime fields specific to this grant.
+      const defaults = getPoe2SecondarySkillData(support.id, id);
+      return defaults ? [{ ...existing, skillData: { ...defaults, ...existing.skillData } }] : [existing];
+    }
     const attack = metadata.supportContext === 'attack' || metadata.skillTypes.includes('Attack');
     const flags = (attack ? ModFlag.Attack : metadata.skillTypes.includes('Spell') ? ModFlag.Spell : 0) |
       (metadata.skillTypes.includes('Hit') ? ModFlag.Hit : 0) |
@@ -734,6 +740,24 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
       out.push(active);
       if (secondary) out.push({ inst: secondary.id === 'poe2_defaultunarmedattack'
         ? { ...active.inst, level: 1, quality: 0, fromItem: true } : active.inst, def: secondary });
+    }
+  }
+  // A compact Dark Effigy without a grant selection represents the totem's
+  // projectile. Keep its placement modifiers (limit and chaos debuff count)
+  // while resolving supports against the hitting spell.
+  if (group.mainActiveSkillIndex === undefined) {
+    for (const [index, active] of out.entries()) {
+      if (active.grant?.effectId !== 'DarkEffigyPlayer' || active.inst.enableGlobalSlots ||
+          active.inst.enableGlobal2 !== undefined) continue;
+      const grant = active.def.grants?.find(g => g.effectId === 'DarkEffigyProjectilePlayer');
+      if (!grant?.effect) continue;
+      const projectile = grant.effect;
+      out[index] = { ...active, grant, def: {
+        ...projectile, name: active.def.name, tags: active.def.tags,
+        skillTypes: [...(projectile.skillTypes ?? []), 'Totem'],
+        keywordFlags: projectile.keywordFlags | KeywordFlag.Totem,
+        compiledMods: [...(active.def.compiledMods ?? []), ...(projectile.compiledMods ?? [])],
+      } };
     }
   }
   // LivingLightning is one gem family. The higher tier supersedes all lower-tier grants.

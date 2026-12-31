@@ -2334,7 +2334,7 @@ export function computeSkillInstanceCountMultiplier(
   if (raw === undefined || !Number.isFinite(raw)) {
     return 1;
   }
-  return Math.max(0, Math.round(raw));
+  return Math.max(1, Math.round(raw));
 }
 
 // Additional granted effects from upstream PoB 2 Data/Skills; each effect has its own level table.
@@ -2593,16 +2593,16 @@ const POE2_SECONDARY_EFFECTS: Record<string, GemDefinition> = {
   },
 };
 
+export function getPoe2SecondarySkillData(parentId: string, effectId: string) {
+  const secondary = POE2_SECONDARY_EFFECTS[parentId];
+  return secondary?.id === `poe2_${effectId.toLowerCase()}` ? secondary.skillData : undefined;
+}
+
 export function getPoe2SecondaryGrantedEffect(def: GemDefinition, lookup: GemDefLookup): GemDefinition | undefined {
   if (def.game !== 'poe2') return undefined;
   if (def.grants?.length || def.additionalGrantedEffectIds?.length) {
     const granted = resolvePoe2SupportGrantedEffects(def, lookup);
-    if (granted[0]) {
-      const fallback = POE2_SECONDARY_EFFECTS[def.id];
-      return fallback?.skillData
-        ? { ...granted[0], skillData: { ...fallback.skillData, ...granted[0].skillData } }
-        : granted[0];
-    }
+    if (granted[0]) return granted[0];
   }
   const zeroCostScaling = def.levelScaling
     ? Object.fromEntries(

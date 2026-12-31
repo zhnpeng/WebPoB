@@ -52,6 +52,8 @@ export function primePoe2GemTags(db: ModDB, auraEnemyDb: ModDB, raw: BuildConfig
   db.setCondition('EyeOfWinterLightning', raw?.eyeOfWinterLightning === true);
   const { Combat, Effective } = db.getEvalContext().conditions;
   const combat = Combat !== false && raw?.conditionCombat !== false;
+  // ConfigOptions.lua gates player buffs on Combat and enemy effects on
+  // Effective. Imported overrides can switch off either gate independently.
   const effective = Effective !== false && raw?.conditionEffective !== false;
   db.setCondition('Effective', effective);
   auraEnemyDb.setCondition('Effective', effective);
@@ -76,11 +78,18 @@ export function primePoe2GemTags(db: ModDB, auraEnemyDb: ModDB, raw: BuildConfig
   db.setCondition('UsedTravelSkillRecently', combat &&
     (raw?.conditionUsedTravelSkillRecently === true || raw?.conditionUsedDashRecently === true));
   db.setMultiplier('LocustStacks', combat ? CONFIG_FIELDS.poe2.locustStacks.resolve({ rawInputs: raw }).value : 0);
+  // The generic raw importer skips numeric aliases registered by either game.
+  const nearbyInput = raw?.multiplierNearbyEnemies;
+  if (nearbyInput !== undefined) {
+    const count = typeof nearbyInput === 'boolean' ? 0 : Number(nearbyInput);
+    const nearby = combat && Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;
+    db.setMultiplier('NearbyEnemies', nearby);
+    db.setCondition('OnlyOneNearbyEnemy', nearby === 1);
+  }
   for (const [input, condition, ailment] of whirlwindOptions) {
-    if (raw?.[input] !== true) continue;
-    if (combat) db.setCondition(condition, true);
-    if (effective) {
-      auraEnemyDb.setCondition(condition, true);
+    const enabled = raw?.[input] === true;
+    db.setCondition(condition, combat && enabled);
+    if (effective && enabled) {
       auraEnemyDb.setCondition(ailment, true);
       db.setCondition(`Enemy${ailment}`, true);
     }

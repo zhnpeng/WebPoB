@@ -555,8 +555,11 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
   const speedLabelZh = isAttack ? '攻击速度' : '施法速度';
   const speedLabelZhTw = isAttack ? '攻擊速度' : '施放速度';
 
-  if (speed <= 0 && speedMeta?.zeroSpeedReason) {
-    const reason = speedMeta.zeroSpeedReason;
+  // A display-only zero (e.g. a sustained storm) also overrides the cast
+  // clock, even when the underlying cadence has a positive base speed.
+  const hasTriggerRate = speedMeta?.triggerKind && speedMeta.triggerRate !== undefined;
+  if (speed <= 0 && speedMeta && (speedMeta.zeroSpeedReason || !hasTriggerRate)) {
+    const reason = speedMeta.zeroSpeedReason ?? 'no_use_time';
     let overrideSrc = 'No Attack / Cast Time';
     let noteEn = 'Speed is 0 /s (no attack or cast time)';
     let noteZh = '速度为 0 /s（无攻击或施法时间）';
@@ -649,7 +652,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       total: 0,
       sources: dedupeSources(zeroSources),
     });
-  } else if (speedMeta?.triggerKind && speedMeta.triggerRate !== undefined) {
+  } else if (hasTriggerRate) {
     const trigLabelEn = speedMeta.triggerLabel ?? 'Triggered Skill';
     const trigValue = speed > 0 && speed < 0.01 ? speed : round2(speed);
     const trigRateStr = speed > 0 && speed < 0.01 ? String(speed) : trigValue.toFixed(2);

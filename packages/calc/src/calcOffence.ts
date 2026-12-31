@@ -49,6 +49,7 @@ import {
   type Build,
   type CalcDefenceOutput,
   type CalcOffenceOutput,
+  type CompiledGemMod,
   type Poe2DecaySummary,
   type DamageRange,
   type DamageType,
@@ -867,6 +868,19 @@ export function computeGroupOffence(
     migratePoe2SkillLimits(skillDb, supportEffectiveLevels, id => getGemById('poe2', id));
     applyPoe2LightRadiusToArea(skillDb);
     primePoe2ChaosDebuffs(skillDb, groupEnemyDb, baseBuses.enemyDb, activeDef.id);
+    // Setup has already consolidated Parried into one magnitude-scaled
+    // debuff. Selecting Parry can inject its unscaled grant again locally.
+    if (effectiveSkillTypeSet.has('appliesparried') && chosenActiveInst) {
+      const sourceId = grantSourceId(chosenActiveInst);
+      for (const [name, mods] of groupEnemyDb.entriesByPrefix('DamageTaken')) {
+        if (name !== 'DamageTaken') continue;
+        for (let i = mods.length - 1; i >= 0; i--) {
+          const mod = mods[i]!;
+          if (mod.sourceId === sourceId && mod.type === 'MORE' && mod.flags === ModFlag.Attack &&
+              mod.tags?.some(tag => tag.type === 'Condition' && tag.var === 'ParryActive')) mods.splice(i, 1);
+        }
+      }
+    }
     // ActorCondition tags (e.g. Corrupted Cry's penalty against Uniques) query
     // the enemy actor directly, independently of player condition aliases.
     const enemyCtx = groupEnemyDb.getEvalContext();
@@ -2094,55 +2108,34 @@ export function computeGroupOffence(
   const linkedSnipe = build.game === 'poe1' && activeDef.id !== 'poe1_snipe'
     ? activeCandidates.find((candidate) => candidate.def.id === 'poe1_snipe') : undefined;
   let linkedSnipeStages = 0;
-  if (linkedSnipe) {
-    const bonuses = resolveGemBonuses(linkedSnipe.def, baseBuses.playerDb, socketedRules);
-    const quality = linkedSnipe.inst.quality + bonuses.qualityBonus +
-      consumeMatchingSocketBonus(linkedSnipe.def, linkedSnipe.inst.instanceId).qualBonus;
-    const level = linkedSnipe.inst.level + bonuses.levelBonus;
-    const maxStages = 6 + Math.floor(quality * 0.05);
-    linkedSnipeStages = Math.max(1, Math.min(maxStages, Number(build.config.rawInputs?.configSnipeStages ?? maxStages)));
-    const mods = resolveGemLevelEntry(linkedSnipe.def, level)?.compiledMods ?? linkedSnipe.def.compiledMods ?? [];
-    const value = (name: string) => Number(mods.find((mod) => mod.name === name)?.value ?? 0);
-    for (const [perStage, damageFlags] of [[value('snipeHitMulti'), ModFlag.Hit], [value('snipeAilmentMulti'), ModFlag.Ailment]]) {
-      skillDb.addMod({ name: 'Damage', type: 'MORE', value: perStage! * linkedSnipeStages,
-        flags: damageFlags!, keywordFlags: 0, source: 'Snipe' });
+  const snipeSupport = build.game === 'poe1' && skillDb.flag('TriggeredBySnipe', flags, kwFlags);
+  if (linkedSnipe || snipeSupport) {
+    let maxStages = 6;
+    let linkedMods: readonly CompiledGemMod[] = [];
+    if (linkedSnipe) {
+      const bonuses = resolveGemBonuses(linkedSnipe.def, baseBuses.playerDb, socketedRules);
+      const quality = linkedSnipe.inst.quality + bonuses.qualityBonus +
+        consumeMatchingSocketBonus(linkedSnipe.def, linkedSnipe.inst.instanceId).qualBonus;
+      const level = linkedSnipe.inst.level + bonuses.levelBonus;
+      linkedMods = resolveGemLevelEntry(linkedSnipe.def, level)?.compiledMods ?? linkedSnipe.def.compiledMods ?? [];
+      maxStages = Number(linkedMods.find(mod => mod.name === 'Multiplier:SnipeStagesMax')?.value ?? 6) +
+        Math.floor(quality * 0.05);
     }
-    skillDb.addMod({ name: 'Damage', type: 'MORE', value: -40, flags: 0,
-      keywordFlags: 0, source: 'Channelled Snipe Support' });
-  }
-  // PoE 1 Snipe Support (`snipeHitMulti` / `snipeAilmentMulti` * Snipe stages, default 6 max stages)
-  if (build.game === 'poe1' && skillDb.flag('TriggeredBySnipe', flags, kwFlags)) {
-    const snipeStages = Math.max(
-      1,
-      Math.round(
-        Number(
-          build.config.rawInputs?.configSnipeStages ??
-            build.config.rawInputs?.snipeStages ??
-            skillDb.getEvalContext().multipliers.SnipeStage ??
-            6,
-        ),
-      ),
-    );
-    const snipeHit = skillDb.sum('BASE', 'snipeHitMulti', flags, kwFlags);
-    const snipeAil = skillDb.sum('BASE', 'snipeAilmentMulti', flags, kwFlags);
-    if (snipeHit > 0) {
-      skillDb.addMod({
-        name: 'Damage',
-        type: 'MORE',
-        value: snipeHit * snipeStages,
-        flags: ModFlag.Hit,
-        keywordFlags: 0,
-        source: `Snipe (${snipeStages} stages)`,
-      });
+    const configured = Number(build.config.rawInputs?.configSnipeStages ?? build.config.rawInputs?.snipeStages ??
+      skillDb.getEvalContext().multipliers.SnipeStage ?? maxStages);
+    linkedSnipeStages = Number.isFinite(configured) ? Math.max(1, Math.min(maxStages, Math.round(configured))) : maxStages;
+    // The granted support already supplies the less-damage penalty. Only
+    // legacy gems without that support need the direct Snipe modifiers.
+    if (!snipeSupport) {
+      skillDb.addMod({ name: 'Damage', type: 'MORE', value: -40, flags: 0,
+        keywordFlags: 0, source: 'Channelled Snipe Support' });
     }
-    if (snipeAil > 0) {
-      skillDb.addMod({
-        name: 'Damage',
-        type: 'MORE',
-        value: snipeAil * snipeStages,
-        flags: ModFlag.Ailment,
-        keywordFlags: 0,
-        source: `Snipe (${snipeStages} stages)`,
+    for (const [stat, damageFlags] of [['snipeHitMulti', ModFlag.Hit], ['snipeAilmentMulti', ModFlag.Ailment]] as const) {
+      const perStage = snipeSupport ? skillDb.sum('BASE', stat, flags, kwFlags)
+        : Number(linkedMods.find(mod => mod.name === stat)?.value ?? 0);
+      if (perStage > 0) skillDb.addMod({
+        name: 'Damage', type: 'MORE', value: perStage * linkedSnipeStages,
+        flags: damageFlags, keywordFlags: 0, source: `Snipe (${linkedSnipeStages} stages)`,
       });
     }
   }
@@ -3408,7 +3401,10 @@ export function computeGroupOffence(
     crossbowCadence ?? resolveCadence(weaponBaseCrit, enemyCritBonus, hasDiamondShrine);
   // An inbuilt trigger without its parent has a hit but no event rate.
   const standaloneStorm = hailstorm && activeDef.id === 'poe2_apocalypsecoldplayer';
-  if (standaloneStorm) speedExact = 0;
+  if (standaloneStorm) {
+    speedExact = 0;
+    speedBreakdownMeta.zeroSpeedReason = 'no_source';
+  }
   const release = activeDef.id === novaId ? plagueBearerRelease(skillDb, activeQuality, speedExact,
     build.config.enemyArmour, ruleset.armourFormulaFactor, (1 + enemyGlobalDmgTakenInc / 100) * enemyGlobalDmgTakenMore,
     damageByType, preMitigationHitByType) : undefined;
@@ -4358,7 +4354,8 @@ export function computeGroupOffence(
     : undefined;
 
   return {
-    activeCount: hybrid && activation ? activation.count : activeCount,
+    // A zero-count gem can still preview a single use, but contributes no Full DPS.
+    activeCount: chosenActiveInst?.count === 0 ? 0 : hybrid && activation ? activation.count : activeCount,
     ...(minionRes && hybridMinionOffence ? { minionComponents: minionComponents(minionRes) } : {}),
     fullDpsComponents: {
       hitDps: effectiveHitDps,

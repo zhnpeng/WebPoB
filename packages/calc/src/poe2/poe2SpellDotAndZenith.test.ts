@@ -65,6 +65,24 @@ const spellCases = [
 ] as const;
 
 describe('PoE 2 real Spell damage and Zenith mechanism regressions', () => {
+  it('defaults Dark Effigy to the projectile while preserving explicit placement and zero count', () => {
+    const build = buildFor('poe2_darkeffigy');
+    const group = build.skills[0]!;
+    group.includeInFullDps = true;
+    const gem = group.gems[0]!;
+    const implicit = calculateBuild(build).offence;
+    expect(implicit.hitDps).toBeGreaterThan(0);
+    expect(implicit.activeTotemLimit).toBe(1);
+    gem.count = 0;
+    expect(calculateBuild(build).offence.fullDps).toBe(0);
+    gem.count = 1;
+    gem.enableGlobal2 = true;
+    group.mainActiveSkillIndex = 1;
+    expect(calculateBuild(build).offence.hitDps).toBe(0);
+    group.mainActiveSkillIndex = 2;
+    expect(calculateBuild(build).offence.hitDps).toBe(implicit.hitDps);
+  });
+
   it.each(spellCases)('$name retains its Spell tag and doubles DPS with 100% increased Spell Damage', ({ id, part, metric }) => {
     const def = getGemById('poe2', id)!;
     expect(def.tags).toContain('spell');
