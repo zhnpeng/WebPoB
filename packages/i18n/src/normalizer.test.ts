@@ -11,6 +11,76 @@ import {
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 import { UI_MESSAGES } from './messages.js';
 
+describe('Timeless Jewel seed and Devotion normalization', () => {
+  it.each([
+    ['poe1', '以马兹科特的名义用 4,000 名祭品之血浸染', 'Bathed in the blood of 4000 sacrificed in the name of Mazcotl'],
+    ['poe1', '沐浴在以玛兹科托之名献祭的 4，000 人之血中', 'Bathed in the blood of 4000 sacrificed in the name of Mazcotl'],
+    ['poe1', '获得阿寇亚麾下 14,500 名武士的领导权', 'Commanded leadership over 14500 warriors under Akoya'],
+    ['poe1', '在克洛瓦麾下领导过 14，500 名勇士', 'Commanded leadership over 14500 warriors under Kiloava'],
+    ['poe1', '在娜斯玛的阿卡拉中指派 4,000 名德卡拉的服务', 'Denoted service of 4000 dekhara in the akhara of Nasima'],
+    ['poe1', '指派 4，000 名德卡拉在迪虚瑞特的阿卡拉中的服务', 'Denoted service of 4000 dekhara in the akhara of Deshret'],
+    ['poe1', '荣耀雕像 4，000 来自神主维纳瑞斯 范围中的天赋被圣堂教团抑制。',
+      'Carved to glorify 4000 new faithful converted by High Templar Venarius\nPassives in radius are Conquered by the Templars'],
+    ['poe1', '赞美 4,000 名被神主多米纳斯转化的新信徒', 'Carved to glorify 4000 new faithful converted by High Templar Dominus'],
+    ['poe1', '雕刻以赞颂神主阿瓦留斯转化的 4，000 名新信徒', 'Carved to glorify 4000 new faithful converted by High Templar Avarius'],
+    ['poe1', '授予 160，000 枚纪念切特斯的金币 范围内的天赋被永恒帝国征服。',
+      'Commissioned 160000 coins to commemorate Chitus\nPassives in radius are Conquered by the Eternal Empire'],
+    ['poe1', '用 160,000 枚金币纪念卡迪罗', 'Commissioned 160000 coins to commemorate Cadiro'],
+    ['poe2', '緬懷4,000個沃拉娜血脈值得歌頌的事蹟', 'Remembrancing 4000 songworthy deeds by the line of Vorana'],
+    ['poe2', '赞颂以阿曼娜姆之名亵渎的 15,242 个灵魂', 'Glorifying the defilement of 15242 souls in tribute to Amanamu'],
+    ['poe2', '以15，242個玷污的靈魂榮耀阿姆納姆之名', 'Glorifying the defilement of 15242 souls in tribute to Amanamu'],
+    ['poe1', '征服 4,000 个受阿曼娜姆奴役的灵魂', 'Subjugating 4000 souls in the thrall of Amanamu'],
+    ['poe1', '将 4，000 个灵魂绑定于护符匣以供养佐拉斯', 'Binding 4000 souls to phylacteries to sustain Zorath'],
+    ['poe1', '赞颂以佐拉斯之名亵渎的 4,000 个灵魂', 'Glorifying the defilement of 4000 souls in tribute to Zorath'],
+    ['poe1', '赞颂以索拉斯之名亵渎的 4，000 个灵魂', 'Glorifying the defilement of 4000 souls in tribute to Zorath'],
+  ] as const)('normalizes %s seed line %s', (game, zh, en) => {
+    expect(normalizeStatLineToEn(zh, game)).toBe(en);
+  });
+
+  const devotionLines = [
+    ['4% increased Totem Damage per 10 Devotion', '图腾伤害按照每 10 点奉献提高 4%', '每 10 点奉献使图腾伤害提高 4%'],
+    ['4% increased Brand Damage per 10 Devotion', '每 10 点奉献使烙印伤害提高 4%'],
+    ['Channelling Skills deal 4% increased Damage per 10 Devotion', '每 10 点奉献使持续吟唱技能的伤害提高 4%'],
+    ['4% increased Area Damage per 10 Devotion', '每 10 点奉献可使范围伤害提高 4%'],
+    ['4% increased Elemental Damage per 10 Devotion', '每 10 点奉献使元素伤害提高 4%'],
+    ['+2% to all Elemental Resistances per 10 Devotion', '每 10 点奉献 +2% 点所有元素抗性', '每 10 点奉献 2% 点所有元素抗性',
+      '每 10 点奉献使所有元素抗性 +2%'],
+    ['3% increased Effect of non-Damaging Ailments on Enemies per 10 Devotion', '每 10 点奉献使对敌人施加的非伤害异常状态效果提高 3%'],
+    ['4% reduced Elemental Ailment Duration on you per 10 Devotion', '每 10 点奉献使自身受到的元素异常时间缩短 4%',
+      '每 10 点奉献使你受到的元素异常状态持续时间延长 -4%'],
+    ['4% reduced Duration of Curses on you per 10 Devotion', '每 10 点奉献使自身受到诅咒的持续时间缩短 4%',
+      '每 10 点奉献使自身受到诅咒的持续时间延长 -4%', '每 10 点奉献使你受到的诅咒持续时间缩短 4%'],
+    ['4% increased Duration of Curses on you per 10 Devotion', '每 10 点奉献使自身受到诅咒的持续时间延长 4%'],
+    ['1% increased Minion Attack and Cast Speed per 10 Devotion', '每 10 点奉献使召唤生物攻击和施法速度加快 1%'],
+    ['Minions have +60 to Accuracy Rating per 10 Devotion', '每 10 点奉献使召唤生物的命中值 +60', '每 10 点奉献使召唤生物的命中值 60'],
+    ['Regenerate 0.6 Mana per Second per 10 Devotion', '每 10 奉献使你每秒再生 0.6 魔力', '每 10 点奉献使你每秒再生 0.6 点魔力',
+      '每 10 点奉献使你每秒回复 0.6 点魔力'],
+    ['1% reduced Mana Cost of Skills per 10 Devotion', '每 10 点奉献都使技能魔力消耗降低 1%', '每 10 点奉献使技能魔力消耗降低 1%'],
+    ['3% increased Mana Cost Efficiency per 10 Devotion', '每 10 点奉献使魔力消耗效能提高 3%', '每 10 点奉献使魔力消耗效率提高 3%'],
+    ['1% increased effect of Non-Curse Auras per 10 Devotion', '每 10 点奉献使非诅咒类光环效果提高 1%'],
+    ['3% increased Defences from Equipped Shield per 10 Devotion', '每 10 点奉献使盾牌获取的防御提高 3%'],
+  ] as const;
+
+  it.each([false, true])('normalizes Tencent Militant Faith with official templates loaded=%s', async loaded => {
+    vi.resetModules();
+    if (!loaded) vi.doMock('./officialItemTemplatesSource.js', () => ({ INITIAL_OFFICIAL_ITEM_TEMPLATES: [] }));
+    try {
+      const normalizer = await import('./normalizer.js');
+      expect(normalizer.hasOfficialItemTemplatesLoaded()).toBe(loaded);
+      for (const [en, ...variants] of devotionLines) {
+        for (const zh of variants) {
+          expect(normalizer.normalizeStatLineToEn(zh, 'poe1'), zh).toBe(en);
+          const withoutMeasureWord = zh.replace('点奉献', '奉献');
+          expect(normalizer.normalizeStatLineToEn(withoutMeasureWord, 'poe1'), withoutMeasureWord).toBe(en);
+        }
+      }
+    } finally {
+      vi.doUnmock('./officialItemTemplatesSource.js');
+      vi.resetModules();
+    }
+  });
+});
+
 describe('PoE 2 1.0 passive stat copy', () => {
   it.each([
     ['Gain 1 Satiated each second while standing on Blood Ground',

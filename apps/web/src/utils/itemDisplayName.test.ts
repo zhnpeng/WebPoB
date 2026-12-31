@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { parseTimelessJewel } from '@webpob/calc';
 import type { Item } from '@webpob/core';
 import { filterPoe2LimitedJewels } from '../../../../packages/calc/src/poe2/jewelAndTreePoe2';
 import { poe2LimitedJewelKey } from './itemBuildTransition';
@@ -156,6 +157,98 @@ describe('Timeless Jewel item Trade searches', () => {
         originAndPath: 'https://poe.game.qq.com/trade/search',
         payload: { query: { status: { option: 'securable' }, name: zhName, type: zhBase, stats }, sort: { price: 'asc' } },
       });
+  });
+
+  it.each<[string, string, string, number, string?]>([
+    ['doryani', 'Glorious Vanity', '以多里亚尼的名义用 4000 名祭品之血浸染', 4000],
+    ['xibaqua', 'Glorious Vanity', '以夏巴夸亚的名义用 4000 名祭品之血浸染', 4000],
+    ['ahuana', 'Glorious Vanity', '以马兹科特的名义用 4000 名祭品之血浸染', 4000],
+    ['zerphi', 'Glorious Vanity', '以泽佛依的名义用 4000 名祭品之血浸染', 4000],
+    ['akoya', 'Lethal Pride', '获得阿寇亚麾下 14000 名武士的领导权', 14000],
+    ['kaom', 'Lethal Pride', '获得冈姆麾下 14000 名武士的领导权', 14000],
+    ['rakiata', 'Lethal Pride', '获得拉凯尔塔麾下 14000 名武士的领导权', 14000],
+    ['kiloava', 'Lethal Pride', '获得克洛瓦麾下 14000 名武士的领导权', 14000],
+    ['balbala', 'Brutal Restraint', '在芭芭拉的阿卡拉中指派 4000 名德卡拉的服务', 4000],
+    ['asenath', 'Brutal Restraint', '在安赛娜丝的阿卡拉中指派 4000 名德卡拉的服务', 4000],
+    ['nasima', 'Brutal Restraint', '在娜斯玛的阿卡拉中指派 4000 名德卡拉的服务', 4000],
+    ['deshret', 'Brutal Restraint', '在迪虚瑞特的阿卡拉中指派 4000 名德卡拉的服务', 4000],
+    ['avarius', 'Militant Faith', '荣耀雕像 4000 来自神主阿瓦留斯', 4000],
+    ['maxarius', 'Militant Faith', '荣耀雕像 4000 来自神主玛萨留斯', 4000],
+    ['dominus', 'Militant Faith', '荣耀雕像 4000 来自神主多米纳斯', 4000],
+    ['venarius', 'Militant Faith', '荣耀雕像 4000 来自神主维纳瑞斯', 4000],
+    ['caspiro', 'Elegant Hubris', '授予 4000 纪念卡斯皮罗的金币', 4000],
+    ['cadiro', 'Elegant Hubris', '授予 4000 纪念卡迪罗的金币', 4000],
+    ['victario', 'Elegant Hubris', '授予 4000 纪念维多里奥的金币', 4000],
+    ['chitus', 'Elegant Hubris', '授予 4000 纪念切特斯的金币', 4000],
+    ['vorana', 'Heroic Tragedy', '纪念 4000 件沃拉娜世系值得传唱的事迹', 4000],
+    ['medved', 'Heroic Tragedy', '纪念 4000 件梅德韦德世系值得传唱的事迹', 4000],
+    ['uhtred', 'Heroic Tragedy', '纪念 4000 件欧罗什世系值得传唱的事迹', 4000],
+    ['tecrod', 'Festering Vengeance', '征服 4000 个受特克罗德奴役的灵魂', 4000, 'Murderous Eye Jewel'],
+    ['ulaman', 'Extinguishing Grasp', '征服 4000 个受乌拉曼奴役的灵魂', 4000, 'Searching Eye Jewel'],
+    ['kurgal', 'Baleful Dominion', '征服 4000 个受古加尔奴役的灵魂', 4000, 'Hypnotic Eye Jewel'],
+    ['amanamu', 'Destructive Aspiration', '征服 4000 个受阿曼娜姆奴役的灵魂', 4000, 'Ghastly Eye Jewel'],
+    ['zorath', 'Reclaimed Malevolence', '将 4000 个灵魂绑定于护符匣以供养佐拉斯', 4000, 'Assembled Eye Jewel'],
+  ])('uses the PoE 1 Tencent seed filter for %s', (conqueror, name, line, seed, baseName = 'Timeless Jewel') => {
+    const item = makeItem({ name, baseName, rarity: 'UNIQUE', explicits: [line] });
+    const { payload } = parseTradeQuery(buildItemTradeSearchUrl(item, 'poe1', { realm: 'tencent' }));
+    expect(payload.query.stats).toEqual([exactSeedGroup(`explicit.pseudo_timeless_jewel_${conqueror}`, seed)]);
+  });
+
+  it.each([
+    ['poe1', 'Glorious Vanity', 'Bathed in the blood of 4,000 sacrificed in the name of Mazcotl',
+      4000, 'Mazcotl', 'explicit.pseudo_timeless_jewel_ahuana'],
+    ['poe1', 'Lethal Pride', 'Commanded leadership over 14,500 warriors under Akoya',
+      14500, 'Akoya', 'explicit.pseudo_timeless_jewel_akoya'],
+    ['poe1', 'Elegant Hubris', 'Commissioned 160,000 coins to commemorate Chitus',
+      160000, 'Chitus', 'explicit.pseudo_timeless_jewel_chitus'],
+    ['poe1', 'Elegant Hubris', '授予 160，000 纪念切特斯的金币',
+      160000, 'Chitus', 'explicit.pseudo_timeless_jewel_chitus'],
+    ['poe2', 'Undying Hate', 'Honouring 15,242 souls desecrated in the name of Amanamu',
+      15242, 'Amanamu', 'explicit.stat_3418580811|24'],
+    ['poe2', 'Undying Hate', '赞颂以阿曼娜姆之名亵渎的 15,242 个灵魂',
+      15242, 'Amanamu', 'explicit.stat_3418580811|24'],
+  ] as const)('parses and searches %s %s with seed line %s', (game, name, line, seed, conqueror, statId) => {
+    const item = makeItem({ name, baseName: 'Timeless Jewel', rarity: 'UNIQUE', explicits: [line] });
+    const parsed = parseTimelessJewel(item, game);
+    expect(parsed).toMatchObject({ jewelType: name, seed, conqueror });
+    if (conqueror === 'Mazcotl') expect(parsed?.keystoneName).toBe('Immortal Ambition');
+    for (const realm of ['intl', 'tencent'] as const) {
+      const { payload } = parseTradeQuery(buildItemTradeSearchUrl(item, game, { realm }));
+      expect(payload.query.stats).toEqual([exactSeedGroup(statId, seed)]);
+    }
+  });
+
+  it.each([
+    ['2566390555', '图腾伤害按照每 10 点奉献提高 4%'],
+    ['2697019412', '每 10 点奉献使烙印伤害提高 4%'],
+    ['970844066', '每 10 点奉献使持续吟唱技能的伤害提高 4%'],
+    ['1724614884', '每 10 点奉献可使范围伤害提高 4%'],
+    ['3103189267', '每 10 点奉献使元素伤害提高 4%'],
+    ['1910205563', '每 10 点奉献 +2% 点所有元素抗性'],
+    ['1910205563', '2% to all elemental resistances per 10 devotion'],
+    ['1810368194', '每 10 点奉献使对敌人施加的非伤害异常状态效果提高 3%'],
+    ['730530528', '每 10 点奉献使自身受到的元素异常时间缩短 4%'],
+    ['4235333770', '每 10 点奉献使自身受到诅咒的持续时间延长 4%'],
+    ['4235333770', '每 10 点奉献使自身受到诅咒的持续时间延长 -4%'],
+    ['4235333770', '每 10 点奉献使自身受到诅咒的持续时间缩短 4%'],
+    ['3808469650', '每 10 点奉献使召唤生物攻击和施法速度加快 1%'],
+    ['2830135449', '每 10 点奉献使召唤生物的命中值 +60'],
+    ['2830135449', 'minions have 60 to accuracy rating per 10 devotion'],
+    ['2042813020', '每 10 奉献使你每秒再生 0.6 魔力'],
+    ['3293275880', '每 10 点奉献都使技能魔力消耗降低 1%'],
+    ['1355915086', '每 10 点奉献使魔力消耗效能提高 3%'],
+    ['2585926696', '每 10 点奉献使非诅咒类光环效果提高 1%'],
+    ['2803981661', '每 10 点奉献使盾牌获取的防御提高 3%'],
+  ])('uses Devotion stat %s for %s', (id, line) => {
+    const item = makeItem({
+      name: '好战的信仰', baseName: '永恒珠宝', rarity: 'UNIQUE',
+      explicits: ['荣耀雕像 4000 来自神主多米纳斯', line],
+    });
+    const { payload } = parseTradeQuery(buildItemTradeSearchUrl(item, 'poe1', { realm: 'tencent' }));
+    expect(payload.query.stats).toEqual([
+      exactSeedGroup('explicit.pseudo_timeless_jewel_dominus', 4000),
+      { type: 'and', filters: [{ id: `explicit.stat_${id}`, disabled: false }] },
+    ]);
   });
 
   it.each([

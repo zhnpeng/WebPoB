@@ -2109,6 +2109,97 @@ function weaponPenetration(n: string, element: string, state?: string): string {
   return `Hits with this Weapon Penetrate ${n}% ${ZH_DAMAGE_TYPE_TO_EN[element]} Resistance${condition}`;
 }
 
+function stripTimelessSeedSeparators(seed: string): string {
+  return seed.replace(/[,，]/g, '');
+}
+
+const TIMELESS_TEMPLARS: Record<string, string> = {
+  多米纳斯: 'Dominus', 多明纳斯: 'Dominus',
+  玛萨留斯: 'Maxarius', 马克萨留斯: 'Maxarius', 麦萨留斯: 'Maxarius',
+  阿瓦留斯: 'Avarius', 亚瓦留斯: 'Avarius',
+  维纳留斯: 'Venarius', 薇纳留斯: 'Venarius', 维纳瑞斯: 'Venarius',
+};
+
+function normalizeTemplarSeed(_: string, seed: string, name: string, conquest?: string): string {
+  const line = `Carved to glorify ${stripTimelessSeedSeparators(seed)} new faithful converted by High Templar ${TIMELESS_TEMPLARS[name] ?? 'Dominus'}`;
+  return conquest ? `${line}\nPassives in radius are Conquered by the Templars` : line;
+}
+
+const TIMELESS_ETERNAL_CONQUERORS: Record<string, string> = {
+  卡迪罗: 'Cadiro', 卡帝罗: 'Cadiro',
+  维多里奥: 'Victario', 维克塔里奥: 'Victario', 维塔里奥: 'Victario',
+  卡斯皮罗: 'Caspiro', 卡斯皮洛: 'Caspiro',
+  奇塔斯: 'Chitus', 切特斯: 'Chitus', 契图斯: 'Chitus',
+};
+
+function normalizeEternalSeed(_: string, seed: string, name: string, conquest?: string): string {
+  const line = `Commissioned ${stripTimelessSeedSeparators(seed)} coins to commemorate ${TIMELESS_ETERNAL_CONQUERORS[name]}`;
+  return conquest ? `${line}\nPassives in radius are Conquered by the Eternal Empire` : line;
+}
+
+// Item imports can contain these modifiers before the official template catalogue loads.
+const POE1_DEVOTION_RULES: StatRewriteRule[] = [
+  {
+    zhPattern: /^图腾伤害按照每\s*(\d+)\s*点?奉献提高\s*(\d+)%$/,
+    toEn: (_, per, n) => `${n}% increased Totem Damage per ${per} Devotion`,
+  },
+  {
+    zhPattern: /^每\s*(\d+)\s*点?奉献可?使(图腾|烙印|范围|元素)伤害提高\s*(\d+)%$/,
+    toEn: (_, per, type, n) => {
+      const damage: Record<string, string> = { 图腾: 'Totem', 烙印: 'Brand', 范围: 'Area', 元素: 'Elemental' };
+      return `${n}% increased ${damage[type]} Damage per ${per} Devotion`;
+    },
+  },
+  {
+    zhPattern: /^每\s*(\d+)\s*点?奉献使持续吟唱技能的?伤害提高\s*(\d+)%$/,
+    toEn: (_, per, n) => `Channelling Skills deal ${n}% increased Damage per ${per} Devotion`,
+  },
+  {
+    zhPattern: /^每\s*(\d+)\s*点?奉献(?:\s*\+?(\d+)%\s*点?所有元素抗性|使所有元素抗性\s*\+?(\d+)%)$/,
+    toEn: (_, per, prefix, suffix) => `+${prefix ?? suffix}% to all Elemental Resistances per ${per} Devotion`,
+  },
+  {
+    zhPattern: /^每\s*(\d+)\s*点?奉献使对敌人施加的非伤害异常状态效果提高\s*(\d+)%$/,
+    toEn: (_, per, n) => `${n}% increased Effect of non-Damaging Ailments on Enemies per ${per} Devotion`,
+  },
+  {
+    zhPattern: /^每\s*(\d+)\s*点?奉献使(?:自身|你)受到的?元素异常(?:状态)?(?:持续)?时间(缩短|延长)\s*(-?\d+)%$/,
+    toEn: (_, per, verb, n) => `${Math.abs(Number(n))}% ${verb === '缩短' || n.startsWith('-') ? 'reduced' : 'increased'} Elemental Ailment Duration on you per ${per} Devotion`,
+  },
+  {
+    zhPattern: /^每\s*(\d+)\s*点?奉献使(?:自身|你)受到的?诅咒的?持续时间(缩短|延长)\s*(-?\d+)%$/,
+    toEn: (_, per, verb, n) => `${Math.abs(Number(n))}% ${verb === '缩短' || n.startsWith('-') ? 'reduced' : 'increased'} Duration of Curses on you per ${per} Devotion`,
+  },
+  {
+    zhPattern: /^每\s*(\d+)\s*点?奉献使召唤生物的?攻击和施法速度加快\s*(\d+)%$/,
+    toEn: (_, per, n) => `${n}% increased Minion Attack and Cast Speed per ${per} Devotion`,
+  },
+  {
+    zhPattern: /^每\s*(\d+)\s*点?奉献使召唤生物的?命中值\s*\+?(\d+)$/,
+    toEn: (_, per, n) => `Minions have +${n} to Accuracy Rating per ${per} Devotion`,
+  },
+  {
+    zhPattern: /^每\s*(\d+)\s*点?奉献使你每秒(?:再生|回复)\s*(\d+(?:\.\d+)?)\s*点?魔力$/,
+    toEn: (_, per, n) => `Regenerate ${n} Mana per Second per ${per} Devotion`,
+  },
+  {
+    zhPattern: /^每\s*(\d+)\s*点?奉献都?使技能魔力消耗降低\s*(\d+)%$/,
+    toEn: (_, per, n) => `${n}% reduced Mana Cost of Skills per ${per} Devotion`,
+  },
+  {
+    zhPattern: /^每\s*(\d+)\s*点?奉献使魔力消耗效[能率]提高\s*(\d+)%$/,
+    toEn: (_, per, n) => `${n}% increased Mana Cost Efficiency per ${per} Devotion`,
+  },
+  {
+    zhPattern: /^每\s*(\d+)\s*点?奉献使非诅咒类光环效果提高\s*(\d+)%$/,
+    toEn: (_, per, n) => `${n}% increased effect of Non-Curse Auras per ${per} Devotion`,
+  },
+  {
+    zhPattern: /^每\s*(\d+)\s*点?奉献使盾牌获取的防御提高\s*(\d+)%$/,
+    toEn: (_, per, n) => `${n}% increased Defences from Equipped Shield per ${per} Devotion`,
+  },
+];
+
 const ZH_TO_EN_RULES: StatRewriteRule[] = [
   // PoE 2 CN character exports use these client phrasings in equipment and augments.
   {
@@ -2143,7 +2234,7 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   { zhPattern: /^总共消耗 (\d+) 点魔力后，能量护盾充能开始，每 (\d+) 秒最多触发一次$/, toEn: (_, mana, t) => `Energy Shield Recharge starts after Spending a total of ${mana} Mana, no more than once every ${t} seconds` },
   { zhPattern: /^植物首次进入在场范围时，有 (\d+)% 的几率立即蔓生$/, toEn: (_, n) => `${n}% chance for Plants to Overgrow immediately when first entering your Presence` },
   {
-    zhPattern: /^赞颂以(阿曼娜姆|阿曼纳姆|阿姆纳姆|库勒马克|库雷马克|古加尔|库尔加尔|库尔加|特克罗德|特克罗|泰克罗德|乌拉曼|尤拉曼)之名亵渎的\s*(\d+)\s*个灵魂(\s+(?:范围[内中]|受影响)的天赋被深渊(?:抑制|征服))?(\s+[渎瀆]灵会使物品不稳定[。.]?)?[。.]?$/,
+    zhPattern: /^赞颂以(阿曼娜姆|阿曼纳姆|阿姆纳姆|库勒马克|库雷马克|古加尔|库尔加尔|库尔加|特克罗德|特克罗|泰克罗德|乌拉曼|尤拉曼|佐拉斯|索拉斯)之名亵渎的\s*(\d[\d,，]*)\s*个灵魂(\s+(?:范围[内中]|受影响)的天赋被深渊(?:抑制|征服))?(\s+[渎瀆]灵会使物品不稳定[。.]?)?[。.]?$/,
     toEn: (_, rawName, n, conq, unstable) => {
       const map: Record<string, string> = {
         阿曼娜姆: 'Amanamu', 阿曼纳姆: 'Amanamu', 阿姆纳姆: 'Amanamu',
@@ -2151,15 +2242,16 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
         古加尔: 'Kurgal', 库尔加尔: 'Kurgal', 库尔加: 'Kurgal',
         特克罗德: 'Tecrod', 特克罗: 'Tecrod', 泰克罗德: 'Tecrod',
         乌拉曼: 'Ulaman', 尤拉曼: 'Ulaman',
+        佐拉斯: 'Zorath', 索拉斯: 'Zorath',
       };
-      const lines = [`Glorifying the defilement of ${n} souls in tribute to ${map[rawName] ?? 'Amanamu'}`];
+      const lines = [`Glorifying the defilement of ${stripTimelessSeedSeparators(n)} souls in tribute to ${map[rawName] ?? 'Amanamu'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Abyss');
       if (unstable) lines.push('Desecration makes this item Unstable');
       return lines.join('\n');
     },
   },
   {
-    zhPattern: /^以\s*(\d+)\s*个玷污的灵魂荣耀(阿曼娜姆|阿曼纳姆|阿姆纳姆|库勒马克|库雷马克|古加尔|库尔加尔|库尔加|特克罗德|特克罗|泰克罗德|乌拉曼|尤拉曼)之名(\s+(?:范围[内中]|受影响)的天赋被深渊(?:抑制|征服))?(\s+[渎瀆]灵会使物品不稳定[。.]?)?[。.]?$/,
+    zhPattern: /^以\s*(\d[\d,，]*)\s*个玷污的灵魂荣耀(阿曼娜姆|阿曼纳姆|阿姆纳姆|库勒马克|库雷马克|古加尔|库尔加尔|库尔加|特克罗德|特克罗|泰克罗德|乌拉曼|尤拉曼)之名(\s+(?:范围[内中]|受影响)的天赋被深渊(?:抑制|征服))?(\s+[渎瀆]灵会使物品不稳定[。.]?)?[。.]?$/,
     toEn: (_, n, rawName, conq, unstable) => {
       const map: Record<string, string> = {
         阿曼娜姆: 'Amanamu', 阿曼纳姆: 'Amanamu', 阿姆纳姆: 'Amanamu',
@@ -2168,14 +2260,14 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
         特克罗德: 'Tecrod', 特克罗: 'Tecrod', 泰克罗德: 'Tecrod',
         乌拉曼: 'Ulaman', 尤拉曼: 'Ulaman',
       };
-      const lines = [`Glorifying the defilement of ${n} souls in tribute to ${map[rawName] ?? 'Amanamu'}`];
+      const lines = [`Glorifying the defilement of ${stripTimelessSeedSeparators(n)} souls in tribute to ${map[rawName] ?? 'Amanamu'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Abyss');
       if (unstable) lines.push('Desecration makes this item Unstable');
       return lines.join('\n');
     },
   },
   {
-    zhPattern: /^(?:纪念|[缅緬]怀|追忆)\s*(\d+)\s*(?:件|个|项)(沃拉娜|弗拉娜|梅德韦德|梅德维德|梅德伟德?|欧罗什|奥尔罗斯|奥罗斯|乌特雷德|尤特雷德)(?:世系|血脉|家族)值得(?:传唱|歌[颂頌]|铭记)的事[迹蹟](\s+范围[内中]的天赋被卡古(?:兰|尔|爾)(?:抑制|征服))?[。.]?$/,
+    zhPattern: /^(?:纪念|[缅緬]怀|追忆)\s*(\d[\d,，]*)\s*(?:件|个|项)(沃拉娜|弗拉娜|梅德韦德|梅德维德|梅德伟德?|欧罗什|奥尔罗斯|奥罗斯|乌特雷德|尤特雷德)(?:世系|血脉|家族)值得(?:传唱|歌[颂頌]|铭记)的事[迹蹟](\s+范围[内中]的天赋被卡古(?:兰|尔|爾)(?:抑制|征服))?[。.]?$/,
     toEn: (_, n, rawName, conq) => {
       const map: Record<string, string> = {
         沃拉娜: 'Vorana', 弗拉娜: 'Vorana',
@@ -2183,139 +2275,119 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
         欧罗什: 'Olroth', 奥尔罗斯: 'Olroth', 奥罗斯: 'Olroth',
         乌特雷德: 'Uhtred', 尤特雷德: 'Uhtred',
       };
-      const lines = [`Remembrancing ${n} songworthy deeds by the line of ${map[rawName] ?? 'Vorana'}`];
+      const lines = [`Remembrancing ${stripTimelessSeedSeparators(n)} songworthy deeds by the line of ${map[rawName] ?? 'Vorana'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Kalguur');
       return lines.join('\n');
     },
   },
   {
-    zhPattern: /^以(多里亚尼|多利亚尼|夏巴夸亚|希巴夸|芝巴夸|阿华纳|阿瓦纳|阿胡阿纳|泽佛伊|泽菲|泽尔菲)(?:的名义|之名)用?\s*(\d+)\s*(?:名|个)?(?:祭品|献祭者?)的?(?:之血|鲜血)(?:浸染|沐浴)(\s+范围[内中]的天赋被瓦尔(?:征服|抑制))?[。.]?$/,
+    zhPattern: /^以(多里亚尼|多利亚尼|夏巴夸亚|希巴夸|芝巴夸|阿华纳|阿瓦纳|阿胡阿纳|泽佛伊|泽菲|泽尔菲|泽佛依|马兹科特|玛兹科托)(?:的名义|之名)用?\s*(\d[\d,，]*)\s*(?:名|个)?(?:祭品|献祭者?)的?(?:之血|鲜血)(?:浸染|沐浴)(\s+范围[内中]的天赋被瓦尔(?:征服|抑制))?[。.]?$/,
     toEn: (_, rawName, n, conq) => {
       const map: Record<string, string> = {
         多里亚尼: 'Doryani', 多利亚尼: 'Doryani',
         夏巴夸亚: 'Xibaqua', 希巴夸: 'Xibaqua', 芝巴夸: 'Xibaqua',
         阿华纳: 'Ahuana', 阿瓦纳: 'Ahuana', 阿胡阿纳: 'Ahuana',
-        泽佛伊: 'Zerphi', 泽菲: 'Zerphi', 泽尔菲: 'Zerphi',
+        泽佛伊: 'Zerphi', 泽菲: 'Zerphi', 泽尔菲: 'Zerphi', 泽佛依: 'Zerphi',
+        马兹科特: 'Mazcotl', 玛兹科托: 'Mazcotl',
       };
-      const lines = [`Bathed in the blood of ${n} sacrificed in the name of ${map[rawName] ?? 'Doryani'}`];
+      const lines = [`Bathed in the blood of ${stripTimelessSeedSeparators(n)} sacrificed in the name of ${map[rawName] ?? 'Doryani'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Vaal');
       return lines.join('\n');
     },
   },
   {
-    zhPattern: /^(?:沐浴[在处于]?|浸染[在处于]?)以?(多里亚尼|多利亚尼|夏巴夸亚|希巴夸|芝巴夸|阿华纳|阿瓦纳|阿胡阿纳|泽佛伊|泽菲|泽尔菲)(?:的名义|之名)(?:献祭|牺牲)的\s*(\d+)\s*(?:名|个)?(?:祭品|人)?的?(?:之血|鲜血)中?(\s+范围[内中]的天赋被瓦尔(?:征服|抑制))?[。.]?$/,
+    zhPattern: /^(?:沐浴[在处于]?|浸染[在处于]?)以?(多里亚尼|多利亚尼|夏巴夸亚|希巴夸|芝巴夸|阿华纳|阿瓦纳|阿胡阿纳|泽佛伊|泽菲|泽尔菲|泽佛依|马兹科特|玛兹科托)(?:的名义|之名)(?:献祭|牺牲)的\s*(\d[\d,，]*)\s*(?:名|个)?(?:祭品|人)?的?(?:之血|鲜血)中?(\s+范围[内中]的天赋被瓦尔(?:征服|抑制))?[。.]?$/,
     toEn: (_, rawName, n, conq) => {
       const map: Record<string, string> = {
         多里亚尼: 'Doryani', 多利亚尼: 'Doryani',
         夏巴夸亚: 'Xibaqua', 希巴夸: 'Xibaqua', 芝巴夸: 'Xibaqua',
         阿华纳: 'Ahuana', 阿瓦纳: 'Ahuana', 阿胡阿纳: 'Ahuana',
-        泽佛伊: 'Zerphi', 泽菲: 'Zerphi', 泽尔菲: 'Zerphi',
+        泽佛伊: 'Zerphi', 泽菲: 'Zerphi', 泽尔菲: 'Zerphi', 泽佛依: 'Zerphi',
+        马兹科特: 'Mazcotl', 玛兹科托: 'Mazcotl',
       };
-      const lines = [`Bathed in the blood of ${n} sacrificed in the name of ${map[rawName] ?? 'Doryani'}`];
+      const lines = [`Bathed in the blood of ${stripTimelessSeedSeparators(n)} sacrificed in the name of ${map[rawName] ?? 'Doryani'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Vaal');
       return lines.join('\n');
     },
   },
   {
-    zhPattern: /^(?:统率|获得|指挥)(?:卡鲁之王\s*)?(冈姆|卡奥姆|卡欧姆|考姆|拉凯尔塔|拉基亚塔|拉齐亚塔|阿克雅|阿卡娅|阿寇雅|基洛瓦|奇洛瓦)麾下\s*(\d+)\s*名(?:武士|战士|勇士)(?:的领导权)?(\s+范围[内中]的天赋被卡鲁(?:征服|抑制))?[。.]?$/,
+    zhPattern: /^(?:统率|获得|指挥)(?:卡鲁之王\s*)?(冈姆|卡奥姆|卡欧姆|考姆|拉凯尔塔|拉基亚塔|拉齐亚塔|阿克雅|阿卡娅|阿寇雅|阿寇亚|基洛瓦|奇洛瓦|克洛瓦)麾下\s*(\d[\d,，]*)\s*名(?:武士|战士|勇士)(?:的领导权)?(\s+范围[内中]的天赋被卡鲁(?:征服|抑制))?[。.]?$/,
     toEn: (_, rawName, n, conq) => {
       const map: Record<string, string> = {
         冈姆: 'Kaom', 卡奥姆: 'Kaom', 卡欧姆: 'Kaom', 考姆: 'Kaom',
         拉凯尔塔: 'Rakiata', 拉基亚塔: 'Rakiata', 拉齐亚塔: 'Rakiata',
-        阿克雅: 'Akoya', 阿卡娅: 'Akoya', 阿寇雅: 'Akoya',
-        基洛瓦: 'Kiloava', 奇洛瓦: 'Kiloava',
+        阿克雅: 'Akoya', 阿卡娅: 'Akoya', 阿寇雅: 'Akoya', 阿寇亚: 'Akoya',
+        基洛瓦: 'Kiloava', 奇洛瓦: 'Kiloava', 克洛瓦: 'Kiloava',
       };
-      const lines = [`Commanded leadership over ${n} warriors under ${map[rawName] ?? 'Kaom'}`];
+      const lines = [`Commanded leadership over ${stripTimelessSeedSeparators(n)} warriors under ${map[rawName] ?? 'Kaom'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Karui');
       return lines.join('\n');
     },
   },
   {
-    zhPattern: /^在(?:卡鲁之王\s*)?(冈姆|卡奥姆|卡欧姆|考姆|拉凯尔塔|拉基亚塔|拉齐亚塔|阿克雅|阿卡娅|阿寇雅|基洛瓦|奇洛瓦)麾下(?:领导|统率|指挥)过?\s*(\d+)\s*名(?:勇士|武士|战士)(\s+范围[内中]的天赋被卡鲁(?:征服|抑制))?[。.]?$/,
+    zhPattern: /^在(?:卡鲁之王\s*)?(冈姆|卡奥姆|卡欧姆|考姆|拉凯尔塔|拉基亚塔|拉齐亚塔|阿克雅|阿卡娅|阿寇雅|阿寇亚|基洛瓦|奇洛瓦|克洛瓦)麾下(?:领导|统率|指挥)过?\s*(\d[\d,，]*)\s*名(?:勇士|武士|战士)(\s+范围[内中]的天赋被卡鲁(?:征服|抑制))?[。.]?$/,
     toEn: (_, rawName, n, conq) => {
       const map: Record<string, string> = {
         冈姆: 'Kaom', 卡奥姆: 'Kaom', 卡欧姆: 'Kaom', 考姆: 'Kaom',
         拉凯尔塔: 'Rakiata', 拉基亚塔: 'Rakiata', 拉齐亚塔: 'Rakiata',
-        阿克雅: 'Akoya', 阿卡娅: 'Akoya', 阿寇雅: 'Akoya',
-        基洛瓦: 'Kiloava', 奇洛瓦: 'Kiloava',
+        阿克雅: 'Akoya', 阿卡娅: 'Akoya', 阿寇雅: 'Akoya', 阿寇亚: 'Akoya',
+        基洛瓦: 'Kiloava', 奇洛瓦: 'Kiloava', 克洛瓦: 'Kiloava',
       };
-      const lines = [`Commanded leadership over ${n} warriors under ${map[rawName] ?? 'Kaom'}`];
+      const lines = [`Commanded leadership over ${stripTimelessSeedSeparators(n)} warriors under ${map[rawName] ?? 'Kaom'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Karui');
       return lines.join('\n');
     },
   },
   {
-    zhPattern: /^在?(贝尔巴拉|巴尔巴拉|巴巴拉|安赛娜丝|安塞娜丝|阿森纳斯|亚森娜丝|纳西玛|娜西玛|德什雷特|黛丝瑞特|德虚瑞特)的阿卡拉中(?:指派|记载|铭记|效力)了?\s*(\d+)\s*名?德卡拉的?(?:服务|奉献|服役)?(\s+范围[内中]的天赋被马拉克斯(?:征服|抑制))?[。.]?$/,
+    zhPattern: /^在?(贝尔巴拉|巴尔巴拉|巴巴拉|芭芭拉|安赛娜丝|安塞娜丝|阿森纳斯|亚森娜丝|纳西玛|娜西玛|娜斯玛|德什雷特|黛丝瑞特|德虚瑞特|迪虚瑞特)的阿卡拉中(?:指派|记载|铭记|效力)了?\s*(\d[\d,，]*)\s*名?德卡拉的?(?:服务|奉献|服役)?(\s+范围[内中]的天赋被马拉克斯(?:征服|抑制))?[。.]?$/,
     toEn: (_, rawName, n, conq) => {
       const map: Record<string, string> = {
-        贝尔巴拉: 'Balbala', 巴尔巴拉: 'Balbala', 巴巴拉: 'Balbala',
+        贝尔巴拉: 'Balbala', 巴尔巴拉: 'Balbala', 巴巴拉: 'Balbala', 芭芭拉: 'Balbala',
         安赛娜丝: 'Asenath', 安塞娜丝: 'Asenath', 阿森纳斯: 'Asenath', 亚森娜丝: 'Asenath',
-        纳西玛: 'Nasima', 娜西玛: 'Nasima',
-        德什雷特: 'Deshret', 黛丝瑞特: 'Deshret', 德虚瑞特: 'Deshret',
+        纳西玛: 'Nasima', 娜西玛: 'Nasima', 娜斯玛: 'Nasima',
+        德什雷特: 'Deshret', 黛丝瑞特: 'Deshret', 德虚瑞特: 'Deshret', 迪虚瑞特: 'Deshret',
       };
-      const lines = [`Denoted service of ${n} dekhara in the akhara of ${map[rawName] ?? 'Balbala'}`];
+      const lines = [`Denoted service of ${stripTimelessSeedSeparators(n)} dekhara in the akhara of ${map[rawName] ?? 'Balbala'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Maraketh');
       return lines.join('\n');
     },
   },
   {
-    zhPattern: /^(?:指派|记载|表扬)\s*(\d+)\s*名?德卡拉在(贝尔巴拉|巴尔巴拉|巴巴拉|安赛娜丝|安塞娜丝|阿森纳斯|亚森娜丝|纳西玛|娜西玛|德什雷特|黛丝瑞特|德虚瑞特)的阿卡拉中的?(?:服务|奉献|服役)(\s+范围[内中]的天赋被马拉克斯(?:征服|抑制))?[。.]?$/,
+    zhPattern: /^(?:指派|记载|表扬)\s*(\d[\d,，]*)\s*名?德卡拉在(贝尔巴拉|巴尔巴拉|巴巴拉|芭芭拉|安赛娜丝|安塞娜丝|阿森纳斯|亚森娜丝|纳西玛|娜西玛|娜斯玛|德什雷特|黛丝瑞特|德虚瑞特|迪虚瑞特)的阿卡拉中的?(?:服务|奉献|服役)(\s+范围[内中]的天赋被马拉克斯(?:征服|抑制))?[。.]?$/,
     toEn: (_, n, rawName, conq) => {
       const map: Record<string, string> = {
-        贝尔巴拉: 'Balbala', 巴尔巴拉: 'Balbala', 巴巴拉: 'Balbala',
+        贝尔巴拉: 'Balbala', 巴尔巴拉: 'Balbala', 巴巴拉: 'Balbala', 芭芭拉: 'Balbala',
         安赛娜丝: 'Asenath', 安塞娜丝: 'Asenath', 阿森纳斯: 'Asenath', 亚森娜丝: 'Asenath',
-        纳西玛: 'Nasima', 娜西玛: 'Nasima',
-        德什雷特: 'Deshret', 黛丝瑞特: 'Deshret', 德虚瑞特: 'Deshret',
+        纳西玛: 'Nasima', 娜西玛: 'Nasima', 娜斯玛: 'Nasima',
+        德什雷特: 'Deshret', 黛丝瑞特: 'Deshret', 德虚瑞特: 'Deshret', 迪虚瑞特: 'Deshret',
       };
-      const lines = [`Denoted service of ${n} dekhara in the akhara of ${map[rawName] ?? 'Balbala'}`];
+      const lines = [`Denoted service of ${stripTimelessSeedSeparators(n)} dekhara in the akhara of ${map[rawName] ?? 'Balbala'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Maraketh');
       return lines.join('\n');
     },
   },
   {
-    zhPattern: /^(?:赞美|赞颂)\s*(\d+)\s*名被?(?:大圣堂武僧|大圣堂教宗|最高圣堂武僧|圣堂大主教|高阶圣堂|神主)\s*(多米纳斯|多明纳斯|玛萨留斯|马克萨留斯|麦萨留斯|阿瓦留斯|亚瓦留斯|维纳留斯|薇纳留斯)?转化的新信徒(\s+范围[内中]的天赋被(?:圣堂武僧|圣堂教团)(?:征服|抑制))?[。.]?$/,
-    toEn: (_, n, rawName, conq) => {
-      const map: Record<string, string> = {
-        多米纳斯: 'Dominus', 多明纳斯: 'Dominus',
-        玛萨留斯: 'Maxarius', 马克萨留斯: 'Maxarius', 麦萨留斯: 'Maxarius',
-        阿瓦留斯: 'Avarius', 亚瓦留斯: 'Avarius',
-        维纳留斯: 'Venarius', 薇纳留斯: 'Venarius',
-      };
-      const lines = [`Carved to glorify ${n} new faithful converted by High Templar ${rawName ? (map[rawName] ?? 'Dominus') : 'Dominus'}`];
-      if (conq) lines.push('Passives in radius are Conquered by the Templars');
-      return lines.join('\n');
-    },
+    zhPattern: /^(?:赞美|赞颂)\s*(\d[\d,，]*)\s*名被?(?:大圣堂武僧|大圣堂教宗|最高圣堂武僧|圣堂大主教|高阶圣堂|神主)\s*(多米纳斯|多明纳斯|玛萨留斯|马克萨留斯|麦萨留斯|阿瓦留斯|亚瓦留斯|维纳留斯|薇纳留斯|维纳瑞斯)?转化的新信徒(\s+范围[内中]的天赋被(?:圣堂武僧|圣堂教团)(?:征服|抑制))?[。.]?$/,
+    toEn: normalizeTemplarSeed,
   },
   {
-    zhPattern: /^雕刻以(?:赞颂|赞美|荣耀)(?:大圣堂武僧|大圣堂教宗|最高圣堂武僧|圣堂大主教|高阶圣堂|神主)\s*(多米纳斯|多明纳斯|玛萨留斯|马克萨留斯|麦萨留斯|阿瓦留斯|亚瓦留斯|维纳留斯|薇纳留斯)?转化的\s*(\d+)\s*名新信徒(\s+范围[内中]的天赋被(?:圣堂武僧|圣堂教团)(?:征服|抑制))?[。.]?$/,
-    toEn: (_, rawName, n, conq) => {
-      const map: Record<string, string> = {
-        多米纳斯: 'Dominus', 多明纳斯: 'Dominus',
-        玛萨留斯: 'Maxarius', 马克萨留斯: 'Maxarius', 麦萨留斯: 'Maxarius',
-        阿瓦留斯: 'Avarius', 亚瓦留斯: 'Avarius',
-        维纳留斯: 'Venarius', 薇纳留斯: 'Venarius',
-      };
-      const lines = [`Carved to glorify ${n} new faithful converted by High Templar ${rawName ? (map[rawName] ?? 'Dominus') : 'Dominus'}`];
-      if (conq) lines.push('Passives in radius are Conquered by the Templars');
-      return lines.join('\n');
-    },
+    zhPattern: /^雕刻以(?:赞颂|赞美|荣耀)(?:大圣堂武僧|大圣堂教宗|最高圣堂武僧|圣堂大主教|高阶圣堂|神主)\s*(多米纳斯|多明纳斯|玛萨留斯|马克萨留斯|麦萨留斯|阿瓦留斯|亚瓦留斯|维纳留斯|薇纳留斯|维纳瑞斯)?转化的\s*(\d[\d,，]*)\s*名新信徒(\s+范围[内中]的天赋被(?:圣堂武僧|圣堂教团)(?:征服|抑制))?[。.]?$/,
+    toEn: (_, name, seed, conquest) => normalizeTemplarSeed(_, seed, name, conquest),
   },
   {
-    zhPattern: /^(?:用|铸造|委托铸造)了?\s*(\d+)\s*枚(?:金币|硬币)(?:以|来)?纪念(卡迪罗|卡帝罗|维多里奥|维克塔里奥|维塔里奥|卡斯皮罗|卡斯皮洛|奇塔斯|切特斯|契图斯)(\s+范围[内中]的天赋被永恒帝国(?:征服|抑制))?[。.]?$/,
-    toEn: (_, n, rawName, conq) => {
-      const map: Record<string, string> = {
-        卡迪罗: 'Cadiro', 卡帝罗: 'Cadiro',
-        维多里奥: 'Victario', 维克塔里奥: 'Victario', 维塔里奥: 'Victario',
-        卡斯皮罗: 'Caspiro', 卡斯皮洛: 'Caspiro',
-        奇塔斯: 'Chitus', 切特斯: 'Chitus', 契图斯: 'Chitus',
-      };
-      const lines = [`Commissioned ${n} coins to commemorate ${map[rawName] ?? 'Caspiro'}`];
-      if (conq) lines.push('Passives in radius are Conquered by the Eternal Empire');
-      return lines.join('\n');
-    },
+    zhPattern: /^荣耀雕像\s*(\d[\d,，]*)\s*来自(?:大圣堂武僧|大圣堂教宗|最高圣堂武僧|圣堂大主教|高阶圣堂|神主)\s*(多米纳斯|多明纳斯|玛萨留斯|马克萨留斯|麦萨留斯|阿瓦留斯|亚瓦留斯|维纳留斯|薇纳留斯|维纳瑞斯)(\s+范围[内中]的天赋被(?:圣堂武僧|圣堂教团)(?:征服|抑制))?[。.]?$/,
+    toEn: normalizeTemplarSeed,
   },
   {
-    zhPattern: /^征服\s*(\d+)\s*个受(特克罗德|特克罗|泰克罗德|乌拉曼|尤拉曼|古加尔|库尔加尔|库尔加|阿曼娜姆|阿曼纳姆|阿姆纳姆)奴役的灵魂(\s+(?:范围[内中]|受影响)的天赋被深渊(?:征服|抑制))?[。.]?$/,
+    zhPattern: /^(?:用|铸造|委托铸造)了?\s*(\d[\d,，]*)\s*枚(?:金币|硬币)(?:以|来)?纪念(卡迪罗|卡帝罗|维多里奥|维克塔里奥|维塔里奥|卡斯皮罗|卡斯皮洛|奇塔斯|切特斯|契图斯)(\s+范围[内中]的天赋被永恒帝国(?:征服|抑制))?[。.]?$/,
+    toEn: normalizeEternalSeed,
+  },
+  {
+    zhPattern: /^授予\s*(\d[\d,，]*)\s*枚?纪念(卡迪罗|卡帝罗|维多里奥|维克塔里奥|维塔里奥|卡斯皮罗|卡斯皮洛|奇塔斯|切特斯|契图斯)的?(?:金币|硬币)(\s+范围[内中]的天赋被永恒帝国(?:征服|抑制))?[。.]?$/,
+    toEn: normalizeEternalSeed,
+  },
+  {
+    zhPattern: /^征服\s*(\d[\d,，]*)\s*个受(特克罗德|特克罗|泰克罗德|乌拉曼|尤拉曼|古加尔|库尔加尔|库尔加|阿曼娜姆|阿曼纳姆|阿姆纳姆)奴役的灵魂(\s+(?:范围[内中]|受影响)的天赋被深渊(?:征服|抑制))?[。.]?$/,
     toEn: (_, n, rawName, conq) => {
       const map: Record<string, string> = {
         特克罗德: 'Tecrod', 特克罗: 'Tecrod', 泰克罗德: 'Tecrod',
@@ -2323,15 +2395,15 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
         古加尔: 'Kurgal', 库尔加尔: 'Kurgal', 库尔加: 'Kurgal',
         阿曼娜姆: 'Amanamu', 阿曼纳姆: 'Amanamu', 阿姆纳姆: 'Amanamu',
       };
-      const lines = [`Subjugating ${n} souls in the thrall of ${map[rawName] ?? 'Kurgal'}`];
+      const lines = [`Subjugating ${stripTimelessSeedSeparators(n)} souls in the thrall of ${map[rawName] ?? 'Kurgal'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Abyss');
       return lines.join('\n');
     },
   },
   {
-    zhPattern: /^将\s*(\d+)\s*个灵魂绑定于护符匣以供养(佐拉斯|索拉斯)(\s+(?:范围[内中]|受影响)的天赋被深渊(?:征服|抑制))?[。.]?$/,
+    zhPattern: /^将\s*(\d[\d,，]*)\s*个灵魂绑定于护符匣以供养(佐拉斯|索拉斯)(\s+(?:范围[内中]|受影响)的天赋被深渊(?:征服|抑制))?[。.]?$/,
     toEn: (_, n, _name, conq) => {
-      const lines = [`Binding ${n} souls to phylacteries to sustain Zorath`];
+      const lines = [`Binding ${stripTimelessSeedSeparators(n)} souls to phylacteries to sustain Zorath`];
       if (conq) lines.push('Passives in radius are Conquered by the Abyss');
       return lines.join('\n');
     },
@@ -6499,6 +6571,12 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   const normalized = game === 'poe2'
     ? simplified.replace(/^((?:你)?每有\s*\d+\s*)点贡品/, '$1个贡品').replace(/^•\s*/, '')
     : simplified;
+  if (game !== 'poe2' && normalized.includes('奉献')) {
+    for (const rule of POE1_DEVOTION_RULES) {
+      const match = normalized.match(rule.zhPattern);
+      if (match) return wrapBonded(rule.toEn(...match));
+    }
+  }
   if (game === 'poe2') {
     // Older passive descriptions used per-use wording for this 20-second condition.
     const gloryRage = normalized.match(/^过去\s*20\s*秒内(?:每使用一次|若你使用了|如果你使用过)需要荣耀的技能时?[，,]\s*怒火上限\s*\+(\d+)$/);

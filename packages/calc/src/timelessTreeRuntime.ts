@@ -143,7 +143,7 @@ export function getConquerorKeystoneSpec(
           ],
         };
       }
-      if (c === 'ahuana') {
+      if (c === 'ahuana' || c === 'mazcotl') {
         return {
           keystoneName: 'Immortal Ambition',
           descriptionLines: [
@@ -580,85 +580,92 @@ function parseEquippedTimelessJewel(jewel: Item, game: GameId, includeLegacy: bo
   for (const line of candidateLines) {
 
     let m = line.match(
-      /Bathed in the blood of (\d+) sacrificed in the name of (Doryani|Xibaqua|Ahuana|Mazcotl|Zerphi)\b/i,
+      /Bathed in the blood of (\d[\d,]*) sacrificed in the name of (Doryani|Xibaqua|Ahuana|Mazcotl|Zerphi)\b/i,
     );
     if (m && game === 'poe1' && (includeLegacy || m[2]!.toLowerCase() !== 'zerphi')) {
       jewelType = 'Glorious Vanity';
-      seed = Number(m[1]);
+      seed = Number(m[1]!.replace(/,/g, ''));
       conqueror = canonicalCapitalize(m[2]!);
       continue;
     }
 
     m = line.match(
-      /Commanded leadership over (\d+) warriors under (Kaom|Rakiata|Akoya|Kiloava)\b/i,
+      /Commanded leadership over (\d[\d,]*) warriors under (Kaom|Rakiata|Akoya|Kiloava)\b/i,
     );
     if (m && game === 'poe1' && (includeLegacy || m[2]!.toLowerCase() !== 'kiloava')) {
       jewelType = 'Lethal Pride';
-      seed = Number(m[1]);
+      seed = Number(m[1]!.replace(/,/g, ''));
       conqueror = canonicalCapitalize(m[2]!);
       continue;
     }
 
     m = line.match(
-      /Denoted service of (\d+) dekhara in the akhara of (Balbala|Asenath|Nasima|Deshret)\b/i,
+      /Denoted service of (\d[\d,]*) dekhara in the akhara of (Balbala|Asenath|Nasima|Deshret)\b/i,
     );
     if (m && game === 'poe1' && (includeLegacy || m[2]!.toLowerCase() !== 'deshret')) {
       jewelType = 'Brutal Restraint';
-      seed = Number(m[1]);
+      seed = Number(m[1]!.replace(/,/g, ''));
       conqueror = canonicalCapitalize(m[2]!);
       continue;
     }
 
     m = line.match(
-      /Carved to glorify (\d+) new faithful converted by High Templar (Dominus|Maxarius|Avarius|Venarius)/i,
+      /Carved to glorify (\d[\d,]*) new faithful converted by High Templar (Dominus|Maxarius|Avarius|Venarius)/i,
     );
     if (m && game === 'poe1') {
       jewelType = 'Militant Faith';
-      seed = Number(m[1]);
+      seed = Number(m[1]!.replace(/,/g, ''));
       conqueror = canonicalCapitalize(m[2]!);
       continue;
     }
 
     m = line.match(
-      /Commissioned (\d+) coins to commemorate (Cadiro|Victario|Caspiro|Chitus)\b/i,
+      /Commissioned (\d[\d,]*) coins to commemorate (Cadiro|Victario|Caspiro|Chitus)\b/i,
     );
     if (m && game === 'poe1' && (includeLegacy || m[2]!.toLowerCase() !== 'chitus')) {
       jewelType = 'Elegant Hubris';
-      seed = Number(m[1]);
+      seed = Number(m[1]!.replace(/,/g, ''));
       conqueror = canonicalCapitalize(m[2]!);
       continue;
     }
 
     m = line.match(
       game === "poe2"
-        ? /Remembrancing (\d+) songworthy deeds by the line of (Vorana|Medved|Olroth)\b/i
-        : /Remembrancing (\d+) songworthy deeds by the line of (Vorana|Uhtred|Medved|Olroth)\b/i,
+        ? /Remembrancing (\d[\d,]*) songworthy deeds by the line of (Vorana|Medved|Olroth)\b/i
+        : /Remembrancing (\d[\d,]*) songworthy deeds by the line of (Vorana|Uhtred|Medved|Olroth)\b/i,
     );
     if (m) {
       jewelType = 'Heroic Tragedy';
-      seed = Number(m[1]);
+      seed = Number(m[1]!.replace(/,/g, ''));
       conqueror = canonicalCapitalize(m[2]!);
       continue;
     }
 
     m = line.match(
-      /Glorifying the defilement of (\d+) souls in tribute to (Amanamu|Kulemak|Kurgal|Tecrod|Ulaman)/i,
+      /Glorifying the defilement of (\d[\d,]*) souls in tribute to (Amanamu|Kulemak|Kurgal|Tecrod|Ulaman)/i,
     ) ?? line.match(
-      /Honouring (\d+) souls desecrated in the name of (Amanamu|Kulemak|Kurgal|Tecrod|Ulaman)\b/i,
+      /Honouring (\d[\d,]*) souls desecrated in the name of (Amanamu|Kulemak|Kurgal|Tecrod|Ulaman)\b/i,
     );
     if (m && game === "poe2") {
       jewelType = 'Undying Hate';
-      seed = Number(m[1]);
+      seed = Number(m[1]!.replace(/,/g, ''));
       conqueror = canonicalCapitalize(m[2]!);
       continue;
     }
-    m = line.match(/Subjugating (\d+) souls in the thrall of (Tecrod|Ulaman|Kurgal|Amanamu)/i);
+    m = line.match(/Subjugating (\d[\d,]*) souls in the thrall of (Tecrod|Ulaman|Kurgal|Amanamu)/i);
     if (m && game === 'poe1') {
       const names: Record<string, TimelessJewelType> = { tecrod: 'Festering Vengeance', ulaman: 'Extinguishing Grasp', kurgal: 'Baleful Dominion', amanamu: 'Destructive Aspiration' };
-      jewelType = names[m[2]!.toLowerCase()]!; seed = Number(m[1]); conqueror = canonicalCapitalize(m[2]!); continue;
+      jewelType = names[m[2]!.toLowerCase()]!;
+      seed = Number(m[1]!.replace(/,/g, ''));
+      conqueror = canonicalCapitalize(m[2]!);
+      continue;
     }
-    m = line.match(/Binding (\d+) souls to phylacteries to sustain Zorath/i);
-    if (m && game === 'poe1') { jewelType = 'Reclaimed Malevolence'; seed = Number(m[1]); conqueror = 'Zorath'; }
+    m = line.match(/Binding (\d[\d,]*) souls to phylacteries to sustain Zorath/i);
+    if (m && game === 'poe1') {
+      jewelType = 'Reclaimed Malevolence';
+      seed = Number(m[1]!.replace(/,/g, ''));
+      conqueror = 'Zorath';
+    }
   }
 
   if (!jewelType || !Number.isInteger(seed) || seed <= 0) return null;
