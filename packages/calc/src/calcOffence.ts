@@ -3838,7 +3838,7 @@ export function computeGroupOffence(
     hitDamageRangeByType: hasAilmentDamageSource ? damageByType : undefined,
     flags,
     keywordFlags: kwFlags,
-    speed: hitRateForDps,
+    speed: externalPreview && effCooldown && effCooldown > 0 ? 1 / effCooldown : hitRateForDps,
     isGrenade: build.game === 'poe2' && effectiveSkillTypeSet.has('grenade'),
     hitChancePct: hitChance,
     critChancePct: critChance,
@@ -3871,7 +3871,7 @@ export function computeGroupOffence(
   } as Parameters<typeof computeAuthenticAilmentAndSkillDots>[0]);
 
   const DOT_DPS_CAP = 35_791_394; // floor((2^31 - 1) / 60), shared by both games
-  const dealNoDot = externalPreview || (build.game === 'poe2' && skillDb.flag('DealNoDoT', flags, kwFlags)) || cannotUseSkill;
+  const dealNoDot = (build.game === 'poe2' && skillDb.flag('DealNoDoT', flags, kwFlags)) || cannotUseSkill;
   const capPoe1Dot = (v: number) => dealNoDot ? 0 : Math.min(DOT_DPS_CAP, v);
   const igniteDps = capPoe1Dot(dotResult.ignite.totalDps);
   const bleedDps = capPoe1Dot(dotResult.bleed.totalDps);
@@ -4361,15 +4361,15 @@ export function computeGroupOffence(
     fullDpsComponents: {
       hitDps: effectiveHitDps,
       impaleDps,
-      poisonDps,
-      spellDotDps,
+      poisonDps: externalPreview ? 0 : poisonDps,
+      spellDotDps: externalPreview ? 0 : spellDotDps,
       dotCanStack,
-      causticGroundDps,
-      burningGroundDps,
-      mirageAndWispsDps: mirageAndWispsHitDps,
-      mirageAndWispsPoisonDps,
-      igniteDps,
-      bleedDps,
+      causticGroundDps: externalPreview ? 0 : causticGroundDps,
+      burningGroundDps: externalPreview ? 0 : burningGroundDps,
+      mirageAndWispsDps: externalPreview ? 0 : mirageAndWispsHitDps,
+      mirageAndWispsPoisonDps: externalPreview ? 0 : mirageAndWispsPoisonDps,
+      igniteDps: externalPreview ? 0 : igniteDps,
+      bleedDps: externalPreview ? 0 : bleedDps,
       cullMult,
       reservationDpsMult,
     },

@@ -40,6 +40,7 @@ import { convertDamage, addDamagePacket } from './damageConversion.js';
 import { weaponTypeToModFlags } from './calcSharedHelpers.js';
 import { resolveItemEffectiveStats } from './localItem.js';
 import { poe1SpiderWeapon } from './poe1/poe1MinionRuntime.js';
+import { resolvePoe2CommandCadence } from './poe2/commandCadencePoe2.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import { grantedMinionDefault } from './poe2/spiritReservation.js';
@@ -550,6 +551,9 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
   const { game, enemyDb, enemyConfig } = input;
   const effLevel = clamp(Math.floor(input.effLevel ?? input.gemInst?.level ?? 20), 1, 40);
   const definition = game === 'poe1' && input.gemInst?.gemId ? getGemById(game, input.gemInst.gemId) : undefined;
+  const poe2EffectId = game === 'poe2' && input.gemInst?.gemId
+    ? getGemById('poe2', input.gemInst.gemId)?.grants?.[0]?.effectId
+    : undefined;
   const spider = game === 'poe1' && (input.gemInst?.gemId === 'poe1_raisespiders' || input.gemInst?.skillMinion === 'SpiderMinion');
   const poe2MinionBase = game === 'poe2'
     ? resolvePoe2MinionProfile(input.gemInst, input.minionBase, effLevel)
@@ -834,6 +838,17 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
       }
     }
   }
+  const poe2Command = game === 'poe2' && poe2EffectId
+    ? resolvePoe2CommandCadence(
+        poe2EffectId,
+        Math.max(0.01, (1 + minionDb.sum('INC', 'CooldownRecovery', flags, kwFlags) / 100) * minionDb.more('CooldownRecovery', flags, kwFlags)),
+      )
+    : undefined;
+  if (poe2Command && !poe2Command.damaging) {
+    for (const dt of DAMAGE_TYPES) {
+      minionDb.addMod({ name: `DealNo${dt}`, type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Minion: Non-damaging command action' });
+    }
+  }
   // Upstream PoB1 `minion.lua`: RelicTriggeredNova has `damageEffectiveness = 2.5` (250%)
   const effectiveness =
     (minionBase.damageEffectivenessPct ?? (isPoe1HolyRelic ? 250 : 100)) / 100;
@@ -956,7 +971,9 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
   const noCritExtra = minionDb.flag('NoCritExtraDamage', flags, kwFlags);
   const enemyCritBonus = enemyDb.sum('BASE', 'SelfCritChance', flags, kwFlags);
   const enemyCritMulti = enemyDb.sum('BASE', 'SelfCritMultiplier', flags, kwFlags);
-  const innateCrit = isPoe1RangedAnimateWeapon && !animatedWeapon && minionBase.critChance === 5 ? 8 : minionBase.critChance;
+  const innateCrit = poe2Command && !poe2Command.damaging
+    ? 0
+    : isPoe1RangedAnimateWeapon && !animatedWeapon && minionBase.critChance === 5 ? 8 : minionBase.critChance;
   const baseCrit = Math.max(
     0,
     innateCrit +
@@ -1232,9 +1249,12 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
       Math.max(0.01, 1 + minionDb.sum('INC', 'CooldownRecovery', flags, kwFlags) / 100) *
       minionDb.more('CooldownRecovery', flags, kwFlags) / selectedMinionCooldown);
   }
+  if (poe2Command) {
+    speedExact = poe2Command.speed;
+  }
   // Repeated hits use PoB's HitSpeed while Speed still reflects cooldown-limited use.
   const hitTimeOverride = poe2MinionBase?.hitTimeOverride;
-  const hitRate = (hitTimeOverride !== undefined ? 1 / hitTimeOverride : speedExact) * (repeats?.rate ?? 1);
+  const hitRate = (poe2Command ? poe2Command.speed * poe2Command.hits : hitTimeOverride !== undefined ? 1 / hitTimeOverride : speedExact) * (repeats?.rate ?? 1);
   const avgHitWithCrit = totalAvgHit * effectiveCritMultiplier * doubleDamageMult;
   const minionDpsMultiplier =
     game === 'poe1'
@@ -1361,7 +1381,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     perMinion: {
       damageByType,
       averageHit: round2(avgHitWithCrit),
-      speed: spider ? speedExact : round2(speedExact),
+      speed: spider || poe2Command ? speedExact : round2(speedExact),
       hitChance,
       critChance,
       critMultiplier,
