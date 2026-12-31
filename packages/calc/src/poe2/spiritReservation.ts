@@ -1,3 +1,4 @@
+import { reservationEnabled } from '../grantedEffects.js';
 import { hasPoe2AdditionalWeaponSet } from './weaponSets.js';
 import { resolveBoundPoe2SummonGemId } from './poe2SpectreOffence.js';
 import {
@@ -279,7 +280,7 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       if (!gem.enabled) continue;
       const effectiveGemId = resolveBoundPoe2SummonGemId(gem) ?? gem.gemId;
       const def = getGemById('poe2', effectiveGemId) ?? getGemById('poe2', gem.gemId);
-      if (!def || def.category !== 'active') continue;
+      if (!def || def.category !== 'active' || !reservationEnabled(def, gem)) continue;
       if (legacy && supportsBanner(def)) continue;
       const types = new Set(def.skillTypes ?? []);
       // The gem catalog encodes Remnant skills as GeneratesRemnants and a remnant tag.
@@ -384,7 +385,13 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       const factor = multiplier * (1 + inc / 100) * more / (1 + efficiency / 100) / efficiencyMore;
       const unitFlat = baseFlat > 0 && inc > -100 && more > 0 ? Math.max(0, Math.round(baseFlat * factor)) : 0;
       const reservedPercent = basePercent > 0 ? Math.max(0, Math.round(basePercent * factor * 100) / 100) : 0;
-      let inactiveReason = spiritSkillAvailability(build, group, gem, def, db);
+      // The activated buff can have stricter weapon requirements than the
+      // reservation itself. Only consult the charging effect's aliases here.
+      const owner = def.grants?.find(g => g.reservationRef === g.effectId);
+      let inactiveReason = owner && (def.grants?.length ?? 0) > 1
+        ? spiritSkillAvailability(build, group, { ...gem, skillIdAttr: owner.effectId },
+          { ...def, altIds: [owner.effectId] }, db)
+        : spiritSkillAvailability(build, group, gem, def, db);
       if (isSpectreGem && !monster) inactiveReason ??= 'weapon_requirement';
       if (isNonBeastCompanion) inactiveReason ??= 'weapon_requirement';
       const activeInWeaponSet = !inactiveReason;

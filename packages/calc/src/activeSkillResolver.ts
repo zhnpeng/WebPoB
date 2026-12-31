@@ -1,3 +1,4 @@
+import { grantDefinition, grantSourceId, orderedActiveEffects, subtractInjectedEnemyMods } from './grantedEffects.js';
 import { scaleParsedMods } from './equipmentAndFlasks.js';
 import { applyPoisonPart, itemPustule, poisonSecondary } from './poe2/poe2Sync2779Mechanics.js';
 import type { Mod, SkillGroup } from '@webpob/core';
@@ -231,12 +232,31 @@ export function resolveGroupActiveCandidates(
       (isExplicitQualityTarget ||
         (!isUnboundOrInvalidPoe2Summon &&
           (build.game === 'poe1' ||
-            !def.isAuraOrBuff || def.id === 'poe2_plaguebearer' ||
+            !def.isAuraOrBuff || (def.grants?.length ?? 0) > 1 || def.id === 'poe2_plaguebearer' ||
             isDamagingMineSkill ||
             (martialArtistOption(build, 'hollowBellsTriggerDps') &&
               isMartialArtistSkill(def, 'poe2_hollowfocus', 'HollowFocusPlayer')) ||
             (build.game === 'poe2' && Boolean(resolvePoe2MinionProfile(gemInst, def.minionBase))))))
     ) {
+      if (def.grants?.length) {
+        const lookup = (id: string) => getGemById(build.game, id, build.tree.treeVersion);
+        const specialized = build.game === 'poe2' ? poisonSecondary(def) ?? getPoe2SecondaryGrantedEffect(def, lookup) : undefined;
+        for (const effect of orderedActiveEffects(def, gemInst, lookup, specialized)) {
+          const inst = effect.def.id === 'poe2_siegeballistaprojectileplayer' && def.id !== gemInst.gemId
+            ? { ...gemInst, statSetIndex: 1 } : gemInst;
+          socketedActives.push({ ...effect, inst, fromVaalGem: Boolean(effect.grant.baseEffectId) });
+        }
+        if (build.game === 'poe1') {
+          for (const grant of def.grants.filter(g => g.support && !g.unsupported)) {
+            // The mirage calculation in offenceCostAndScaling already
+            // applies the level-scaled General's Cry support penalty.
+            if (grant.effectId === 'GeneralsCrySupport') continue;
+            const support = grantDefinition(def, grant, lookup);
+            if (support) supportCandidates.push({ gem: support, instance: gemInst, enabled: true });
+          }
+        }
+        continue;
+      }
       if (build.game === 'poe1' && /^Vaal\s+/i.test(def.name.en)) {
         // In PoB 1 Data/Gems.lua, Vaal gems expose [1] Vaal <Skill> (enableGlobal1) and [2] Base <Skill> (enableGlobal2)
         // Keep `baseDef` free of `'vaal'` so Multistrike / Spell Echo / Warcry Exertion are NOT falsely excluded!
@@ -248,17 +268,10 @@ export function resolveGroupActiveCandidates(
         const baseDef =
           getGemById('poe1', slug) ?? resolveGemFromPobRef('poe1', { nameSpec: baseName });
         if (baseDef && baseDef.id !== def.id) {
-          // Upstream PoB 1 CalcSetup.lua:1846 & Data.lua:76: `enableGlobal1` only filters out Vaal
-          // effects whose grantedEffect carries a `GlobalEffect` modifier (the 18 Vaal skills below,
-          // including Vaal Arc's Lucky Lightning Damage buff), while non-GlobalEffect Vaal damage
-          // skills (e.g. Vaal Volcanic Fissure, Vaal Lightning Strike, Vaal Ice Shot) retain their
-          // socket-order slot even when `enableGlobal1="false"`. Explicit `enableGlobal2 === false`
-          // disables the base entry when the Vaal entry remains active, falling back to `baseDef`
-          // when both are disabled.
+          // Legacy synthetic definitions have no upstream grant flags.
           const hasGlobalBuff = (effect: GemDefinition) => effect.tags.some(tag => /^(aura|buff)$/i.test(tag)) ||
             effect.skillTypes?.some(type => /^(aura|buff|guard)$/i.test(type));
-          const hasVaalGlobalEffect = hasGlobalBuff(def) ||
-            /^poe1_vaal(?:arc|arcticarmour|bladeflurry|blight|clarity|cleave|discipline|grace|haste|immortalcall|impurityoffire|impurityofice|impurityoflightning|moltenshell|reap|rejuvenationtotem|righteousfire|smite)(?:alt[xyz])?$/i.test(def.id);
+          const hasVaalGlobalEffect = hasGlobalBuff(def);
           const enableVaal = gemInst.enableGlobal1 !== false || !hasVaalGlobalEffect;
           const enableBase = gemInst.enableGlobal2 !== false;
           if (enableVaal) {
@@ -294,6 +307,12 @@ export function resolveGroupActiveCandidates(
       supportCandidates.push({ gem: def, instance: gemInst, enabled: true });
       // Secondary effects occupy their own active-skill index.
       if (build.game === 'poe1') {
+        if (def.grants?.length) {
+          for (const effect of orderedActiveEffects(def, gemInst, id => getGemById('poe1', id))) {
+            socketedActives.push({ ...effect, supportInstanceId: gemInst.instanceId });
+          }
+          continue;
+        }
         const grantedActiveId = poe1SupportGrantedActives[def.id];
         const grantedDef = grantedActiveId ? getGemById('poe1', grantedActiveId) : undefined;
         if (grantedDef) {
@@ -567,6 +586,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     extraSocketBonus = 0,
     overrideBaseCmods?: GemDefinition['compiledMods'],
     mirrorQualityToMinion = false,
+    sourceId?: string,
   ) => {
     const effectiveQuality = rawQuality + extraSocketBonus;
     if (effectiveQuality <= 0) return effectiveQuality;
@@ -628,7 +648,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
           groupMinionDb,
           scaledQMods,
           `${sourcePrefix}: ${def.name.en} (Q${effectiveQuality})`,
-          { game: build.game },
+          { game: build.game, sourceId },
         );
         if (build.game === 'poe1' && sourcePrefix === 'Support' && mirrorQualityToMinion) {
           injectCompiledGemMods(skillDb, groupEnemyDb, groupMinionDb, scaledQMods.filter((mod) =>
@@ -1056,7 +1076,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       skillTypeMap['retaliation'] = true;
     }
     if (
-      Boolean(chosen.fromVaalGem && /^Vaal\s+/i.test(activeDef.name.en)) ||
+      (chosen.grant?.vaal ?? Boolean(chosen.fromVaalGem && /^Vaal\s+/i.test(activeDef.name.en))) ||
       effectiveSkillTypeSet.has('vaal')
     ) {
       skillTypeMap['Vaal'] = true;
@@ -1075,7 +1095,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     }
     if (build.game === 'poe1' && slotItem && !chosen.inst.fromItem) {
       const isVaalActive =
-        Boolean(chosen.fromVaalGem && /^Vaal\s+/i.test(activeDef.name.en)) ||
+        (chosen.grant?.vaal ?? Boolean(chosen.fromVaalGem && /^Vaal\s+/i.test(activeDef.name.en))) ||
         effectiveSkillTypeSet.has('vaal');
       const slotModSrc = `Item (${mainGroup.slot ?? 'Socketed'}): ${slotItem.name}`;
       const hasSlotMod = (
@@ -1372,6 +1392,10 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     // ordinary supports on its attack. Defer the latter until the actor is complete.
     const minionSkillMods = build.game === 'poe1' && chosen.def.minionBase ? new ModDB() : undefined;
     for (const { supEntry, def, lower, supSock, effSupLevel, effSupQuality } of bestSupports) {
+      const parent = getGemById(build.game, supEntry.instance.gemId);
+      const supportGrant = parent?.grants?.find(g => g.support && (g.origin === 'primary' ||
+        g.effect?.id === def.id || def.altIds?.includes(g.effectId)));
+      const supportSourceId = grantSourceId(supEntry.instance, supportGrant?.slot);
       const activeIsAttackForSup = (chosen.def.modFlags & ModFlag.Attack) !== 0;
       const activeIsSpellForSup = (chosen.def.modFlags & ModFlag.Spell) !== 0 ||
         (!activeIsAttackForSup && chosen.def.tags.some(t => t.toLowerCase() === 'spell'));
@@ -1464,7 +1488,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
             flags: 0, keywordFlags: 0, source: `Support: Invert the Rules (Lv.${effSupLevel})` });
         }
         applyGemQualityStats(def, effSupQuality, 'Support', supSock.qualBonus, undefined,
-          Boolean((chosen.def.minionBase || chosen.def.id === "poe1_raisespectre") && (chosen.def.modFlags & ModFlag.Attack) === 0));
+          Boolean((chosen.def.minionBase || chosen.def.id === "poe1_raisespectre") && (chosen.def.modFlags & ModFlag.Attack) === 0), supportSourceId);
         continue;
       }
       if (build.game === 'poe1' && lower === 'unholy trinity') {
@@ -1497,7 +1521,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
             tags: [{ type: 'Condition', var: 'MultiplierThreshold:UnholyResonanceCount:25' }],
           });
         }
-        applyGemQualityStats(def, effSupQuality, 'Support', supSock.qualBonus);
+        applyGemQualityStats(def, effSupQuality, 'Support', supSock.qualBonus, undefined, false, supportSourceId);
         continue;
       }
 
@@ -1515,7 +1539,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
             source: `Support: ${def.name.en}`,
           });
         }
-        applyGemQualityStats(def, effSupQuality, 'Support', supSock.qualBonus);
+        applyGemQualityStats(def, effSupQuality, 'Support', supSock.qualBonus, undefined, false, supportSourceId);
         continue;
       }
       if (lower === 'empower' || lower === 'awakened empower') {
@@ -1662,7 +1686,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
                       (s) =>
                         s.type === cm.type &&
                         Number(s.value) === cm.value &&
-                        s.source.toLowerCase().includes(lower),
+                        (s.sourceId ? s.sourceId === supportSourceId : s.source === `Support Buff: ${def.name.en}`),
                     )
                 ) {
                   return false;
@@ -1685,9 +1709,9 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         const globalSupportSource = `Support Buff: ${def.name.en}`;
         const routedSupportMods = globalPlayerSupport ? dynamicAdjustedSupCmods.filter(mod =>
           mod.target !== 'player' || !skillDb.entriesByPrefix(mod.name).some(([name, mods]) => name === mod.name &&
-            mods.some(existing => existing.source === globalSupportSource))) : dynamicAdjustedSupCmods;
+            mods.some(existing => existing.sourceId ? existing.sourceId === supportSourceId : existing.source === globalSupportSource))) : dynamicAdjustedSupCmods;
         injectCompiledGemMods(skillDb, groupEnemyDb, groupMinionDb, routedSupportMods, supSrc, {
-          game: build.game,
+          game: build.game, sourceId: supportSourceId,
         });
         // Route skill-targeted support combat mods into groupMinionDb for minion active skills
         // (e.g. Controlled Destruction, Awakened Vicious Projectiles, Awakened Void Manipulation, Elemental Focus)
@@ -1697,7 +1721,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
               (build.game === 'poe2' && resolvePoe2MinionProfile(chosen.inst, chosen.def.minionBase)) ||
               (build.game === 'poe1' && chosen.def.id === 'poe1_raisespectre'),
           ) && ((chosen.def.modFlags & ModFlag.Attack) === 0 ||
-            (build.game === 'poe1' && chosen.inst.enableGlobal1 === false && chosen.inst.enableGlobal2 === true));
+            (build.game === 'poe1' && (chosen.grant ? Boolean(chosen.grant.baseEffectId && !chosen.grant.vaal) : chosen.inst.enableGlobal1 === false && chosen.inst.enableGlobal2 === true)));
         if (activeIsMinionForSup) {
           const explicitMinionStatNames = new Set(
             adjustedSupCmods.filter((cm) => cm.target === 'minion').map((cm) => cm.name),
@@ -1712,7 +1736,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
             .map((cm) => ({ ...cm, target: 'minion' as const }));
           if (minionMirroredSupCmods.length > 0) {
             injectCompiledGemMods(skillDb, groupEnemyDb, minionSkillMods ?? groupMinionDb, minionMirroredSupCmods, supSrc, {
-              game: build.game,
+              game: build.game, sourceId: supportSourceId,
             });
           }
         }
@@ -1757,7 +1781,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         );
       }
       applyGemQualityStats(def, effSupQuality, 'Support', supSock.qualBonus, supCmods,
-        Boolean((chosen.def.minionBase || chosen.def.id === "poe1_raisespectre") && (chosen.def.modFlags & ModFlag.Attack) === 0));
+        Boolean((chosen.def.minionBase || chosen.def.id === "poe1_raisespectre") && (chosen.def.modFlags & ModFlag.Attack) === 0), supportSourceId);
     }
     if (minionSkillMods) {
       groupMinionDb.separateInheritedDamageMultipliers();
@@ -1909,6 +1933,13 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         if (build.game === 'poe1' && (isReaperMinionPenalty(mod) || (mod.target === 'minion' &&
           mod.tags?.some(tag => tag.type === 'Condition' && tag.var === 'HolyRelicBoonActive')))) return false;
         if (mod.target !== 'player') return true;
+        // The reservation effect never owns the activated buff's stats.
+        if (chosen.grant?.reservationRef && !chosen.grant.global && chosen.def.grants?.some(g => g.global)) return false;
+        if (chosen.grant && build.game === 'poe1') {
+          const id = grantSourceId(chosen.inst, chosen.grant.slot);
+          return !skillDb.entriesByPrefix(mod.name).some(([name, mods]) =>
+            name === mod.name && mods.some(existing => existing.sourceId === id));
+        }
         const source = `Aura/Buff: ${chosen.def.name.en}`;
         if (build.game === 'poe1') return !skillDb.calcStat(mod.name).sources.some(existing =>
           existing.source.toLowerCase().startsWith(source.toLowerCase()));
@@ -1931,27 +1962,16 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       chosen.inst.quality + effActiveQualityBonus + enhanceQualityBonus + activeSock.diallaQualBonus,
       'Skill',
       activeSock.qualBonus,
-      activeCmods,
+      activeCmods, false, grantSourceId(chosen.inst, chosen.grant?.slot),
     );
     if (build.game === 'poe2') {
       applyPoisonPart(build, activeDef, resolvedPartStats.partIndex, activeQuality, resolvedPartStats.skillData, skillDb, groupEnemyDb);
     }
     const skillSrc = `Skill: ${activeDef.name.en}`;
     if (activeCmods && activeCmods.length > 0) {
-      const lowerActive = activeDef.name.en.trim().toLowerCase();
-      // Avoid double-applying enemy aura/debuff mods (e.g. Pyroclast Mine FireExposure)
-      // when evaluateAurasAndWatchersEye already injected the exact same skill into groupEnemyDb.
-      let alreadyInEnemyDb = false;
-      for (const [, list] of groupEnemyDb.entriesByPrefix('')) {
-        if (list.some((m) => m.source.toLowerCase().includes(lowerActive))) {
-          alreadyInEnemyDb = true;
-          break;
-        }
-      }
-      const dedupedActiveCmods = (alreadyInEnemyDb
-        ? activeCmods.filter((cm) => cm.target !== 'enemy')
-        : activeCmods
-      ).map((cm) => {
+      const sourceId = grantSourceId(chosen.inst, chosen.grant?.slot);
+      const dedupedActiveCmods = subtractInjectedEnemyMods(activeCmods, sourceId,
+        groupEnemyDb.entriesByPrefix('').flatMap(([, mods]) => mods)).map((cm) => {
         // Upstream PoB 2 act_int.lua:7090: Falling Thunder quality adds +1% per quality to
         // `lightning_strike_damage_+%_final_per_power_charge` (additive with base 50% per RemovablePowerCharge).
         if (
@@ -1969,7 +1989,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         return cm;
       });
       injectCompiledGemMods(skillDb, groupEnemyDb, groupMinionDb, dedupedActiveCmods, skillSrc, {
-        game: build.game,
+        game: build.game, sourceId,
       });
     } else {
       routeModsToActorBuses(

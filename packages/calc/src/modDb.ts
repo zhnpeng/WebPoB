@@ -19,7 +19,7 @@ export interface EvaluatedStat {
   incPct: number;
   moreMultiplier: number;
   total: number;
-  sources: Array<{ source: string; sourceId?: string; type: ModType; value: number | string; nodeId?: number }>;
+  sources: Array<{ source: string; sourceId?: string; actor?: string; type: ModType; value: number | string; nodeId?: number }>;
 }
 
 const KEYWORD_FLAG_MATCH_ALL = 0x40000000;
@@ -566,7 +566,7 @@ export class ModDB {
       const v = applyModTagEval(mod.value, evalRes);
       if (mod.omniDiv && mod.omniDiv > 1) {
         if (mod.omniGroupId !== undefined) {
-          const key = JSON.stringify([mod.sourceId, mod.sourceNodeId, mod.omniGroupId, mod.target]);
+          const key = JSON.stringify([mod.sourceId ?? mod.source, mod.sourceNodeId, mod.omniGroupId, mod.target]);
           if (seenGroups.has(key)) continue;
           seenGroups.add(key);
         } else {
@@ -716,7 +716,7 @@ export class ModDB {
           continue;
         }
         if (includeSources) {
-          sources.push({ source: mod.source, sourceId: mod.sourceId, type: mod.type, value: effectiveVal, nodeId: mod.sourceNodeId });
+          sources.push({ source: mod.source, sourceId: mod.sourceId, ...(mod.actor ? { actor: mod.actor } : {}), type: mod.type, value: effectiveVal, nodeId: mod.sourceNodeId });
         }
       }
       if (hasBucketMore) {

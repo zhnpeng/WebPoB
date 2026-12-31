@@ -406,9 +406,11 @@ function refreshLuaOwnedParts(
   return incomingSets.map((source, index) => buildLuaOwnedPart(source, index + 1, matched[index]));
 }
 
-function mergeLuaGem(entry: GemEntry, lua: ExportedGemData, game: 'poe1' | 'poe2'): GemEntry {
-  if (entry.legacyRemoved || lua.snapshotIncomplete) return entry;
-  const enriched = { ...entry };
+function mergeLuaGem(entry: GemEntry, lua: ExportedGemData, game: 'poe1' | 'poe2', grantsOnly = false): GemEntry {
+  const enriched: GemEntry = lua.grants
+    ? { ...entry, gemKey: lua.gemId, variantId: lua.variantId, grants: lua.grants }
+    : { ...entry };
+  if (grantsOnly || entry.legacyRemoved || lua.snapshotIncomplete) return lua.grants ? enriched : entry;
   if (lua.cd === undefined) delete enriched.cd;
   for (const key of ['ct', 'cd', 'dm', 'cc', 'asm', 'mrp', 'mrf', 'sr', 'bd', 'am', 'de', 'mc', 'sdata', 'qs', 'ls',
     'cmods', 'qmods', 'stypes', 'reqTypes', 'addTypes', 'excTypes', 'altIds', 'supportContext',
@@ -459,6 +461,7 @@ export function mergeExportedLuaGems(
   existingGems: readonly GemEntry[],
   luaGemsMap: Record<string, ExportedGemData>,
   game: 'poe1' | 'poe2',
+  grantsOnly = false,
 ): GemEntry[] {
   const luaGems = indexExportedLuaGems(luaGemsMap);
   const matched = new Set<ExportedGemData>();
@@ -490,9 +493,26 @@ export function mergeExportedLuaGems(
       if (!entry.legacyRemoved) gidOwners.set(key, entry);
     }
     matched.add(lua);
-    return mergeLuaGem(entry, lua, game);
+    return mergeLuaGem(entry, lua, game, grantsOnly);
   });
 
+  // Weapon and item variants can share one public ID. Keep their actual
+  // ordered lists separate, selected by skillId at runtime.
+  if (game === 'poe2') {
+    const aliases = new Map<string, ExportedGemData>();
+    for (const row of Object.values(luaGemsMap)) {
+      if (row.grants && row.grantedEffectId && !matched.has(row)) aliases.set(row.grantedEffectId, row);
+    }
+    for (const entry of merged) {
+      if (!entry.grants || !Array.isArray(entry.altIds)) continue;
+      const variants = entry.altIds.flatMap(id => {
+        const row = aliases.get(id);
+        return row ? [{ gemKey: row.gemId, gameId: row.gameId, variantId: row.variantId, grants: row.grants }] : [];
+      });
+      if (variants.length) entry.grantVariants = variants;
+    }
+  }
+  if (grantsOnly) return merged;
   if (game === 'poe2') {
     const ids = new Set(merged.map(entry => entry.id));
     // Several main skills already carry weapon and item variants as aliases.
@@ -619,7 +639,11 @@ async function runGameExport(game: 'poe1' | 'poe2') {
   const existing = JSON.parse(await fs.readFile(existingPath, 'utf-8')) as ExistingGemsFile;
   const luaPayload = JSON.parse(await fs.readFile(tmpGems, 'utf-8')) as {
     gems: Record<string, ExportedGemData>;
+    incompleteGrants?: Record<string, Pick<ExportedGemData, 'grants' | 'gameId' | 'variantId'>>;
   };
+  for (const row of Object.values(luaPayload.gems)) {
+    if (row.snapshotIncomplete && row.gemId) Object.assign(row, luaPayload.incompleteGrants?.[row.gemId]);
+  }
   const mergedGems = mergeExportedLuaGems(existing.gems, luaPayload.gems, game);
 
   const outPayload = {

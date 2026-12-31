@@ -612,7 +612,7 @@ local function extractLevelSnapshot(ge, ss, level)
 
   -- Attack multiplier & damage effectiveness
   local baseMult = ssLvl.baseMultiplier or lvl.baseMultiplier
-  if isPoe2 and ge.fromItem and ge.skillTypes[SkillType.Attack] and not baseMult
+  if isPoe2 and ge.fromItem and ge.skillTypes and ge.skillTypes[SkillType.Attack] and not baseMult
       and ge.levels[20] and ge.levels[20].baseMultiplier then
     baseMult = 1
   end
@@ -857,8 +857,81 @@ local function exportPoe2Compatibility(rec, ge, additional)
   end
 end
 
+-- Modules/Data.lua has already assembled, injected and display-ordered these
+-- effects. Only the legacy additionalGrantedEffectIds projection is sorted.
+-- Secondary PoE 2 skills frequently have no standalone gem. Export their
+-- own snapshot so an alias to the parent cannot replay its damage or cost.
+local function exportAdditionalEffect(effect)
+  local ss = effect.statSets and effect.statSets[1]
+  local rec = {
+    id = game.."_"..effect.id:lower(), geid = effect.id, en = effect.name or effect.id,
+    color = "white", cat = effect.support and "support" or "active", tags = emptyArray,
+    ct = effect.castTime, supportContext = effect.supportContext,
+  }
+  if isPoe2 then
+    exportPoe2Compatibility(rec, effect, {})
+    rec.tags = rec.stypes or emptyArray
+    if not ss or effect.hideFromSideBar then return rec end
+  else
+    rec.stypes = effect.skillTypes
+    rec.reqTypes = effect.requireSkillTypes
+    rec.excTypes = effect.excludeSkillTypes
+    rec.addTypes = effect.addSkillTypes
+  end
+  if not effect.levels then return rec end
+  local target = effect.levels[20] and 20 or 1
+  for level = 1, 40 do
+    if effect.levels[level] then
+      local snap, _, lvl, setLevel = extractLevelSnapshot(effect, ss, level)
+      if snap and level == target then
+        for key, value in pairs(snap) do rec[key] = value end
+        rec.cc = (setLevel and setLevel.critChance) or (lvl and lvl.critChance)
+        rec.sr = lvl and lvl.spiritReservationFlat
+      elseif snap then
+        rec.ls = rec.ls or {}
+        rec.ls[tostring(level)] = snap
+      end
+    end
+  end
+  return rec
+end
+
+local function exportGrants(g)
+  local grants, additional, numbered = {}, {}, {}
+  local i = 1
+  while g["additionalGrantedEffectId"..i] do
+    local id = g["additionalGrantedEffectId"..i]
+    additional[i], numbered[id] = id, i
+    i = i + 1
+  end
+  if g.secondaryGrantedEffectId then table.insert(additional, g.secondaryGrantedEffectId) end
+  table.sort(additional)
+  for slot, effect in ipairs(g.grantedEffectList) do
+    local id = assert(effect.id)
+    local primary = effect == g.grantedEffect
+    local secondary = effect == g.secondaryGrantedEffect
+    local lvl = effect.levels and (effect.levels[20] or effect.levels[1])
+    local reserves = lvl and (lvl.spiritReservationFlat or lvl.manaReservationPercent or lvl.manaReservationFlat)
+    grants[slot] = {
+      slot = slot, effectId = id, familyId = id,
+      effect = not primary and (isPoe2 or effect.support) and exportAdditionalEffect(effect) or nil,
+      origin = primary and "primary" or secondary and "secondary" or numbered[id] and "additional" or "synthetic",
+      originIndex = numbered[id],
+      global = not not effect.hasGlobalEffect,
+      vaal = not not (primary and g.vaalGem),
+      support = not not effect.support,
+      unsupported = effect.unsupported or nil,
+      hidden = effect.hideFromSideBar or nil,
+      hasStatSet = not not (effect.statSets and effect.statSets[1]),
+      baseEffectId = g.vaalGem and g.secondaryGrantedEffectId or nil,
+      reservationRef = reserves and id or nil,
+    }
+  end
+  return grants, additional
+end
+
 -- 3. Export Enriched Official Gems
-local gemsOut = {}
+local gemsOut, incompleteGrants = {}, {}
 local gemKeys = {}
 for gemKey, _ in pairs(data.gems or {}) do
   table.insert(gemKeys, gemKey)
@@ -869,11 +942,16 @@ for _, gemKey in ipairs(gemKeys) do
   local ge = g.grantedEffect
   if ge and type(g.name) == "string" and #g.name > 0 then
     local ss = isPoe2 and (ge.statSets and ge.statSets[1]) or nil
-    if (not isPoe2) or ss then
+    do
       local targetLv = (ge.levels and ge.levels[20]) and 20 or (ge.levels and ge.levels[1] and 1) or 20
-      local lv20, stats20, lvl20, ssLvl20 = extractLevelSnapshot(ge, ss, targetLv)
+      local lv20, stats20, lvl20, ssLvl20
+      if not isPoe2 or ss then lv20, stats20, lvl20, ssLvl20 = extractLevelSnapshot(ge, ss, targetLv) end
+      local grants, additional = exportGrants(g)
       local rec = {
         gemId = gemKey,
+        gameId = g.gameId,
+        variantId = g.variantId,
+        grants = grants,
         grantedEffectId = g.grantedEffectId,
         en = g.name,
         sup = ge.support and 1 or 0,
@@ -890,16 +968,14 @@ for _, gemKey in ipairs(gemKeys) do
         end
       end
       if not lv20 then
+        -- Keep the historical identity stub shape. Topology is independent
+        -- of the success of the level snapshot.
+        incompleteGrants[gemKey] = { grants = grants, gameId = g.gameId, variantId = g.variantId }
+        rec.grants, rec.gameId = nil, nil
         rec.snapshotIncomplete = true
       else
         -- Preserve structured PoE2 metadata needed by the web contract.
         if ge.supportContext then rec.supportContext = ge.supportContext end
-        local additional = {}
-        for k, v in pairs(g) do
-          if type(k) == "string" and k:match("^additionalGrantedEffectId%d+$") and type(v) == "string" then table.insert(additional, v) end
-        end
-        if g.secondaryGrantedEffectId then table.insert(additional, g.secondaryGrantedEffectId) end
-        table.sort(additional)
         if #additional > 0 then rec.additionalGrantedEffectIds = additional end
         if isPoe2 then
           if not ge.support then
@@ -1076,10 +1152,12 @@ for _, gemKey in ipairs(gemKeys) do
         end
         if lsCount > 0 then rec.ls = ls end
       end
-      -- Keep failed identities indexed and prefer a complete snapshot when
-      -- multiple variants share an effect.
-      local exportKey = g.grantedEffectId or gemKey
-      if lv20 or not gemsOut[exportKey] then gemsOut[exportKey] = rec end
+      -- Legacy raw readers address unique skills by effect. The sorted
+      -- gem keys put the base before derived variants sharing that effect.
+      local key = g.grantedEffectId or gemKey
+      if gemsOut[key] then key = gemKey end
+      assert(not gemsOut[key], "duplicate gem key: "..key)
+      gemsOut[key] = rec
     end
   end
 end
@@ -1087,7 +1165,7 @@ end
 local gemCount = 0
 for _ in pairs(gemsOut) do gemCount = gemCount + 1 end
 local fh2 = assert(io.open(outGemsPath, "w"))
-fh2:write(toJson({ game = game, count = gemCount, gems = gemsOut }))
+fh2:write(toJson({ game = game, count = gemCount, gems = gemsOut, incompleteGrants = incompleteGrants }))
 fh2:close()
 print(string.format("Exported %d %s official skill definitions -> %s", gemCount, game, outGemsPath))
 

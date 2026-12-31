@@ -1,3 +1,4 @@
+import { activeGrants, grantDefinition, hasEnabledEffect } from './grantedEffects.js';
 import { collectSetupEquipment } from './setupCollectionRuntime.js';
 import { extraMaxCharges, primeCombatStancesAndResources, primeSetupConfig } from './setupConfigAndCharges.js';
 import { primePoe1GemTags, waveExposure } from './poe1/gemTagProducersPoe1.js';
@@ -860,6 +861,8 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
       if (!gm.enabled) continue;
       const gd = getGemById(build.game, gm.gemId);
       if (!gd) continue;
+      const enabledGrants = gd.grants?.length ? activeGrants(gd, gm) : undefined;
+      if (enabledGrants && !enabledGrants.length && gd.category === 'active') continue;
       const gn = gd.name.en.trim().toLowerCase();
       if (gn === 'blood and sand' || gn === 'flesh and stone') {
         const explicitSp = gm.skillPart ?? grp.skillPart;
@@ -894,7 +897,7 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
         const stacks = CONFIG_FIELDS.poe2.demonFormStacks.resolve(cfg).value;
         db.addMod({ name: 'Multiplier:DemonFlameStacks', type: 'BASE', value: stacks,
           flags: 0, keywordFlags: 0, source: 'Config' });
-      } else if (build.game === 'poe1' && gn === 'ambush' && gm.enableGlobal1 !== false) {
+      } else if (build.game === 'poe1' && gn === 'ambush' && (enabledGrants || gm.enableGlobal1 !== false)) {
         const buffItem = grp.slot && build.equipped[grp.slot] ? build.items[build.equipped[grp.slot]!] : undefined;
         const buffLevel = resolveEffectiveBuffGemLevel(gd, gm, grp, db,
           (id) => getGemById('poe1', id), buffItem);
@@ -971,11 +974,13 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
         build.game === 'poe1' &&
         (gn === 'molten shell' || gn === 'vaal molten shell') &&
         !gm.fromItem && !/^Item:/i.test(grp.source ?? '') &&
-        (gm.enableGlobal1 !== false || (gn === 'vaal molten shell' && gm.enableGlobal2 !== false))
+        (enabledGrants || gm.enableGlobal1 !== false || (gn === 'vaal molten shell' && gm.enableGlobal2 !== false))
       ) {
         // The base Molten Shell buff is the second global effect of the Vaal
         // gem, and receives the same socketed gem levels as other buffs.
-        const msDef = gn === 'vaal molten shell' && gm.enableGlobal1 === false
+        const msDef = enabledGrants?.[0]
+          ? grantDefinition(gd, enabledGrants[0], id => getGemById('poe1', id)) ?? gd
+          : gn === 'vaal molten shell' && gm.enableGlobal1 === false
           ? getGemById('poe1', 'poe1_moltenshell') ?? gd
           : gd;
         const buffItem = grp.slot && build.equipped[grp.slot] ? build.items[build.equipped[grp.slot]!] : undefined;
@@ -1194,38 +1199,10 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
     }
   }
 
-  // PoB 1 XML maps Vaal aura/buff gems as enableGlobal1 = Vaal active, enableGlobal2 = Base aura (Data/Gems.lua),
-  // whereas clusterAndReservation & multiPartAndMetaRuntime expect enableGlobal1 = Base, enableGlobal2 = Vaal.
-  // Also deduplicate identical enabled Curse gems (keep highest level/quality) so duplicate copies (e.g. Lv20 + Lv1 Temporal Chains)
-  // never double-stack on the enemy.
-  const VAAL_DUAL_GLOBAL_NAMES = new Set([
-    'vaal haste',
-    'vaal grace',
-    'vaal discipline',
-    'vaal righteous fire',
-    'vaal molten shell',
-  ]);
-  const bestCurseByName = new Map<string, { score: number; grpIdx: number; gemIdx: number }>();
-  build.skills.forEach((grp, grpIdx) => {
-    if (!grp.enabled) return;
-    if (grp.weaponSets && grp.weaponSets.length > 0 && !grp.weaponSets.includes(build.activeWeaponSet)) return;
-    grp.gems.forEach((gm, gemIdx) => {
-      if (!gm.enabled) return;
-      const gd = getGemById(build.game, gm.gemId);
-      if (!gd || gd.category !== 'active') return;
-      const tagsLower = new Set(gd.tags.map((t) => t.toLowerCase()));
-      if (!tagsLower.has('curse') || tagsLower.has('mark')) return;
-      const key = gd.name.en.trim().toLowerCase();
-      const score = gm.level * 1000 + (gm.quality ?? 0);
-      const prev = bestCurseByName.get(key);
-      if (!prev || score > prev.score) {
-        bestCurseByName.set(key, { score, grpIdx, gemIdx });
-      }
-    });
-  });
-  const normalizedSkillsForAuras = build.skills.map((grp, grpIdx) => ({
+  // Compete only after socket and support bonuses in the aura collector.
+  const normalizedSkillsForAuras = build.skills.map((grp) => ({
     ...grp,
-    gems: grp.gems.map((gm, gemIdx) => {
+    gems: grp.gems.map((gm) => {
       let nextGm = gm;
       if (gm.enabled) {
         const gd = getGemById(build.game, gm.gemId);
@@ -1235,26 +1212,6 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
             nextGm = { ...nextGm, enabled: false };
           }
           if (build.game === 'poe2' && (gd.skillTypes?.includes('HasReservation') || gd.skillTypes?.includes('Persistent')) && spiritSkillAvailability(build, grp, gm, gd, db)) nextGm = { ...nextGm, enabled: false };
-          const tagsLower = new Set(gd.tags.map((t) => t.toLowerCase()));
-          if (tagsLower.has('curse') && !tagsLower.has('mark')) {
-            const best = bestCurseByName.get(gd.name.en.trim().toLowerCase());
-            if (best && (best.grpIdx !== grpIdx || best.gemIdx !== gemIdx)) {
-              nextGm = { ...nextGm, enabled: false };
-            }
-          }
-          if (
-            build.game === 'poe1' &&
-            nextGm.enableGlobal1 !== undefined &&
-            (nextGm.enableGlobal2 !== undefined || initialMainGroup?.gems.some((gem) =>
-              gem.enabled && (getGemById('poe1', gem.gemId)?.modFlags ?? 0) & ModFlag.Attack)) &&
-            VAAL_DUAL_GLOBAL_NAMES.has(gd.name.en.trim().toLowerCase())
-          ) {
-            nextGm = {
-              ...nextGm,
-              enableGlobal1: nextGm.enableGlobal2 ?? false,
-              enableGlobal2: nextGm.enableGlobal1,
-            };
-          }
         }
       }
       return nextGm;
@@ -1597,8 +1554,8 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
         }
       }
       for (const gm of grp.gems) {
-        if (!gm.enabled || gm.enableGlobal1 === false) continue;
         const gd = getGemById('poe2', gm.gemId);
+        if (!gd || !hasEnabledEffect(gd, gm)) continue;
         if (gd && gd.name.en.trim().toLowerCase() === 'sigil of power') {
           let gemBonusDb = db;
           if (sourceWeaponSet !== build.activeWeaponSet) {
@@ -1978,7 +1935,7 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
       const gd = getGemById(build.game, gm.gemId);
       if (!gd) return false;
       const gn = gd.name.en.trim().toLowerCase();
-      if (gn.startsWith('vaal ')) return true;
+      if (gd.grants?.some(g => g.vaal) ?? gn.startsWith('vaal ')) return true;
       return !auraHandledNames.has(gn);
     }),
   }));
@@ -2015,7 +1972,8 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
       if (!group.enabled || (group.weaponSets?.length && !group.weaponSets.includes(build.activeWeaponSet)) ||
           !isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game)) continue;
       const minionGems = group.gems.flatMap(gem => {
-        const def = gem.enabled && gem.enableGlobal1 !== false && getGemById('poe1', gem.gemId);
+        const def = getGemById('poe1', gem.gemId);
+        if (!def || !hasEnabledEffect(def, gem)) return [];
         return def && (def.minionBase || def.skillTypes?.includes('CreatesMinion')) ? [{ gem, def }] : [];
       });
       if (minionGems.length === 0) continue;

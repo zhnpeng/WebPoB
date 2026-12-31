@@ -1,3 +1,4 @@
+import { grantLineKey } from './grantedEffects.js';
 /** Actor ModDB routing and canonical compiled gem modifier injection. */
 import { KeywordFlag, ModFlag, type GameId, type Mod, type ModTag } from '@webpob/core';
 import { clamp, type ActorTarget, type CompiledGemMod } from './actorRuntimeTypes.js';
@@ -661,6 +662,7 @@ export function applyEnemyDebuffsToEnemyDb(enemyDb: ModDB, cfg: EnemyDebuffConfi
 }
 
 export interface InjectCompiledGemModsOptions {
+  sourceId?: string;
   game?: GameId;
   /** Optional effect scaling multiplier (e.g. `1 + auraEffectPct / 100` or `1 + curseEffectPct / 100`). */
   effectMultiplier?: number;
@@ -784,7 +786,7 @@ export function coalesceSameGemQualityMoreMod(targetDb: ModDB, mod: Mod): boolea
       if ((existing.condition ?? '') !== modCond) continue;
       const existingSrc = existing.source ?? '';
       const existingBaseSrc = existingSrc.replace(GEM_QUALITY_SOURCE_SUFFIX_RE, '');
-      if (existingBaseSrc !== baseSrc) continue;
+      if (mod.sourceId === undefined && existingBaseSrc !== baseSrc) continue;
       const existingIsQuality = existingBaseSrc !== existingSrc;
       if (existingIsQuality === modIsQuality) continue;
       if (serializeModTagsKey(existing.tags) !== modTagsKey) continue;
@@ -812,7 +814,7 @@ export function injectCompiledGemMods(
   skillDb: ModDB,
   enemyDb: ModDB,
   minionDb: ModDB,
-  compiledMods: readonly CompiledGemMod[],
+  compiledMods: readonly (CompiledGemMod & { sourceId?: string })[],
   source: string,
   opts: InjectCompiledGemModsOptions = {},
 ): { playerCount: number; enemyCount: number; minionCount: number } {
@@ -866,7 +868,13 @@ export function injectCompiledGemMods(
         ? { type: 'SkillName' as const, skillName: 'Summon Reaper', includeTransfigured: true, neg: true }
         : tag)
       : cm.tags;
+    // Reservation owns the fully scaled Black Cane buff, including the
+    // combined limit from support and triggered phantasms.
+    if (opts.game === 'poe1' && cm.tags?.some(t => t.type === 'Condition' && t.var === 'PhantasmalMight') &&
+        (cm.name === 'PhysicalMin' || cm.name === 'PhysicalMax')) continue;
+    const sourceId = cm.sourceId ?? opts.sourceId;
     const baseMod: Mod = {
+      ...(sourceId ? { sourceId, actor: cm.target ?? 'player', grantLineKey: grantLineKey(cm) } : {}),
       name: cm.name,
       type: cm.type,
       value: val,

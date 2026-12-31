@@ -25,6 +25,8 @@ export interface ExistingGemIdentity {
 
 export interface ExportedLuaGemIndex<T extends ExportedLuaGemRecord = ExportedLuaGemRecord> {
   byIdentity: Map<string, T>;
+  byGemKey: Map<string, T>;
+  byVariant: Map<string, T>;
   byAlias: Map<string, T>;
   byUniqueName: Map<string, T>;
   duplicateNames: Set<string>;
@@ -69,6 +71,9 @@ function indexUnique<T>(index: Map<string, T>, duplicates: Set<string>, key: str
 
 /** Build deterministic identity and display-name indexes for a Lua export. */
 export function indexExportedLuaGems<T extends ExportedLuaGemRecord>(luaGemsMap: Record<string, T>): ExportedLuaGemIndex<T> {
+  const byGemKey = new Map<string, T>();
+  const byVariant = new Map<string, T>();
+  const duplicateVariants = new Set<string>();
   const byIdentity = new Map<string, T>();
   const byAlias = new Map<string, T>();
   const byUniqueName = new Map<string, T>();
@@ -80,6 +85,12 @@ export function indexExportedLuaGems<T extends ExportedLuaGemRecord>(luaGemsMap:
     // Old exporters can identify the gem by map key. A renamed table key or
     // a display-name key would bypass the current identity and name checks.
     const name = normalize(record.en);
+    if (record.gemId && record.grants) {
+      byGemKey.set(normalizeGemMetadata(record.gemId), record);
+      const variant = normalize(record.variantId);
+      const gameId = normalize(record.gameId ?? record.gid);
+      if (variant && gameId) indexUnique(byVariant, duplicateVariants, gameId + ':' + variant, record);
+    }
     const keyIdentity = normalizeGemMetadata(mapKey);
     const identities = primaryIdentities(record);
     if (keyIdentity && keyIdentity !== name && keyIdentity !== staleGemId(record)) identities.push(keyIdentity);
@@ -89,7 +100,7 @@ export function indexExportedLuaGems<T extends ExportedLuaGemRecord>(luaGemsMap:
   }
   // An alias cannot resolve an ambiguous primary identity.
   for (const identity of duplicateIdentities) byAlias.delete(identity);
-  return { byIdentity, byAlias, byUniqueName, duplicateNames };
+  return { byGemKey, byVariant, byIdentity, byAlias, byUniqueName, duplicateNames };
 }
 
 /** Resolve an existing contract gem by metadata identity, then safe name fallback. */
@@ -98,6 +109,21 @@ export function resolveExportedLuaGemRecord<T extends ExportedLuaGemRecord>(
   luaGemsMap: Record<string, T> | ExportedLuaGemIndex<T>,
 ): T | undefined {
   const index = isGemIndex(luaGemsMap) ? luaGemsMap : indexExportedLuaGems(luaGemsMap);
+  const variant = normalize(existingGem.variantId);
+  const gameId = normalize(existingGem.gameId ?? existingGem.gid);
+  if (variant && gameId) {
+    const match = index.byVariant.get(gameId + ':' + variant);
+    if (match) return match;
+  }
+  const key = normalize(existingGem.gemKey);
+  if (key && index.byGemKey.has(normalizeGemMetadata(key))) return index.byGemKey.get(normalizeGemMetadata(key));
+  // Some old Vaal records carry both base and derived gem keys. Prefer
+  // the matching variant among those exact aliases, never the shared effect.
+  if (!gameId && !existingGem.geid && !existingGem.grantedEffectId) {
+    const keys = normalizeIdentities(existingGem.altIds ?? []).map(id => index.byGemKey.get(id)).filter(Boolean);
+    const exact = keys.find(row => normalize(row?.en) === normalize(existingGem.en));
+    if (exact) return exact;
+  }
   for (const identities of [primaryIdentities(existingGem), normalizeIdentities(existingGem.altIds ?? [])]) {
     for (const lookup of [index.byIdentity, index.byAlias]) {
       for (const identity of identities) {

@@ -8,6 +8,7 @@ import {
   type DamageType,
   type GameId,
   type GemDefinition,
+  type GrantV1,
   type GemLevelStats,
   type Locale,
   type ModTag,
@@ -138,6 +139,10 @@ export interface CompactSkillPartEntry {
 }
 
 export interface CompactGemEntry {
+  grantVariants?: Array<{ gemKey: string; gameId?: string; variantId?: string; grants: NonNullable<CompactGemEntry['grants']> }>;
+  grants?: Array<Omit<GrantV1, 'effect'> & { effect?: CompactGemEntry }>;
+  gemKey?: string;
+  variantId?: string;
   /** Item-granted/internal skills are resolvable but hidden from gem pickers. */
   internalOnly?: boolean;
   legacyRemoved?: boolean;
@@ -1964,7 +1969,26 @@ function synthesizeGemDefinition(
   }
   const parts = hydrateSkillParts(tagContext, entry.parts);
 
+  const hydrateGrants = (grants: CompactGemEntry['grants']): GrantV1[] | undefined => {
+    if (!grants?.length || !grants.every((g, i) =>
+      g.slot === i + 1 && g.effectId && typeof g.global === 'boolean' &&
+      (!g.effect || (g.effect.id.startsWith(game + '_') && g.effect.geid === g.effectId && !g.effect.grants && !g.effect.grantVariants)))) return;
+    return grants.map(({ effect, ...grant }) => {
+      if (!effect) return grant;
+      const resolved = synthesizeGemDefinition(game, effect);
+      // Missing cost tables cannot receive added costs (e.g. Archmage).
+      if (effect.mc === undefined) delete resolved.manaCost;
+      return { ...grant, effect: resolved };
+    });
+  };
+  const grants = hydrateGrants(entry.grants);
+  const grantVariants = entry.grantVariants?.flatMap(row => {
+    const variant = hydrateGrants(row.grants);
+    return variant ? [{ ...row, grants: variant }] : [];
+  });
   const structuredFields = {
+    ...(grants ? { gemKey: entry.gemKey, variantId: entry.variantId, grants } : {}),
+    ...(grantVariants?.length ? { grantVariants } : {}),
     ...(entry.gid ? { gameId: entry.gid } : {}),
     ...(entry.legacyRemoved ? { legacyRemoved: true } : {}),
     ...(entry.internalOnly || (game === 'poe2' && tagSet.has('support') && !entry.zh?.trim() &&

@@ -187,6 +187,9 @@ export interface Mod {
   source: string;
   /** Stable mechanic identity for deduplication, independent of the displayed source. */
   sourceId?: string;
+  actor?: string;
+  /** Original compiled line identity before actor-specific effect scaling. */
+  grantLineKey?: string;
   target?: 'skill' | 'player' | 'enemy' | 'minion';
   condition?: ModCondition;
   tags?: ModTag[];
@@ -404,7 +407,30 @@ export interface Poe2RunesDataset {
   [key: string]: unknown;
 }
 
+export interface GrantV1 {
+  slot: number;
+  effectId: string;
+  origin: 'primary' | 'secondary' | 'additional' | 'synthetic';
+  originIndex?: number;
+  global: boolean;
+  vaal: boolean;
+  support: boolean;
+  unsupported?: boolean;
+  hidden?: boolean;
+  hasStatSet?: boolean;
+  familyId?: string;
+  baseEffectId?: string;
+  reservationRef?: string;
+  /** Standalone effect data when there is no socketable gem for this effect. */
+  effect?: GemDefinition;
+}
+
 export interface GemDefinition {
+  /** Final upstream grantedEffectList in 1-based display order. */
+  grants?: GrantV1[];
+  grantVariants?: Array<{ gemKey: string; gameId?: string; variantId?: string; grants: GrantV1[] }>;
+  gemKey?: string;
+  variantId?: string;
   id: string;
   /** Removed in PoE 2 1.0 and retained for historical build imports and calculations. Excluded from public 1.0 gem pickers and 1.0 `.build` exports. */
   legacyRemoved?: boolean;
@@ -576,9 +602,10 @@ export interface GemInstance {
   stageCount?: number;
   /** True when the skill is granted directly by an equipped item (`fromItem` / `<Skill source="Item:...">`). */
   fromItem?: boolean;
-  /** PoB1 Vaal gem flag: whether the base skill / aura is enabled (`enableGlobal1`). */
+  /** Explicit XML switches by runtime grant slot, including sparse slots above two. */
+  enableGlobalSlots?: Record<number, boolean>;
+  /** Legacy mirrors of the first two runtime slots. */
   enableGlobal1?: boolean;
-  /** PoB1 Vaal gem flag: whether the Vaal active skill is enabled (`enableGlobal2`). */
   enableGlobal2?: boolean;
   /** PoB2 corrupted gem level delta (`<Gem corruptLevel="1"/>`), already added into `level`. */
   corruptLevel?: number;
@@ -596,6 +623,7 @@ export interface GemInstance {
   nameSpec?: string;
   /** Original PoB `<Gem skillId="..."/>` identifier when disambiguating multi-grantedEffect gems. */
   skillIdAttr?: string;
+  variantId?: string;
 }
 
 export interface SkillGroup {

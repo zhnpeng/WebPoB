@@ -607,8 +607,7 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
           : []),
     ]);
   const fmtSignedPct = (n: number) => (n > 0 ? '+' : '') + +n.toFixed(2) + '%';
-  const identity = (entry: object) => {
-    const { sourceId, actor } = entry as { sourceId?: string; actor?: string };
+  const identity = ({ sourceId, actor }: { sourceId?: string; actor?: string; source?: string }) => {
     return { ...(sourceId != null && { sourceId }), ...(actor != null && { actor }) };
   };
   type TaggedSource = Sources[number] & { dedupKey: string };

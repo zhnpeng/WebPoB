@@ -1163,20 +1163,28 @@ export function buildToPobXml(build: Build): string {
             ? ''
             : ` gemId="${escapeXml(gem.gemId)}"`;
         const gemSkillIdAttr = exportedSkillId ? ` skillId="${escapeXml(exportedSkillId)}"` : '';
+        const variantAttr = gem.variantId ? ` variantId="${escapeXml(gem.variantId)}"` : '';
         const gemCorrupted = gem.corrupted;
         const gemCorruptedAttr =
           gemCorrupted !== undefined ? ` corrupted="${gemCorrupted}"` : '';
-        const global1Attr =
-          gem.enableGlobal1 !== undefined ? ` enableGlobal1="${gem.enableGlobal1}"` : '';
-        const global2Attr =
-          gem.enableGlobal2 !== undefined ? ` enableGlobal2="${gem.enableGlobal2}"` : '';
+        const slots = { ...gem.enableGlobalSlots };
+        // An imported sparse map records presence. Do not materialize omitted
+        // XML defaults, but keep edits made through the legacy fields.
+        for (const [slot, value, fallback] of [[1, gem.enableGlobal1, true], [2, gem.enableGlobal2, false]] as const) {
+          if (value !== undefined && (!gem.enableGlobalSlots || (slots[slot] === undefined && value !== fallback))) {
+            slots[slot] = value;
+          }
+        }
+        const globalAttrs = Object.entries(slots)
+          .filter(([slot, value]) => /^[1-9]\d*$/.test(slot) && Number.isSafeInteger(Number(slot)) && typeof value === 'boolean')
+          .map(([slot, value]) => ` enableGlobal${slot}="${value}"`).join('');
         const xmlBaseLevel = gem.corruptLevel ? gem.level - gem.corruptLevel : gem.level;
         const corruptLevelAttr =
           gem.corruptLevel !== undefined && gem.corruptLevel !== 0
             ? ` corruptLevel="${gem.corruptLevel}"`
             : '';
         lines.push(
-          `        <Gem${gemIdAttr}${gemSkillIdAttr}${gem.fromItem ? ' fromItem="true"' : ''} nameSpec="${escapeXml(nameSpec)}" level="${xmlBaseLevel}"${corruptLevelAttr} quality="${gem.quality}" enabled="${gem.enabled}"${gemCorruptedAttr}${countAttr}${gem.mineCount !== undefined ? ` skillMineCount="${gem.mineCount}"` : ''}${gemPartAttr}${gemStatSetAttr}${gemStageCountAttr}${gemSkillMinionAttr}${gemSkillMinionSkillAttr}${gemSkillMinionSkillCalcsAttr}${gemSkillMinionItemSetAttr}${global1Attr}${global2Attr} />`,
+          `        <Gem${gemIdAttr}${gemSkillIdAttr}${variantAttr}${gem.fromItem ? ' fromItem="true"' : ''} nameSpec="${escapeXml(nameSpec)}" level="${xmlBaseLevel}"${corruptLevelAttr} quality="${gem.quality}" enabled="${gem.enabled}"${gemCorruptedAttr}${countAttr}${gem.mineCount !== undefined ? ` skillMineCount="${gem.mineCount}"` : ''}${gemPartAttr}${gemStatSetAttr}${gemStageCountAttr}${gemSkillMinionAttr}${gemSkillMinionSkillAttr}${gemSkillMinionSkillCalcsAttr}${gemSkillMinionItemSetAttr}${globalAttrs} />`,
         );
       }
       lines.push(`      </Skill>`);
@@ -2593,14 +2601,13 @@ export function xmlToBuild(xml: string): Build {
               }
             }
           }
-          const enableGlobal1 =
-            gAttrs.enableGlobal1 !== undefined && gAttrs.enableGlobal1 !== 'nil'
-              ? gAttrs.enableGlobal1 !== 'false'
-              : undefined;
-          const enableGlobal2 =
-            gAttrs.enableGlobal2 !== undefined && gAttrs.enableGlobal2 !== 'nil'
-              ? gAttrs.enableGlobal2 !== 'false'
-              : undefined;
+          const enableGlobalSlots: Record<number, boolean> = {};
+          for (const [key, value] of Object.entries(gAttrs)) {
+            const match = /^enableGlobal([1-9]\d*)$/.exec(key);
+            if (match && Number.isSafeInteger(Number(match[1])) && value !== 'nil') {
+              enableGlobalSlots[Number(match[1])] = value !== 'false';
+            }
+          }
           const baseGemLevel = Number(gAttrs.level ?? 20) || 20;
           const rawCorruptLevel =
             gAttrs.corruptLevel !== undefined ? Number(gAttrs.corruptLevel) : 0;
@@ -2652,8 +2659,10 @@ export function xmlToBuild(xml: string): Build {
             ...(gAttrs.fromItem === 'true' || ((game === 'poe1' || gems.length === 0) && Boolean(attrs.source && /^(?:Item:|Default Attack$)/i.test(attrs.source)))
               ? { fromItem: true }
               : {}),
-            ...(enableGlobal1 !== undefined ? { enableGlobal1 } : {}),
-            ...(enableGlobal2 !== undefined ? { enableGlobal2 } : {}),
+            ...(gAttrs.variantId && gAttrs.variantId !== 'nil' ? { variantId: gAttrs.variantId } : {}),
+            enableGlobalSlots,
+            enableGlobal1: enableGlobalSlots[1] ?? true,
+            enableGlobal2: enableGlobalSlots[2] ?? false,
           } as GemInstance);
         }
       }

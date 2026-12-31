@@ -1,3 +1,5 @@
+import { activeGrants, orderedActiveEffects } from '../grantedEffects.js';
+import type { GrantV1 } from '@webpob/core';
 import { itemPustule, poisonSecondary, poisonSpores } from './poe2Sync2779Mechanics.js';
 import { ModFlag, type CompiledGemMod, type GameId, type GemDefinition, type GemInstance, type GemLevelStats, type SkillGroup, type DamageType } from '@webpob/core';
 import { canSupportActiveSkill } from '../supportCompatibility.js';
@@ -597,13 +599,20 @@ const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
 
 /** Resolves secondary skills without inheriting the granting support's modifiers. */
 export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
-  lookup: (id: string) => GemDefinition | undefined): GemDefinition[] {
+  lookup: (id: string) => GemDefinition | undefined, inst?: GemInstance): GemDefinition[] {
   if (support.game !== 'poe2' || support.category !== 'support') return [];
-  const effectIds = support.additionalGrantedEffectIds ??
+  // New editor supports can start with both switches enabled. Imported
+  // instances carry explicit defaults from SkillsTab through the codec.
+  const switches = inst && inst.enableGlobalSlots === undefined && inst.enableGlobal2 === undefined
+    ? { ...inst, enableGlobal2: true } : inst;
+  const grants = support.grants?.length ? activeGrants(support, switches) : undefined;
+  const effectIds = grants?.map(g => g.effectId) ?? support.additionalGrantedEffectIds ??
     (support.altIds?.flatMap(altId => FALLBACK_SUPPORT_GRANTED_EFFECTS[altId] ?? []) ?? []);
   return effectIds.flatMap(id => {
     const metadata = SUPPORT_EFFECTS[id];
-    const existing = lookup(id) ?? lookup(`poe2_${id.toLowerCase()}`);
+    const direct = lookup(id);
+    const existing = direct?.id === id ? direct :
+      grants?.find(g => g.effectId === id)?.effect ?? lookup(`poe2_${id.toLowerCase()}`) ?? direct;
     if (!metadata) return existing ? [existing] : [];
     const attack = metadata.supportContext === 'attack' || metadata.skillTypes.includes('Attack');
     const flags = (attack ? ModFlag.Attack : metadata.skillTypes.includes('Spell') ? ModFlag.Spell : 0) |
@@ -676,7 +685,12 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
   });
 }
 
+function supportGrant(parent: GemDefinition, def: GemDefinition) {
+  return parent.grants?.find(g => def.altIds?.includes(g.effectId) || def.id === `poe2_${g.effectId.toLowerCase()}`);
+}
+
 export interface GroupActiveSkill {
+  grant?: GrantV1;
   inst: GemInstance;
   def: GemDefinition;
   supportInstanceId?: string;
@@ -705,14 +719,19 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
         if (isPoe2SpectreOrCompanionGemId(inst.gemId)) {
           return Boolean(resolvePoe2MinionProfile(inst, def.minionBase));
         }
-        return def.id === 'poe2_plaguebearer' || !def.isAuraOrBuff || Boolean(resolvePoe2MinionProfile(inst, def.minionBase));
+        return (def.grants?.length ?? 0) > 1 || def.id === 'poe2_plaguebearer' || !def.isAuraOrBuff || Boolean(resolvePoe2MinionProfile(inst, def.minionBase));
       });
-  if (game !== 'poe2') return actives;
+  if (game !== 'poe2') return overrideActives ? actives : actives.flatMap<GroupActiveSkill>(a =>
+    a.def.grants?.length ? orderedActiveEffects(a.def, a.inst, lookup) : [a]);
   const out: GroupActiveSkill[] = overrideActives ? [...overrideActives] : [];
   if (!overrideActives) {
     for (const active of actives) {
-      out.push(active);
       const secondary = poisonSecondary(active.def) ?? getPoe2SecondaryGrantedEffect(active.def, lookup);
+      if (active.def.grants?.length) {
+        out.push(...orderedActiveEffects(active.def, active.inst, lookup, secondary));
+        continue;
+      }
+      out.push(active);
       if (secondary) out.push({ inst: secondary.id === 'poe2_defaultunarmedattack'
         ? { ...active.inst, level: 1, quality: 0, fromItem: true } : active.inst, def: secondary });
     }
@@ -734,8 +753,11 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
     const contexts = { attack: supported.some(({ def }) => Boolean(def.modFlags & ModFlag.Attack)),
       spell: supported.some(({ def }) => Boolean(def.modFlags & ModFlag.Spell)) };
     if (support === living && !supported.length) continue;
-    const effects = resolvePoe2SupportGrantedEffects(support.def, lookup);
-    const legacy = effects.length === 0 ? getPoe2SecondaryGrantedEffect(support.def, lookup) : undefined;
+    // The two Living Lightning summon effects create the proxy. Their
+    // action time and damage belong to the matching Living Bolt only.
+    const effects = resolvePoe2SupportGrantedEffects(support.def, lookup, support.inst)
+      .filter(effect => support !== living || effect.skillTypes?.includes('UsedByProxy') || effect.supportContext);
+    const legacy = !support.def.grants?.length && effects.length === 0 ? getPoe2SecondaryGrantedEffect(support.def, lookup) : undefined;
     if (supported.length === 0 && effects.some(def =>
       def.id.startsWith('poe2_triggeredskitteringstone') || def.altIds?.includes('TriggeredDecayingHexPlayer') || def.altIds?.includes('PlagueBurstPlayer'))) continue;
     for (const { def } of prunePoe2SupportContexts([...effects, ...(legacy ? [legacy] : [])].map(def => ({ def })), contexts)) {
@@ -751,7 +773,7 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
       const inheritedLevel = parent
         ? Math.max(resolveLevel(parent.def, parent.inst) - (parent.inst.corruptLevel ?? 0), 1)
         : Math.max(support.inst.level - (support.inst.corruptLevel ?? 0), 1);
-      out.push({ def, supportInstanceId: support.inst.instanceId, inheritsGemLevel: Boolean(parent),
+      out.push({ def, grant: supportGrant(support.def, def), supportInstanceId: support.inst.instanceId, inheritsGemLevel: Boolean(parent),
         inst: { ...support.inst, level: inheritedLevel, corruptLevel: 0, fromItem: true } });
     }
   }
@@ -770,7 +792,8 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
       if (!supportedBy.includes(support.inst.instanceId)) supportedBy.push(support.inst.instanceId);
     }
     if (!supported.some(active => active.supportInstanceId)) continue;
-    const granted = resolvePoe2SupportGrantedEffects(support.def, lookup);
+    const granted = resolvePoe2SupportGrantedEffects(support.def, lookup, support.inst)
+      .filter(effect => support !== living || effect.skillTypes?.includes('UsedByProxy') || effect.supportContext);
     if (granted.length === 0) continue;
     const contexts = { attack: supported.some(({ def }) => Boolean(def.modFlags & ModFlag.Attack)),
       spell: supported.some(({ def }) => Boolean(def.modFlags & ModFlag.Spell)) };
@@ -789,11 +812,16 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
       if (existing) {
         existing.inst = { ...existing.inst, level };
         existing.inheritsGemLevel = true;
-      } else out.push({ def, supportInstanceId: support.inst.instanceId, inheritsGemLevel: true,
+      } else out.push({ def, grant: supportGrant(support.def, def), supportInstanceId: support.inst.instanceId, inheritsGemLevel: true,
         inst: { ...support.inst, level, corruptLevel: 0, fromItem: true } });
     }
   }
-  return out;
+  // Old editor groups store mainActiveSkillIndex in two-pass order.
+  // XML groups carry runtime slot switches and index in socket order.
+  if (!group.gems.some(g => g.enableGlobalSlots)) return out;
+  const socket = new Map(group.gems.map((inst, i) => [inst.instanceId, i]));
+  return out.sort((a, b) => (socket.get(a.inst.instanceId) ?? 0) - (socket.get(b.inst.instanceId) ?? 0) ||
+    (a.grant?.slot ?? 1) - (b.grant?.slot ?? 1));
 }
 
 export function prunePoe2SupportContexts<T extends { def: GemDefinition }>(entries: readonly T[],

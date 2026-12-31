@@ -1,3 +1,5 @@
+import { activeGrants, grantsForInstance, grantSourceId, hasEnabledEffect, orderedActiveEffects } from './grantedEffects.js';
+import type { GrantV1 } from '@webpob/core';
 import { parseItemCurse, type ItemCurse } from './poe2/itemCurses.js';
 import {
   enduringLegacy, ezomyteCurseMultiplier, isPoe2BannerActive, resolvePoe2LinkedGemBonuses, supportsBanner,
@@ -613,8 +615,115 @@ export function computeReservationAmounts(
   };
 }
 
+/** Publish the winning aura only on actors that actually received it. */
+export function publishGrantedAura(grant: GrantV1 | undefined, recipient: ModDB): void {
+  if (grant?.effectId === 'VaalSmite') recipient.setCondition('AffectedByVaalSmite', true);
+}
+
+/** Resolve level and quality once per comparison using the same stat buckets as injection. */
+export function resolveAuraQuality(cand: CandidateAura, playerDb: ModDB) {
+  const { def, effLevel, effQuality, isCurseOrMark, isMark, isGolemBuff } = cand;
+  const lowerAuraName = def.name.en.trim().toLowerCase();
+  const baseCompiledMods = resolveAuraLevelCompiledMods(def, effLevel);
+  let qualCurseEffInc = 0;
+  let qualGolemBuffEffInc = 0;
+  let qualArcaneCloakBuffEffInc = 0;
+  let qualOfferingBuffEffInc = 0;
+  const isOfferingBuff = Boolean(def.skillTypes?.some((type) => type.toLowerCase() === 'offering'));
+  const isArcaneCloakCand = def.game === 'poe1' && lowerAuraName === 'arcane cloak';
+  const scaledQualityMods =
+    effQuality > 0 && def.qualityCompiledMods
+      ? def.qualityCompiledMods
+          .map((qm) => {
+            if (isOfferingBuff && qm.name === 'BuffEffect' && qm.type === 'INC' && typeof qm.value === 'number') {
+              qualOfferingBuffEffInc += qm.value * effQuality;
+              return null;
+            }
+            if (qm.name === 'CurseEffect' && qm.type === 'INC' && typeof qm.value === 'number') {
+              qualCurseEffInc += Math.trunc(qm.value * effQuality + Math.sign(qm.value) * 1e-9);
+              return null;
+            }
+            if (isGolemBuff && qm.name === 'BuffEffect' && qm.type === 'INC' && typeof qm.value === 'number') {
+              qualGolemBuffEffInc += Math.trunc(qm.value * effQuality + Math.sign(qm.value) * 1e-9);
+              return null;
+            }
+            if (isArcaneCloakCand && qm.name === 'BuffEffect' && qm.type === 'INC' && typeof qm.value === 'number') {
+              qualArcaneCloakBuffEffInc += Math.trunc(qm.value * effQuality + Math.sign(qm.value) * 1e-9);
+              return null;
+            }
+            if (typeof qm.value === 'number') {
+              const v = Math.trunc(qm.value * effQuality + Math.sign(qm.value) * 1e-9);
+              return v !== 0 ? { ...qm, value: v } : null;
+            }
+            return qm;
+          })
+          .filter((m): m is NonNullable<typeof m> => m !== null)
+      : [];
+  // PoE 2 Hex gems (`Despair`, `Elemental Weakness`, `Vulnerability`, `Temporal Chains`, `Enfeeble`,
+  // `Flammability`, `Frostbite`, `Conductivity`) grant `+0.5%` increased Curse Effect per 1% Quality
+  // in upstream PoB2 (`act_int.lua` `qualityStats = { { "curse_effect_+%", 0.5 } }`), even when `qcm`
+  // is omitted from compact `poe2-gems.json`.
+  if (def.game === 'poe2' && isCurseOrMark && !isMark && effQuality > 0 && qualCurseEffInc === 0) {
+    qualCurseEffInc += Math.trunc(effQuality * 0.5 + 1e-9);
+  }
+  if (def.game === 'poe2' && def.id === 'poe2_archmage' && playerDb.flag('GemlingQuality')) {
+    // ArchmagePlayer.altQualityStats: truncate the quality stat before its
+    // per-100-Mana scaling, just like CalcTools.buildSkillInstanceStats.
+    const tags = def.compiledMods?.find((mod) => mod.name === 'DamageGainAsLightning')?.tags;
+    const extraGain = Math.trunc(effQuality * 0.05 + 1e-9);
+    if (extraGain > 0) scaledQualityMods.push({ name: 'DamageGainAsLightning', type: 'BASE',
+      value: extraGain, target: 'player', flags: 0, keywordFlags: 0, tags });
+    const manaCostTags = def.compiledMods?.find((mod) => mod.name === 'ManaCostBase')?.tags;
+    if (effQuality > 0) scaledQualityMods.push({ name: 'ManaCostBase', type: 'BASE',
+      value: effQuality * 0.1, target: 'player', flags: 0, keywordFlags: 0, tags: manaCostTags });
+  }
+  if (def.game === 'poe2' && def.id === 'poe2_snipersmark' && playerDb.flag('GemlingQuality')) {
+    // The mark applies its alternate-quality penalty to the marked enemy.
+    const lessDamage = Math.trunc(effQuality * 0.5);
+    if (lessDamage > 0) scaledQualityMods.push({ name: 'Damage', type: 'MORE', value: -lessDamage,
+      target: 'enemy', flags: 0, keywordFlags: 0 });
+  }
+  const rawCombinedMods = (() => {
+    const base = baseCompiledMods && baseCompiledMods.length > 0 ? baseCompiledMods : [];
+    if (base.length === 0 && scaledQualityMods.length === 0) return undefined;
+    if (base.length === 0) return scaledQualityMods;
+    if (scaledQualityMods.length === 0) return base;
+    // Upstream PoB (`CalcTools.buildSkillInstanceStats`) sums gem level + quality stat values
+    // BEFORE `CalcPerform` scales and truncates by `AuraEffect` / `BuffEffect` / `CurseEffect`
+    // (e.g. Purity of Fire Lv.21 Q20 with 6% AuraEffect: floor((42 + 10) * 1.06) = 55, not 44 + 10 = 54).
+    const merged = base.map((m) => ({ ...m }));
+    const modKey = (m: (typeof merged)[number]) =>
+      `${m.name}|${m.type}|${m.flags ?? 0}|${m.keywordFlags ?? 0}|${m.target ?? ''}|${JSON.stringify(m.tags ?? [])}`;
+    const idxByKey = new Map<string, number>();
+    for (let i = 0; i < merged.length; i++) {
+      const m = merged[i]!;
+      if ((m.type === 'BASE' || m.type === 'INC') && typeof m.value === 'number') {
+        idxByKey.set(modKey(m), i);
+      }
+    }
+    for (const qm of scaledQualityMods) {
+      if ((qm.type === 'BASE' || qm.type === 'INC') && typeof qm.value === 'number') {
+        const hit = idxByKey.get(modKey(qm));
+        if (hit !== undefined && typeof merged[hit]!.value === 'number') {
+          merged[hit] = { ...merged[hit]!, value: (merged[hit]!.value as number) + qm.value };
+          continue;
+        }
+      }
+      merged.push(qm);
+    }
+    return merged;
+  })();
+  return { baseCompiledMods, rawCombinedMods, qualCurseEffInc, qualGolemBuffEffInc,
+    qualArcaneCloakBuffEffInc, qualOfferingBuffEffInc, isOfferingBuff, isArcaneCloakCand };
+}
+
 /** Candidate state shared by aura discovery and the ordered application pass. */
 export interface CandidateAura {
+  sourceId: string;
+  grant?: GrantV1;
+  skipPlayer?: boolean;
+  skipMinion?: boolean;
+  reservationOnly?: boolean;
   def: GemDefinition;
   gemInst: GemInstance;
   effLevel: number;
@@ -908,6 +1017,10 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   const minionDb = ctx.minionDb ?? new ModDB();
   const enemyDb = ctx.enemyDb ?? new ModDB();
   const lookupGem = ctx.getGemByIdFn ?? getGemById;
+  const enabledGem = (game: GameId, inst: GemInstance) => {
+    const def = lookupGem(game, inst.gemId);
+    return def && hasEnabledEffect(def, inst) ? def : undefined;
+  };
   const activeFlaskSlots = new Set(ctx.activeFlaskSlots ?? (build.game === 'poe1'
     ? resolveActiveFlaskSlots(build, {
       cannotUseLifeFlasks: playerDb.flag('CannotUseLifeFlasks'),
@@ -1190,6 +1303,8 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
 
 
   const deduped = new Map<string, CandidateAura>();
+  const minionWinners = new Map<string, CandidateAura>();
+  const chargeable = new Map<string, CandidateAura>();
   let hasCombustionGroup = false;
   let skitterbotAppliedBonechill = false;
   let nonSkitterBonechillFound = false;
@@ -1240,11 +1355,11 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   // `playerDb` when already socketed on the main active skill group (where engine.ts already injects it
   // into `skillDb`, otherwise Attack skills like Ice Shot double-count +30% -> +60% DamageGainAsCold!).
   let poe2IceBiteOnMain = false;
-  let poe2IceBiteBest: { def: GemDefinition; effLevel: number; tier: number } | null = null;
-  const poe2PersistentSupFamilyBest = new Map<string, { def: GemDefinition; effLevel: number; tier: number }>();
-  let innervation: { def: GemDefinition; level: number } | undefined;
-  const poe2OnHitSupportBuffs = new Map<string, { mod: CompiledGemMod; source: string }>();
-  const collectPoe2OnHitSupportBuff = (def: GemDefinition, level: number, family: string) => {
+  let poe2IceBiteBest: { def: GemDefinition; effLevel: number; tier: number; sourceId: string } | null = null;
+  const poe2PersistentSupFamilyBest = new Map<string, { def: GemDefinition; effLevel: number; tier: number; sourceId: string }>();
+  let innervation: { def: GemDefinition; level: number; sourceId: string } | undefined;
+  const poe2OnHitSupportBuffs = new Map<string, { mod: CompiledGemMod; source: string; sourceId: string }>();
+  const collectPoe2OnHitSupportBuff = (def: GemDefinition, level: number, family: string, sourceId: string) => {
     for (const compiled of resolveAuraLevelCompiledMods(def, level) ?? []) {
       if (compiled.target !== 'player') continue;
       // Older gem exports gate this buff on any recent crit.
@@ -1254,7 +1369,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       const key = JSON.stringify([family, mod.name, mod.type, mod.flags, mod.keywordFlags, mod.tags]);
       const previous = poe2OnHitSupportBuffs.get(key);
       if (!previous || Number(mod.value) > Number(previous.mod.value)) {
-        poe2OnHitSupportBuffs.set(key, { mod, source: `Support Buff: ${def.name.en}` });
+        poe2OnHitSupportBuffs.set(key, { mod, sourceId, source: `Support Buff: ${def.name.en}` });
       }
     }
   };
@@ -1350,7 +1465,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           itemGroups.push(itemGroup);
         } else {
           socketedGems.push(gem);
-          if (def?.category === 'support' && gem.enabled && gem.enableGlobal1 !== false &&
+          if (def?.category === 'support' && hasEnabledEffect(def, gem) &&
               (!gem.fromItem || /^Item:/i.test(group.source ?? ''))) {
             supports.push({ instance: gem, def, color: colors.get(gem.instanceId) });
           }
@@ -1403,15 +1518,15 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     if (build.game === 'poe2' && isInactiveWeaponContext && playerDb.getEvalContext().conditions.BlazingCritical) {
       const sourceWeaponSet = resolvePoe2SkillGroupSourceWeaponSet(group, build.activeWeaponSet);
       for (const gem of group.gems) {
-        const support = gem.enabled && gem.enableGlobal1 !== false ? lookupGem('poe2', gem.gemId) : undefined;
+        const support = enabledGem('poe2', gem);
         if (support?.id !== 'poe2_blazingcriticalsupport') continue;
         if (group.gems.some(active => {
-          const def = active.enabled && active.enableGlobal1 !== false ? lookupGem('poe2', active.gemId) : undefined;
+          const def = enabledGem('poe2', active);
           return def?.category === 'active' &&
             canSupportActiveSkill(support, def) &&
             meetsPoe2SkillWeaponRequirement(build, group, active, def, sourceWeaponSet, playerDb);
         })) {
-          collectPoe2OnHitSupportBuff(support, gem.level, 'blazing critical');
+          collectPoe2OnHitSupportBuff(support, gem.level, 'blazing critical', grantSourceId(gem));
         }
       }
     }
@@ -1424,8 +1539,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       isInactiveWeaponContext &&
       !explicitSigilZeroBuild &&
       group.gems.some((gm) => {
-        if (!gm.enabled || gm.enableGlobal1 === false) return false;
-        const gd = lookupGem('poe2', gm.gemId);
+        const gd = enabledGem('poe2', gm);
         return gd?.name.en.trim().toLowerCase() === 'sigil of power';
       });
     if (isInactiveWeaponContext && !inactiveSigilOnlyMode) {
@@ -1615,7 +1729,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     }
 
     // Linked support gems in this skill group
-    const poe2PersistentPlayerSupportMods: Array<{ def: GemDefinition; effLevel: number; effQuality: number }> = [];
+    const poe2PersistentPlayerSupportMods: Array<{ def: GemDefinition; effLevel: number; effQuality: number; sourceId: string }> = [];
     const poe2GroupSpiritSupportByFamily = new Map<string, { def: GemDefinition; spiritCost: number }>();
     const itemAuraDef = poe1ItemAuraDefs.get(group);
     const inheritedSupports = new Map<string, {
@@ -1667,13 +1781,14 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         (supInst.level + supBon.levelBonus + (color === 'R' ? diallaRedLevels : 0))));
       const effSupQuality = quality ?? (supInst.quality + supBon.qualityBonus +
         (color === 'G' ? diallaGreenQuality : 0));
+      const sourceId = grantSourceId(supInst, supDef.grants?.find(g => g.support)?.slot);
       const supStats = resolveAuraLevelStats(supDef, effSupLevel);
       applySupportByName(supDef.name.en, effSupLevel, effSupQuality, supStats);
       if (build.game === 'poe1' && supDef.id === 'poe1_supportinnervate' &&
           (!innervation || effSupLevel > innervation.level) && group.gems.some(gem => {
-            const active = gem.enabled && gem.enableGlobal1 !== false ? lookupGem('poe1', gem.gemId) : undefined;
+            const active = enabledGem('poe1', gem);
             return active?.category === 'active' && canSupportActiveSkill(supDef, active);
-          })) innervation = { def: supDef, level: effSupLevel };
+          })) innervation = { sourceId, def: supDef, level: effSupLevel };
       if (build.game === 'poe2') {
         if (supDef.compiledMods?.some((mod) => mod.name === 'CursesIgnoreCurseLimit' && mod.value === true)) {
           groupCursesIgnoreLimit = true;
@@ -1691,12 +1806,11 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           supNameL === 'direstrike ii'
         ) {
           if (supNameL === 'blazing critical' && !group.gems.some((active) => {
-            if (!active.enabled || active.enableGlobal1 === false) return false;
-            const def = lookupGem('poe2', active.gemId);
+            const def = enabledGem('poe2', active);
             return def && def.category !== 'support' && canSupportActiveSkill(supDef, def) &&
               spiritSkillAvailability(build, group, active, def, playerDb) !== 'weapon_requirement';
           })) continue;
-          collectPoe2OnHitSupportBuff(supDef, effSupLevel, supNameL);
+          collectPoe2OnHitSupportBuff(supDef, effSupLevel, supNameL, sourceId);
         } else if (supNameL === 'ice bite' || supNameL === 'ice bite i' || supNameL === 'ice bite ii') {
           if (groupIdx === mainGroupIndex) {
             poe2IceBiteOnMain = true;
@@ -1714,22 +1828,22 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
                 tier > poe2IceBiteBest.tier ||
                 (tier === poe2IceBiteBest.tier && effSupLevel > poe2IceBiteBest.effLevel)
               ) {
-                poe2IceBiteBest = { def: supDef, effLevel: effSupLevel, tier };
+                poe2IceBiteBest = { sourceId, def: supDef, effLevel: effSupLevel, tier };
               }
             }
           }
         } else if (supNameL === 'refraction i' || supNameL === 'refraction ii') {
           const bannerActive = group.gems.some(gem => {
-            const active = gem.enabled && gem.enableGlobal1 !== false ? lookupGem('poe2', gem.gemId) : undefined;
+            const active = enabledGem('poe2', gem);
             return active && supportsBanner(active) && canSupportActiveSkill(supDef, active) &&
               isPoe2BannerActive(undefined, build.config.rawInputs?.bannerPlanted, playerDb.getEvalContext().conditions.BannerPlanted);
           });
           const tier = supNameL === 'refraction ii' ? 2 : 1;
           if (bannerActive && tier > (poe2PersistentSupFamilyBest.get('refraction')?.tier ?? 0)) {
-            poe2PersistentSupFamilyBest.set('refraction', { def: supDef, effLevel: effSupLevel, tier });
+            poe2PersistentSupFamilyBest.set('refraction', { sourceId, def: supDef, effLevel: effSupLevel, tier });
           }
         } else if (resolvePoe2PersistentSupFamily(supNameL)) {
-          poe2PersistentPlayerSupportMods.push({ def: supDef, effLevel: effSupLevel, effQuality: effSupQuality });
+          poe2PersistentPlayerSupportMods.push({ sourceId, def: supDef, effLevel: effSupLevel, effQuality: effSupQuality });
         }
       }
     }
@@ -1747,7 +1861,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           if (fam) {
             const prev = poe2PersistentSupFamilyBest.get(fam.family);
             if (!prev || fam.tier > prev.tier || (fam.tier === prev.tier && ps.effLevel > prev.effLevel)) {
-              poe2PersistentSupFamilyBest.set(fam.family, { def: ps.def, effLevel: ps.effLevel, tier: fam.tier });
+              poe2PersistentSupFamilyBest.set(fam.family, { sourceId: ps.sourceId, def: ps.def, effLevel: ps.effLevel, tier: fam.tier });
             }
           }
         }
@@ -1920,8 +2034,24 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       const rawDef = lookupGem(build.game, gemInst.gemId);
       if (!rawDef) continue;
 
-      const subGems: Array<{ def: GemDefinition; fromVaalGem: boolean }> = [];
-      if (build.game === 'poe1' && /^Vaal\s+/i.test(rawDef.name.en)) {
+      const subGems: Array<{ def: GemDefinition; fromVaalGem: boolean; grant?: GrantV1 }> = [];
+      if (rawDef.grants?.length) {
+        if (build.game === 'poe1') {
+          for (const effect of orderedActiveEffects(rawDef, gemInst, id => lookupGem('poe1', id))) {
+            subGems.push({ ...effect, fromVaalGem: Boolean(effect.grant.baseEffectId) });
+          }
+        } else if (rawDef.category === 'active') {
+          // The compact PoE 2 aura table is on the socketable gem, even
+          // when an additional effect owns its buff (Savage Fury, banners).
+          const enabled = activeGrants(rawDef, gemInst);
+          const grant = grantsForInstance(rawDef, gemInst).some(g => !g.support && g.global)
+            ? enabled.find(g => g.global) : enabled.find(g => g.origin === 'primary');
+          if (grant && (grant.origin === 'primary' || meetsPoe2SkillWeaponRequirement(build, group,
+            { ...gemInst, skillIdAttr: grant.effectId }, rawDef, build.activeWeaponSet, playerDb))) {
+            subGems.push({ def: rawDef, grant, fromVaalGem: false });
+          }
+        }
+      } else if (build.game === 'poe1' && /^Vaal\s+/i.test(rawDef.name.en)) {
         // Blight, Cleave, and Reap put the Vaal buff in the primary granted-effect slot (`enableGlobal1`).
         const vaalFirst =
           /^poe1_vaal(?:blight|cleave|reap)(?:alt[xy])?$/.test(rawDef.id) ||
@@ -1951,7 +2081,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         subGems.push({ def: rawDef, fromVaalGem: false });
       }
 
-      for (const { def, fromVaalGem } of subGems) {
+      for (const { def, fromVaalGem, grant } of subGems) {
         const tags = new Set(def.tags.map((t) => t.toLowerCase()));
         const lowerGemName = def.name.en.trim().toLowerCase();
         const socketColor = socketColorByGem?.get(gemInst.instanceId);
@@ -2015,7 +2145,8 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         const isRighteousFireBuff =
           build.game === 'poe1' &&
           (lowerGemName === 'righteous fire' || lowerGemName === 'righteous fire of arcane devotion');
-        const isSmiteBuff = build.game === 'poe1' && lowerGemName === 'smite';
+        const isSmiteBuff = build.game === 'poe1' && (grant
+          ? grant.effectId === 'Smite' || grant.effectId === 'VaalSmite' : lowerGemName === 'smite');
         const isBloodRageBuff = build.game === 'poe1' && lowerGemName === 'blood rage';
         const isOfferingBuff = build.game === 'poe1' && def.skillTypes?.some((type) => type.toLowerCase() === 'offering');
         const isFlameSurgeBuff = build.game === 'poe1' && lowerGemName === 'flame surge';
@@ -2226,6 +2357,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         }
 
         const candidate: CandidateAura = {
+          sourceId: grantSourceId(gemInst, grant?.slot), grant,
           def,
           gemInst,
           effLevel,
@@ -2270,24 +2402,39 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           ignoresCurseLimit: groupCursesIgnoreLimit,
         };
 
-        const buffId = isReaperBuff ? 'Summon Reaper debuff' :
-          /^poe1_vaalcleave(?:altx)?$/.test(def.id) ? 'Vaal Cleave buff' :
-          /^poe1_vaalreap(?:altx)?$/.test(def.id) ? 'Vaal Reap buff' : def.id;
-        const prev = deduped.get(buffId);
-        const multiplier = candidate.zeroSocketedReservation ? 0 : candidate.enlightenMult;
-        const previousMultiplier = prev?.zeroSocketedReservation ? 0 : prev?.enlightenMult ?? 1;
-        let bannerStrengthDifference = 0;
-        if (prev && build.game === 'poe2' && supportsBanner(def)) {
-          const bannerPlanted = build.config.rawInputs?.bannerPlanted;
-          const globalBannerPlanted = playerDb.getEvalContext().conditions.BannerPlanted;
-          const strength = (aura: CandidateAura) => isPoe2BannerActive(aura.enduringLegacyAuraMore, bannerPlanted, globalBannerPlanted)
-            ? 100 + (aura.enduringLegacyAuraMore ?? 0) : 0;
-          bannerStrengthDifference = strength(candidate) - strength(prev);
-        }
-        if (!prev || (bannerStrengthDifference || candidate.effLevel - prev.effLevel ||
-            previousMultiplier - multiplier || candidate.extraSpiritReservation - prev.extraSpiritReservation) > 0) {
-          deduped.set(buffId, candidate);
-        }
+        const family = isReaperBuff ? 'ReaperPenalty' : grant?.familyId ?? grant?.effectId ?? def.id;
+        const effectType = isCurseOrMark ? 'curse' : isAura ? 'aura' : 'buff';
+        if (grant?.reservationRef) chargeable.set(candidate.sourceId, candidate);
+        const key = JSON.stringify([build.game, effectType, family]);
+        const compete = (winners: Map<string, CandidateAura>) => {
+          const prev = winners.get(key);
+          const strength = (aura: CandidateAura, qualityEffect: number) => {
+            if (build.game === 'poe2' && supportsBanner(def)) {
+              return isPoe2BannerActive(aura.enduringLegacyAuraMore, build.config.rawInputs?.bannerPlanted,
+                playerDb.getEvalContext().conditions.BannerPlanted) ? 100 + (aura.enduringLegacyAuraMore ?? 0) : 0;
+            }
+            if (isCurseOrMark) return (100 + aura.groupCurseEffectInc + aura.groupMarkEffectInc + qualityEffect) * (aura.isMark ? 1 : aura.groupCurseEffectMoreMult);
+            return qualityEffect + aura.arroganceEffectPct + aura.blessingEffectPct + (winners === minionWinners ? aura.generosityEffectPct : 0);
+          };
+          // Compare the same stat at each effective level after linked
+          // support scaling. Stable socket order breaks exact ties.
+          const scaled = (aura: CandidateAura) => {
+            const quality = resolveAuraQuality(aura, playerDb);
+            const qualityEffect = isCurseOrMark ? quality.qualCurseEffInc :
+              quality.qualGolemBuffEffInc + quality.qualOfferingBuffEffInc + quality.qualArcaneCloakBuffEffInc;
+            const mod = quality.rawCombinedMods?.find(m =>
+              m.target === (isCurseOrMark || isEnemyOnlyAura ? 'enemy' : 'player') &&
+              typeof m.value === 'number' && m.value !== 0 && m.type !== 'FLAG');
+            const amount = typeof mod?.value === 'number' ? Math.abs(mod.value) : aura.effLevel;
+            return amount * (strength(aura, qualityEffect) + (isCurseOrMark || (build.game === 'poe2' && supportsBanner(def)) ? 0 : 100));
+          };
+          if (!prev || (scaled(candidate) - scaled(prev) || candidate.effLevel - prev.effLevel ||
+              candidate.effQuality - prev.effQuality) > 0) winners.set(key, candidate);
+        };
+        if (isAura && !isEnemyOnlyAura) {
+          if (!groupHasGenerosity) compete(deduped);
+          compete(minionWinners);
+        } else compete(deduped);
       }
     }
   }
@@ -2306,7 +2453,15 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   // Pre-Pass-1: populate Herald count (for Herald of the Hive & Purposeful Harbinger),
   // GolemBuffEffect (with PoE 3.28+ Liege of the Primordial stale-source guard),
   // Aspect of the Cat, Summon Spectral Tiger, Approaching Flames, and RF Arcane Devotion thresholds.
-  const allCandidates = [...deduped.values()];
+  for (const [key, minion] of minionWinners) {
+    const player = deduped.get(key);
+    if (player === minion) continue;
+    minion.skipPlayer = true;
+    if (player) player.skipMinion = true;
+  }
+  const winners = new Set([...deduped.values(), ...minionWinners.values()]);
+  const allCandidates = [...winners];
+  const reservationOnly = [...chargeable.values()].filter(c => !winners.has(c)).map(c => ({ ...c, reservationOnly: true }));
   if (build.game === 'poe1') {
     const golemTypes = new Set(allCandidates.filter(candidate => candidate.isGolemBuff)
       .map(candidate => normalizeName(candidate.def.name.en).replace(/ of .+$/, '')));
@@ -2420,13 +2575,13 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
 
   if (innervation) {
     const mods = resolveAuraLevelCompiledMods(innervation.def, innervation.level)?.filter(mod => mod.target === 'player') ?? [];
-    injectCompiledGemMods(playerDb, enemyDb, minionDb, mods, 'Support Buff: Innervate', { game: 'poe1' });
+    injectCompiledGemMods(playerDb, enemyDb, minionDb, mods, 'Support Buff: Innervate', { game: 'poe1', sourceId: innervation.sourceId });
   }
   // Inject deduplicated PoE 2 Ice Bite & persistent support buffs (one highest-tier entry per family;
   // skip Ice Bite when already socketed on the main active skill group so engine.ts never double-counts it).
   if (build.game === 'poe2') {
-    for (const { mod, source } of poe2OnHitSupportBuffs.values()) {
-      injectCompiledGemMods(playerDb, enemyDb, minionDb, [mod], source, { game: 'poe2' });
+    for (const { mod, source, sourceId } of poe2OnHitSupportBuffs.values()) {
+      injectCompiledGemMods(playerDb, enemyDb, minionDb, [mod], source, { game: 'poe2', sourceId });
     }
     if (poe2IceBiteBest && !poe2IceBiteOnMain) {
       const globalSupCmods = resolveAuraLevelCompiledMods(poe2IceBiteBest.def, poe2IceBiteBest.effLevel);
@@ -2434,7 +2589,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         const pMods = globalSupCmods.filter((m) => m.target === 'player');
         if (pMods.length > 0) {
           injectCompiledGemMods(playerDb, enemyDb, minionDb, pMods, `Support Buff: ${poe2IceBiteBest.def.name.en}`, {
-            game: 'poe2',
+            game: 'poe2', sourceId: poe2IceBiteBest.sourceId,
           });
         }
       }
@@ -2446,7 +2601,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           m.type === 'FLAG' && m.value === 1 ? { ...m, value: true } : m);
         if (pMods.length > 0) {
           injectCompiledGemMods(playerDb, enemyDb, minionDb, pMods, `Support Buff: ${best.def.name.en}`, {
-            game: 'poe2',
+            game: 'poe2', sourceId: best.sourceId,
           });
         }
       }
@@ -2558,7 +2713,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     skillExposureBase,
     activePacts,
     mainGroupIndex,
-    allCandidates,
+    allCandidates, reservationOnly,
     maxMana,
     maxLife,
     poe1GolemBuffEffectPct,

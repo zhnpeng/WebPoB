@@ -1,3 +1,4 @@
+import { activeGrants } from './grantedEffects.js';
 import { explosiveConcoctionParts } from './poe2/acidicConcoction.js';
 import { damageRestrictionFlags } from './poe2/poe2V027Track3Mods.js';
 import { applyPoe2PartTiming } from './poe2/skillPartTiming.js';
@@ -1451,11 +1452,12 @@ export function evaluatePersistentBuffAndStanceSkills(
       const lower = rawName.toLowerCase();
       const level = Math.max(1, Math.min(40, Math.round(gem.level || 20)));
 
-      // Handle PoE 1 Vaal gem enableGlobal1 (base) vs enableGlobal2 (Vaal active) gating
-      const isVaalGem = lower.startsWith('vaal ');
+      const grants = def.grants?.length ? activeGrants(def, gem) : undefined;
+      if (grants && !grants.length) continue;
+      const isVaalGem = def.grants?.some(g => g.vaal) ?? lower.startsWith('vaal ');
       if (isVaalGem) {
-        const baseEnabled = gem.enableGlobal1 !== false;
-        const vaalEnabled = gem.enableGlobal2 === true;
+        const baseEnabled = grants ? grants.some(g => !g.vaal) : gem.enableGlobal1 !== false;
+        const vaalEnabled = grants ? grants.some(g => g.vaal) : gem.enableGlobal2 === true;
         if (!baseEnabled && !vaalEnabled) {
           continue;
         }
@@ -2590,7 +2592,7 @@ const POE2_SECONDARY_EFFECTS: Record<string, GemDefinition> = {
 
 export function getPoe2SecondaryGrantedEffect(def: GemDefinition, lookup: GemDefLookup): GemDefinition | undefined {
   if (def.game !== 'poe2') return undefined;
-  if (def.additionalGrantedEffectIds?.length) {
+  if (def.grants?.length || def.additionalGrantedEffectIds?.length) {
     const granted = resolvePoe2SupportGrantedEffects(def, lookup);
     if (granted[0]) return granted[0];
   }

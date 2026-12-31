@@ -1,3 +1,4 @@
+import { activeGrants } from './grantedEffects.js';
 import { applyItemCurse } from './poe2/itemCurses.js';
 /** Ordered aura, curse and Watcher's Eye application and reservation accounting. */
 import {
@@ -25,8 +26,10 @@ import {
   parseWatchersEyeCondition,
   parseWatchersEyeEffectLine,
   prepareAuraAndBuffs,
+  publishGrantedAura,
   resolveAuraLevelCompiledMods,
   resolveAuraLevelStats,
+  resolveAuraQuality,
   stripSupportSuffix,
   WATCHERS_EYE_AURA_BY_LOWER,
   type AuraAndWatchersEyeContext,
@@ -108,7 +111,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     skillExposureBase,
     activePacts,
     mainGroupIndex,
-    allCandidates,
+    allCandidates, reservationOnly,
     maxMana,
     maxLife,
   } = prepared;
@@ -243,7 +246,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       return;
     }
 
-    if (isCurseOrMark) {
+    if (isCurseOrMark && !cand.reservationOnly) {
       const lowerCurseMark = lowerAuraName;
       if (build.game === 'poe1' && !isMark && hexproofBlocks()) return;
       // PoE 2 Freezing Mark / Voltaic Mark grant a 10s player buff on activation; Pounce (Predator's Mark) stacks with utility marks
@@ -368,96 +371,134 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         playerDb.setCondition('EnemyMarked', true);
       }
     }
-    const rawStats = resolveAuraLevelStats(def, effLevel);
-    const baseCompiledMods = resolveAuraLevelCompiledMods(def, effLevel);
-    let qualCurseEffInc = 0;
-    let qualGolemBuffEffInc = 0;
-    let qualArcaneCloakBuffEffInc = 0;
-    let qualOfferingBuffEffInc = 0;
-    const isOfferingBuff = Boolean(def.skillTypes?.some((type) => type.toLowerCase() === 'offering'));
-    const isArcaneCloakCand = build.game === 'poe1' && lowerAuraName === 'arcane cloak';
-    const scaledQualityMods =
-      effQuality > 0 && def.qualityCompiledMods
-        ? def.qualityCompiledMods
-            .map((qm) => {
-              if (isOfferingBuff && qm.name === 'BuffEffect' && qm.type === 'INC' && typeof qm.value === 'number') {
-                qualOfferingBuffEffInc += qm.value * effQuality;
-                return null;
-              }
-              if (qm.name === 'CurseEffect' && qm.type === 'INC' && typeof qm.value === 'number') {
-                qualCurseEffInc += Math.trunc(qm.value * effQuality + Math.sign(qm.value) * 1e-9);
-                return null;
-              }
-              if (isGolemBuff && qm.name === 'BuffEffect' && qm.type === 'INC' && typeof qm.value === 'number') {
-                qualGolemBuffEffInc += Math.trunc(qm.value * effQuality + Math.sign(qm.value) * 1e-9);
-                return null;
-              }
-              if (isArcaneCloakCand && qm.name === 'BuffEffect' && qm.type === 'INC' && typeof qm.value === 'number') {
-                qualArcaneCloakBuffEffInc += Math.trunc(qm.value * effQuality + Math.sign(qm.value) * 1e-9);
-                return null;
-              }
-              if (typeof qm.value === 'number') {
-                const v = Math.trunc(qm.value * effQuality + Math.sign(qm.value) * 1e-9);
-                return v !== 0 ? { ...qm, value: v } : null;
-              }
-              return qm;
-            })
-            .filter((m): m is NonNullable<typeof m> => m !== null)
-        : [];
-    // PoE 2 Hex gems (`Despair`, `Elemental Weakness`, `Vulnerability`, `Temporal Chains`, `Enfeeble`,
-    // `Flammability`, `Frostbite`, `Conductivity`) grant `+0.5%` increased Curse Effect per 1% Quality
-    // in upstream PoB2 (`act_int.lua` `qualityStats = { { "curse_effect_+%", 0.5 } }`), even when `qcm`
-    // is omitted from compact `poe2-gems.json`.
-    if (build.game === 'poe2' && isCurseOrMark && !isMark && effQuality > 0 && qualCurseEffInc === 0) {
-      qualCurseEffInc += Math.trunc(effQuality * 0.5 + 1e-9);
-    }
-    if (build.game === 'poe2' && def.id === 'poe2_archmage' && playerDb.flag('GemlingQuality')) {
-      // ArchmagePlayer.altQualityStats: truncate the quality stat before its
-      // per-100-Mana scaling, just like CalcTools.buildSkillInstanceStats.
-      const tags = def.compiledMods?.find((mod) => mod.name === 'DamageGainAsLightning')?.tags;
-      const extraGain = Math.trunc(effQuality * 0.05 + 1e-9);
-      if (extraGain > 0) scaledQualityMods.push({ name: 'DamageGainAsLightning', type: 'BASE',
-        value: extraGain, target: 'player', flags: 0, keywordFlags: 0, tags });
-      const manaCostTags = def.compiledMods?.find((mod) => mod.name === 'ManaCostBase')?.tags;
-      if (effQuality > 0) scaledQualityMods.push({ name: 'ManaCostBase', type: 'BASE',
-        value: effQuality * 0.1, target: 'player', flags: 0, keywordFlags: 0, tags: manaCostTags });
-    }
-    if (build.game === 'poe2' && def.id === 'poe2_snipersmark' && playerDb.flag('GemlingQuality')) {
-      // The mark applies its alternate-quality penalty to the marked enemy.
-      const lessDamage = Math.trunc(effQuality * 0.5);
-      if (lessDamage > 0) scaledQualityMods.push({ name: 'Damage', type: 'MORE', value: -lessDamage,
-        target: 'enemy', flags: 0, keywordFlags: 0 });
-    }
-    const rawCombinedMods = (() => {
-      const base = baseCompiledMods && baseCompiledMods.length > 0 ? baseCompiledMods : [];
-      if (base.length === 0 && scaledQualityMods.length === 0) return undefined;
-      if (base.length === 0) return scaledQualityMods;
-      if (scaledQualityMods.length === 0) return base;
-      // Upstream PoB (`CalcTools.buildSkillInstanceStats`) sums gem level + quality stat values
-      // BEFORE `CalcPerform` scales and truncates by `AuraEffect` / `BuffEffect` / `CurseEffect`
-      // (e.g. Purity of Fire Lv.21 Q20 with 6% AuraEffect: floor((42 + 10) * 1.06) = 55, not 44 + 10 = 54).
-      const merged = base.map((m) => ({ ...m }));
-      const modKey = (m: (typeof merged)[number]) =>
-        `${m.name}|${m.type}|${m.flags ?? 0}|${m.keywordFlags ?? 0}|${m.target ?? ''}|${JSON.stringify(m.tags ?? [])}`;
-      const idxByKey = new Map<string, number>();
-      for (let i = 0; i < merged.length; i++) {
-        const m = merged[i]!;
-        if ((m.type === 'BASE' || m.type === 'INC') && typeof m.value === 'number') {
-          idxByKey.set(modKey(m), i);
+    const baseAuraNameLower = lowerAuraName.replace(/^vaal\s+/, '');
+    const dbSkillSpecificResEffPct = (() => {
+      const targetLower = new Set(
+        baseAuraNameLower !== lowerAuraName
+          ? [lowerAuraName, baseAuraNameLower]
+          : [lowerAuraName],
+      );
+      let sum = 0;
+      const collectStat = (statName: string, skillKeyLower: string) => {
+        const res = playerDb.calcStat(statName);
+        for (const s of res.sources) {
+          if (s.type !== 'INC' || typeof s.value !== 'number') continue;
+          const normSrc = s.source.replace(/\s*\[Implicit\]$/i, '');
+          if (perSkillResEffScannedSources.has(`${skillKeyLower}|${normSrc}`)) continue;
+          sum += s.value;
+        }
+      };
+      for (const k of targetLower) {
+        collectStat(`SkillManaReservationEfficiency:${k}`, k);
+      }
+      for (const [statName] of playerDb.entriesByPrefix('ManaReservationEfficiency:')) {
+        const suffixLower = statName.slice('ManaReservationEfficiency:'.length).trim().toLowerCase();
+        if (targetLower.has(suffixLower)) {
+          collectStat(statName, suffixLower);
         }
       }
-      for (const qm of scaledQualityMods) {
-        if ((qm.type === 'BASE' || qm.type === 'INC') && typeof qm.value === 'number') {
-          const hit = idxByKey.get(modKey(qm));
-          if (hit !== undefined && typeof merged[hit]!.value === 'number') {
-            merged[hit] = { ...merged[hit]!, value: (merged[hit]!.value as number) + qm.value };
-            continue;
-          }
-        }
-        merged.push(qm);
-      }
-      return merged;
+      return sum;
     })();
+    const skillSpecificResEffPct =
+      (perSkillResEffPct.get(lowerAuraName) ?? 0) +
+      (baseAuraNameLower !== lowerAuraName ? (perSkillResEffPct.get(baseAuraNameLower) ?? 0) : 0) +
+      dbSkillSpecificResEffPct;
+    const skillSpecificResIncPct =
+      playerDb.sum('INC', `SkillReservationInc:${lowerAuraName}`) +
+      (baseAuraNameLower !== lowerAuraName
+        ? playerDb.sum('INC', `SkillReservationInc:${baseAuraNameLower}`)
+        : 0);
+
+    // Reservation calculation (Generosity & The Hand of Phrecia STILL reserve Mana/Life!)
+    // Legacy synthesized aura definitions can carry a default 35% charge.
+    // For Vaal pairs only the effect with an actual upstream cost reserves.
+    const ownsCost = !cand.grant?.baseEffectId || cand.grant.reservationRef === cand.grant.effectId;
+    const basePct = ownsCost ? def.manaReservationPct ?? 0 : 0;
+    const baseFlat = ownsCost ? (def.manaReservationFlat ?? 0) * mineCount : 0;
+    const hasManaOrLifeRes = basePct > 0 || baseFlat > 0;
+    const zeroedByBlessing = isAura && cand.groupHasBlessing;
+
+    let reservesPool: 'Mana' | 'Life' | 'None' = 'None';
+    let reservationMult = 1;
+    let effectiveReservedPctForSupremeEgo = 0;
+
+    if (hasManaOrLifeRes) {
+      if (zeroedByBlessing) {
+        reservesPool = 'None';
+        reservationMult = 0;
+        manaReservations.push({
+          gemId: def.id,
+          gemName: def.name.en,
+          pool: 'Mana',
+          basePct,
+          baseFlat,
+          multiplier: 0,
+          localEfficiencyPct: cand.localResEffPct + skillSpecificResEffPct,
+          effectivePct: 0,
+          effectiveFlat: 0,
+          zeroedByBlessing: true,
+          blessingName: cand.blessingName,
+        });
+      } else {
+        const reservesLife =
+          cand.groupHasArrogance || cand.groupHasPrismGuardian || globalBloodMagic;
+        reservesPool = reservesLife ? 'Life' : 'Mana';
+        reservationMult =
+          cand.enlightenMult *
+          (cand.groupHasArrogance ? cand.arroganceResMult : 1) *
+          (supremeEgo && isAura ? 1.4 : 1);
+        if (build.game === 'poe1') {
+          reservationMult = cand.zeroSocketedReservation ? 0 : truncateReservationMultiplier(reservationMult);
+        }
+
+        const totalEff =
+          (reservesLife ? globalLifeResEff : globalManaResEff) +
+          cand.localResEffPct +
+          skillSpecificResEffPct;
+        const reservationIncPct = skillSpecificResIncPct + globalReservationInc(reservesLife);
+        const { effectivePct, effectiveFlat } = computeReservationAmounts(
+          basePct,
+          baseFlat,
+          reservationMult,
+          totalEff,
+          reservesLife ? maxLife : maxMana,
+          reservationIncPct,
+        );
+        if (!reservesLife) {
+          effectiveReservedPctForSupremeEgo = effectivePct;
+        }
+
+        const entry: AuraReservationEntry = {
+          gemId: def.id,
+          gemName: def.name.en,
+          pool: reservesPool,
+          basePct,
+          baseFlat,
+          multiplier: build.game === 'poe1' ? reservationMult : Math.round(reservationMult * 1000) / 1000,
+          localEfficiencyPct: cand.localResEffPct + skillSpecificResEffPct,
+          ...(reservationIncPct !== 0 ? { reservationIncPct } : {}),
+          effectivePct,
+          effectiveFlat,
+          zeroedByBlessing: false,
+        };
+
+        if (reservesLife) {
+          lifeReservations.push(entry);
+          totalLifeReservedPct += effectivePct;
+          totalLifeReservedFlat += effectiveFlat;
+        } else {
+          manaReservations.push(entry);
+          totalManaReservedPct += effectivePct;
+          totalManaReservedFlat += effectiveFlat;
+        }
+      }
+    }
+
+    if (cand.reservationOnly) return;
+
+    const rawStats = resolveAuraLevelStats(def, effLevel);
+    const { baseCompiledMods, rawCombinedMods, qualCurseEffInc, qualGolemBuffEffInc,
+      qualArcaneCloakBuffEffInc, qualOfferingBuffEffInc, isOfferingBuff, isArcaneCloakCand } = resolveAuraQuality(cand, playerDb);
     let compiledMods =
       rawCombinedMods && lowerAuraName === 'sigil of power'
         ? rawCombinedMods.filter((m, idx, arr) => {
@@ -689,11 +730,11 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     if (isEnemyOnlyAura) blockedFromPlayerBy.push('EnemyOnlyAura');
 
     const inactiveBanner = isPoe2Banner && !bannerActive;
-    const appliesToPlayer = inactiveBanner ? false : isOfferingBuff && build.game === 'poe1' ? playerDb.flag('OfferingsAffectPlayer') : isAura
+    const appliesToPlayer = inactiveBanner || cand.skipPlayer ? false : isOfferingBuff && build.game === 'poe1' ? playerDb.flag('OfferingsAffectPlayer') : isAura
       ? !affectedByGenerosity && !affectedByPhrecia && !isEnemyOnlyAura
       : true;
     const appliesToMinions =
-      (isOfferingBuff && build.game === 'poe1') || (isAura && !inactiveBanner && !isEnemyOnlyAura && !supremeEgo &&
+      (isOfferingBuff && build.game === 'poe1') || (isAura && !cand.skipMinion && !inactiveBanner && !isEnemyOnlyAura && !supremeEgo &&
         (!aurasOnlyAffectYouAndLinked || linkedToMinion));
     const offeringEffectKeys = ['OfferingEffect'];
     if (isOfferingBuff && def.name.en) {
@@ -707,7 +748,6 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
 
     const bannerAuraEffInc = isBannerAura ? playerDb.sum('INC', 'BannerAuraEffect') : 0;
 
-    const baseAuraNameLower = lowerAuraName.replace(/^vaal\s+/, '');
     const auraEffectDbKeys: string[] = [];
     const auraLabelForKey = cand.canonicalAuraName ?? def.name.en;
     if (auraLabelForKey) {
@@ -778,43 +818,6 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       (perSkillEffectPct.get(lowerAuraName) ?? 0) +
       (baseAuraNameLower !== lowerAuraName ? (perSkillEffectPct.get(baseAuraNameLower) ?? 0) : 0);
     const skillSpecificEffectPct = itemSkillSpecificEffectPct + dbPerAuraEffectPct;
-    const dbSkillSpecificResEffPct = (() => {
-      const targetLower = new Set(
-        baseAuraNameLower !== lowerAuraName
-          ? [lowerAuraName, baseAuraNameLower]
-          : [lowerAuraName],
-      );
-      let sum = 0;
-      const collectStat = (statName: string, skillKeyLower: string) => {
-        const res = playerDb.calcStat(statName);
-        for (const s of res.sources) {
-          if (s.type !== 'INC' || typeof s.value !== 'number') continue;
-          const normSrc = s.source.replace(/\s*\[Implicit\]$/i, '');
-          if (perSkillResEffScannedSources.has(`${skillKeyLower}|${normSrc}`)) continue;
-          sum += s.value;
-        }
-      };
-      for (const k of targetLower) {
-        collectStat(`SkillManaReservationEfficiency:${k}`, k);
-      }
-      for (const [statName] of playerDb.entriesByPrefix('ManaReservationEfficiency:')) {
-        const suffixLower = statName.slice('ManaReservationEfficiency:'.length).trim().toLowerCase();
-        if (targetLower.has(suffixLower)) {
-          collectStat(statName, suffixLower);
-        }
-      }
-      return sum;
-    })();
-    const skillSpecificResEffPct =
-      (perSkillResEffPct.get(lowerAuraName) ?? 0) +
-      (baseAuraNameLower !== lowerAuraName ? (perSkillResEffPct.get(baseAuraNameLower) ?? 0) : 0) +
-      dbSkillSpecificResEffPct;
-    const skillSpecificResIncPct =
-      playerDb.sum('INC', `SkillReservationInc:${lowerAuraName}`) +
-      (baseAuraNameLower !== lowerAuraName
-        ? playerDb.sum('INC', `SkillReservationInc:${baseAuraNameLower}`)
-        : 0);
-
     const legacyAuraMore = cand.enduringLegacyAuraMore;
     const auraEffect = (inc: number) => legacyAuraMore === undefined ? inc : (100 + inc) * (100 + legacyAuraMore) / 100 - 100;
     const auraEffectPctForPlayer = isAura
@@ -834,86 +837,9 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         skillSpecificEffectPct)
       : 0;
 
-    // Reservation calculation (Generosity & The Hand of Phrecia STILL reserve Mana/Life!)
-    const basePct = def.manaReservationPct ?? 0;
-    const baseFlat = (def.manaReservationFlat ?? 0) * mineCount;
-    const hasManaOrLifeRes = basePct > 0 || baseFlat > 0;
-    const zeroedByBlessing = isAura && cand.groupHasBlessing;
-
-    let reservesPool: 'Mana' | 'Life' | 'None' = 'None';
-    let reservationMult = 1;
-    let effectiveReservedPctForSupremeEgo = 0;
-
-    if (hasManaOrLifeRes) {
-      if (zeroedByBlessing) {
-        reservesPool = 'None';
-        reservationMult = 0;
-        manaReservations.push({
-          gemId: def.id,
-          gemName: def.name.en,
-          pool: 'Mana',
-          basePct,
-          baseFlat,
-          multiplier: 0,
-          localEfficiencyPct: cand.localResEffPct + skillSpecificResEffPct,
-          effectivePct: 0,
-          effectiveFlat: 0,
-          zeroedByBlessing: true,
-          blessingName: cand.blessingName,
-        });
-      } else {
-        const reservesLife =
-          cand.groupHasArrogance || cand.groupHasPrismGuardian || globalBloodMagic;
-        reservesPool = reservesLife ? 'Life' : 'Mana';
-        reservationMult =
-          cand.enlightenMult *
-          (cand.groupHasArrogance ? cand.arroganceResMult : 1) *
-          (supremeEgo && isAura ? 1.4 : 1);
-        if (build.game === 'poe1') {
-          reservationMult = cand.zeroSocketedReservation ? 0 : truncateReservationMultiplier(reservationMult);
-        }
-
-        const totalEff =
-          (reservesLife ? globalLifeResEff : globalManaResEff) +
-          cand.localResEffPct +
-          skillSpecificResEffPct;
-        const reservationIncPct = skillSpecificResIncPct + globalReservationInc(reservesLife);
-        const { effectivePct, effectiveFlat } = computeReservationAmounts(
-          basePct,
-          baseFlat,
-          reservationMult,
-          totalEff,
-          reservesLife ? maxLife : maxMana,
-          reservationIncPct,
-        );
-        if (!reservesLife) {
-          effectiveReservedPctForSupremeEgo = effectivePct;
-        }
-
-        const entry: AuraReservationEntry = {
-          gemId: def.id,
-          gemName: def.name.en,
-          pool: reservesPool,
-          basePct,
-          baseFlat,
-          multiplier: build.game === 'poe1' ? reservationMult : Math.round(reservationMult * 1000) / 1000,
-          localEfficiencyPct: cand.localResEffPct + skillSpecificResEffPct,
-          ...(reservationIncPct !== 0 ? { reservationIncPct } : {}),
-          effectivePct,
-          effectiveFlat,
-          zeroedByBlessing: false,
-        };
-
-        if (reservesLife) {
-          lifeReservations.push(entry);
-          totalLifeReservedPct += effectivePct;
-          totalLifeReservedFlat += effectiveFlat;
-        } else {
-          manaReservations.push(entry);
-          totalManaReservedPct += effectivePct;
-          totalManaReservedFlat += effectiveFlat;
-        }
-      }
+    if (build.game === 'poe1') {
+      if (appliesToPlayer) publishGrantedAura(cand.grant, playerDb);
+      if (appliesToMinions) publishGrantedAura(cand.grant, minionDb);
     }
 
     const supremeEgoMoreMult =
@@ -952,7 +878,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       if (grantsGolemBuff && golemType === 'Carrion') {
         const buff = compiledMods.filter((m) => m.target === 'minion' && /^Physical(?:Min|Max)$/.test(m.name));
         injectCompiledGemMods(playerDb, enemyDb, minionDb, buff, sourceLabel, {
-          game: build.game,
+          game: build.game, sourceId: cand.sourceId,
           effectMultiplier: Math.max(0, 1 + (golemBuffInc + playerDb.sum('INC', 'BuffEffect') +
             minionDb.sum('INC', RECEIVED_BUFF_EFFECT)) / 100) * playerDb.more('BuffEffect') * minionDb.more(RECEIVED_BUFF_EFFECT),
         });
@@ -1047,7 +973,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
             ? { ...mod, value: Math.min(150, Math.trunc(mod.value * mineCount * enemyMult)) } : mod)
           : enemyCmods;
         injectCompiledGemMods(playerDb, enemyDb, minionDb, stackedEnemyCmods, sourceLabel, {
-          game: build.game,
+          game: build.game, sourceId: cand.sourceId,
           effectMultiplier: isStormblastMine ? 1 : enemyMult,
           scaleMore: build.game === 'poe1' || !isCurseOrMark,
         });
@@ -1168,21 +1094,21 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
           );
           if (unscalableCloakMods.length > 0) {
             injectCompiledGemMods(tmpPlayer, tmpEnemy, tmpMinion, unscalableCloakMods, sourceLabel, {
-              game: build.game,
+              game: build.game, sourceId: cand.sourceId,
               effectMultiplier: 1,
               scaleMore: false,
             });
           }
           if (scalableCloakMods.length > 0 && arcaneCloakBuffMult > 0) {
             injectCompiledGemMods(tmpPlayer, tmpEnemy, tmpMinion, scalableCloakMods, sourceLabel, {
-              game: build.game,
+              game: build.game, sourceId: cand.sourceId,
               effectMultiplier: arcaneCloakBuffMult,
               scaleMore: false,
             });
           }
         } else if (playerMult > 0) {
           injectCompiledGemMods(tmpPlayer, tmpEnemy, tmpMinion, allyCmods, sourceLabel, {
-            game: build.game,
+            game: build.game, sourceId: cand.sourceId,
             effectMultiplier: playerMult,
             scaleMore: shouldScaleMore,
           });
@@ -1245,11 +1171,11 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
           target: 'player' as const,
         }));
         injectCompiledGemMods(tmpMinion, tmpUnused, tmpUnused, forcedMinionTarget, minionSource, {
-          game: build.game,
+          game: build.game, sourceId: cand.sourceId,
           effectMultiplier: isOfferingBuff ? offeringEffectMult : 1 + auraEffectPctForMinions / 100,
           scaleMore: true,
         });
-        minionMods = collectModsFromDb(tmpMinion);
+        minionMods = collectModsFromDb(tmpMinion).map(m => ({ ...m, actor: 'minion' }));
         minionDb.addMods(minionMods);
       }
     } else {
@@ -1338,6 +1264,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
   };
 
   // PASS 1: Non-curse Auras, Heralds, Golems, Stances, Aspects, and Global Buffs
+  for (const cand of reservationOnly) evaluateCandidate(cand);
   for (const cand of nonCurseCandidates) {
     evaluateCandidate(cand);
   }
@@ -1384,7 +1311,11 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         if (!gm.enabled) continue;
         const gd = lookupGem('poe1', gm.gemId);
         const gName = (gd?.name.en ?? gm.nameSpec ?? '').trim().toLowerCase();
-        if (NON_VAAL_GUARD_SKILLS.has(gName) && gm.enableGlobal1 !== false) {
+        if (gd?.grants?.length) {
+          if (activeGrants(gd, gm).some(g => !g.vaal && (['MoltenShell', 'ImmortalCall', 'Steelskin', 'ArcaneCloak', 'BoneArmour'].includes(g.effectId) || NON_VAAL_GUARD_SKILLS.has(gName)))) {
+            playerDb.setCondition('AffectedByNonVaalGuardSkill', true);
+          }
+        } else if (NON_VAAL_GUARD_SKILLS.has(gName) && gm.enableGlobal1 !== false) {
           playerDb.setCondition('AffectedByNonVaalGuardSkill', true);
         } else if (gName === 'vaal molten shell' && gm.enableGlobal2 !== false) {
           playerDb.setCondition('AffectedByNonVaalGuardSkill', true);
@@ -1395,7 +1326,8 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         if (!gm.enabled) return false;
         const gd = lookupGem('poe1', gm.gemId);
         const gName = (gd?.name.en ?? gm.nameSpec ?? '').trim().toLowerCase();
-        return gName === 'spellslinger' || gName === 'spellslinger support';
+        return gd?.grants?.some(g => g.effectId === 'SupportSpellslinger') ??
+          (gName === 'spellslinger' || gName === 'spellslinger support');
       });
       if (hasSpellslinger) {
         const slotItem = grp.slot ? build.items[build.equipped[grp.slot] ?? ''] : undefined;
@@ -1594,8 +1526,10 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
               gm.skillMinion && !/^(?:none|nil)$/i.test(gm.skillMinion.trim())
                 ? gm.skillMinion.trim()
                 : undefined,
-            enableGlobal1: gm.enableGlobal1,
-            enableGlobal2: gm.enableGlobal2,
+            // Legacy spectre toggles are unrelated to the non-global
+            // Raise Spectre grant. A missing XML slot 2 must not mute curses.
+            enableGlobal1: gd.grants?.length ? undefined : gm.enableGlobal1,
+            enableGlobal2: gd.grants?.length ? undefined : gm.enableGlobal2,
             monsterLevel: Number(gd.levelScaling?.[level]?.skillData?.minionLevel ?? fallbackMinionLevel),
           });
         }
@@ -1697,8 +1631,10 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
           if (key !== 'geofrilow') {
             const damage = poe1MonsterSpellDamage(mLv, 1.5, 0.028000000864267);
             applySpectreAura('Smite', `Spectre: Smite (${blasLabel})`, [
-              mkMod('LightningMin', 'BASE', Math.round(damage * 0.1), ''),
-              mkMod('LightningMax', 'BASE', Math.round(damage * 1.9), ''),
+              ...['Min', 'Max'].map((suffix, i) => ({
+                ...mkMod('Lightning' + suffix, 'BASE', Math.round(damage * (i ? 1.9 : 0.1)), ''),
+                tags: [{ type: 'Condition' as const, var: 'AffectedByVaalSmite', neg: true }],
+              })),
             ]);
           }
           // Upstream Data/Spectres.lua + Data/Skills/spectre.lua `TalismanT1Vulnerability`:
@@ -2084,6 +2020,8 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       }
       const activePhantasmLimit = Math.floor((basePhantasmLimit + dbBaseLim) * moreMult + 1e-9);
       if (activePhantasmLimit > 0) {
+        playerDb.setCondition('PhantasmalMight', true);
+        playerDb.setStat('ActivePhantasmLimit', activePhantasmLimit);
         const buffEffect =
           Math.max(0, 1 + playerDb.sum('INC', 'BuffEffectOnSelf') / 100) *
           playerDb.more('BuffEffectOnSelf');
