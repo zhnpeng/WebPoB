@@ -1360,7 +1360,13 @@ export function resolveBaseItemName(
     });
     const matches = exactCatalogMatches.length ? exactCatalogMatches : pool;
     if (matches.length === 1) return matches[0];
-    const preferred = Object.hasOwn(aliases, alias) ? aliases[alias] : undefined;
+    const rawPreferred = Object.hasOwn(aliases, alias) ? aliases[alias] : undefined;
+    const twExactForAlias = exactTwBaseNames[game].get(alias);
+    const preferred =
+      rawPreferred &&
+      (localeHint === 'zh-CN' || !twExactForAlias?.some(tw => tw !== rawPreferred))
+        ? rawPreferred
+        : undefined;
     // The same localized label and class can describe distinct bases. Never let
     // the alphabetical order of the index decide which stats to apply.
     const type = dynamicBases[game][matches[0]!]?.itemType;

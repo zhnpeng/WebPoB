@@ -1927,7 +1927,9 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       const subGems: Array<{ def: GemDefinition; fromVaalGem: boolean }> = [];
       if (build.game === 'poe1' && /^Vaal\s+/i.test(rawDef.name.en)) {
         // Blight, Cleave, and Reap put the Vaal buff in the primary granted-effect slot (`enableGlobal1`).
-        const vaalFirst = /^poe1_vaal(?:blight|cleave|reap)(?:alt[xy])?$/.test(rawDef.id);
+        const vaalFirst =
+          /^poe1_vaal(?:blight|cleave|reap)(?:alt[xy])?$/.test(rawDef.id) ||
+          /^Vaal\s+(?:Blight|Cleave|Reap)(?:\s+of\s+.+)?$/i.test(rawDef.name.en);
         if ((vaalFirst ? gemInst.enableGlobal2 : gemInst.enableGlobal1) !== false) {
           const baseName = rawDef.name.en
             .replace(/^Vaal\s+Impurity\s+of\s+/i, 'Purity of ')
@@ -2148,7 +2150,8 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           isReaperBuff ||
           (build.game === 'poe1' &&
             (['siphoning trap', 'summon holy relic'].includes(lowerGemName) ||
-              /^poe1_vaal(?:blight|cleave|reap)(?:alt[xy])?$/.test(def.id))) ||
+              /^poe1_vaal(?:blight|cleave|reap)(?:alt[xy])?$/.test(def.id) ||
+              /^vaal\s+(?:blight|cleave|reap)(?:\s+of\s+.+)?$/.test(lowerGemName))) ||
           (build.game === 'poe2' && ['mana tempest', 'mana battery', 'attrition'].includes(lowerGemName)) ||
           isItemGuard ||
           (build.game === 'poe1' && (tags.has('buff') || (isPoe1ItemSkill && skillTypes.has('buff'))) &&
