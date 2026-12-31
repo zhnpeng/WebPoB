@@ -240,6 +240,8 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     (hasGarukhansResolve ? 50 : runtimeMaxCritChance < 100 ? runtimeMaxCritChance : null);
   const effLowLife = Boolean(skillDb.getEvalContext().conditions.LowLife);
   const effFullLife = Boolean(skillDb.getEvalContext().conditions.FullLife);
+  const canRerollCrit = !skillDb.flag('CritChanceCannotBeRerolled', flags, kwFlags);
+  const isLuckyCrit = canRerollCrit && skillDb.flag(['CritChanceIsLucky', 'CritChanceLucky'], flags, kwFlags);
 
   let critChance: number;
   let preEffectiveCritChance: number;
@@ -281,9 +283,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       ...(overridePoe2Bonus !== null ? { overrideBonusPct: overridePoe2Bonus } : {}),
       enemyExtraCritFlatPct: enemyCritMulti,
       enemyExtraCritIncPct: groupEnemyDb.sum('INC', 'SelfCritMultiplier', flags, kwFlags),
-      luckyCrit:
-        skillDb.flag('CritChanceIsLucky', flags, kwFlags) ||
-        skillDb.flag('CritChanceLucky', flags, kwFlags),
+      luckyCrit: isLuckyCrit,
       bifurcatedCrit: hasBifurcatedCrit,
       inevitableCrits: hasInevitable,
       neverCrit,
@@ -352,12 +352,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       preLuckyCrit = Math.min(100, baseCrit * (1 + critInc / 100) * critMore);
     }
     const isUnexcitingCrit = skillDb.flag('Unexciting', flags, kwFlags);
-    const isLuckyCrit =
-      skillDb.flag('CritChanceIsLucky', flags, kwFlags) ||
-      skillDb.flag('CritChanceLucky', flags, kwFlags);
-    const isUnluckyCrit =
-      skillDb.flag('CritChanceIsUnlucky', flags, kwFlags) ||
-      skillDb.flag('CritChanceUnlucky', flags, kwFlags);
+    const isUnluckyCrit = canRerollCrit && skillDb.flag(['CritChanceIsUnlucky', 'CritChanceUnlucky'], flags, kwFlags);
     const pCrit = preLuckyCrit / 100;
     const preBifurcateCrit =
       !neverCrit && !isPoe1NonHitDot && !hasDiamondShrine
@@ -610,6 +605,9 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
   let dominantDamageAvg = -1;
   let dominantPacketStatNames: string[] = ['Damage'];
   const enemyResistByType: Partial<Record<DamageType, number>> = {};
+  // Actor routing strips the Enemy prefix from parsed modifiers on the enemy.
+  const enemyResistLowestElement = Boolean(uniqueGearResult?.enemyResistLowestElement ||
+    skillDb.flag('EnemyResistLowestElement') || groupEnemyDb.flag('ResistLowestElement', flags, kwFlags));
   const effectiveEnemyResistByType: Partial<Record<DamageType, number>> = {};
   const resistModeByType: Partial<
     Record<DamageType, 'normal' | 'ignored' | 'crit_ignored' | 'inverted' | 'lowest' | 'highest'>
@@ -914,7 +912,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       if (hitsIgnoreEleRes || hitsIgnoreNonNegEleRes) {
         enemyFactor = 1;
         eleResMode = 'ignored';
-      } else if (hasRakiata || invertEleResChance > 0 || uniqueGearResult?.enemyResistLowestElement) {
+      } else if (hasRakiata || invertEleResChance > 0 || enemyResistLowestElement) {
         const resEval = (build.game === 'poe1' ? computePoe1HitEnemyResistance : computeEffectiveEnemyResistance)(effBaseEnemyRes, {
           element: dt,
           allElementalResists: allEnemyEle,
@@ -923,7 +921,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
           ...(poe2MinPen !== undefined ? { minPenRes: poe2MinPen } : {}),
           invertEnemyEleRes: hasRakiata,
           invertChance: invertEleResChance,
-          useLowestEleRes: Boolean(uniqueGearResult?.enemyResistLowestElement),
+          useLowestEleRes: enemyResistLowestElement,
           // Upstream PoB 2 CalcOffence.lua:3431 (`useThisResist`): Ignore<Type>Resistance on Crit (e.g. Choir of the Storm)
           // still sets enemy resistance to 0% even when Rakiata's Flow is linked.
           ignoreOnCrit: critIgnoresEleRes || (critIgnoresNonNegEleRes && effBaseEnemyRes > 0),

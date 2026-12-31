@@ -56,6 +56,10 @@ ${weapon}
   }
 
   return [
+    benchmark('round2_culmination_combo', 'Ice Strike with Culmination II and 6 Combo', skill(`
+      <Gem gemId="Metadata/Items/Gems/SkillGemIceStrike" skillId="IceStrikePlayer" nameSpec="Ice Strike" enabled="true" level="20" quality="0"/>
+      <Gem gemId="Metadata/Items/Gem/SupportGemCulminationTwo" skillId="SupportCulminationPlayerTwo" nameSpec="Culmination II" enabled="true" level="1" quality="0"/>`),
+      '<Input name="multiplierCombo" number="6"/>', 'Sinister Quarterstaff'),
     benchmark('earthquake_surpassing_aftershock', 'Earthquake with 125% surpassing Aftershock chance', earthquake(2),
       `<Input name="customMods" string="300% increased Attack Speed
 125% Surpassing chance for Slam Skills you use yourself to cause an Aftershock"/>`, 'Marauding Mace'),
@@ -179,6 +183,34 @@ function normalizedModifierGolden(
 }
 
 export const ORACLE_BENCHMARKS: OracleBenchmarkCase[] = [
+  {
+    id: 'poe1_round2_badge_overcapped_lightning_mana',
+    title: 'PoE 1 — Badge of the Brotherhood with overcapped Lightning Resistance scaling Mana',
+    game: 'poe1',
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" mainSocketGroup="1" bandit="None"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes=""/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" includeInFullDPS="true">
+    <Gem skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Badge of the Brotherhood
+Turquoise Amulet
+Implicits: 0
+Your Maximum Frenzy Charges is equal to your Maximum Power Charges
+    </Item>
+    <ItemSet id="1"><Slot name="Amulet" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="useFrenzyCharges" boolean="true"/>
+    <Input name="customMods" string="+2 to Maximum Power Charges
++175% to Lightning Resistance
+Mana is increased by 50% of Overcapped Lightning Resistance"/>
+  </ConfigSet></Config>
+</PathOfBuilding>`,
+  },
   {
     id: 'poe1_arakaali_squire_raise_spiders',
     title: "PoE 1 — Arakaali's Fang and The Squire with six supports for Raise Spiders",

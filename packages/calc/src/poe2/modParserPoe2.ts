@@ -259,6 +259,16 @@ function enemyCondition(variable: string): ModTag {
   return { type: 'ActorCondition', actor: 'enemy', var: variable };
 }
 
+const LIFE_FLASK_IN_PAST_8_SEC: ModTag = {
+  type: 'Condition', var: 'UsingLifeFlask', varList: ['UsingLifeFlask', 'UsedLifeFlaskInPast8Sec'],
+};
+const MANA_FLASK_IN_PAST_8_SEC: ModTag = {
+  type: 'Condition', var: 'UsingManaFlask', varList: ['UsingManaFlask', 'UsedManaFlaskInPast8Sec'],
+};
+const FLASK_IN_PAST_8_SEC: ModTag = {
+  type: 'Condition', var: 'UsingFlask', varList: ['UsingFlask', 'UsedLifeFlaskInPast8Sec', 'UsedManaFlaskInPast8Sec'],
+};
+
 // Equipment collection replaces {Hand} with the item's actual attacking hand.
 function weaponHit(mod: Mod, ...tags: ModTag[]): Mod {
   return {
@@ -833,7 +843,7 @@ const rules: readonly Poe2ParserRule[] = [
     pattern: /^Recover (\d+)% of (?:maximum )?Life on Kill if you[' ]h?a?ve used a Life Flask in the past \d+ seconds?$/i,
     build: (m, src) => [{ ...mkMod('LifeOnKill', 'BASE', 1, src), tags: [
       { type: 'PercentStat', stat: 'Life', percent: Number(m[1]) },
-      { type: 'Condition', var: 'UsingLifeFlask' },
+      LIFE_FLASK_IN_PAST_8_SEC,
     ] }],
   },
   {
@@ -855,16 +865,29 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: 'UsingMartialWeapon' }),
   },
   {
-    pattern: /^(.+) if you[' ]h?a?ve used a (Life |Mana )?Flask in the past \d+ seconds?$/i,
+    pattern: /^(.+) if you(?:'ve| have) used a (?:(Life|Mana) )?Flask in the past \d+ seconds?$/i,
     build: (m, src) => {
-      const using = `Using${m[2] ? capFirst(m[2].trim()) : ''}Flask`;
-      return scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: using,
-        ...(using === 'UsingLifeFlask' ? {} : { varList: [using, 'UsedManaFlaskInPast8Sec'] }) });
+      const resource = m[2]?.toLowerCase();
+      const tag = resource === 'life' ? LIFE_FLASK_IN_PAST_8_SEC :
+        resource === 'mana' ? MANA_FLASK_IN_PAST_8_SEC : FLASK_IN_PAST_8_SEC;
+      return scopedPoe2Clause(m[1]!, src, tag);
     },
   },
   {
-    pattern: /^(.+) if you[' ]h?a?ve used a Mana Flask Recently$/i,
-    build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: 'UsedManaFlaskRecently' }),
+    pattern: /^(.+) if you(?:'ve| have) used a (?:(Life|Mana) )?Flask Recently$/i,
+    build: (m, src) => {
+      const resource = m[2]?.toLowerCase();
+      if (resource === 'mana') {
+        return scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: 'UsedManaFlaskRecently' });
+      }
+      if (resource === 'life') {
+        return scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: 'UsedLifeFlaskRecently',
+          varList: ['UsedLifeFlaskRecently', 'UsedLifeFlaskInPast8Sec', 'UsingLifeFlask'] });
+      }
+      return scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: 'UsedFlaskRecently',
+        varList: ['UsedFlaskRecently', 'UsedLifeFlaskRecently', 'UsedManaFlaskRecently',
+          'UsedLifeFlaskInPast8Sec', 'UsedManaFlaskInPast8Sec', 'UsingFlask'] });
+    },
   },
   {
     pattern: /^(.+) during (?:the )?Effect of any Mana Flask$/i,
@@ -1081,7 +1104,7 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('ValourPerGloryConsumed', 'BASE', Number(m[1]) / Number(m[2]), src)] },
   { pattern: /^Gain Guard for (\d+) seconds equal to (\d+)% of Damage Blocked$/i,
     build: (m, src) => [mkMod('GuardFromDamageBlocked', 'BASE', Number(m[2]), src), mkMod('GuardOnBlockDuration', 'BASE', Number(m[1]), src)] },
-  { pattern: /^Projectiles deal (\d+)% increased Damage( with Hits)? for each time they have pierced$/i,
+  { pattern: /^Projectiles deal (\d+)% increased Damage( with Hits)? for each (?:time they have pierced|Pierced Enemy)$/i,
     build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Projectile, m[2] ? KeywordFlag.Hit : 0), tags: [{ type: 'PerStat', stat: 'PiercedCount', div: 1 }] }] },
   { pattern: /^Projectiles have (\d+)% increased Critical Damage Bonus for each time they have pierced$/i,
     build: (m, src) => [{ ...mkMod('CritDamageBonusInc', 'INC', Number(m[1]), src, ModFlag.Projectile), tags: [{ type: 'PerStat', stat: 'PiercedCount', div: 1 }] }] },
@@ -1540,7 +1563,7 @@ const rules: readonly Poe2ParserRule[] = [
     })),
   },
   {
-    pattern: /^Regenerate (\d+(?:\.\d+)?) Life per second per ([1-9]\d*) Life spent in the past 4 seconds$/i,
+    pattern: /^Regenerate (\d+(?:\.\d+)?) Life per second per ([1-9]\d*) Life spent (?:recently|in the past \d+ seconds?)$/i,
     build: (m, src) => [
       {
         ...mkMod('LifeRegen', 'BASE', Number(m[1]), src),

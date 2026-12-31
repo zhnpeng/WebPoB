@@ -557,7 +557,7 @@ function evalSingleConditionVar(varExpr: string, ctx?: ModEvalContext): boolean 
     return cur > 0 && max > 0 && cur >= max;
   }
   if (varExpr === 'Leeching') {
-    return Boolean(
+    return ctx.conditions.Leeching !== false && Boolean(
       ctx.conditions.LeechingLife ||
         ctx.conditions.LeechingEnergyShield ||
         ctx.conditions.LeechingMana,
@@ -1256,6 +1256,13 @@ function mapEquipStat(slotPrefix: 'BodyArmour' | 'Helmet' | 'Shield', rawStat: s
   return `${slotPrefix}Armour`;
 }
 
+function leechedRecentlyTag(match: RegExpMatchArray): ModTag {
+  const pool = match[1]?.toLowerCase().replace(/(?:^|\s)\w/g, part => part.trim().toUpperCase());
+  return pool
+    ? { type: 'Condition', var: 'LeechedRecently', varList: ['LeechedRecently', `Leeched${pool}Recently`] }
+    : { type: 'Condition', var: 'LeechedRecently' };
+}
+
 /**
  * Ordered suffix rules: more specific rules (e.g., negated conditions, equipment-slot PerStat)
  * MUST precede broader rules so they match cleanly without partial stripping.
@@ -1545,6 +1552,10 @@ const SUFFIX_RULES: readonly SuffixRule[] = [
     toTag: () => ({ type: 'Condition', var: 'Leeching' }),
   },
   {
+    regex: /\s*(?:,\s*)?if\s+you(?:'ve|\s+have)\s+Leeched(?:\s+(Life|Mana|Energy Shield))?\s+Recently\s*$/i,
+    toTag: leechedRecentlyTag,
+  },
+  {
     regex: /\s*(?:,\s*)?while\s+on\s+Consecrated\s+Ground\s*$/i,
     toTag: () => ({ type: 'Condition', var: 'OnConsecratedGround' }),
   },
@@ -1803,6 +1814,10 @@ const PREFIX_RULES: readonly SuffixRule[] = [
   {
     regex: /^while\s+Leeching,\s+/i,
     toTag: () => ({ type: 'Condition', var: 'Leeching' }),
+  },
+  {
+    regex: /^if\s+you(?:'ve|\s+have)\s+Leeched(?:\s+(Life|Mana|Energy Shield))?\s+Recently,\s+/i,
+    toTag: leechedRecentlyTag,
   },
   {
     regex: /^while\s+on\s+Consecrated\s+Ground,\s+/i,

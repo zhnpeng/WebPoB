@@ -108,13 +108,14 @@ describe('PoE 2 upstream #2705: removable charges, flasks and martial weapons', 
   });
 
   it.each([
-    ['', 'UsingFlask'], ['Life ', 'UsingLifeFlask'], ['Mana ', 'UsingManaFlask'],
-  ])('preserves the %sflask condition across both pronouns and time spellings', (flask, condition) => {
+    ['', 'UsingFlask', ['UsedLifeFlaskInPast8Sec', 'UsedManaFlaskInPast8Sec']],
+    ['Life ', 'UsingLifeFlask', ['UsedLifeFlaskInPast8Sec']],
+    ['Mana ', 'UsingManaFlask', ['UsedManaFlaskInPast8Sec']],
+  ])('preserves the %sflask condition across both pronouns and time spellings', (flask, condition, aliases) => {
     for (const pronoun of ["you've", 'you have']) {
       for (const duration of ['1 second', '8 seconds']) {
         expect(parse(`20% increased Armour if ${pronoun} used a ${flask}Flask in the past ${duration}`)[0]?.tags)
-          .toEqual([{ type: 'Condition', var: condition,
-            ...(flask === 'Life ' ? {} : { varList: [condition, 'UsedManaFlaskInPast8Sec'] }) }]);
+          .toEqual([{ type: 'Condition', var: condition, varList: [condition, ...aliases] }]);
       }
     }
     if (flask === 'Mana ') expect(parse('20% increased Armour if you have used a Mana Flask Recently')[0]?.tags)
@@ -139,7 +140,8 @@ describe('PoE 2 upstream #2705: removable charges, flasks and martial weapons', 
   it.each(['life', 'maximum Life'])('recovers a percentage of %s on kill only with a Life flask', life => {
     const line = `Recover 3% of ${life} on Kill if you have used a Life Flask in the past 8 seconds`;
     expect(parse(line)).toEqual([expect.objectContaining({ name: 'LifeOnKill', type: 'BASE', value: 1,
-      tags: [{ type: 'PercentStat', stat: 'Life', percent: 3 }, { type: 'Condition', var: 'UsingLifeFlask' }] })]);
+      tags: [{ type: 'PercentStat', stat: 'Life', percent: 3 },
+        { type: 'Condition', var: 'UsingLifeFlask', varList: ['UsingLifeFlask', 'UsedLifeFlaskInPast8Sec'] }] })]);
     for (const flask of ['Life', 'Mana']) {
       const { db, result } = defenceFor(buildFor(line, { [`conditionUsing${flask}Flask`]: true }));
       expect(db.sum('BASE', 'LifeOnKill')).toBe(flask === 'Life' ? Math.ceil(result.life * 0.03) : 0);

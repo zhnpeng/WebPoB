@@ -771,19 +771,24 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
 
   // Pre-seed Overcapped/Uncapped Resistances BEFORE Mana & Life evaluation so Foulborn Choir of the Storm
   // (`% increased maximum Mana per Overcapped Lightning Resistance`) evaluates against real overcapped resists!
+  const maxBlockAppliesToMaxRes = db.flag('MaxBlockAppliesToMaxRes');
+  const resolveMaxResist = (stat: string) => {
+    const override = db.override('AllResistMaxOverride');
+    const bonus = maxBlockAppliesToMaxRes ? db.sum('BASE', 'BlockChanceMax') : 0;
+    return Math.min(90, Math.round(override ?? (db.sum('BASE', stat) + bonus)));
+  };
   let prelimCappedChaosResAbove0 = 0;
   {
-    const prelimMaxOv = db.override('AllResistMaxOverride');
-    let pFireMax = prelimMaxOv !== null ? Math.min(90, Math.round(prelimMaxOv)) : Math.min(90, Math.round(db.sum('BASE', 'FireResistMax')));
-    let pColdMax = prelimMaxOv !== null ? Math.min(90, Math.round(prelimMaxOv)) : Math.min(90, Math.round(db.sum('BASE', 'ColdResistMax')));
-    let pLightMax = prelimMaxOv !== null ? Math.min(90, Math.round(prelimMaxOv)) : Math.min(90, Math.round(db.sum('BASE', 'LightningResistMax')));
+    let pFireMax = resolveMaxResist('FireResistMax');
+    let pColdMax = resolveMaxResist('ColdResistMax');
+    let pLightMax = resolveMaxResist('LightningResistMax');
     if (uniqueGearResult.meldingOfTheFleshActive || db.flag('ElementalResistMaxIsHighestResistMax')) {
       const pHi = Math.max(pFireMax, pColdMax, pLightMax);
       pFireMax = pHi;
       pColdMax = pHi;
       pLightMax = pHi;
     }
-    const pChaosMax = prelimMaxOv !== null ? Math.min(90, Math.round(prelimMaxOv)) : Math.min(90, Math.round(db.sum('BASE', 'ChaosResistMax')));
+    const pChaosMax = resolveMaxResist('ChaosResistMax');
     const pEvalRes = (st: string): number => {
       const ov = db.override(st);
       if (ov !== null) return Math.round(ov);
@@ -1097,19 +1102,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   }
 
   // Pre-evaluate raw & max resistances before Armour/Evasion so Breach/Grasping Mail Overcapped/Uncapped Resist scaling works!
-  const allResMaxOverride = db.override('AllResistMaxOverride');
-  let fireMaxResist =
-    allResMaxOverride !== null
-      ? Math.min(90, Math.round(allResMaxOverride))
-      : Math.min(90, Math.round(db.sum('BASE', 'FireResistMax')));
-  let coldMaxResist =
-    allResMaxOverride !== null
-      ? Math.min(90, Math.round(allResMaxOverride))
-      : Math.min(90, Math.round(db.sum('BASE', 'ColdResistMax')));
-  let lightningMaxResist =
-    allResMaxOverride !== null
-      ? Math.min(90, Math.round(allResMaxOverride))
-      : Math.min(90, Math.round(db.sum('BASE', 'LightningResistMax')));
+  let fireMaxResist = resolveMaxResist('FireResistMax');
+  let coldMaxResist = resolveMaxResist('ColdResistMax');
+  let lightningMaxResist = resolveMaxResist('LightningResistMax');
   if (uniqueGearResult.meldingOfTheFleshActive || db.flag('ElementalResistMaxIsHighestResistMax')) {
     const highestEleMax = Math.max(fireMaxResist, coldMaxResist, lightningMaxResist);
     for (const [statName, curMax] of [
@@ -1135,10 +1130,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     coldMaxResist = highestEleMax;
     lightningMaxResist = highestEleMax;
   }
-  const chaosMaxResist =
-    allResMaxOverride !== null
-      ? Math.min(90, Math.round(allResMaxOverride))
-      : Math.min(90, Math.round(db.sum('BASE', 'ChaosResistMax')));
+  const chaosMaxResist = resolveMaxResist('ChaosResistMax');
 
   const evalSignedResist = (stat: string): number => {
     const ov = db.override(stat);
@@ -1319,16 +1311,17 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const versatileCombatant = keystonePoolResult.versatileCombatant || (isPoe1 && db.flag('VersatileCombatant'));
     if (isPoe1 && versatileCombatant) applyPoe1VersatileCombatantCaps(db, build.tree.treeVersion);
     const blockMaxOverride = db.override('BlockChanceMax');
+    const blockMaxBonus = maxBlockAppliesToMaxRes ? 0 : db.sum('BASE', 'BlockChanceMax');
     const maxAttackBlock =
       blockMaxOverride != null
         ? Math.min(90, Math.max(0, Math.round(blockMaxOverride)))
-        : Math.min(90, Math.max(0, ruleset.maxBlockChance + Math.round(db.sum('BASE', 'BlockChanceMax'))));
+        : Math.min(90, Math.max(0, ruleset.maxBlockChance + Math.round(blockMaxBonus)));
     const spellBlockMaxOverride = db.override('SpellBlockChanceMax') ?? (build.game === 'poe2' ? blockMaxOverride : undefined);
     const maxSpellBlock =
       spellBlockMaxOverride != null
         ? Math.min(90, Math.max(0, Math.round(spellBlockMaxOverride)))
         : Math.min(90, Math.max(0, ruleset.maxBlockChance + Math.round(db.sum('BASE', 'SpellBlockChanceMax') +
-            (build.game === 'poe2' ? db.sum('BASE', 'BlockChanceMax') : 0))));
+            (build.game === 'poe2' ? blockMaxBonus : 0))));
     const shieldBlockOverride = usingShield
       ? db.override(build.game === 'poe2' ? 'ShieldBlockChanceOverride' : 'ShieldBlockOverride')
       : null;

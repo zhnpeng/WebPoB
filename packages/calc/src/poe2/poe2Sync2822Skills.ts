@@ -237,6 +237,7 @@ export function primePoe2SkillConfig(input: {
   }
   // Preserve the tagged modifier for conditions supplied later by the skill.
   if (!db.flag('Condition:CanGainDarkWhispers')) primePoe2DarkWhispers(cfg, db);
+  let usedLife = false;
   let usedMana = false;
   for (const slot of flaskEval.activeSlots) {
     const id = build.equipped[slot as keyof typeof build.equipped];
@@ -247,6 +248,8 @@ export function primePoe2SkillConfig(input: {
       usedMana = true;
       db.setMultiplier('ManaFlask2MaxCharges', poe2FlaskMaxCharges(item));
       if (poe2FlaskRecovery(item, resource, db) <= 0) continue;
+    } else if (resource === 'Life') {
+      usedLife ||= poe2FlaskRecovery(item, resource, db) > 0;
     }
     if (resource) db.setCondition(`Using${resource}Flask`, true);
     db.setCondition('UsingFlask', true);
@@ -254,16 +257,16 @@ export function primePoe2SkillConfig(input: {
   for (const resource of ['Life', 'Mana']) {
     const using = `Using${resource}Flask`;
     const recent = `Used${resource}FlaskInPast8Sec`;
-    const active = value(`condition${using}`) === true || db.getEvalContext().conditions[using];
+    const toggled = value(`condition${using}`) === true;
+    const active = toggled || db.getEvalContext().conditions[using];
     if (active) {
       db.setCondition(using, true);
       db.setCondition('UsingFlask', true);
     }
-    const used = active || (resource === 'Mana' && usedMana);
-    db.setCondition(recent, combat && (used || value(`condition${recent}`) === true));
-    if (resource === 'Mana') {
-      db.setCondition('UsedManaFlaskRecently', combat && (used || value('conditionUsedManaFlaskRecently') === true));
-    }
+    const used = resource === 'Life' ? toggled || usedLife : active || usedMana;
+    db.setCondition(recent, combat && (active || used || value(`condition${recent}`) === true));
+    const recently = `Used${resource}FlaskRecently`;
+    db.setCondition(recently, combat && (used || value(`condition${recently}`) === true));
   }
   if (combat && usedMana && db.flag('Bloodwell')) {
     const maximum = db.getEvalContext().multipliers.ManaFlask2MaxCharges ?? 0;

@@ -450,12 +450,26 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
     db.setCondition('Surrounded', true);
   }
   if (cfg.rawInputs) {
+    const rawInputs = cfg.rawInputs;
     let risingTempestCount = 0;
+    const comboInputs = ['Combo', 'ComboConsumed', 'ComboStacks'] as const;
+    // Fill missing aliases from the first supplied count, preferring the generic Config input.
+    const combo = comboInputs
+      .map(variant => rawInputs[`multiplier${variant}`])
+      .find(value => typeof value === 'number');
+    if (combo !== undefined) {
+      for (const variant of comboInputs) {
+        const explicit = rawInputs[`multiplier${variant}`];
+        const count = Math.max(0, typeof explicit === 'number' ? explicit : combo);
+        db.setMultiplier(variant, count);
+        db.setStat(variant, count);
+      }
+    }
     if (build.game === 'poe2' && isPoe2FesteringWoundsTreeSupported(build.tree?.treeVersion)) {
       const rawStacks = getRawFesteringWoundsStacks(cfg.rawInputs);
       if (rawStacks !== undefined) db.setMultiplier('FesteringWounds', normalizeFesteringWoundsStacks(rawStacks));
     }
-    for (const [rawKey, rawVal] of Object.entries(cfg.rawInputs)) {
+    for (const [rawKey, rawVal] of Object.entries(rawInputs)) {
       if (FESTERING_WOUNDS_RAW_KEYS.some(key => key === rawKey)) continue;
       if (typeof rawVal === 'boolean') {
         if (rawKey.startsWith('conditionEnemy') && rawKey.length > 'conditionEnemy'.length) {
@@ -600,6 +614,10 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
           }
           if (rawKey === 'conditionHitMeleeRecently') {
             db.setCondition('HitWithMeleeAttackRecently', rawVal);
+          } else if (rawKey === 'conditionLeechedRecently' && rawVal) {
+            for (const condition of ['Leeching', 'LeechingLife', 'LeechingMana', 'LeechingEnergyShield']) {
+              if (rawInputs[`condition${condition}`] !== false) db.setCondition(condition, true);
+            }
           } else if (rawKey === 'conditionOnChilledGround' && rawVal) {
             db.setCondition('Chilled', true);
           } else if (rawKey === 'conditionSelfChill') {
@@ -685,6 +703,7 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
       } else if (typeof rawVal === 'number') {
         if (rawKey.startsWith('multiplier') && rawKey.length > 'multiplier'.length) {
           const multVar = rawKey.slice('multiplier'.length);
+          if (comboInputs.some(variant => variant === multVar)) continue;
           db.setMultiplier(multVar, rawVal);
           if (build.game === 'poe2' && rawVal > 0 && /^(Frozen|Chilled)ByYouSeconds$/.test(multVar)) {
             auraEnemyDb.setMultiplier(multVar, rawVal);
@@ -1976,7 +1995,8 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
 
   // Upstream PoB 1 CalcSetup.lua:90 & CalcPerform.lua:873-883: self-Blind (`You are Blind` / `conditionBlinded`)
   // sets `Condition:Blinded` and applies `-20% MORE` Accuracy & Evasion (scaled by `BlindEffect` / `BuffEffectOnSelf`).
-  if (cfg.rawInputs?.conditionLeeching === true || cfg.rawInputs?.conditionLeechingLife === true) {
+  if (cfg.rawInputs?.conditionLeeching === true ||
+      (cfg.rawInputs?.conditionLeechingLife === true && cfg.rawInputs.conditionLeeching !== false)) {
     db.setCondition('Leeching', true);
     if (cfg.rawInputs?.conditionLeechingLife === true) {
       db.setCondition('LeechingLife', true);
