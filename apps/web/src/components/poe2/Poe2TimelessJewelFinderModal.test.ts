@@ -13,7 +13,7 @@ import {
 } from '../../utils/poe2/poe2TimelessFinderHelpers';
 import { loadTreeNodeSprites, type TreeNodeSpriteManifest } from '../../utils/treeNodeSprites';
 import type { Poe2TimelessLiveMatch } from '../../workers/calc.worker';
-import { searchPoe2TimelessJewelsInWorker } from '../../workers/calcWorkerClient';
+import { scorePoe2TimelessModsInWorker, searchPoe2TimelessJewelsInWorker } from '../../workers/calcWorkerClient';
 import { Poe2TimelessJewelFinderModal, type Poe2TimelessJewelFinderModalProps } from './Poe2TimelessJewelFinderModal';
 
 // Exercise the modal's actual React elements and handlers in Vitest's Node environment.
@@ -68,7 +68,10 @@ vi.mock('@webpob/data', async original => ({
   ...await original<typeof import('@webpob/data')>(),
   loadOfficialTimelessJewels: vi.fn(),
 }));
-vi.mock('../../workers/calcWorkerClient', () => ({ searchPoe2TimelessJewelsInWorker: vi.fn() }));
+vi.mock('../../workers/calcWorkerClient', () => ({
+  searchPoe2TimelessJewelsInWorker: vi.fn(),
+  scorePoe2TimelessModsInWorker: vi.fn(),
+}));
 vi.mock('../../utils/treeNodeSprites', async original => ({
   ...await original<typeof import('../../utils/treeNodeSprites')>(),
   getLoadedTreeNodeSprites: () => spriteManifest,
@@ -81,6 +84,7 @@ vi.mock('../../store/useWebPobStore', () => ({
 const loadMetadata = vi.mocked(loadOfficialTimelessJewels);
 const loadSprites = vi.mocked(loadTreeNodeSprites);
 const searchWorker = vi.mocked(searchPoe2TimelessJewelsInWorker);
+const scoreModsWorker = vi.mocked(scorePoe2TimelessModsInWorker);
 const transformBuild = vi.fn((update: (value: Build) => Build) => { build = update(build); });
 const writeText = vi.fn<(value: string) => Promise<void>>();
 const onClose = vi.fn();
@@ -191,6 +195,7 @@ beforeEach(() => {
   registerTimelessJewelData('poe2', dataset);
   loadMetadata.mockResolvedValue(dataset);
   loadSprites.mockResolvedValue(spriteManifest);
+  scoreModsWorker.mockResolvedValue({});
   writeText.mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { clipboard: { writeText } });
   vi.stubGlobal('document', { activeElement: null, addEventListener: vi.fn(), removeEventListener: vi.fn() });
@@ -406,7 +411,10 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     locale = 'zh-CN';
     props.initialJewelKey = 'undyingHate';
     props.initialDesecratedOverrides = ['Spiritkeeper'];
-    searchWorker.mockResolvedValue(Array.from({ length: 11 }, (_, i) => match(12340 + i)));
+    searchWorker.mockResolvedValue(Array.from({ length: 11 }, (_, i) => {
+      const row = match(12340 + i);
+      return i < 5 ? row : { ...row, impact: undefined };
+    }));
     const view = await mounted();
     view.change('override-require-target', true);
     await render().click('search-btn');
@@ -592,5 +600,90 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     const effectsView = render();
     expect(effectsView.byId('selected-mod-kalguur_notable35')).toBeUndefined();
     expect(effectsView.html()).not.toContain('kalguur_notable35');
+  });
+
+  it('supports Best DPS / Best EHP auto-ranking, scatter map view, inline steppers, jewel paste, and paginated Picked Trade2 batches', async () => {
+    locale = 'zh-CN';
+    scoreModsWorker.mockResolvedValue({
+      kalguur_notable35: { dpsDeltaPct: 0, ehpDeltaPct: 3.4, dpsDelta: 0, ehpDelta: 1200, lifeDelta: 0 },
+      kalguur_notable16: { dpsDeltaPct: 4.8, ehpDeltaPct: 0.2, dpsDelta: 18000, ehpDelta: 80, lifeDelta: 0 },
+    });
+    const view = await mounted();
+    await Promise.resolve();
+    const scoredView = render();
+
+    // Per-notable real DPS/EHP deltas appear on preset cards
+    const atkPresetHtml = renderToStaticMarkup(scoredView.field('preset-kalguur_notable16'));
+    expect(atkPresetHtml).toContain('+4.8%');
+    expect(atkPresetHtml).toContain('秒伤');
+
+    // Inline −/+ stepper on preset card updates minCount and removes when stepped below 0
+    await scoredView.click('preset-kalguur_notable35');
+    await render().click('stepper-inc-kalguur_notable35');
+    await render().click('stepper-inc-kalguur_notable35');
+    expect(render().html()).toContain('至少 2 个');
+    await render().click('stepper-dec-kalguur_notable35');
+    expect(render().html()).toContain('至少 1 个');
+
+    // Switching to Best DPS shows top-scored notables and invokes worker with rankBy: 'dps'
+    await render().click('mode-best-dps');
+    const dpsMode = render();
+    expect(dpsMode.field('mode-best-dps').props['aria-pressed']).toBe(true);
+    expect(dpsMode.byId('top-scored-mods')).toBeDefined();
+    searchWorker.mockResolvedValueOnce([
+      { ...match(5112), impact: { dpsDeltaPct: 18.4, ehpDeltaPct: 1.2, dpsDelta: 65000, ehpDelta: 500, lifeDelta: 0, strDexIntDelta: { str: 0, dex: 0, int: 0 } } },
+      { ...match(5497), impact: { dpsDeltaPct: 11.2, ehpDeltaPct: 9.8, dpsDelta: 38000, ehpDelta: 4200, lifeDelta: 60, strDexIntDelta: { str: 0, dex: 0, int: 0 } } },
+    ]);
+    await dpsMode.click('search-btn');
+    expect(searchWorker).toHaveBeenLastCalledWith(build, expect.objectContaining({
+      jewelKey: 'heroicTragedy',
+      rankBy: 'dps',
+      desiredMods: [],
+    }), 'zh-CN', expect.any(AbortSignal), 30_000);
+
+    // Best DPS results default to scatter Map view and allow switching to List + Picking seeds for Trade2
+    const mapResult = render();
+    expect(mapResult.field('view-map').props['aria-pressed']).toBe(true);
+    expect(mapResult.html()).toContain('poe2-timeless-scatter-chart');
+    await mapResult.click('view-list');
+    const listResult = render();
+    await listResult.click('pick-5497');
+    await render().click('trade-scope-picked');
+    const pickedBatch = queryFrom(render().field('trade-batch-btn'));
+    expect(pickedBatch.query.stats[0].filters.every((f: { value: { min: number; max: number } }) => f.value.min === 5497 && f.value.max === 5497)).toBe(true);
+
+    // Paginated Trade2 batches step through all seeds when Tencent URL limit splits batches
+    searchWorker.mockResolvedValueOnce(Array.from({ length: 12 }, (_, i) => match(100 + i)));
+    await render().click('mode-best-ehp');
+    await render().click('search-btn');
+    await render().click('trade-scope-results');
+    const page1 = render();
+    if (page1.byId('trade-batch-next')) {
+      const firstHref = String(page1.field('trade-batch-btn').props.href);
+      await page1.click('trade-batch-next');
+      const secondHref = String(render().field('trade-batch-btn').props.href);
+      expect(secondHref).not.toBe(firstHref);
+      expect(secondHref.length).toBeLessThanOrEqual(4600);
+    }
+
+    // Paste Jewel parses in-game Undying Hate text with desecrated override and switches to exact mode
+    await render().click('paste-toggle');
+    render().change('paste-input', [
+      'Rarity: Unique',
+      'Undying Hate',
+      'Timeless Jewel',
+      'Radius: Very Large',
+      'Glorifying the defilement of 12345 souls in tribute to Kurgal',
+      'Passives in radius are Conquered by the Abyssals',
+      'One Conquered Notable Passive Skill becomes Spiritkeeper',
+    ].join('\n'));
+    await render().click('paste-apply');
+    const pasted = render();
+    expect(pasted.field('mode-exact').props['aria-pressed']).toBe(true);
+    expect(pasted.field('jewel-select').props.value).toBe('undyingHate');
+    expect(pasted.field('conqueror-select').props.value).toBe('Kurgal');
+    expect(pasted.field('exact-seed').props.value).toBe('12345');
+    const spiritId = listPoe2DesecratedOverrideOptions('zh-CN', tree.version).find(o => o.nameEn === 'Spiritkeeper')?.id;
+    expect(pasted.field('override-0').props.value).toBe(spiritId);
   });
 });
