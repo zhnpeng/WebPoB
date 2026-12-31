@@ -11,6 +11,65 @@ import {
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 import { UI_MESSAGES } from './messages.js';
 
+describe('Localized clipboard item modifiers', () => {
+  it.each([false, true])('normalizes PoE 1 Eldritch and other modifiers with the official pack loaded=%s', async loaded => {
+    vi.resetModules();
+    if (!loaded) vi.doMock('./officialItemTemplatesSource.js', () => ({ INITIAL_OFFICIAL_ITEM_TEMPLATES: [] }));
+    try {
+      const normalizer = await import('./normalizer.js');
+      expect(normalizer.hasOfficialItemTemplatesLoaded()).toBe(loaded);
+      const cases = [
+        ['12% increased effect of Non-Curse Auras from your Skills',
+          '光环效果提高 12%', '非诅咒类光环技能效果提高 12%', '非詛咒類光環技能效果增加 12%'],
+        ['8% of Physical Damage from Hits taken as Fire Damage',
+          '受到的物理伤害有 8% 转化为火焰伤害', '受到的物理傷害有 8% 轉化為火焰傷害',
+          '受到击中物理伤害的 8% 视作火焰伤害'],
+        ['6% increased Action Speed', '行动速度加快 6%', '增加6%行動速度'],
+        ['+2% to maximum Fire Resistance', '火焰抗性上限 +2%', '最大火焰抗性+2%'],
+        ['+2% to maximum Cold Resistance', '最大冰霜抗性提高 2%', '最大冰冷抗性+2%'],
+        ['Inflict Fire Exposure on Hit, applying -12% to Fire Resistance',
+          '击中时施加火焰曝露，适配 -12% 的火焰抗性', '擊中時施加火焰曝曬，使火焰抗性 -12%'],
+        ['Inflict Cold Exposure on Hit, applying -12% to Cold Resistance',
+          '击中时施加冰霜曝露，使冰霜抗性降低 12%', '擊中時造成冰冷曝曬，減少 12% 冰冷抗性'],
+        ['15% chance to inflict Cold Exposure on Hit',
+          '击中时有 15% 的几率施加冰霜曝露', '擊中時有 15% 的機率造成冰冷曝曬'],
+        ['+14% chance to Suppress Spell Damage',
+          '法术伤害压制几率 +14%', '+14% 機率壓抑法術傷害', '法術傷害壓抑機率+14%'],
+        ['12% increased Mana Reservation Efficiency of Skills',
+          '魔力保留效能提高 12%', '增加12%魔力保留效用'],
+        ['35% increased Critical Strike Chance', '击中暴击率提高 35%', '擊中暴擊率增加 35%'],
+      ] as const;
+      for (const [en, ...localized] of cases) {
+        for (const stat of localized) expect(normalizer.normalizeStatLineToEn(stat, 'poe1'), stat).toBe(en);
+      }
+    } finally {
+      vi.doUnmock('./officialItemTemplatesSource.js');
+      vi.resetModules();
+    }
+  });
+
+  it.each([
+    ['35% increased Critical Hit Chance', '击中暴击率提高 35%', '擊中暴擊機率增加 35%'],
+    ['35% increased Critical Hit Chance', '该武器的暴击率提高 35%', '增加35%此武器的暴擊率'],
+    ['35% increased Critical Hit Chance for Attacks', '攻击暴击率提高 35%', '攻擊暴擊率提高 35%'],
+    ['35% increased Critical Hit Chance for Spells', '法术暴击率提高 35%', '法術暴擊率提高 35%'],
+    ['+30 to maximum Runic Ward', '+30 符文结界', '最大符文守護+30'],
+    ['+2 to Level of all Melee Skills', '所有近战技能等级 +2（渎灵）', '全部近戰技能的等級+2（瀆靈）'],
+    ['15% increased Projectile Speed', '投射物速度提高 15%（增幅）', '增加15%投射物速度（鑲嵌物）'],
+  ] as const)('normalizes PoE 2 item modifier %s from both Chinese locales', (en, cn, tw) => {
+    for (const stat of [cn, tw]) {
+      expect(normalizeStatLineToEn(stat, 'poe2'), stat).toBe(en);
+      expect(normalizeStatLineToPoe2En(stat, { item: true }), stat).toBe(en);
+    }
+  });
+
+  it('normalizes the different client spellings of the PoE 2 Reload Speed modifier', () => {
+    for (const stat of ['装填速度提高 15%', '增加15%裝填速度']) {
+      expect(normalizeStatLineToPoe2En(stat, { item: true }), stat).toMatch(/^15% increased Reload Speed$/i);
+    }
+  });
+});
+
 describe('Timeless Jewel seed and Devotion normalization', () => {
   it.each([
     ['poe1', '以马兹科特的名义用 4,000 名祭品之血浸染', 'Bathed in the blood of 4000 sacrificed in the name of Mazcotl'],

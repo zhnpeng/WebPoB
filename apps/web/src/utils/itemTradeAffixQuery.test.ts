@@ -116,6 +116,160 @@ describe('itemTradeAffixQuery (Rare/Magic item affix-based Trade search)', () =>
   });
 
   it.each([
+    ['en', '+35% to Cold Resistance (implicit)', '35% increased Global Critical Strike Chance'],
+    ['zh-CN', '+35% 冰霜抗性（基底）', '全域暴击率提高 35%（增幅）'],
+    ['zh-TW', '+35% 冰冷抗性（固有）', '增加35%全域暴擊率'],
+  ] as const)('builds equivalent PoE 1 affix filters from %s item mods in both realms', (_, resistance, crit) => {
+    const item = categoryItem('Diamond Ring', { explicits: [resistance, crit] });
+    const affixes = extractItemTradeAffixes(item, 'poe1', '100');
+    expect(affixes.map(({ canonicalEn, origin }) => [canonicalEn, origin])).toEqual([
+      ['+35% to Cold Resistance', 'implicit'], ['35% increased Global Critical Strike Chance', 'explicit'],
+    ]);
+    for (const realm of ['intl', 'tencent'] as const) {
+      const { payload } = buildRareItemTradeQuery({ item, game: 'poe1', realm, affixes, restrictBaseType: true });
+      expect(payload.query.stats?.[0]?.filters).toEqual([
+        { id: 'pseudo.pseudo_total_cold_resistance', value: { min: 35 } },
+        { id: 'explicit.stat_587431675', value: { min: 35 } },
+      ]);
+    }
+  });
+
+  it.each([
+    ['en', '+2% to maximum Fire Resistance', '8% of Physical Damage from Hits taken as Fire Damage',
+      '+14% chance to Suppress Spell Damage', '12% increased Mana Reservation Efficiency of Skills'],
+    ['zh-CN', '最大火焰抗性提高 2%', '受到的物理伤害有 8% 转化为火焰伤害',
+      '法术伤害压制几率 +14%', '魔力保留效能提高 12%'],
+    ['zh-TW', '最大火焰抗性+2%', '受到的物理傷害有 8% 轉化為火焰傷害',
+      '+14% 機率壓抑法術傷害', '增加12%魔力保留效用'],
+  ] as const)('extracts common PoE 1 %s implicit and explicit item modifiers', (_, maxRes, takenAs, suppression, reservation) => {
+    const item = categoryItem('Hubris Circlet', { implicits: [maxRes, takenAs, suppression], explicits: [reservation] });
+    const affixes = extractItemTradeAffixes(item, 'poe1', '100');
+    for (const realm of ['intl', 'tencent'] as const) {
+      const { payload } = buildRareItemTradeQuery({ item, game: 'poe1', realm, affixes, restrictBaseType: true });
+      expect(payload.query.stats?.[0]?.filters).toEqual([
+        { id: 'implicit.stat_4095671657', value: { min: 2 } },
+        { id: 'implicit.stat_3342989455', value: { min: 8 } },
+        { id: 'implicit.stat_3680664274', value: { min: 14 } },
+        { id: 'explicit.stat_4237190083', value: { min: 12 } },
+      ]);
+    }
+  });
+
+  it.each([
+    ['en', '+2 to Level of all Melee Skills (desecrated)', '35% increased Critical Strike Chance (fractured)',
+      '15% increased Reload Speed', '18% increased Projectile Speed', '+12% to Critical Damage Bonus'],
+    ['zh-CN', '所有近战技能等级 +2（渎灵）', '击中暴击率提高 35%（破溃）',
+      '装填速度提高 15%', '投射物速度提高 18%', '+12% 暴击伤害加成'],
+    ['zh-TW', '全部近戰技能的等級+2（瀆靈）', '增加35%暴擊率（破潰）',
+      '增加15%裝填速度', '增加18%投射物速度', '+12%的暴擊傷害加成'],
+  ] as const)('builds equivalent PoE 2 affix filters from %s item mods in both realms', (_, ...explicits) => {
+    const item = categoryItem('Siege Crossbow', { explicits });
+    const affixes = extractItemTradeAffixes(item, 'poe2', '100');
+    expect(affixes.slice(0, 2)).toMatchObject([
+      { origin: 'desecrated', canonicalEn: '+2 to Level of all Melee Skills' },
+      { origin: 'fractured', canonicalEn: '35% increased Critical Hit Chance' },
+    ]);
+    for (const realm of ['intl', 'tencent'] as const) {
+      const { payload } = buildRareItemTradeQuery({ item, game: 'poe2', realm, affixes, restrictBaseType: true });
+      expect(payload.query.stats?.[0]?.filters).toEqual([
+        { id: 'desecrated.stat_9187492', value: { min: 2 } },
+        { id: 'fractured.stat_2375316951', value: { min: 35 } },
+        { id: 'explicit.stat_710476746', value: { min: 15 } },
+        { id: 'explicit.stat_3759663284', value: { min: 18 } },
+        { id: 'explicit.stat_2694482655', value: { min: 12 } },
+      ]);
+    }
+  });
+
+  it('keeps PoE 2 attack and spell critical chance distinct from local weapon critical chance', () => {
+    const item = categoryItem('Iron Spear', {
+      explicits: ['该武器的暴击率提高 35%', '攻擊暴擊率提高 25%', '法術暴擊率提高 15%'],
+    });
+    expect(extractItemTradeAffixes(item, 'poe2').map(({ statId }) => statId)).toEqual([
+      'explicit.stat_2375316951', 'explicit.stat_2194114101', 'explicit.stat_737908626',
+    ]);
+  });
+
+  it('recovers localized PoE 2 origins and uses only confirmed origin-specific IDs', () => {
+    const item = categoryItem('Siege Crossbow', {
+      explicits: ['+2 to Level of all Melee Skills', '15% increased Reload Speed', '19% increased Reload Speed'],
+      rawText: '全部近戰技能的等級+2（瀆靈）\n增加15%裝填速度（瀆靈）\n增加19%裝填速度（破潰）',
+    });
+    const affixes = extractItemTradeAffixes(item, 'poe2');
+    expect(affixes).toMatchObject([
+      { origin: 'desecrated', statId: 'desecrated.stat_9187492', matched: true },
+      { origin: 'desecrated', statId: 'desecrated.stat_710476746', matched: true },
+      { origin: 'fractured', matched: false, enabled: false },
+    ]);
+    expect(affixes[2]?.statId).toBeUndefined();
+    expect(listVerifiedTradeAffixStatIds('poe2')).toEqual(expect.arrayContaining([
+      'desecrated.stat_9187492', 'desecrated.stat_710476746', 'fractured.stat_2375316951',
+    ]));
+    expect(listVerifiedTradeAffixStatIds('poe2')).not.toContain('fractured.stat_710476746');
+  });
+
+  it('matches local shield block, global block, Deflection, and Runic Ward in PoE 2', () => {
+    const shield = categoryItem('Royal Tower Shield', { explicits: ['格挡几率提高 15%'] });
+    const jewel = categoryItem('Ruby', { explicits: ['增加5%格擋率'] });
+    const armour = categoryItem('Vile Robe', {
+      implicits: ['+48最大符文保護（固定）'],
+      explicits: ['偏转值提高 20%（渎灵）', '符文结界提高 34%', '符文结界提高 4%（镶嵌物）', '符文結界提高 7%（鑲嵌物）'],
+    });
+    expect(extractItemTradeAffixes(shield, 'poe2')[0]?.statId).toBe('explicit.stat_2481353198');
+    expect(extractItemTradeAffixes(jewel, 'poe2')[0]?.statId).toBe('explicit.stat_4147897060');
+    expect(extractItemTradeAffixes(armour, 'poe2').map(({ statId }) => statId)).toEqual([
+      'implicit.stat_3336230913', 'desecrated.stat_3040571529', 'explicit.stat_830161081',
+    ]);
+  });
+
+  it.each([
+    ['poe1', '瓦爾法衣', 'Vaal Regalia', '瓦尔法衣', 'Body Armour'],
+    ['poe2', '符鍛短劍', 'Runeforged Shortsword', '符文短剑', 'Weapon 1'],
+  ] as const)('uses the %s realm type when only the traditional base field identifies the base', (game, baseNameZhTw, en, cn, slotType) => {
+    const item = categoryItem('自訂名稱', { baseNameZhTw, slotType });
+    for (const [realm, type] of [['intl', en], ['tencent', cn]] as const) {
+      const { payload } = buildRareItemTradeQuery({ item, game, realm, affixes: [], restrictBaseType: true });
+      expect(payload.query.type).toBe(type);
+      expect(payload.query.filters?.type_filters).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ['Montante (Bejewelled)', 'Montante', '蒙坦特剑'],
+    ['Runeforged Shortsword (#1)', 'Runeforged Shortsword', '符文短剑'],
+  ] as const)('strips the catalog suffix from %s in realm query types', (baseName, en, cn) => {
+    const item = categoryItem(baseName);
+    for (const [realm, type] of [['intl', en], ['tencent', cn]] as const) {
+      const { payload } = buildRareItemTradeQuery({ item, game: 'poe2', realm, affixes: [], restrictBaseType: true });
+      expect(payload.query.type).toBe(type);
+    }
+  });
+
+  it.each([
+    ['poe1', '虛構法衣', 'Body Armour', 'armour.chest'],
+    ['poe2', '虛構法器', 'Any', 'armour.focus'],
+    ['poe2', '帝王塔盾', 'Any', 'armour.shield'],
+    ['poe2', '專家獵手長矛', 'Weapon 1', 'weapon.spear'],
+    ['poe2', 'Custom Item', 'Helmet', 'armour.helmet'],
+    ['poe1', 'New Item', 'Boots', 'armour.boots'],
+  ] as const)('uses the %s category on both realms for unsupported base %s', (game, baseName, slotType, category) => {
+    const item = categoryItem(baseName, { slotType });
+    for (const realm of ['intl', 'tencent'] as const) {
+      const { payload } = buildRareItemTradeQuery({ item, game, realm, affixes: [], restrictBaseType: true });
+      expect(payload.query.type).toBeUndefined();
+      expect(payload.query.filters?.type_filters?.filters.category.option).toBe(category);
+    }
+  });
+
+  it('uses the official shared Tencent label when two focus bases have the same localized name', () => {
+    const item = categoryItem('鹿角法器');
+    const query = (realm: 'intl' | 'tencent') => buildRareItemTradeQuery({ item, game: 'poe2', realm, affixes: [], restrictBaseType: true }).payload.query;
+    expect(query('tencent').type).toBe('鹿角法器');
+    expect(query('intl').type).toBeUndefined();
+    expect(query('intl').filters?.type_filters?.filters.category.option).toBe('armour.focus');
+  });
+
+  it.each([
     ['Unknown Trap', 'Weapon 1', 'weapon.trap'], ['Unknown Talisman', 'Any', 'weapon.talisman'],
     ['Unknown Life Flask', 'Flask 1', 'flask.life'], ['Unknown Mana Flask', 'Flask 2', 'flask.mana'],
     ['Unknown Dagger', 'Weapon 2', 'weapon.dagger'],

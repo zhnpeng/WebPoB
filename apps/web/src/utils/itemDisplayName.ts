@@ -1,4 +1,5 @@
 import { parseTimelessJewel, POE2_TIMELESS_SEED_BOUNDS, POE2_TIMELESS_TRADE_STAT_IDS } from '@webpob/calc';
+import { poe2BaseHeader } from '@webpob/codec';
 import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
 import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
 import {
@@ -6,16 +7,19 @@ import {
   getLocalizedBaseName,
   getLocalizedUniqueName,
   getUniquesForGame,
+  listBaseItemsForGame,
+  lookupBaseNameZh,
   lookupUniqueNameByStableId,
   type CompactUniqueVariant,
   lookupUniqueNameEnFromZh,
   lookupUniqueOfficialBaseZh,
   resolveBaseItemName,
 } from '@webpob/data';
-import { localizeStatLine, localizeText, toTraditionalZh, uiText, UI_MESSAGES, type MessageKey } from '@webpob/i18n';
+import { localizeStatLine, localizeText, toSimplifiedZh, toTraditionalZh, uiText, UI_MESSAGES, type MessageKey } from '@webpob/i18n';
 import { inferWeaponTradeCategory } from './tradeWeightedSum';
 
 const HAS_CJK_RE = /[\u3400-\u9fff]/;
+const TRADE_BASE_PLACEHOLDER_RE = /^(?:Custom|New) Item$/i;
 
 export function isMeaningfulTraditionalName(value: string | undefined, _english?: string): value is string {
   return Boolean(value?.trim() && HAS_CJK_RE.test(value));
@@ -44,6 +48,41 @@ type LocalizableItemFields = Pick<
 export function getDefaultTradeStatus(realm: TradeRealm): TradeStatusOption {
   // Tencent CN Trade (PoE 1 & PoE 2) only accepts `securable` ("立即购买") in `/api/trade{,2}/data/filters`.
   return realm === 'tencent' ? 'securable' : 'any';
+}
+
+/** Resolve a non-unique base to the official Trade type for the destination realm. */
+export function resolveTradeBaseName(
+  item: Pick<Item, 'baseName' | 'baseNameZh' | 'baseNameZhTw'>,
+  game: GameId,
+  realm: TradeRealm,
+): string | undefined {
+  const tradeName = (base: string) => (game === 'poe2' ? poe2BaseHeader(base).displayName : base).trim();
+  const names = [item.baseName, item.baseNameZh, item.baseNameZhTw];
+  for (const raw of names) {
+    const name = raw?.trim();
+    if (!name || TRADE_BASE_PLACEHOLDER_RE.test(name)) continue;
+    const en = resolveBaseItemName(name, game) ?? resolveBaseItemName(tradeName(name), game);
+    if (!en || HAS_CJK_RE.test(en)) continue;
+    if (realm === 'intl') return tradeName(en);
+    const zh = lookupBaseNameZh(en, game);
+    if (zh && HAS_CJK_RE.test(zh)) return tradeName(zh);
+  }
+  if (realm === 'tencent') {
+    // Some bases share one official Tencent label, so their English lookup is ambiguous.
+    const localized = names.filter((name): name is string => Boolean(name && HAS_CJK_RE.test(name)))
+      .map(name => toSimplifiedZh(tradeName(name.trim())));
+    if (localized.length) {
+      for (const { name } of listBaseItemsForGame(game)) {
+        const zh = lookupBaseNameZh(name, game);
+        if (zh && localized.includes(tradeName(zh))) return tradeName(zh);
+      }
+    }
+  } else {
+    // A build can open before its game catalog has loaded.
+    const base = tradeName(item.baseName.trim());
+    if (base && !HAS_CJK_RE.test(base) && !TRADE_BASE_PLACEHOLDER_RE.test(base)) return base;
+  }
+  return undefined;
 }
 
 /**
@@ -627,18 +666,17 @@ export function buildItemTradeSearchUrl(
     };
   }
 
-  if (realm === 'tencent') {
+  if (item.rarity !== 'UNIQUE') {
+    const type = resolveTradeBaseName(item, game, realm);
+    if (type) queryFields.type = type;
+  } else if (realm === 'tencent') {
     const zh = resolveLocalizedItemDisplay(item, 'zh-CN', game);
-    if (item.rarity === 'UNIQUE') {
-      if (HAS_CJK_RE.test(zh.displayName)) {
-        queryFields.name = zh.displayName;
-        const verifiedBase = lookupUniqueOfficialBaseZh(item.name, game);
-        if (verifiedBase && HAS_CJK_RE.test(verifiedBase)) {
-          queryFields.type = verifiedBase;
-        } else if (HAS_CJK_RE.test(zh.displayBase) && !verifiedBase && item.baseNameZh) {
-          queryFields.type = zh.displayBase;
-        }
-      } else if (HAS_CJK_RE.test(zh.displayBase)) {
+    if (HAS_CJK_RE.test(zh.displayName)) {
+      queryFields.name = zh.displayName;
+      const verifiedBase = lookupUniqueOfficialBaseZh(item.name, game);
+      if (verifiedBase && HAS_CJK_RE.test(verifiedBase)) {
+        queryFields.type = verifiedBase;
+      } else if (HAS_CJK_RE.test(zh.displayBase) && !verifiedBase && item.baseNameZh) {
         queryFields.type = zh.displayBase;
       }
     } else if (HAS_CJK_RE.test(zh.displayBase)) {
@@ -648,12 +686,10 @@ export function buildItemTradeSearchUrl(
     const enBase = HAS_CJK_RE.test(item.baseName)
       ? (resolveBaseItemName(item.baseName, game) ?? item.baseName)
       : item.baseName;
-    if (item.rarity === 'UNIQUE') {
-      const enName = HAS_CJK_RE.test(item.name)
-        ? (lookupUniqueNameEnFromZh(item.name, game, enBase) ?? item.name)
-        : item.name;
-      if (enName.trim()) queryFields.name = enName.trim();
-    }
+    const enName = HAS_CJK_RE.test(item.name)
+      ? (lookupUniqueNameEnFromZh(item.name, game, enBase) ?? item.name)
+      : item.name;
+    if (enName.trim()) queryFields.name = enName.trim();
     if (enBase.trim()) queryFields.type = enBase.trim();
   }
 

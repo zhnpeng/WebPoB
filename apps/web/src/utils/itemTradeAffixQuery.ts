@@ -1,12 +1,12 @@
 import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
 import type { GameId, Item, Locale } from '@webpob/core';
 import { getBaseItemStats, resolveBaseItemName } from '@webpob/data';
-import { recoverItemModSourceTagQueues } from '@webpob/codec';
+import { normalizePoe2MinionLife, recoverItemModSourceTagQueues } from '@webpob/codec';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import {
   getDefaultTradeStatus,
   resolveLocalizedBaseName,
-  resolveLocalizedItemDisplay,
+  resolveTradeBaseName,
   type TradeRealm,
   type TradeStatusOption,
 } from './itemDisplayName';
@@ -44,10 +44,10 @@ interface TradeAffixRule {
   weaponStatId?: string;
   /** Optional stat ID override when item is a local defensive armour piece (helmet/chest/gloves/boots/shield/focus/buckler). */
   armourStatId?: string;
-  /** Restrict weaponStatId to a specific game when local weapon stat ID differs or does not exist in the other game. */
-  weaponStatGame?: GameId;
   /** True when the rule applies only to local defensive armour pieces (e.g. local hybrid % Armour/Evasion/ES). */
   onlyArmour?: boolean;
+  /** True when the rule is for a shield's local block chance. */
+  onlyShield?: boolean;
   labelEn: string;
   labelZh: string;
   game?: GameId;
@@ -87,6 +87,66 @@ const AFFIX_RULES: readonly TradeAffixRule[] = [
     statId: 'explicit.stat_1010044143',
     labelEn: 'Trap Limit',
     labelZh: '陷阱上限',
+    game: 'poe2',
+  },
+  // PoE 2 item modifier catalog and official Trade2 stat IDs.
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased (?:Crossbow )?Reload Speed$/i,
+    statId: 'explicit.stat_710476746',
+    labelEn: '% increased Crossbow Reload Speed',
+    labelZh: '装填速度提高 %',
+    game: 'poe2',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Projectile Speed$/i,
+    statId: 'explicit.stat_3759663284',
+    labelEn: '% increased Projectile Speed',
+    labelZh: '投射物速度提高 %',
+    game: 'poe2',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Block Chance$/i,
+    statId: 'explicit.stat_2481353198',
+    labelEn: '% increased local Block Chance',
+    labelZh: '该盾牌的格挡几率提高 %',
+    game: 'poe2',
+    onlyShield: true,
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Block Chance$/i,
+    statId: 'explicit.stat_4147897060',
+    labelEn: '% increased Block Chance',
+    labelZh: '格挡几率提高 %',
+    game: 'poe2',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Deflection Rating$/i,
+    statId: 'explicit.stat_3040571529',
+    labelEn: '% increased Deflection Rating',
+    labelZh: '偏转值提高 %',
+    game: 'poe2',
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?) to (?:maximum )?Runic Ward$/i,
+    statId: 'explicit.stat_3336230913',
+    implicitStatId: 'implicit.stat_3336230913',
+    labelEn: '+ to maximum Runic Ward',
+    labelZh: '符文结界上限 +',
+    game: 'poe2',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased maximum Runic Ward$/i,
+    statId: 'explicit.stat_4273473110',
+    implicitStatId: 'implicit.stat_4273473110',
+    labelEn: '% increased maximum Runic Ward',
+    labelZh: '符文结界上限提高 %',
+    game: 'poe2',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Runic Ward$/i,
+    statId: 'explicit.stat_830161081',
+    labelEn: '% increased Runic Ward',
+    labelZh: '符文结界提高 %',
     game: 'poe2',
   },
   // --- Life / Mana / Energy Shield / Spirit ---
@@ -218,8 +278,47 @@ const AFFIX_RULES: readonly TradeAffixRule[] = [
   {
     pattern: /^\+(\d+(?:\.\d+)?)% chance to Suppress Spell Damage$/i,
     statId: 'explicit.stat_3680664274',
+    implicitStatId: 'implicit.stat_3680664274',
     labelEn: 'Chance to Suppress Spell Damage',
     labelZh: '法术伤害压制率 %',
+    game: 'poe1',
+  },
+  // PoE 1 Trade uses the same verified hashes in the explicit and implicit buckets.
+  ...([
+    ['Fire', '火焰', 'stat_4095671657'],
+    ['Cold', '冰霜', 'stat_3676141501'],
+    ['Lightning', '闪电', 'stat_1011760251'],
+    ['Chaos', '混沌', 'stat_1301765461'],
+  ] as const).map(([type, zh, hash]) => ({
+    pattern: new RegExp(`^\\+(\\d+)% to maximum ${type} Resistance$`, 'i'),
+    statId: `explicit.${hash}`,
+    implicitStatId: `implicit.${hash}`,
+    labelEn: `Maximum ${type} Resistance`,
+    labelZh: `${zh}抗性上限`,
+    game: 'poe1' as const,
+  })),
+  {
+    pattern: /^(\d+)% of Physical Damage from Hits taken as Fire Damage$/i,
+    statId: 'explicit.stat_3342989455',
+    implicitStatId: 'implicit.stat_3342989455',
+    labelEn: '% of Physical Damage from Hits taken as Fire Damage',
+    labelZh: '受到的物理击中伤害转化为火焰伤害 %',
+    game: 'poe1',
+  },
+  {
+    pattern: /^(\d+)% of Physical Damage from Hits taken as Cold Damage$/i,
+    statId: 'explicit.stat_1871056256',
+    implicitStatId: 'implicit.stat_1871056256',
+    labelEn: '% of Physical Damage from Hits taken as Cold Damage',
+    labelZh: '受到的物理击中伤害转化为冰霜伤害 %',
+    game: 'poe1',
+  },
+  {
+    pattern: /^(\d+)% increased Mana Reservation Efficiency(?: of Skills)?$/i,
+    statId: 'explicit.stat_4237190083',
+    implicitStatId: 'implicit.stat_4237190083',
+    labelEn: '% increased Mana Reservation Efficiency',
+    labelZh: '技能的魔力保留效能提高 %',
     game: 'poe1',
   },
   {
@@ -330,9 +429,16 @@ const AFFIX_RULES: readonly TradeAffixRule[] = [
     pattern: /^(\d+(?:\.\d+)?)% increased Critical (?:Strike|Hit) Chance$/i,
     statId: 'explicit.stat_587431675',
     weaponStatId: 'explicit.stat_2375316951',
-    weaponStatGame: 'poe1',
     labelEn: '% increased Critical Chance',
     labelZh: '暴击率提高 %',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Critical Hit Chance for Attacks$/i,
+    statId: 'explicit.stat_2194114101',
+    implicitStatId: 'implicit.stat_2194114101',
+    labelEn: '% increased Attack Critical Hit Chance',
+    labelZh: '攻击暴击率提高 %',
+    game: 'poe2',
   },
   {
     pattern: /^(\d+(?:\.\d+)?)% increased Critical (?:Strike|Hit) Chance for Spells$/i,
@@ -354,7 +460,15 @@ const AFFIX_RULES: readonly TradeAffixRule[] = [
     game: 'poe1',
   },
   {
-    pattern: /^(?:\+(\d+(?:\.\d+)?)% to (?:Global )?Critical Damage Bonus|(\d+(?:\.\d+)?)% increased Critical Damage Bonus)$/i,
+    pattern: /^\+(\d+(?:\.\d+)?)% to Critical Damage Bonus$/i,
+    statId: 'explicit.stat_2694482655',
+    implicitStatId: 'implicit.stat_2694482655',
+    labelEn: '+% to Critical Damage Bonus',
+    labelZh: '暴击伤害加成 +%',
+    game: 'poe2',
+  },
+  {
+    pattern: /^(?:\+(\d+(?:\.\d+)?)% to Global Critical Damage Bonus|(\d+(?:\.\d+)?)% increased Critical Damage Bonus)$/i,
     statId: 'explicit.stat_3556824919',
     labelEn: 'Critical Damage Bonus %',
     labelZh: '暴击伤害加成 %',
@@ -660,18 +774,28 @@ const AFFIX_RULES: readonly TradeAffixRule[] = [
   },
 ];
 
+// Confirmed origin-specific IDs from Trade2. A shared hash does not imply that both origins exist.
+const POE2_SPECIAL_ORIGIN_STAT_IDS: ReadonlySet<string> = new Set([
+  'desecrated.stat_587431675', 'desecrated.stat_737908626', 'desecrated.stat_710476746',
+  'desecrated.stat_9187492', 'desecrated.stat_2194114101', 'desecrated.stat_2375316951',
+  'desecrated.stat_2481353198', 'desecrated.stat_2694482655', 'desecrated.stat_3040571529',
+  'desecrated.stat_3556824919', 'desecrated.stat_3759663284', 'desecrated.stat_4147897060',
+  'fractured.stat_587431675', 'fractured.stat_737908626', 'fractured.stat_9187492',
+  'fractured.stat_2194114101', 'fractured.stat_2375316951', 'fractured.stat_2481353198',
+  'fractured.stat_2694482655', 'fractured.stat_3336230913', 'fractured.stat_3556824919',
+  'fractured.stat_3759663284', 'fractured.stat_4147897060', 'fractured.stat_4273473110',
+  'fractured.stat_830161081',
+]);
+
 /**
- * Exhaustive list of every verified Trade `stat.id` emitted by this module,
- * split by game so schema contract verifiers can validate 100% of them live.
+ * Verified Trade IDs from the item affix rules, grouped by game for schema checks.
  */
 export function listVerifiedTradeAffixStatIds(game: GameId): string[] {
-  const ids = new Set<string>();
+  const ids = new Set<string>(game === 'poe2' ? POE2_SPECIAL_ORIGIN_STAT_IDS : []);
   for (const rule of AFFIX_RULES) {
     if (rule.game && rule.game !== game) continue;
     ids.add(rule.statId);
-    if (rule.weaponStatId && (!rule.weaponStatGame || rule.weaponStatGame === game)) {
-      ids.add(rule.weaponStatId);
-    }
+    if (rule.weaponStatId) ids.add(rule.weaponStatId);
     if (rule.armourStatId) {
       ids.add(rule.armourStatId);
     }
@@ -709,29 +833,27 @@ export function computePresetMinValue(
   return roundUpToTwoDecimals(rawValue);
 }
 
-function stripAffixMetadataTags(raw: string): {
-  cleaned: string;
-  isCrafted: boolean;
-  isEnchant: boolean;
-  isDesecrated: boolean;
-  isFractured: boolean;
-  isRune: boolean;
-} {
-  const hasTag = (names: string) => new RegExp(`(?:\\{(?:${names})\\}|[（(](?:${names})[）)])`, 'i').test(raw);
-  const isCrafted = hasTag('crafted|工艺|工藝');
-  const isEnchant = hasTag('enchant|附魔');
-  const isDesecrated = hasTag('desecrated|[亵褻][渎瀆]');
-  const isFractured = hasTag('fractured|分裂');
-  const isRune = hasTag('rune|scourge|符文');
-  const cleaned = raw.replace(/\{[^}]*\}/g, '')
-    .replace(/[（(](?:crafted|工艺|工藝|enchant|附魔|desecrated|[亵褻][渎瀆]|fractured|分裂)[）)]/gi, '')
-    .replace(/\s+/g, ' ').trim();
-  return { cleaned, isCrafted, isEnchant, isDesecrated, isFractured, isRune };
-}
+const AFFIX_ORIGIN_TAGS: ReadonlyArray<readonly [AffixOrigin, readonly string[]]> = [
+  ['enchant', ['enchant', '附魔']],
+  ['desecrated', ['desecrated', '亵渎', '褻瀆', '亵瀆', '褻渎', '渎灵', '瀆靈']],
+  ['fractured', ['fractured', '分裂', '破溃', '破潰']],
+  ['crafted', ['crafted', '工艺', '工藝']],
+  ['implicit', ['implicit', '基底', '固有', '固定']],
+];
+const RUNE_TAGS = ['rune', 'scourge', '符文', '镶嵌物', '鑲嵌物'];
+const AFFIX_METADATA_TAGS = new Set([
+  ...AFFIX_ORIGIN_TAGS.flatMap(([, tags]) => tags), ...RUNE_TAGS, 'augmented', '增幅',
+]);
 
-function metadataOrigin(tags: ReturnType<typeof stripAffixMetadataTags>): AffixOrigin | undefined {
-  return tags.isEnchant ? 'enchant' : tags.isDesecrated ? 'desecrated' :
-    tags.isFractured ? 'fractured' : tags.isCrafted ? 'crafted' : undefined;
+function stripAffixMetadataTags(raw: string) {
+  const tags = new Set<string>();
+  const cleaned = raw.replace(/\{([^}]*)\}|[（(]([^()（）]*)[）)]/g, (text, brace: string | undefined, parens: string | undefined) => {
+    const tag = (brace ?? parens ?? '').trim().toLowerCase();
+    if (AFFIX_METADATA_TAGS.has(tag)) tags.add(tag);
+    return brace !== undefined || AFFIX_METADATA_TAGS.has(tag) ? '' : text;
+  }).replace(/\s+/g, ' ').trim();
+  const origin = AFFIX_ORIGIN_TAGS.find(([, names]) => names.some(name => tags.has(name)))?.[0];
+  return { cleaned, origin, isRune: RUNE_TAGS.some(name => tags.has(name)) };
 }
 
 const POE2_JEWEL_EXACT_BASE_RE =
@@ -761,6 +883,7 @@ interface ItemScope {
   isJewel: boolean;
   isWeapon: boolean;
   isArmour: boolean;
+  isShield: boolean;
 }
 
 function classifyItemScope(
@@ -770,7 +893,7 @@ function classifyItemScope(
 ): ItemScope {
   const isJewel = isJewelLikeItem(item, slotOverride);
   if (isJewel) {
-    return { isJewel: true, isWeapon: false, isArmour: false };
+    return { isJewel: true, isWeapon: false, isArmour: false, isShield: false };
   }
 
   const slot =
@@ -787,9 +910,10 @@ function classifyItemScope(
     ? (resolveBaseItemName(item.baseName, game) ?? item.baseName)
     : item.baseName;
   const baseStats = resolvedEnBase ? getBaseItemStats(resolvedEnBase, 0, game) : undefined;
+  const isShield = /\b(?:shield|buckler|targe)\b|盾/i.test(baseText) || Boolean(baseStats?.armour?.blockChance);
 
   if (isQuiver) {
-    return { isJewel: false, isWeapon: false, isArmour: false };
+    return { isJewel: false, isWeapon: false, isArmour: false, isShield: false };
   }
 
   const isWeaponSlot =
@@ -804,7 +928,7 @@ function classifyItemScope(
     (!isShieldOrFocus && !baseStats?.armour && WEAPON_BASE_RE.test(baseText));
 
   if (isWeapon) {
-    return { isJewel: false, isWeapon: true, isArmour: false };
+    return { isJewel: false, isWeapon: true, isArmour: false, isShield: false };
   }
 
   const isArmourSlot =
@@ -820,7 +944,7 @@ function classifyItemScope(
     isArmourSlot ||
     ARMOUR_BASE_RE.test(baseText);
 
-  return { isJewel: false, isWeapon: false, isArmour };
+  return { isJewel: false, isWeapon: false, isArmour, isShield };
 }
 
 /**
@@ -836,42 +960,52 @@ export function extractItemTradeAffixes(
   const results: ExtractedTradeAffix[] = [];
   const scope = classifyItemScope(item, game, slotOverride);
   let seq = 0;
-  const lineKey = (line: string) => {
-    const normalized = normalizeStatLineToEn(line, game);
-    const poe2 = game === 'poe2' ? normalizeStatLineToPoe2En(normalized, { item: true }) : normalized;
-    return poe2.toLowerCase().replace(/\s+/g, ' ').trim();
-  };
   const recoveredQueues = recoverItemModSourceTagQueues(item, game);
   const originQueues = new Map<string, (AffixOrigin | undefined)[]>();
   for (const [key, tagStrings] of recoveredQueues.entries()) {
     originQueues.set(
       key,
-      tagStrings.map((tagStr) => (tagStr ? metadataOrigin(stripAffixMetadataTags(tagStr)) : undefined)),
+      tagStrings.map(tagStr => tagStr ? stripAffixMetadataTags(tagStr).origin : undefined),
     );
   }
+
+  const addCatalogMatch = (canonicalEn: string, origin: AffixOrigin, rawLine: string): boolean => {
+    if (game !== 'poe2') return false;
+    const match = matchPoe2TradeSiteStat(canonicalEn, origin);
+    if (!match) return false;
+    const rawValue = match.isOptionOnly ? undefined : match.rawValue;
+    results.push({
+      ...match, id: `affix_${seq++}`, origin, rawLine, canonicalEn,
+      matched: true, enabled: true, rawValue, minValue: computePresetMinValue(rawValue, preset),
+    });
+    return true;
+  };
 
   const processLines = (lines: readonly string[], defaultOrigin: AffixOrigin) => {
     for (const raw of lines) {
       for (const part of raw.split(/\r?\n/)) {
-        const tags = stripAffixMetadataTags(part);
-        const { cleaned } = tags;
-        if (!cleaned || tags.isRune) continue;
+        const { cleaned, origin: taggedOrigin, isRune } = stripAffixMetadataTags(part);
+        if (!cleaned || isRune) continue;
         if (/^(?:Corrupted|Mirrored|Unidentified|Split|Synthesised Item|已污染|已汙染|已复制|已複製|未鉴定|未鑑定)$/i.test(cleaned)) {
           continue;
         }
-        const canonicalEn = normalizeStatLineToEn(cleaned).trim();
-        const queue = originQueues.get(lineKey(cleaned));
-        const taggedOrigin = metadataOrigin(tags);
+        const normalized = normalizeStatLineToEn(cleaned, game);
+        const canonicalEn = (game === 'poe2' ? normalizeStatLineToPoe2En(normalized, { item: true }) : normalized).trim();
+        const key = game === 'poe2' ? normalizePoe2MinionLife(canonicalEn, 'export') : canonicalEn;
+        const queue = originQueues.get(key.toLowerCase().replace(/\s+/g, ' '));
         // Consume tagged occurrences too, so duplicate lines keep their source order.
         const recoveredOrigin = queue?.shift();
         const anoint = game === 'poe2' ? matchPoe2AllocatesNotable(canonicalEn) : null;
         const origin: AffixOrigin = anoint ? 'enchant' : taggedOrigin ?? recoveredOrigin ?? defaultOrigin;
+        const specialPoe2Origin = game === 'poe2' && (origin === 'desecrated' || origin === 'fractured');
+        if (specialPoe2Origin && addCatalogMatch(canonicalEn, origin, cleaned)) continue;
 
         let matchedRule: TradeAffixRule | undefined;
         let matchResult: RegExpMatchArray | null = null;
         for (const rule of AFFIX_RULES) {
           if (rule.game && rule.game !== game) continue;
           if (rule.onlyArmour && !scope.isArmour) continue;
+          if (rule.onlyShield && !scope.isShield) continue;
           const m = canonicalEn.match(rule.pattern);
           if (m) {
             matchedRule = rule;
@@ -882,21 +1016,19 @@ export function extractItemTradeAffixes(
 
         if (matchedRule && matchResult) {
           let statId: string | undefined;
-          const useWeaponLocal =
-            scope.isWeapon &&
-            Boolean(matchedRule.weaponStatId) &&
-            (!matchedRule.weaponStatGame || matchedRule.weaponStatGame === game);
-          const useArmourLocal = scope.isArmour && Boolean(matchedRule.armourStatId);
+          const armourStatId = scope.isArmour ? matchedRule.armourStatId : undefined;
+          const explicitStatId = armourStatId ?? (scope.isWeapon ? matchedRule.weaponStatId : undefined) ?? matchedRule.statId;
 
           // PoE 1 fractured mods share explicit Trade API stat IDs in AFFIX_RULES (no separate PoE 1 fractured catalog).
           const isExplicitLike = origin === 'explicit' || (game === 'poe1' && origin === 'fractured');
-          if (useArmourLocal) {
-            statId = isExplicitLike ? matchedRule.armourStatId : undefined;
-          } else if (isExplicitLike && useWeaponLocal) {
-            statId = matchedRule.weaponStatId;
-          } else if (matchedRule.isPseudo) {
+          if (isExplicitLike) {
+            statId = explicitStatId;
+          } else if (specialPoe2Origin && explicitStatId.startsWith('explicit.')) {
+            const originStatId = explicitStatId.replace(/^explicit\./, `${origin}.`);
+            if (POE2_SPECIAL_ORIGIN_STAT_IDS.has(originStatId)) statId = originStatId;
+          } else if (matchedRule.isPseudo && !armourStatId) {
             statId = matchedRule.statId;
-          } else if (origin === 'implicit') {
+          } else if (origin === 'implicit' && !armourStatId) {
             // Only emit implicit stat IDs explicitly verified in the live Trade schema;
             // never fabricate unverified `implicit.stat_*` IDs!
             if (
@@ -905,11 +1037,6 @@ export function extractItemTradeAffixes(
             ) {
               statId = matchedRule.implicitStatId;
             }
-          } else if (!isExplicitLike) {
-            // Special origins require a verified entry in the game-specific catalog.
-            statId = undefined;
-          } else {
-            statId = matchedRule.statId;
           }
 
           if (statId) {
@@ -946,17 +1073,7 @@ export function extractItemTradeAffixes(
           }
         }
 
-        const catalogMatch = game === 'poe2' ? matchPoe2TradeSiteStat(canonicalEn, origin) : null;
-        if (catalogMatch) {
-          const rawValue = catalogMatch.isOptionOnly ? undefined : catalogMatch.rawValue;
-          results.push({
-            ...catalogMatch,
-            id: `affix_${seq++}`, origin, rawLine: cleaned, canonicalEn,
-            matched: true, enabled: true, rawValue,
-            minValue: catalogMatch.isOptionOnly ? undefined : computePresetMinValue(rawValue, preset),
-          });
-          continue;
-        }
+        if (!specialPoe2Origin && addCatalogMatch(canonicalEn, origin, cleaned)) continue;
 
         results.push({
           id: `affix_${seq++}`,
@@ -1167,25 +1284,12 @@ export function buildRareItemTradeQuery(options: RareItemTradeQueryOptions): Rar
 
   const effectiveStatus: TradeStatusOption = status ?? getDefaultTradeStatus(realm);
 
-  let resolvedType: string | undefined;
+  const resolvedType = restrictBaseType ? resolveTradeBaseName(item, game, realm) : undefined;
   let displayType: string | undefined;
-  if (restrictBaseType) {
-    if (realm === 'tencent') {
-      const zh = resolveLocalizedItemDisplay(item, 'zh-CN', game);
-      if (HAS_CJK_RE.test(zh.displayBase)) {
-        resolvedType = zh.displayBase.trim();
-      }
-    } else {
-      const enBase = HAS_CJK_RE.test(item.baseName)
-        ? (resolveBaseItemName(item.baseName, game) ?? item.baseName)
-        : item.baseName;
-      if (enBase.trim()) resolvedType = enBase.trim();
-    }
-    if (resolvedType) {
-      displayType = locale
-        ? (resolveLocalizedBaseName(item.baseName, locale, game, item.baseNameZh, item.baseNameZhTw).trim() || resolvedType)
-        : resolvedType;
-    }
+  if (resolvedType) {
+    displayType = locale
+      ? (resolveLocalizedBaseName(item.baseName, locale, game, item.baseNameZh, item.baseNameZhTw).trim() || resolvedType)
+      : resolvedType;
   }
 
   const inferredCategory = inferItemTradeCategory(item, game, slotOverride);

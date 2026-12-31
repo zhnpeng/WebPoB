@@ -537,6 +537,37 @@ describe('Unified trilingual item & base localization and official Trade URL bui
   });
 
   describe('Official Trade URL generation (PoE 1 Global, PoE 1 Tencent CN, PoE 2 Global & Tencent CN)', () => {
+    it.each([
+      ['Montante (Bejewelled)', 'Montante', '蒙坦特剑'],
+      ['Runeforged Shortsword (#2)', 'Runeforged Shortsword', '符文短剑'],
+      ['Runeforged Shortsword (#1)', 'Runeforged Shortsword', '符文短剑'],
+    ] as const)('uses the official PoE 2 Trade type for %s in both realms', (baseName, en, cn) => {
+      const item = makeItem({ name: 'Synthetic Sword', baseName, rarity: 'RARE' });
+      for (const [realm, type] of [['intl', en], ['tencent', cn]] as const) {
+        const query = parseTradeQuery(buildItemTradeSearchUrl(item, 'poe2', { realm })).payload.query;
+        expect(query.type).toBe(type);
+      }
+    });
+
+    it('resolves a traditional PoE 1 base and prefers its official Tencent name over a saved display override', () => {
+      const item = makeItem({
+        name: '自訂名稱', baseName: '瓦爾法衣', baseNameZh: '自訂法衣', rarity: 'RARE', slotType: 'Body Armour',
+      });
+      const intl = parseTradeQuery(buildItemTradeSearchUrl(item, 'poe1')).payload.query;
+      const tencent = parseTradeQuery(buildItemTradeSearchUrl(item, 'poe1', { realm: 'tencent' })).payload.query;
+      expect(intl.type).toBe('Vaal Regalia');
+      expect(tencent.type).toBe('瓦尔法衣');
+    });
+
+    it('uses a PoE 2 focus category when the Chinese base name cannot be verified', () => {
+      const item = makeItem({ name: '鹿角法器', baseName: '虛構法器', rarity: 'MAGIC', slotType: 'Weapon 2' });
+      for (const realm of ['intl', 'tencent'] as const) {
+        const query = parseTradeQuery(buildItemTradeSearchUrl(item, 'poe2', { realm })).payload.query;
+        expect(query.type).toBeUndefined();
+        expect(query.filters?.type_filters?.filters?.category?.option).toBe('armour.focus');
+      }
+    });
+
     it('omits hardcoded /Standard by default and uses Permanent paths only when explicitly selected', () => {
       expect(getOfficialTradeBaseUrl('poe1', 'intl')).toBe('https://www.pathofexile.com/trade/search');
       expect(getOfficialTradeBaseUrl('poe1', 'tencent')).toBe('https://poe.game.qq.com/trade/search');

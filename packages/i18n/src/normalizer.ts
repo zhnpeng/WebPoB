@@ -1206,8 +1206,29 @@ const poe1GemColours = [
 ] as const;
 
 const POE1_STAT_TEMPLATES: ReadonlyArray<readonly [en: string, cn: string, tw: string, ...importAliases: string[]]> = [
+  ['{0}% increased effect of Non-Curse Auras from your Skills',
+    '你技能的非诅咒类光环效果提高 {0}%', '增加 {0}% 你技能的非詛咒光環效果',
+    '光环效果提高 {0}%', '非诅咒光环效果提高 {0}%', '非诅咒类光环效果提高 {0}%',
+    '非诅咒类光环技能效果提高 {0}%', '非詛咒類光環技能效果增加 {0}%'],
+  ['{0}% increased Action Speed', '行动速度提高 {0}%', '增加 {0}% 行動速度', '行动速度加快 {0}%'],
+  ['{0}% increased Mana Reservation Efficiency of Skills',
+    '技能的魔力保留效能提高 {0}%', '增加 {0}% 技能的魔力保留效用',
+    '魔力保留效能提高 {0}%', '增加 {0}% 魔力保留效用'],
+  ['+{0}% chance to Suppress Spell Damage', '法术伤害压制率 +{0}%', '+{0}% 壓抑法術傷害率',
+    '法术伤害压制几率 +{0}%', '压制法术伤害几率 +{0}%', '法術傷害壓抑機率 +{0}%',
+    '+{0}% 機率壓抑法術傷害', '+{0}% 法術傷害壓抑率'],
   ...poe1Resistances.map(([en, cn, tw]) => [
     `{0}% reduced ${en} Resistance`, `${cn}抗性降低 {0}%`, `${tw}抗性減少 {0}%`,
+  ] as const),
+  ...poe1Resistances.slice(0, 3).flatMap(([en, cn, tw]) => [
+    [`Inflict ${en} Exposure on Hit, applying {0}% to ${en} Resistance`,
+      `击中时施加${cn}曝露，适配 {0}% 的${cn}抗性`, `擊中時施加${tw}曝曬，使${tw}抗性 {0}%`],
+    [`Inflict ${en} Exposure on Hit, applying -{0}% to ${en} Resistance`,
+      `击中时施加${cn}曝露，使${cn}抗性降低 {0}%`, `擊中時造成${tw}曝曬，減少 {0}% ${tw}抗性`],
+    [`Inflict ${en} Exposure on Hit`, `击中时施加${cn}曝露`, `擊中時造成${tw}曝曬`, `擊中時施加${tw}曝曬`],
+    [`{0}% chance to inflict ${en} Exposure on Hit`,
+      `击中时有 {0}% 的几率施加${cn}曝露`, `擊中時有 {0}% 的機率造成${tw}曝曬`,
+      `有 {0}% 几率在击中时施加${cn}曝露`],
   ] as const),
   ...poe1Resistances.flatMap(([en, cn, tw]) => poe1GemColours.map(([colour, colourCn, colourTw]) => [
     `+{0}% to ${en} Resistance when Socketed with a ${colour} Gem`,
@@ -1220,6 +1241,11 @@ const POE1_STAT_TEMPLATES: ReadonlyArray<readonly [en: string, cn: string, tw: s
       `{0}% of ${en} Damage from Hits taken as ${target} Damage`,
       `受到击中的${cn}伤害的 {0}% 视为${targetCn}伤害`,
       `承受擊中的 {0}% ${tw}傷害視為${targetTw}傷害`,
+      `受到击中${cn}伤害的 {0}% 视作${targetCn}伤害`,
+      ...(en === 'Physical' ? [
+        `受到的${cn}伤害有 {0}% 转化为${targetCn}伤害`,
+        `受到的${tw}傷害有 {0}% 轉化為${targetTw}傷害`,
+      ] : []),
     ] as const)),
   ["{0}% chance to Trigger Level {1} Animate Weapon on Kill", "击败敌人时有 {0}% 的几率触发 {1} 级幻化武器", "擊殺敵人時有 {0}% 的機率觸發等級 {1} 的幻化武器"],
   // Gem summaries and conditional modifiers from unique equipment.
@@ -2910,6 +2936,10 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   {
     zhPattern: /^\+(\d+)%\s*最大(火焰|冰霜|冰冷|闪电|混沌)抗性$/,
     toEn: (_, v, el) => `+${v}% to maximum ${ZH_DAMAGE_TYPE_TO_EN[el] ?? el} Resistance`,
+  },
+  {
+    zhPattern: /^最大(火焰|冰霜|冰冷|闪电|混沌)抗性(?:提高|增加)?\s*\+?(\d+)%$/,
+    toEn: (_, el, v) => `+${v}% to maximum ${ZH_DAMAGE_TYPE_TO_EN[el] ?? el} Resistance`,
   },
   {
     zhPattern: /^(火焰|冰霜|冰冷|闪电|混沌)抗性\s*([+-]?\d+)%$/,
@@ -4750,7 +4780,7 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
           .replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1')
           .replace(/\{[^}]+\}/g, '')
           .replace(
-            /[（(]\s*(?:已增强|已增強|未满足|未滿足|基底|固有|固定|工艺|工藝|附魔|符文|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|[亵褻][渎瀆]|渎灵|瀆靈|深渊|深淵|已腐化|已污染|已汙染|变异|變異)\s*[）)]/g,
+            /[（(]\s*(?:已增强|已增強|未满足|未滿足|基底|固有|固定|工艺|工藝|附魔|符文|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|[亵褻][渎瀆]|渎灵|瀆靈|深渊|深淵|已腐化|已污染|已汙染|变异|變異|增幅|镶嵌物|鑲嵌物)\s*[）)]/g,
             '',
           )
           .replace(/\s+/g, ' ')
@@ -6493,6 +6523,8 @@ function cleanBondedContinuation(body: string): string {
     .trim();
 }
 
+const POE2_FLAT_RUNIC_WARD = /^(?:\+([\d.]+)\s*(?:最大)?符文(?:结界|保护|守护)(?:上限)?|(?:最大)?符文(?:结界|保护|守护)(?:上限)?\s*\+([\d.]+))$/;
+
 export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): string {
   if (typeof rawLine !== 'string') return '';
   if (rawLine.length > MAX_STAT_LINE_CHARS) return rawLine;
@@ -6538,7 +6570,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     .replace(/^\{[^}]+\}\s*/g, '')
     .replace(/\{[^}]+\}/g, '')
     .replace(
-      /[（(]\s*(?:已增强|已增強|未满足|未滿足|基底|固有|固定|工艺|工藝|附魔|符文|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|[亵褻][渎瀆]|渎灵|瀆靈|深渊|深淵|已腐化|已污染|已汙染|变异|變異)\s*[）)](?!辅助|輔助)/g,
+      /[（(]\s*(?:已增强|已增強|未满足|未滿足|基底|固有|固定|工艺|工藝|附魔|符文|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|[亵褻][渎瀆]|渎灵|瀆靈|深渊|深淵|已腐化|已污染|已汙染|变异|變異|增幅|镶嵌物|鑲嵌物)\s*[）)](?!辅助|輔助)/g,
       '',
     )
     .replace(
@@ -6663,8 +6695,18 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     if (className) return wrapBonded(`Can Allocate Passive Skills from the ${className}'s starting point`);
   }
 
-  const criticalIncrease = normalized.match(/^暴击(?:率|几率)(?:提高|增加)\s*([\d.]+)%$/);
-  if (criticalIncrease) return wrapBonded(`${criticalIncrease[1]}% increased Critical Strike Chance`);
+  const criticalIncrease = normalized.match(/^(?:击中(?:的|时)?|(?:该|此)(?:装备|物品|武器)的?)?暴击(?:率|几率|机率)(?:提高|增加)\s*([\d.]+)%$/);
+  if (criticalIncrease) {
+    return wrapBonded(`${criticalIncrease[1]}% increased Critical ${game === 'poe2' ? 'Hit' : 'Strike'} Chance`);
+  }
+  if (game === 'poe2') {
+    const scopedCrit = normalized.match(/^(攻击|法术)的?暴击(?:率|几率|机率)(?:提高|增加)\s*([\d.]+)%$/);
+    if (scopedCrit) {
+      return wrapBonded(`${scopedCrit[2]}% increased Critical Hit Chance for ${scopedCrit[1] === '攻击' ? 'Attacks' : 'Spells'}`);
+    }
+    const flatWard = normalized.match(POE2_FLAT_RUNIC_WARD);
+    if (flatWard) return wrapBonded(`+${flatWard[1] ?? flatWard[2]} to maximum Runic Ward`);
+  }
   const socketedGlobalDefences = normalized.match(/^每个镶嵌的插槽使?全局护甲值?[，,、]\s*闪避值?[和与]\s*能量护盾(?:提高|增加)\s*(\d+)%$/);
   if (socketedGlobalDefences) return wrapBonded(`${socketedGlobalDefences[1]}% increased Global Defences per Socket filled`);
   if (/^(?:映射另一枚戒指|映照对侧戒指|映照你的另一枚戒指)$/.test(normalized)) return wrapBonded('Reflects your other Ring');
