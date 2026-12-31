@@ -104,11 +104,13 @@ const FLASK_SLOTS: readonly EquipmentSlotId[] = [
  * Strip PoB XML metadata tags like `{enchant}`, `{crafted}`, `{fractured}`, `{range:0.5}`
  * and normalize localized lines to canonical English.
  */
-function cleanModLine(raw: string): string {
+export function cleanModLine(raw: string, game?: GameId): string {
   const stripped = raw
     .replace(/\{[^}]*\}/g, '')
     .trim();
-  return normalizeStatLineToEn(stripped).trim();
+  return game === 'poe2' && /[\u4e00-\u9fff]/.test(stripped)
+    ? normalizeStatLineToPoe2En(stripped, { target: 'import', item: true }).trim()
+    : normalizeStatLineToEn(stripped, game).trim();
 }
 
 /**
@@ -215,10 +217,10 @@ export function resolveUtilityFlaskBaseName(item: Item): string | null {
  * Extracts local per-flask increased/reduced effect percentage from a flask's implicits & explicits
  * (e.g. Enkindling Orb `70% increased effect`, Alchemist's `25% increased effect`, or `X% reduced effect`).
  */
-export function extractLocalFlaskEffectPct(item: Item): number {
+export function extractLocalFlaskEffectPct(item: Item, game?: GameId): number {
   let localEffect = 0;
   for (const raw of [...item.implicits, ...item.explicits]) {
-    const line = cleanModLine(raw);
+    const line = cleanModLine(raw, game);
     const mInc = line.match(/^(\d+)% increased effect(?: of Flask)?$/i);
     if (mInc) {
       localEffect += Number(mInc[1]);
@@ -403,7 +405,7 @@ function detectEquippedFlaskRules(build: Build) {
     const item = build.items[itemId];
     if (!item) continue;
     for (const raw of [...item.implicits, ...item.explicits]) {
-      const line = cleanModLine(raw);
+      const line = cleanModLine(raw, build.game);
       const mLeft = line.match(
         /^Leftmost (\d+) Magic Utility Flasks constantly apply their Flask Effects to you$/i,
       );
@@ -534,7 +536,7 @@ export function evaluateActiveFlasks(
   for (const { slot, item, tinctureBase, baseName, autoActivatedByMageblood } of activeFlasks) {
     const isTincture = Boolean(tinctureBase);
     activeSlots.push(slot);
-    const localEffectPct = extractLocalFlaskEffectPct(item);
+    const localEffectPct = extractLocalFlaskEffectPct(item, build.game);
     const magicUtilityEffectPct = build.game === 'poe1' && baseName !== null && item.rarity === 'MAGIC'
       ? (extraOptions?.magicUtilityFlaskEffectPct ?? 0) : 0;
     const tinctureEffectInc = isTincture
@@ -610,7 +612,7 @@ export function evaluateActiveFlasks(
 
     // Implicits (skip meta/enchant/effect lines; detect Consecrated Ground)
     for (const raw of item.implicits) {
-      const line = cleanModLine(raw);
+      const line = cleanModLine(raw, build.game);
       if (!line) continue;
       if (/Creates Consecrated Ground on Use/i.test(line)) {
         grantsConsecratedGround = true;
@@ -637,7 +639,7 @@ export function evaluateActiveFlasks(
     // Explicits
     let foundProgenesisLine = false;
     for (const raw of item.explicits) {
-      const line = cleanModLine(raw);
+      const line = cleanModLine(raw, build.game);
       if (!line) continue;
       if (build.game === 'poe1' && item.rarity !== 'UNIQUE' &&
           /^\d+% chance to gain a Flask Charge when you deal a Critical Strike$/i.test(line)) {
@@ -937,7 +939,7 @@ export function resolvePoe2CharmBaseName(item: Item): string | null {
 export function extractLocalCharmEffectPct(item: Item): number {
   let localEffect = 0;
   for (const raw of [...item.implicits, ...item.explicits]) {
-    const line = cleanModLine(raw);
+    const line = cleanModLine(raw, 'poe2');
     const mInc = line.match(/^(\d+)% increased (?:effect(?: of Charm)?|Charm effect)$/i);
     if (mInc) {
       localEffect += Number(mInc[1]);
@@ -1060,7 +1062,7 @@ export function evaluateActiveCharms(
       const canonicalBuffs = POE2_CHARM_BASE_BUFFS[baseName];
       if (canonicalBuffs) {
         for (const cb of canonicalBuffs) {
-          canonicalBaseBuffLines.add(normalizeFlaskBuffLine(cleanModLine(cb)).toLowerCase());
+          canonicalBaseBuffLines.add(normalizeFlaskBuffLine(cleanModLine(cb, build.game)).toLowerCase());
         }
         const prev = bestBaseByCanonical.get(baseName);
         if (!prev || effectMult > prev.effectMult) {
@@ -1075,7 +1077,7 @@ export function evaluateActiveCharms(
       ...item.explicits.map((raw) => ({ raw, isImplicit: false })),
     ];
     for (const { raw, isImplicit } of charmModSources) {
-      const cleaned = cleanModLine(raw);
+      const cleaned = cleanModLine(raw, build.game);
       if (!cleaned || CHARM_META_LINE_RE.test(cleaned)) continue;
       if (/\b(?:grants\s+)?onslaught\b/i.test(cleaned)) {
         grantsOnslaught = true;
@@ -1218,7 +1220,7 @@ export function evaluatePoe2MagebloodLegacies(item: Item): string[] {
   let flatEffectPct = 0;
 
   for (const raw of [...item.implicits, ...item.explicits]) {
-    const line = cleanModLine(raw);
+    const line = cleanModLine(raw, 'poe2');
     if (!line) continue;
 
     const mLegacy = line.match(
@@ -1292,11 +1294,11 @@ function acceptsPoe2SocketJewel(parentLines: readonly string[], baseName: string
  * Extracts `(\d+)% increased Effect of Socketed (?:Abyss(?:al)? Jewels|Jewels|Items)` from a parent item
  * (e.g. `Darkness Enthroned` belt in PoE 1 & PoE 2).
  */
-function extractSocketedAbyssalJewelEffectPct(item: Item | undefined): number {
+function extractSocketedAbyssalJewelEffectPct(item: Item | undefined, game: GameId): number {
   if (!item) return 0;
   let pct = 0;
   for (const raw of [...item.implicits, ...item.explicits]) {
-    const line = cleanModLine(raw);
+    const line = cleanModLine(raw, game);
     const m = line.match(
       /^(\d+)% increased Effect of Socketed (?:Abyss(?:al)? Jewels|Jewels|Items)$/i,
     );
@@ -1358,7 +1360,7 @@ export function collectExtraSocketedEquipment(build: Build): ExtraSocketedEquipm
             : 0;
       const abyssCount = Math.max(socketACount, modAbyssCount, knownAbyssCount);
       if (socketIdx > abyssCount) continue;
-      const effectPct = extractSocketedAbyssalJewelEffectPct(parentItem);
+      const effectPct = extractSocketedAbyssalJewelEffectPct(parentItem, build.game);
       const effectMult = 1 + effectPct / 100;
       result.push({ slot, item, effectMult, parentSlot });
       continue;
@@ -1408,7 +1410,7 @@ export function collectExtraSocketedEquipment(build: Build): ExtraSocketedEquipm
         );
         if (socketIdx > jewelSocketCount) continue;
       }
-      const effectPct = extractSocketedAbyssalJewelEffectPct(parentItem);
+      const effectPct = extractSocketedAbyssalJewelEffectPct(parentItem, build.game);
       const effectMult = 1 + effectPct / 100;
       result.push({ slot, item, effectMult, parentSlot });
     }
@@ -1554,6 +1556,16 @@ export function evaluateSpecialUniqueGearMechanics(
   opts?: SpecialUniqueGearOptions,
 ): SpecialUniqueGearResult {
   const appliedSources: string[] = [];
+  // Item-granted Mind Over Matter parses as a keystone flag. The allocated
+  // passive already supplies the keystone's numeric modifier.
+  if (game === 'poe1' && db.flag('MindOverMatter') &&
+      !db.calcStat('DamageTakenFromManaBeforeLife').sources.some(
+        mod => mod.type === 'BASE' && /^(?:Tree|Keystone): Mind Over Matter$/i.test(mod.source),
+      )) {
+    const source = 'Keystone: Mind Over Matter';
+    db.addMods(parseModLines(['40% of Damage is taken from Mana before Life'], source, { game }));
+    appliedSources.push(source);
+  }
   const allItems: Array<{ slot: string; item: Item }> = [
     ...equippedItems,
     ...(opts?.socketedJewels ?? []).map((item, idx) => ({
@@ -1576,7 +1588,7 @@ export function evaluateSpecialUniqueGearMechanics(
 
   for (const { slot, item } of allItems) {
     const src = `Unique (${slot}): ${item.name}`;
-    const allLines = [...item.implicits, ...item.explicits].map(cleanModLine).filter(Boolean);
+    const allLines = [...item.implicits, ...item.explicits].map(raw => cleanModLine(raw, game)).filter(Boolean);
 
     let suffixMagPct = 0;
     let prefixMagPct = 0;
@@ -1826,7 +1838,7 @@ export function evaluateSpecialUniqueGearMechanics(
     // Apply Suffix / Prefix / Explicit Defence magnitude deltas on this item's explicit lines
     if (!opts?.skipHeistBaseMagnitudes && (suffixMagPct > 0 || prefixMagPct > 0 || defenceMagPct > 0)) {
       for (const rawExplicit of item.explicits) {
-        const cleanExp = cleanModLine(rawExplicit);
+        const cleanExp = cleanModLine(rawExplicit, game);
         if (!cleanExp) continue;
         // Skip magnitude meta-lines themselves
         if (/Modifier magnitudes$/i.test(cleanExp)) continue;
@@ -2159,7 +2171,7 @@ function applySlotBonusEffect(opts: {
   const mergedMods = new Map<string, { mod: Mod; count: number }>();
   const resolved = resolveItemEffectiveStats(item, game);
   for (const raw of [...resolved.globalImplicits, ...resolved.globalExplicits]) {
-    const line = cleanModLine(raw);
+    const line = cleanModLine(raw, game);
     if (
       !line ||
       /^(?:Grants Skill:|Corrupted$|Mirrored$|Unidentified$|Requires Level|Socketed )/i.test(line)

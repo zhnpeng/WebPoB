@@ -1,7 +1,7 @@
 import { isShieldItemType } from '@webpob/core';
 import type { ArmourBaseStats, GameId, Item, ItemModLine, WeaponBaseStats } from '@webpob/core';
 import { getBaseItemStats, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
-import { normalizeNumericRangeSeparators, normalizeStatLineToEn, stripRolledValueRanges } from '@webpob/i18n';
+import { normalizeNumericRangeSeparators, normalizeStatLineToEn, normalizeStatLineToPoe2En, stripRolledValueRanges } from '@webpob/i18n';
 import { genericShieldRuneKey, resolveShieldRuneKey } from './poe2/poe2RuneSlots.js';
 import { normalizeWeaponType } from './offenceUpgrade.js';
 import {
@@ -88,15 +88,26 @@ interface LocalWeaponAccum {
   eleDamage: Partial<Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', [number, number]>>;
 }
 
+function normalizeLocalItemModLine(line: string, game: GameId): string {
+  return game === 'poe2' && /[\u4e00-\u9fff]/.test(line)
+    ? normalizeStatLineToPoe2En(line, { target: 'import', item: true })
+    : normalizeStatLineToEn(line, game);
+}
+
+function cleanLocalItemModLine(raw: string, game: GameId): string {
+  return normalizeLocalItemModLine(raw.replace(/\{[^}]*\}/g, '').trim(), game).trim();
+}
+
 function tryConsumeLocalArmourMod(
   rawLine: string,
+  game: GameId,
   acc: LocalArmourAccum,
   allowBonded?: boolean,
   isShield?: boolean,
   playerLevel?: number,
   globalMaximumEs = false,
 ): boolean {
-  let line = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
+  let line = cleanLocalItemModLine(rawLine, game);
   if (!line) return false;
   if (/^Bonded\s*:/i.test(line)) {
     if (!allowBonded) return false;
@@ -260,12 +271,13 @@ function tryConsumeLocalArmourMod(
 
 function tryConsumeLocalWeaponMod(
   rawLine: string,
+  game: GameId,
   acc: LocalWeaponAccum,
   allowBonded?: boolean,
   quality = 0,
   isCrossbow = false,
 ): boolean {
-  let line = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
+  let line = cleanLocalItemModLine(rawLine, game);
   if (!line) return false;
   if (/^Bonded\s*:/i.test(line)) {
     if (!allowBonded) return false;
@@ -395,7 +407,7 @@ function tryConsumeLocalWeaponMod(
 }
 
 function normalizeBondedTemplate(line: string): string {
-  return normalizeStatLineToEn(line.replace(/\{[^}]*\}/g, '').trim())
+  return cleanLocalItemModLine(line, 'poe2')
     .replace(/^Bonded\s*:\s*/i, '')
     .replace(/[+-]?\d+(?:\.\d+)?/g, '#')
     .trim()
@@ -442,7 +454,7 @@ export function countPoe2EquipmentAugments(items: readonly Item[]): { idols: num
 function getItemAugmentSlotTypes(item: Item, runes?: Record<string, unknown>): { broad: string; specific: string; extraSpecifics?: string[] } {
   const allLines = [...item.implicits, ...item.explicits];
   for (const raw of allLines) {
-    const clean = normalizeStatLineToEn(raw.replace(/\{[^}]*\}/g, '').trim()).toLowerCase();
+    const clean = cleanLocalItemModLine(raw, 'poe2').toLowerCase();
     const m = clean.match(/^this item gains bonuses from socketed items as though it (?:was|were) (?:an? )?(.+)$/);
     if (m) {
       const specific = m[1]!.trim();
@@ -556,7 +568,7 @@ function applyPoe2SocketedAugmentBonuses(
   }
 
   const allClean = [...implicits, ...explicits].map((l) =>
-    normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim()),
+    cleanLocalItemModLine(l, game),
   );
 
   const extraSoulCoreTypes = new Set<string>();
@@ -612,18 +624,18 @@ function applyPoe2SocketedAugmentBonuses(
     if (item.rawText) {
       for (const rl of item.rawText.split(/\r?\n/)) {
         if (!/\{rune\}/i.test(rl)) continue;
-        const norm = normalizeStatLineToEn(rl.replace(/\{[^}]*\}/g, '').trim()).toLowerCase();
+        const norm = cleanLocalItemModLine(rl, game).toLowerCase();
         if (norm) rawRuneNormalized.add(norm);
       }
     }
     const mult = 1 + (augmentEffectPct + Math.max(runeEffectPct, soulCoreEffectPct, idolEffectPct)) / 100;
     const preserveSettledEnchantRune = augmentEffectPct === 0;
     const settled = preserveSettledEnchantRune
-      ? new Set((item.rawText ?? '').split(/\r?\n/).filter(l => /\{enchant\}\{rune\}/i.test(l)).map(l => normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim()).toLowerCase()))
+      ? new Set((item.rawText ?? '').split(/\r?\n/).filter(l => /\{enchant\}\{rune\}/i.test(l)).map(l => cleanLocalItemModLine(l, game).toLowerCase()))
       : new Set<string>();
     const scaledImps = implicits.map((rawLine) => {
-      if (preserveSettledEnchantRune && (/\{enchant\}\{rune\}/i.test(rawLine) || settled.has(normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim()).toLowerCase()))) return rawLine;
-      const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
+      if (preserveSettledEnchantRune && (/\{enchant\}\{rune\}/i.test(rawLine) || settled.has(cleanLocalItemModLine(rawLine, game).toLowerCase()))) return rawLine;
+      const clean = cleanLocalItemModLine(rawLine, game);
       const isRuneLine =
         /\{rune\}/i.test(rawLine) || (clean.length > 0 && rawRuneNormalized.has(clean.toLowerCase()));
       if (!isRuneLine) return rawLine;
@@ -768,9 +780,9 @@ function applyPoe2SocketedAugmentBonuses(
 
     const taggedShieldLines = validateShield ? new Set((item.rawText ?? '').split(/\r?\n/)
       .filter(line => /\{rune\}/i.test(line))
-      .map(line => normalizeStatLineToEn(line.replace(/\{[^}]*\}/g, '').trim()))) : undefined;
+      .map(line => cleanLocalItemModLine(line, game))) : undefined;
     const scaleIfUnscaled = (rawLine: string): string | undefined => {
-      const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
+      const clean = cleanLocalItemModLine(rawLine, game);
       if (rebuiltSoulCoreTemplates.has(normalizeBondedTemplate(clean))) return rawLine;
       const isBonded = /^Bonded\s*:/i.test(clean);
       const key = `${isBonded ? '1' : '0'}:${normalizeBondedTemplate(clean)}`;
@@ -845,7 +857,7 @@ const LOCAL_IDOL_BONDED_UNLOCK_RE =
   /(?:Other\s+)?Idols\s+socketed\s+in\s+this\s+item\s+gain\s+the\s+benefits\s+of\s+their\s+Bonded\s+modifiers/i;
 
 function isLocalIdolBondedUnlockLine(rawLine: string): boolean {
-  const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
+  const clean = cleanLocalItemModLine(rawLine, 'poe2');
   return LOCAL_IDOL_BONDED_UNLOCK_RE.test(clean);
 }
 
@@ -871,7 +883,7 @@ function unlockSocketedIdolBondedLines(
 ): string[] {
   if (game !== 'poe2' || allowBonded) return [...lines];
   const allClean = [...item.implicits, ...item.explicits].map((l) =>
-    normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim()),
+    cleanLocalItemModLine(l, game),
   );
   const hasIdolBondedEnabler = allClean.some((clean) =>
     LOCAL_IDOL_BONDED_UNLOCK_RE.test(clean),
@@ -886,8 +898,7 @@ function unlockSocketedIdolBondedLines(
     if (item.rawText) return [...lines];
     // Synthetic / manually constructed item with explicit Fox Idol unlock line and no `Rune:` metadata
     return lines.map((rawLine) => {
-      const stripped = rawLine.replace(/\{[^}]*\}/g, '').trim();
-      const en = normalizeStatLineToEn(stripped);
+      const en = cleanLocalItemModLine(rawLine, game);
       if (!/^Bonded\s*:/i.test(en)) return rawLine;
       return en.replace(/^Bonded\s*:\s*/i, '').trim();
     });
@@ -910,7 +921,7 @@ function unlockSocketedIdolBondedLines(
 
   const registerIdolLine = (rawBonded: string): void => {
     const scaled = idolMult !== 1 ? scaleRuneLineByEffect(rawBonded, idolMult) : rawBonded;
-    const body = normalizeStatLineToEn(scaled).replace(/^Bonded\s*:\s*/i, '').trim();
+    const body = cleanLocalItemModLine(scaled, game).replace(/^Bonded\s*:\s*/i, '').trim();
     if (!body) return;
     const tpl = normalizeBondedTemplate(body);
     const nums = extractNumericSignature(body);
@@ -932,7 +943,7 @@ function unlockSocketedIdolBondedLines(
 
   const registerNonIdolLine = (rawBonded: string): void => {
     const scaled = idolMult !== 1 ? scaleRuneLineByEffect(rawBonded, idolMult) : rawBonded;
-    const body = normalizeStatLineToEn(scaled).replace(/^Bonded\s*:\s*/i, '').trim();
+    const body = cleanLocalItemModLine(scaled, game).replace(/^Bonded\s*:\s*/i, '').trim();
     if (!body) return;
     const tpl = normalizeBondedTemplate(body);
     const nums = extractNumericSignature(body);
@@ -999,8 +1010,7 @@ function unlockSocketedIdolBondedLines(
   // same template cannot steal an Idol's budget.
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i]!;
-    const stripped = rawLine.replace(/\{[^}]*\}/g, '').trim();
-    const en = normalizeStatLineToEn(stripped);
+    const en = cleanLocalItemModLine(rawLine, game);
     if (!/^Bonded\s*:/i.test(en)) {
       resolved[i] = [rawLine];
       continue;
@@ -1030,8 +1040,7 @@ function unlockSocketedIdolBondedLines(
       continue;
     }
     const rawLine = lines[i]!;
-    const stripped = rawLine.replace(/\{[^}]*\}/g, '').trim();
-    const en = normalizeStatLineToEn(stripped);
+    const en = cleanLocalItemModLine(rawLine, game);
     const body = en.replace(/^Bonded\s*:\s*/i, '').trim();
     const tpl = normalizeBondedTemplate(body);
     const budget = idolTemplateBudgets.get(tpl);
@@ -1141,14 +1150,14 @@ const HEURISTIC_PREFIX_LINE_RE: readonly RegExp[] = [
  * - `X% increased/reduced effect of Prefixes/Suffixes`
  * - `[Implicit|Explicit|Enchantment|<tags>] Modifier magnitudes are doubled` (`Eyes of the Greatwolf`)
  */
-function extractModMagnitudeRules(lines: readonly string[], allowGeneral: boolean, poe2Item?: Item): ModMagnitudeRule[] {
+function extractModMagnitudeRules(lines: readonly string[], allowGeneral: boolean, game: GameId, item: Item): ModMagnitudeRule[] {
   const rules: ModMagnitudeRule[] = [];
   for (const raw of lines) {
-    const clean = normalizeStatLineToEn(raw.replace(/\{[^}]*\}/g, '').trim());
+    const clean = cleanLocalItemModLine(raw, game);
     if (!clean) continue;
-    const resistance = poe2Item && clean.match(EXPLICIT_RESISTANCE_MAGNITUDE);
+    const resistance = game === 'poe2' && clean.match(EXPLICIT_RESISTANCE_MAGNITUDE);
     if (resistance) {
-      rules.push({ modType: 'explicit', tags: ['resistance'], quality: Number(resistance[1]), poe2Resistance: poe2ResistanceSources(poe2Item) });
+      rules.push({ modType: 'explicit', tags: ['resistance'], quality: Number(resistance[1]), poe2Resistance: poe2ResistanceSources(item) });
       continue;
     }
     if (!allowGeneral) continue;
@@ -1258,7 +1267,7 @@ function inferLineMagnitudeTags(
       if (bucket === 'implicit' && ml.bucket !== 'implicit' && ml.bucket !== 'enchant' && ml.bucket !== 'rune') {
         return false;
       }
-      return normalizeStatLineToEn(ml.line.replace(/\{[^}]*\}/g, '').trim()).toLowerCase() === cleanLower;
+      return cleanLocalItemModLine(ml.line, game).toLowerCase() === cleanLower;
     };
     // Identical rolls can have distinct scaling and Catalyst metadata.
     matched = atIndex && matches(atIndex) ? atIndex : item.modLines.find(matches);
@@ -1325,7 +1334,9 @@ function applyModMagnitudeRulesToLine(
 ): string {
   if (rules.length === 0) return rawLine;
   const resistance = bucket === 'explicit' ? rules.find(rule => rule.poe2Resistance)?.poe2Resistance : undefined;
-  const clean = resistance ? normalizeStatLineToEn(rawLine, 'poe2') : normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
+  const clean = resistance
+    ? normalizeLocalItemModLine(rawLine, game).replace(/\{[^}]*\}/g, '').trim()
+    : cleanLocalItemModLine(rawLine, game);
   if (!clean) return rawLine;
   if (MOD_MAGNITUDE_LINE_RE.test(clean) || (resistance && EXPLICIT_RESISTANCE_MAGNITUDE.test(clean))) return rawLine;
   if (/^Grants (?:Skill:|Level \d+ |[^\d]+$)/i.test(clean)) return rawLine;
@@ -1388,8 +1399,20 @@ export function resolveItemEffectiveStats(
   game: GameId,
   opts?: { allowBonded?: boolean; legacyAdditiveQuality?: boolean; playerLevel?: number },
 ): ResolvedItemStats {
+  if (game === 'poe1' && (
+    /cloak of defiance|卫道之袍|衛道之袍/i.test(`${item.name} ${item.nameZh ?? ''} ${item.nameZhTw ?? ''}`) ||
+    (item.rarity === 'UNIQUE' && /^(?:lacquered garb|漆彩束衣)$/i.test(item.baseName))
+  )) {
+    // Tencent also uses these names for the Crown of the Inward Eye's Transfiguration of Mind.
+    const resolveKeystone = (raw: string): string => raw.split(/\r?\n/).map(line =>
+      /^(?:心灵升华|心靈昇華|Transfiguration of Mind)$/i.test(line.replace(/\{[^}]*\}/g, '').trim())
+        ? 'Mind Over Matter'
+        : line,
+    ).join('\n');
+    item = { ...item, implicits: item.implicits.map(resolveKeystone), explicits: item.explicits.map(resolveKeystone) };
+  }
   const isNoPhysicalDamage = (line: string): boolean =>
-    /^No Physical Damage$/i.test(normalizeStatLineToEn(line.replace(/\{[^}]*\}/g, '').trim()));
+    /^No Physical Damage$/i.test(cleanLocalItemModLine(line, game));
   const noPhysicalDamage = [...item.implicits, ...item.explicits].some(isNoPhysicalDamage);
   const zeroLocalPhysical = (weapon: WeaponBaseStats | undefined): WeaponBaseStats | undefined =>
     noPhysicalDamage && weapon ? { ...weapon, physicalMin: 0, physicalMax: 0 } : weapon;
@@ -1397,7 +1420,7 @@ export function resolveItemEffectiveStats(
   const hasInherentSpiritBase =
     isPoe2Sceptre || (game === 'poe2' && typeof item.spiritBase === 'number' && item.spiritBase > 0);
   const hasModMagnitudeLine = [...item.implicits, ...item.explicits].some((l) => {
-    const clean = normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim());
+    const clean = cleanLocalItemModLine(l, game);
     return MOD_MAGNITUDE_LINE_RE.test(clean) || (game === 'poe2' && EXPLICIT_RESISTANCE_MAGNITUDE.test(clean));
   });
   // Hand-crafted starter presets & non-armour/non-weapon items (e.g. Darkness Enthroned belt) without `localStatsPrecomputed`
@@ -1410,13 +1433,13 @@ export function resolveItemEffectiveStats(
   const needsPoe2LocalArmour = game === 'poe2' && !isNonArmourSlot && (
     (!item.armourStats && ['Body Armour', 'Helmet', 'Gloves', 'Boots'].includes(item.slotType ?? '')) ||
     [...item.implicits, ...item.explicits].some(raw => {
-      const line = normalizeStatLineToEn(raw.replace(/\{[^}]*\}/g, '').trim());
+      const line = cleanLocalItemModLine(raw, game);
       return /^Has no Energy Shield$/i.test(line) ||
         /^(?:Has )?\+[\d.]+ to (?:maximum )?(?:Armour|Evasion Rating|Energy Shield|Runic Ward) per (?:(?:\d+) player levels|(?:player )?level)$/i.test(line);
     })
   );
   const isLocalAttrReqLine = (l: string): boolean => {
-    const clean = normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim());
+    const clean = cleanLocalItemModLine(l, game);
     return /^(?:\d+(?:\.\d+)?%\s+(?:reduced|increased)\s+Attribute Requirements|Has no Attribute Requirements)$/i.test(clean);
   };
   const isEquipAttrReqItem = !/Jewel$/i.test(item.baseName);
@@ -1462,7 +1485,7 @@ export function resolveItemEffectiveStats(
   const canApplyModMagnitude = isUnbakedPoe1MagnitudeItem ||
     (game === 'poe2' && !treatAsPrecomputed && (!rawText || isPobCrafted || hasUnrolledRangeMarker));
   const modMagnitudeRules = hasModMagnitudeLine && (!treatAsPrecomputed || isUnbakedPoe1MagnitudeItem)
-    ? extractModMagnitudeRules([...rawEffectiveImplicits, ...rawEffectiveExplicits], canApplyModMagnitude, game === 'poe2' ? item : undefined)
+    ? extractModMagnitudeRules([...rawEffectiveImplicits, ...rawEffectiveExplicits], canApplyModMagnitude, game, item)
     : [];
   const applyMagnitude = (lines: string[], bucket: 'implicit' | 'explicit'): string[] => {
     if (modMagnitudeRules.length === 0) return lines;
@@ -1482,10 +1505,10 @@ export function resolveItemEffectiveStats(
   );
   // A local "Has No Spirit" also suppresses a saved panel or pre-baked flat implicit.
   const noSpirit = hasInherentSpiritBase && [...effectiveImplicits, ...effectiveExplicits].some((line) =>
-    /^Has No Spirit$/i.test(normalizeStatLineToEn(line.replace(/\{[^}]*\}/g, '').trim())),
+    /^Has No Spirit$/i.test(cleanLocalItemModLine(line, game)),
   );
   const hasImplicitFlatSpirit = effectiveImplicits.some((l) =>
-    /^\+\d+\s+to\s+Spirit$/i.test(normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim())),
+    /^\+\d+\s+to\s+Spirit$/i.test(cleanLocalItemModLine(l, game)),
   );
   // Upstream PoB2 Item.lua:2493-2496: Sceptre inherent 100 base Spirit (or `item.spiritBase`) + local flat Spirit
   // is scaled by local `% increased/reduced Spirit` (and NOT scaled by weapon quality).
@@ -1493,7 +1516,7 @@ export function resolveItemEffectiveStats(
   const injectSceptreBaseSpirit =
     hasInherentSpiritBase && (Boolean(item.rawText) || !hasImplicitFlatSpirit);
   const isLocalSceptreSpiritLine = (l: string): boolean => {
-    const clean = normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim());
+    const clean = cleanLocalItemModLine(l, game);
     if (/^Has No Spirit$/i.test(clean)) return true;
     if (/^\d+%\s+(?:increased|reduced)\s+Spirit$/i.test(clean)) return true;
     if ((noSpirit || injectSceptreBaseSpirit) && /^\+\d+\s+to\s+Spirit$/i.test(clean)) return true;
@@ -1515,7 +1538,7 @@ export function resolveItemEffectiveStats(
     const spiritHeaderMatch = item.rawText?.match(/^(?:Spirit|精魂)\s*[:：]\s*\+?(\d+)/im);
     const spiritHeaderVal = spiritHeaderMatch ? Number(spiritHeaderMatch[1]) : undefined;
     for (const l of [...effectiveImplicits, ...effectiveExplicits]) {
-      const clean = normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim());
+      const clean = cleanLocalItemModLine(l, game);
       const mFlat = clean.match(/^\+(\d+)\s+to\s+Spirit$/i);
       if (mFlat) {
         // The codec adds the saved panel header as an implicit. Rebuild local
@@ -1576,13 +1599,13 @@ export function resolveItemEffectiveStats(
   const qualityIncludesLocalBonus = /^\s*(?:Quality|品质|品質)\s*[:：]\s*\+?\d+/im.test(rawText);
   const localBonusQuality = game === 'poe1' && !qualityIncludesLocalBonus
     ? [...effectiveImplicits, ...effectiveExplicits].reduce((total, line) => {
-        const clean = normalizeStatLineToEn(line.replace(/\{[^}]*\}/g, '').trim());
+        const clean = cleanLocalItemModLine(line, game);
         return total + Number(clean.match(/^\+(\d+)%\s+to\s+Quality$/i)?.[1] ?? 0);
       }, 0)
     : 0;
   const effectiveQuality = item.quality + localBonusQuality;
   const expandQualityGrant = (rawLine: string): string => {
-    const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
+    const clean = cleanLocalItemModLine(rawLine, game);
     const mGrant = clean.match(/^(?:Grants\s+)?(.+?)\s+per\s+(\d+)%\s+Quality$/i);
     if (!mGrant) return rawLine;
     const step = Number(mGrant[2]);
@@ -1616,7 +1639,7 @@ export function resolveItemEffectiveStats(
     };
     let scaledLocalDefences = false;
     for (const [index, line] of effectiveImplicits.entries()) {
-      if (!tryConsumeLocalArmourMod(line, acc, opts?.allowBonded, isShield, game === 'poe2' ? opts?.playerLevel ?? 0 : undefined, game === 'poe1')) {
+      if (!tryConsumeLocalArmourMod(line, game, acc, opts?.allowBonded, isShield, game === 'poe2' ? opts?.playerLevel ?? 0 : undefined, game === 'poe1')) {
         const expanded = expandQualityGrant(line);
         if (expanded) globalImplicits.push(expanded);
       } else if (line !== rawEffectiveImplicits[index]) {
@@ -1624,7 +1647,7 @@ export function resolveItemEffectiveStats(
       }
     }
     for (const [index, line] of effectiveExplicits.entries()) {
-      if (!tryConsumeLocalArmourMod(line, acc, opts?.allowBonded, isShield, game === 'poe2' ? opts?.playerLevel ?? 0 : undefined, game === 'poe1')) {
+      if (!tryConsumeLocalArmourMod(line, game, acc, opts?.allowBonded, isShield, game === 'poe2' ? opts?.playerLevel ?? 0 : undefined, game === 'poe1')) {
         const expanded = expandQualityGrant(line);
         if (expanded) globalExplicits.push(expanded);
       } else if (line !== rawEffectiveExplicits[index]) {
@@ -1754,7 +1777,7 @@ export function resolveItemEffectiveStats(
   let scaledLocalWeapon = false;
   for (const [index, line] of effectiveImplicits.entries()) {
     if (isNoPhysicalDamage(line)) continue;
-    if (!tryConsumeLocalWeaponMod(line, acc, opts?.allowBonded, item.quality, isCrossbow)) {
+    if (!tryConsumeLocalWeaponMod(line, game, acc, opts?.allowBonded, item.quality, isCrossbow)) {
       const expanded = expandQualityGrant(line);
       if (expanded) globalImplicits.push(expanded);
     } else if (line !== rawEffectiveImplicits[index]) {
@@ -1763,7 +1786,7 @@ export function resolveItemEffectiveStats(
   }
   for (const [index, line] of effectiveExplicits.entries()) {
     if (isNoPhysicalDamage(line)) continue;
-    if (!tryConsumeLocalWeaponMod(line, acc, opts?.allowBonded, item.quality, isCrossbow)) {
+    if (!tryConsumeLocalWeaponMod(line, game, acc, opts?.allowBonded, item.quality, isCrossbow)) {
       const expanded = expandQualityGrant(line);
       if (expanded) globalExplicits.push(expanded);
     } else if (line !== rawEffectiveExplicits[index]) {

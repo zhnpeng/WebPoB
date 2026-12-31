@@ -16,6 +16,7 @@ import {
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import {
   FULL_UTILITY_FLASK_BUFFS,
+  cleanModLine,
   extractLocalFlaskEffectPct,
   resolveUtilityFlaskBaseName,
   scaleModLineByMultiplier,
@@ -79,20 +80,11 @@ function mkMod(
   return { name, type, value, flags, keywordFlags, source };
 }
 
-/**
- * Strips PoB XML brace tags (`{enchant}`, `{rune}`, `{crafted}`, `{fractured}`, `{range:0.5}`)
- * and normalizes localized lines to canonical English.
- */
-function cleanModLine(raw: string): string {
-  const stripped = raw.replace(/\{[^}]*\}/g, '').trim();
-  return normalizeStatLineToEn(stripped).trim();
-}
-
-function collectCleanItemLines(item: Item): string[] {
+function collectCleanItemLines(item: Item, game?: GameId): string[] {
   const out: string[] = [];
   for (const raw of [...item.implicits, ...item.explicits]) {
     for (const part of raw.split(/\r?\n/)) {
-      const cleaned = cleanModLine(part);
+      const cleaned = cleanModLine(part, game);
       if (cleaned) out.push(cleaned);
     }
   }
@@ -356,6 +348,7 @@ export function evaluateMagebloodFlasks(
   db: ModDB,
   opts?: MagebloodFlaskOptions,
 ): MagebloodEvaluationResult {
+  const game = isBuildLike(equippedOrBuild) ? equippedOrBuild.game : opts?.parseOpts?.game;
   const entries = extractEquippedEntries(equippedOrBuild);
   const bySlot = new Map<string, Item>();
   for (const e of entries) {
@@ -365,7 +358,7 @@ export function evaluateMagebloodFlasks(
   let magebloodLeftCount = 0;
   let magebloodRightCount = 0;
   for (const { item } of entries) {
-    for (const line of collectCleanItemLines(item)) {
+    for (const line of collectCleanItemLines(item, game)) {
       const mLeft = line.match(
         /^Leftmost (\d+) Magic Utility Flasks constantly apply their Flask Effects to you$/i,
       );
@@ -431,7 +424,7 @@ export function evaluateMagebloodFlasks(
     if (!selectedSlots.has(slot)) continue;
     activatedSlots.push(slot);
 
-    const localEffectPct = extractLocalFlaskEffectPct(item);
+    const localEffectPct = extractLocalFlaskEffectPct(item, game);
     const totalEffectPct = localEffectPct + globalEffectPct;
     const effectMult = Math.max(0, 1 + totalEffectPct / 100);
     const wasAlreadyActive = alreadyActive.has(slot);
@@ -509,7 +502,7 @@ export function evaluateMagebloodFlasks(
 
     // 2. Explicit & non-meta implicit suffix lines
     for (const raw of [...item.implicits, ...item.explicits]) {
-      const line = cleanModLine(raw);
+      const line = cleanModLine(raw, game);
       if (!line || MAGEBLOOD_FLASK_META_RE.test(line)) continue;
       const normalized = normalizeFlaskSuffixLine(line);
       if (!normalized) continue;
@@ -693,7 +686,7 @@ export function evaluatePreStatBuildEnablingUniques(
 
   for (const { slot, item } of allEntries) {
     const src = `Unique (${slot}): ${item.name}`;
-    const lines = collectCleanItemLines(item);
+    const lines = collectCleanItemLines(item, ctx.game);
     const isHeartOfTheWell = normalizeName(item.name) === 'heart of the well';
 
     for (const line of lines) {
@@ -1327,6 +1320,7 @@ export function evaluatePostPoolBuildEnablingUniques(
 ): PostPoolUniqueResult {
   const { db, str, dex, int, life, mana, energyShield, armour, evasion } = ctx;
   const isPoe1 = Boolean(db.getEvalContext().conditions.Poe1);
+  const game = isPoe1 ? 'poe1' : 'poe2';
   const detectedEnergyBladeSkill = (ctx.activeSkills ?? []).find(
     (s) => s.enabled !== false && normalizeName(s.name) === 'energy blade',
   );
@@ -1379,7 +1373,7 @@ export function evaluatePostPoolBuildEnablingUniques(
   for (const { slot, item } of allEntries) {
     const src = `Unique (${slot}): ${item.name}`;
     const lowerName = normalizeName(item.name);
-    const lines = joinWrappedItemLines(collectCleanItemLines(item));
+    const lines = joinWrappedItemLines(collectCleanItemLines(item, game));
 
     const hasPerAttrOrPerStatFromItem = (statNames: readonly string[]): boolean => {
       for (const sn of statNames) {
@@ -1978,7 +1972,7 @@ export function evaluatePostPoolBuildEnablingUniques(
       const oppSlot = slot === 'Ring 1' ? 'Ring 2' : 'Ring 1';
       const oppEntry = ctx.equippedItems.find((e) => e.slot === oppSlot);
       if (oppEntry && !isKalandrasTouch(oppEntry.item)) {
-        const oppLines = joinWrappedItemLines(collectCleanItemLines(oppEntry.item));
+        const oppLines = joinWrappedItemLines(collectCleanItemLines(oppEntry.item, game));
         const refSrc = `Item (${slot}): Kalandra's Touch (Reflected ${oppEntry.item.name})`;
         for (const rLine of oppLines) {
           const mTamingRef = rLine.match(
@@ -2232,7 +2226,7 @@ export function applyPoolConversionsAndKeystones(
     if (node?.name?.en) nodeNames.add(normalizeName(node.name.en));
     for (const raw of node?.stats ?? []) {
       for (const part of raw.split(/\r?\n/)) {
-        const c = cleanModLine(part);
+        const c = normalizeStatLineToEn(part.replace(/\{[^}]*\}/g, '').trim(), game).trim();
         if (c) allLines.push(c);
       }
     }
@@ -2240,12 +2234,12 @@ export function applyPoolConversionsAndKeystones(
   for (const { item } of equippedItems) {
     if (!item) continue;
     itemNames.add(normalizeName(item.name));
-    allLines.push(...collectCleanItemLines(item));
+    allLines.push(...collectCleanItemLines(item, game));
   }
   for (const jewel of socketedJewels) {
     if (!jewel) continue;
     itemNames.add(normalizeName(jewel.name));
-    allLines.push(...collectCleanItemLines(jewel));
+    allLines.push(...collectCleanItemLines(jewel, game));
   }
 
   const hasNode = (name: string) => nodeNames.has(name.toLowerCase());
