@@ -22,7 +22,6 @@ import {
 } from './offenceCostAndScaling.js';
 import { computeOffenceCriticalHit } from './offenceCritAndMitigation.js';
 import { buildOffenceBreakdowns, scalingSteps } from './offenceBreakdown.js';
-import { poe2FlaskFitsSlot, poe2FlaskMaxCharges, poe2FlaskResource } from './poe2/poe2GuardAndFlasks.js';
 import { applyPoe2HitConditions } from './poe2/hitConditions.js';
 import { computeOffenceBaseDamage } from './offenceWeaponAndBaseDamage.js';
 import { computeSkillCadence, isPoe2EnergyMeta } from './trapMineTotemOffence.js';
@@ -755,6 +754,8 @@ export function computeGroupOffence(
   // Full PoE 1 & PoE 2 Minion Offence Delegation (`minionDb` + `enemyDb` + `Data/Minions.lua`)
   if ((isMinion || hybrid) && resolvedMinionBase && !unsatisfiedEnergyMeta) {
     if (build.game === 'poe1') {
+      const minionContext = groupMinionDb.getEvalContext();
+      groupMinionDb.setEvalContext({ ...minionContext, summonSkillName: activeDef.name.en });
       const raw = build.config.rawInputs ?? {};
       groupMinionDb.setCondition('MinionFullLife',
         raw.minionsConditionFullLife === true || raw.minionConditionFullLife === true);
@@ -968,9 +969,14 @@ export function computeGroupOffence(
       : undefined;
     const castSpeed = playerCastRate !== undefined ? Math.round(playerCastRate * 100) / 100 : pm.speed;
     const minionRevivalTime = computePoe2MinionRevivalTime(build.game, activeDef, skillDb, minionCostFlags, minionCostKw);
+    const minionContext = minionRes.breakdownContext;
+    const slamContext = minionContext?.minionDb.getEvalContext().skillId === 'ZombieSlam' ? minionContext : undefined;
+    const areaDb = slamContext?.minionDb ?? skillDb;
+    const areaFlags = slamContext?.flags ?? minionCostFlags;
+    const areaKeywords = slamContext?.kwFlags ?? minionCostKw;
     const minionAreaOfEffectMod = Math.round(Math.max(0,
-      (1 + skillDb.sum('INC', 'AreaOfEffect', minionCostFlags, minionCostKw) / 100) *
-      skillDb.more('AreaOfEffect', minionCostFlags, minionCostKw)) * 10000) / 10000;
+      (1 + areaDb.sum('INC', 'AreaOfEffect', areaFlags, areaKeywords) / 100) *
+      areaDb.more('AreaOfEffect', areaFlags, areaKeywords)) * 10000) / 10000;
     const offence: CalcOffenceOutput = {
       mainSkillName: activeDef.name,
       ...(chosenActiveInst?.instanceId ? { mainSkillGemInstanceId: chosenActiveInst.instanceId } : {}),
@@ -1347,18 +1353,6 @@ export function computeGroupOffence(
           flags: 0, keywordFlags: 0, source: 'Scavenged Plating Thorns scope' });
       }
     }
-    for (const resource of ['Life', 'Mana'] as const) {
-      const percent = skillDb.sum('BASE', `Multiplier:${resource}FlaskMaxChargesPercent`);
-      if (percent <= 0) continue;
-      let consumed = 0;
-      for (const slot of ['Flask 1', 'Flask 2'] as const) {
-        const id = build.equipped[slot];
-        const flask = id ? build.items[id] : undefined;
-        if (!flask || poe2FlaskResource(flask) !== resource || !poe2FlaskFitsSlot(build, slot, flask)) continue;
-        consumed += Math.floor(poe2FlaskMaxCharges(flask) * percent / 100);
-      }
-      skillDb.setMultiplier(`${resource}FlaskChargeConsumed`, consumed);
-    }
     // A zero-effect curse is still a curse on the enemy (e.g. Liminal Coil).
     if (skillDb.more('CurseEffect') === 0) {
       const curses = new Set<string>();
@@ -1570,27 +1564,24 @@ export function computeGroupOffence(
       }
     }
   }
+  const chainStats = build.game === 'poe2' && !(flags & ModFlag.Projectile)
+    ? ['ChainCountMax', 'BeamChainCountMax'] : ['ChainCountMax'];
   const rawChainBase =
-    skillDb.sum('BASE', 'ChainCountMax', flags, kwFlags) +
+    skillDb.sum('BASE', chainStats, flags, kwFlags) +
+    (build.game === 'poe2' ? skillDb.sum('BASE', 'ChainChance', flags, kwFlags) / 100 : 0) +
     arcQualChains +
     pactBeidatExtraChains +
     (addProjAsChains && !skillDb.flag('SingleProjectile', flags, kwFlags)
       ? Math.floor(rawExtraProj * skillDb.more('ProjectileCount', flags, kwFlags))
       : 0);
-  const chainMax = Math.max(
-    0,
-    Math.floor(rawChainBase * skillDb.more('ChainCountMax', flags, kwFlags)),
-  );
-  const skillChainsUsed = Math.max(
-    0,
-    Math.min(
-      chainMax,
-      Number(build.config.rawInputs?.skillChainCount ?? skillDb.sum('BASE', 'ChainCount', flags, kwFlags)),
-    ),
-  );
+  const chainLimit = rawChainBase * skillDb.more(chainStats, flags, kwFlags);
+  const chainMax = skillDb.flag(['CannotChain', 'NoAdditionalChains'], flags, kwFlags) ? 0 :
+    Math.max(0, build.game === 'poe2' ? chainLimit : Math.floor(chainLimit));
+  const configuredChain = build.game === 'poe1' ? Number(build.config.rawInputs?.skillChainCount) : NaN;
+  const usedChains = Number.isFinite(configuredChain) ? configuredChain : skillDb.sum('BASE', 'ChainCount', flags, kwFlags);
+  const skillChainsUsed = Math.max(0, Math.min(chainMax, usedChains));
   const chainRemaining = Math.max(0, chainMax - skillChainsUsed);
   skillDb.setStat('Chain', skillChainsUsed);
-  skillDb.setMultiplier('Chain', skillChainsUsed);
   if (build.game === 'poe2') {
     const stationary = Number(build.config.adhesiveGrenadesStationary ?? build.config.rawInputs?.adhesiveGrenadesStationary ?? 0);
     skillDb.setMultiplier('GrenadeStationarySeconds', Number.isFinite(stationary) ? Math.max(0, stationary) : 0);
@@ -1600,6 +1591,15 @@ export function computeGroupOffence(
   skillDb.setStat('ChainRemaining', chainRemaining);
   skillDb.setMultiplier('ChainRemaining', chainRemaining);
   const isProjectileForPierce = (flags & ModFlag.Projectile) !== 0;
+  if (build.game === 'poe2') {
+    const forkMax = isProjectileForPierce && !skillDb.flag('CannotFork', flags, kwFlags) &&
+      skillDb.flag('ForkOnce', flags, kwFlags)
+      ? Math.max(0, Math.min(skillDb.sum('BASE', 'ForkCountMax', flags, kwFlags),
+        skillDb.flag('ForkTwice', flags, kwFlags) ? 2 : 1)) : 0;
+    const forked = Math.max(0, Math.min(forkMax, skillDb.sum('BASE', 'ForkedCount', flags, kwFlags)));
+    skillDb.setStat('ForkCountMax', forkMax);
+    skillDb.setStat('ForkedCount', forked);
+  }
   const maxPierceCount =
     !isProjectileForPierce || skillDb.flag('CannotPierce', flags, kwFlags)
       ? 0
@@ -1622,7 +1622,6 @@ export function computeGroupOffence(
   const effPiercedCount = Math.max(0, Math.min(maxPierceCount, configuredPiercedCount));
   skillDb.setStat('PiercedCount', effPiercedCount);
   skillDb.setMultiplier('PiercedCount', effPiercedCount);
-  skillDb.setCondition('StatThreshold:PiercedCount:1', effPiercedCount >= 1);
   if (build.game === 'poe2' && activeDef.id === 'poe2_arc' && skillDb.flag('GemlingQuality')) {
     skillDb.addMod({ name: 'Damage', type: 'MORE', value: Math.trunc(Math.max(0, activeQuality) * 0.15),
       flags: ModFlag.Projectile, keywordFlags: 0, source: 'Arc alternate quality',
@@ -1942,7 +1941,9 @@ export function computeGroupOffence(
   }
 
   // Stage multipliers for Channelling & Brand stage skills (CalcPerform.lua:2375-2392)
-  const xmlExplicitStages = chosenActiveInst?.stageCount ?? mainGroup.stageCount;
+  const rawStage = build.game === 'poe2' ? Number(build.config.rawInputs?.[`multiplier${noSpaceSkill}Stage`]) : NaN;
+  const xmlExplicitStages = chosenActiveInst?.stageCount ?? mainGroup.stageCount ??
+    (Number.isFinite(rawStage) ? rawStage : undefined);
   const blightBaseMaxStages = Math.round(skillDb.sum('BASE', 'BlightBaseMaxStages', flags, kwFlags));
   const isBlightVariant =
     activeNameLower === 'blight' ||
@@ -1992,14 +1993,15 @@ export function computeGroupOffence(
         : build.game === 'poe2' &&
             (activeNameLower === 'supercharged slam' ||
               activeNameLower === 'flameblast' ||
+              activeNameLower === 'crushing earth' ||
               activeNameLower === 'worldcutter')
           ? 1
           : effMaxCap;
     if (activeNameLower === 'penance brand of dissipation' && xmlExplicitStages === undefined) {
       effStages = Math.min(20, effMaxCap);
     }
-    if (build.game === 'poe2' && activeDef.id === 'poe2_detonatingarrow' && activeSkillData) {
-      if (resolvedPartStats?.partIndex === 2) effStages = effMaxCap;
+    if (build.game === 'poe2' && ['poe2_detonatingarrow', 'poe2_flameblast'].includes(activeDef.id) && activeSkillData) {
+      if (activeDef.id === 'poe2_detonatingarrow' && resolvedPartStats?.partIndex === 2) effStages = effMaxCap;
       activeSkillData.hitTimeMultiplier = effStages;
       activeSkillData.channelTimeMultiplier = effStages;
     }
@@ -2401,6 +2403,9 @@ export function computeGroupOffence(
     weaponStats, usePartOverride, resolvedPartStats, groupMinionDb,
     postUniqueRes, activePowerCharges,
   });
+  if (build.game === 'poe2' && skillDb.flag('Empowered', flags, kwFlags)) {
+    skillDb.setCondition('Empowered', true);
+  }
   let wardCost = 0;
   let corruptedBlood: number | undefined;
   let storedUses: number | undefined;
@@ -3312,12 +3317,15 @@ export function computeGroupOffence(
     build.game === 'poe1' && activeNameLower === 'wintertide brand'
       ? Math.max(1, Math.round(skillDb.sum('BASE', 'BrandsAttachedLimit', flags, kwFlags)))
       : 0;
+  const hasCompiledReapDot = build.game === 'poe1' && skillDb.entriesByPrefix('PhysicalDot').some(([name, mods]) =>
+    name === 'PhysicalDot' && mods.some(mod => mod.type === 'BASE' && mod.tags?.some(tag =>
+      tag.type === 'Condition' && tag.var === 'ReapDebuffIsFireDamage')));
   const mergedSkillData: Record<string, unknown> = {
     ...(activeSkillData ?? {}),
     ...(build.game === 'poe1' ? { dotIsArea: Boolean(activeSkillData?.dotIsArea),
       dotIsProjectile: Boolean(activeSkillData?.dotIsProjectile) } : {}),
     ...(wintertideAttachedLimit > 1 ? { dotMaxStacks: wintertideAttachedLimit } : {}),
-    ...(Object.keys(specialSkillDmg.baseDotDps).length > 0
+    ...(!hasCompiledReapDot && Object.keys(specialSkillDmg.baseDotDps).length > 0
       ? {
           dotDamageByType: specialSkillDmg.baseDotDps,
           spellDmgAppliesToDot: specialSkillDmg.spellDmgAppliesToDot,
@@ -3589,22 +3597,8 @@ export function computeGroupOffence(
       critCull = Math.min(critCull, critCull * (1 - Math.pow(Math.max(0, 1 - critChance / 100), effHitRateForCull)));
     }
     const regCullOverride = skillDb.override('CullPercent', flags, kwFlags);
-    const attritionCullSecs = skillDb.sum('BASE', 'Multiplier:AttritionCullSeconds', flags, kwFlags);
-    const enemyPresenceSecs = Number(build.config.rawInputs?.enemyMultiplierEnemyPresenceSeconds ?? 0);
-    let hasValidCanCull = skillDb.flag('CanCull', flags, kwFlags);
-    if (hasValidCanCull && attritionCullSecs > 0 && enemyPresenceSecs < attritionCullSecs) {
-      // PoE 2 Attrition grants CanCull only once EnemyPresenceSeconds >= AttritionCullSeconds
-      const canCullMods = skillDb
-        .entriesByPrefix('CanCull')
-        .filter(([k]) => k === 'CanCull')
-        .flatMap(([, mods]) => mods)
-        .filter((m) => m.type === 'FLAG' && m.value === true);
-      if (canCullMods.length > 0 && canCullMods.every((m) => /attrition/i.test(m.source ?? ''))) {
-        hasValidCanCull = false;
-      }
-    }
     const hasRegCull =
-      hasValidCanCull ||
+      skillDb.flag('CanCull', flags, kwFlags) ||
       skillDb.flag('CullingStrike', flags, kwFlags) ||
       compatibleSupportNames.has('culling strike') ||
       compatibleSupportNames.has('culling strike i') ||

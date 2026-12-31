@@ -1253,12 +1253,17 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     zeroSpeedReason = triggerRate > 0 ? undefined :
       poe2MetaResolution.energy.triggerInfoMessage ?? 'no_trigger_source';
   }
-  // PoE 2 Crossbows: adjust effective firing rate ONLY when skill explicitly defines `reloadTime > 0` (CalcOffence.lua:3020)
+  // PoE 2 bolt effects inherit a magazine from their paired ammo skill. A bolt
+  // effect with no paired ammo has a one-bolt base magazine upstream.
+  const unmatchedBolt = build.game === 'poe2' && effectiveSkillTypeSet.has('crossbowskill') &&
+    !effectiveSkillTypeSet.has('crossbowammoskill') && !effectiveSkillTypeSet.has('grenade');
+  const boltMods = build.game === 'poe2'
+    ? skillDb.sum('BASE', ['CrossbowBoltCount', 'ReloadAdditionalBolt', 'CrossbowClipSize'], flags, kwFlags) : 0;
   const crossbowBoltCount =
     build.game === 'poe2'
-      ? (typeof activeSkillData?.boltCount === 'number' && activeSkillData.boltCount > 0
+      ? (typeof activeSkillData?.boltCount === 'number'
           ? activeSkillData.boltCount
-          : skillDb.sum('BASE', 'CrossbowBoltCount', flags, kwFlags))
+          : unmatchedBolt ? Math.max(1, boltMods + 1) : boltMods)
       : 0;
   let weaponCrossbowReload: number | undefined =
     typeof weaponStats?.reloadTime === 'number' && weaponStats.reloadTime > 0
@@ -1287,7 +1292,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     !effectiveSkillTypeSet.has('grenade')
       ? typeof activeSkillData?.reloadTime === 'number' && activeSkillData.reloadTime > 0
         ? activeSkillData.reloadTime
-        : crossbowBoltCount > 0 && activeNameLower !== 'crossbow shot'
+        : crossbowBoltCount > 0 && (unmatchedBolt || activeNameLower !== 'crossbow shot')
           ? (weaponCrossbowReload ?? 0.8)
           : 0
       : 0;

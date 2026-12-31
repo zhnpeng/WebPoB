@@ -15,7 +15,7 @@ import {
   resolveGemFromPobRef,
   resolvePoe1SpectreTailKey,
 } from '@webpob/data';
-import { injectCompiledGemMods } from './actorBusRuntime.js';
+import { injectCompiledGemMods, isReaperMinionPenalty } from './actorBusRuntime.js';
 import {
   collectModsFromDb,
   computeReservationAmounts,
@@ -959,10 +959,27 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       }
       const enemyCmods = enemyCurseMods(compiledMods, enemyDb);
       const minionBuffCmods = compiledMods.filter((m) => m.target === 'minion');
+      if (build.game === 'poe1') {
+        // These effects apply to minions in every socket group. Keep their tags for the receiving actor.
+        const sharedMinionBuffs = minionBuffCmods.filter(mod => isReaperMinionPenalty(mod) ||
+          mod.tags?.some(tag => tag.type === 'Condition' && tag.var === 'HolyRelicBoonActive'));
+        injectCompiledGemMods(playerDb, enemyDb, minionDb, sharedMinionBuffs, sourceLabel, { game: 'poe1' });
+      }
       // Only `target === 'player'` modifiers are global aura/buff grants; `target === undefined` or `'skill'`
       // on Heralds / Tempest Shield are local to that skill's own secondary hit/orb.
+      const attritionCull = lowerAuraName === 'attrition'
+        ? compiledMods.find(mod => mod.name === 'Multiplier:AttritionCullSeconds')?.value : undefined;
       const allyCmods = compiledMods.filter((m) => m.target === 'player' &&
-        (!isGolemBuff || grantsGolemBuff || (m.type === 'FLAG' && m.name.startsWith('Condition:Have'))));
+        (!isGolemBuff || grantsGolemBuff || (m.type === 'FLAG' && m.name.startsWith('Condition:Have'))))
+        .map(mod => mod.name === 'CanCull' && typeof attritionCull === 'number' ? {
+          ...mod, tags: mod.tags?.map(tag => tag.type === 'Condition' && tag.var === 'MultiplierThreshold:EnemyPresenceSeconds:0'
+            ? { ...tag, var: `MultiplierThreshold:EnemyPresenceSeconds:${attritionCull}` } : tag),
+        } : mod);
+      if (build.game === 'poe1' && /^poe1_vaalcleave(?:altx)?$/.test(def.id)) {
+        // Vaal Cleave grants this unscalable buff in its baseMods, outside the stat map.
+        allyCmods.push({ name: 'CullPercent', type: 'MAX', value: 10, target: 'player', flags: 0, keywordFlags: 0,
+          tags: [{ type: 'Condition', var: 'SkillName:Cleave' }] });
+      }
       if (isGolemBuff) {
         for (const mod of allyCmods) {
           if (mod.type === 'FLAG' && mod.value === true && mod.name.startsWith('Condition:Have')) {

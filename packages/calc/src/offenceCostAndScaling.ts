@@ -148,9 +148,10 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
     if (build.config.rawInputs?.arcLightningInfused && !skillDb.flag('CannotConsumeInfusion')) {
       skillDb.setCondition('ArcLightningInfused', true);
     }
-    const whirlwindStages = Number(build.config.rawInputs?.whirlwindStages ?? 0);
+    const whirlwindStages = Number(build.config.rawInputs?.multiplierWhirlwindStages ?? build.config.rawInputs?.whirlwindStages ?? 0);
     if (Number.isFinite(whirlwindStages) && whirlwindStages > 0) {
-      skillDb.setMultiplier('WhirlwindStages', whirlwindStages);
+      skillDb.setMultiplier('WhirlwindStages', Math.min(4, whirlwindStages));
+      skillDb.setMultiplier('WhirlwindStageAfterFirst', Math.min(3, Math.max(0, whirlwindStages - 1)));
     }
     if (build.config.rawInputs?.twisterLightning) skillDb.setCondition('TwisterLightning', true);
     if (build.config.rawInputs?.twisterCold) skillDb.setCondition('TwisterCold', true);
@@ -288,45 +289,7 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
         skillDb.setMultiplier('ShockEffect', skillShockPct / 5);
       }
     }
-    // PoE 2 Attrition Persistent Buff: 1% more Hit Damage per 2s EnemyPresenceSeconds vs Rare/Unique, capped by AttritionMaxDamage
-    const presenceSecs = Number(build.config.rawInputs?.enemyMultiplierEnemyPresenceSeconds ?? 0);
-    const enemyRareOrUnique = Boolean(
-      (build.config.enemyIsBoss && build.config.enemyIsBoss !== 'None') ||
-        skillDb.getEvalContext().conditions.EnemyRareOrUnique ||
-        groupEnemyDb.getEvalContext().conditions.RareOrUnique,
-    );
-    if (Number.isFinite(presenceSecs) && presenceSecs >= 2 && enemyRareOrUnique) {
-      const attGem = build.skills
-        .filter(
-          (g) =>
-            g.enabled &&
-            (!g.weaponSets || g.weaponSets.length === 0 || g.weaponSets.includes(build.activeWeaponSet)),
-        )
-        .flatMap((g) => g.gems)
-        .find((gm) => gm.enabled && getGemById('poe2', gm.gemId)?.id === 'poe2_attrition');
-      if (attGem) {
-        const attDef = getGemById('poe2', attGem.gemId)!;
-        const attLv = Math.min(40, Math.max(1, attGem.level));
-        const attCmods = resolveGemLevelEntry(attDef, attLv)?.compiledMods ?? attDef.compiledMods ?? [];
-        const maxAttr =
-          (attCmods.find((m) => m.name === 'Multiplier:AttritionMaxDamage' && typeof m.value === 'number')
-            ?.value as number | undefined) ?? 59;
-        const attrMore = Math.min(maxAttr, Math.floor(presenceSecs / 2));
-        const alreadyHasAttr = skillDb
-          .calcStat('Damage', flags, kwFlags)
-          .sources.some((s) => s.type === 'MORE' && /attrition/i.test(s.source));
-        if (attrMore > 0 && !alreadyHasAttr) {
-          skillDb.addMod({
-            name: 'Damage',
-            type: 'MORE',
-            value: attrMore,
-            flags: 0,
-            keywordFlags: KeywordFlag.Hit,
-            source: 'Buff: Attrition',
-          });
-        }
-      }
-    }
+
   }
   // PoE 1 Skill-prefixed Custom Modifiers (`"Ice Shot has 35% more projectile damage with hits"`, etc.)
   if (build.config.customMods.trim()) {

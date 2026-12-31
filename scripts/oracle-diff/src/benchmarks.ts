@@ -56,6 +56,12 @@ ${weapon}
   }
 
   return [
+    benchmark('spark_mana_tempest', 'Spark with Mana Tempest', skill(spark) + skill(
+      '<Gem gemId="Metadata/Items/Gems/SkillGemManaTempest" skillId="ManaTempestPlayer" nameSpec="Mana Tempest" enabled="true" level="20" quality="0"/>', 1, false)),
+    benchmark('explosive_shot_fresh_clip', 'Explosive Shot with Fresh Clip and an additional bolt', skill(`
+      <Gem gemId="Metadata/Items/Gem/SkillGemExplosiveShot" skillId="ExplosiveShotAmmoPlayer" nameSpec="Explosive Shot" enabled="true" level="20" quality="0"/>
+      <Gem gemId="Metadata/Items/Gem/SupportGemFreshClip" skillId="SupportFreshClipPlayer" nameSpec="Fresh Clip" enabled="true" level="1" quality="0"/>`),
+      '<Input name="customMods" string="Your Hits cannot be Evaded"/>', 'Siege Crossbow\nLoads an additional bolt'),
     benchmark('round2_culmination_combo', 'Ice Strike with Culmination II and 6 Combo', skill(`
       <Gem gemId="Metadata/Items/Gems/SkillGemIceStrike" skillId="IceStrikePlayer" nameSpec="Ice Strike" enabled="true" level="20" quality="0"/>
       <Gem gemId="Metadata/Items/Gem/SupportGemCulminationTwo" skillId="SupportCulminationPlayerTwo" nameSpec="Culmination II" enabled="true" level="1" quality="0"/>`),
@@ -148,6 +154,44 @@ export interface OracleBenchmarkCase {
   xml: string;
 }
 
+const reapBloodCharges: OracleBenchmarkCase = {
+  id: 'poe1_reap_three_blood_charges',
+  title: 'PoE 1 3.30 — Reap with three Blood Charges',
+  game: 'poe1',
+  xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1">
+    <Gem gemId="Metadata/Items/Gems/SkillGemReap" skillId="Reap" nameSpec="Reap" enabled="true" level="20" quality="0"/>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="overrideBloodCharges" number="3"/></ConfigSet></Config>
+</PathOfBuilding>`,
+};
+
+const vaalCleaveBuff: OracleBenchmarkCase = {
+  id: 'poe1_vaal_cleave_buff',
+  title: 'PoE 1 3.30 — Cleave with Vaal Cleave against an enemy on Low Life',
+  game: 'poe1',
+  xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Marauder" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1">
+      <Gem gemId="Metadata/Items/Gems/SkillGemCleave" skillId="Cleave" nameSpec="Cleave" enabled="true" level="20" quality="0"/>
+    </Skill>
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1">
+      <Gem gemId="Metadata/Items/Gems/SkillGemVaalCleave" skillId="VaalCleave" nameSpec="Vaal Cleave" enabled="true" enableGlobal1="true" enableGlobal2="false" level="20" quality="0"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Corsair Sword</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="conditionEnemyLowLife" boolean="true"/><Input name="enemyEvasion" number="0"/>
+  </ConfigSet></Config>
+</PathOfBuilding>`,
+};
+
 /** Use the public stat-normalization export boundary without requiring a populated gem registry. */
 function normalizedModifierGolden(
   id: string,
@@ -183,6 +227,8 @@ function normalizedModifierGolden(
 }
 
 export const ORACLE_BENCHMARKS: OracleBenchmarkCase[] = [
+  reapBloodCharges,
+  vaalCleaveBuff,
   {
     id: 'poe1_round2_badge_overcapped_lightning_mana',
     title: 'PoE 1 — Badge of the Brotherhood with overcapped Lightning Resistance scaling Mana',

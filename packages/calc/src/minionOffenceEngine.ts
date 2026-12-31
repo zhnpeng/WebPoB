@@ -664,9 +664,30 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
   const spellFlags = hasSpellType ? ModFlag.Spell | ModFlag.Cast : 0;
   const areaFlag = minionSkillTypes?.includes('Area') ? ModFlag.Area : 0;
   const coldKeyword = minionSkillTypes?.includes('Cold') ? KeywordFlag.Cold : 0;
-  const flags = input.flags ?? ((minionBase.modFlags ?? defaultMinionFlags) | spellFlags | areaFlag);
+  const zombieSlam = definition?.id === 'poe1_raisezombiealtx' && input.gemInst?.skillMinionSkill === 2;
+  const flags = (input.flags ?? ((minionBase.modFlags ?? defaultMinionFlags) | spellFlags | areaFlag)) |
+    (zombieSlam ? ModFlag.Area : 0);
   const kwFlags = input.keywordFlags ?? ((minionBase.keywordFlags ?? defaultMinionKwFlags) |
     (hasSpellType ? KeywordFlag.Spell : 0) | coldKeyword);
+  if (zombieSlam) {
+    const context = minionDb.getEvalContext();
+    minionDb.setEvalContext({ ...context, skillId: 'ZombieSlam', skillName: 'Slam', summonSkillName: definition.name.en });
+    const source = 'Minion: Slam';
+    minionDb.addMods([
+      { name: 'Damage', type: 'MORE', value: 50, flags: 0, keywordFlags: 0, source },
+      { name: 'Speed', type: 'MORE', value: -25, flags: 0, keywordFlags: 0, source },
+    ]);
+  }
+  if (game === 'poe1' && minionDb.flag('Condition:Adrenaline', flags, kwFlags)) {
+    minionDb.setCondition('Adrenaline', true);
+    const effect = Math.max(0, (1 + minionDb.sum('INC', ['AdrenalineEffect', 'BuffEffectOnSelf']) / 100) * minionDb.more('AdrenalineEffect'));
+    const source = 'Adrenaline';
+    minionDb.addMods([
+      { name: 'Damage', type: 'INC', value: Math.floor(100 * effect), flags: 0, keywordFlags: 0, source },
+      { name: 'Speed', type: 'INC', value: Math.floor(25 * effect), flags: 0, keywordFlags: 0, source },
+      { name: 'PhysicalDamageReduction', type: 'BASE', value: Math.floor(10 * effect), flags: 0, keywordFlags: 0, source },
+    ]);
+  }
   if (game === 'poe2') {
     const ctx = minionDb.getEvalContext();
     minionDb.setEvalContext({ ...ctx, actorStats: { ...ctx.actorStats, parent: input.playerDb?.getEvalContext().stats ?? {} } });
@@ -1191,7 +1212,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     speedExact = Math.min(speedExact, 1 / cooldown);
   }
 
-  const selectedMinionCooldown = game === 'poe1' ? Number(input.skillData?.minionCooldown ?? 0) : 0;
+  const selectedMinionCooldown = zombieSlam ? 6 : game === 'poe1' ? Number(input.skillData?.minionCooldown ?? 0) : 0;
   if (selectedMinionCooldown > 0) {
     speedExact = Math.min(speedExact,
       Math.max(0.01, 1 + minionDb.sum('INC', 'CooldownRecovery', flags, kwFlags) / 100) *

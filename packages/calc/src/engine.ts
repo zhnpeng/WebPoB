@@ -280,12 +280,18 @@ function finishPreparedCalculation(build: Build, setup: CalcSetupResult, def: Ca
   const reconciledAllies = summarizeAllyPresence(build, allyBundle.allies, allyBundle.hasCompanionActive);
   const reconciledPresence = applyAllyPresenceOverrides(build, reconciledAllies);
   const initialPresence = setup.allyPresence;
-  if (reconciledPresence.effectiveNearbyAllies !== initialPresence.effectiveNearbyAllies ||
+  const companionshipLife = build.game === 'poe1' && setup.db.sum('BASE', 'takenFromMinionBeforeYou') > 0
+    ? allyBundle.allies.find(ally => ally.activeCount > 0 &&
+      ally.supportGems.some(support => support.gemId === 'poe1_supportcompanionship') &&
+      !getGemById('poe1', ally.gemId)?.skillTypes?.includes('MinionsAreUndamagable'))?.life
+    : undefined;
+  if (companionshipLife || reconciledPresence.effectiveNearbyAllies !== initialPresence.effectiveNearbyAllies ||
       reconciledPresence.allyInPresence !== initialPresence.allyInPresence ||
       reconciledPresence.hasCompanion !== initialPresence.hasCompanion ||
       reconciledPresence.companionInPresence !== initialPresence.companionInPresence) {
     // Defence writes derived mods into setup.db. Rebuild setup before recalculating them.
     setup = runCalcSetup(build, { reconciledAllies });
+    if (companionshipLife) setup.db.setStat('TotalMinionLife', companionshipLife);
     def = runCalcDefence(build, setup);
     coverage = undefined;
     allyBundle = computeAllySummariesAndAggregates(build, setup, def);

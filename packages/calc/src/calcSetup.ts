@@ -48,6 +48,7 @@ import {
 } from './multiPartAndMetaRuntime.js';
 import { computePoe2BlasphemyCurseMultiplier } from './offenceUpgrade.js';
 import { injectCompiledGemMods } from './skillActorRuntime.js';
+import { canSupportActiveSkill } from './supportCompatibility.js';
 import {
   FESTERING_WOUNDS_RAW_KEYS, getRawFesteringWoundsStacks, isPoe2FesteringWoundsTreeSupported, normalizeFesteringWoundsStacks,
 } from './poe2/festeringWoundsPoe2.js';
@@ -1343,6 +1344,19 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
   }
   if (build.game === 'poe2') {
     db.setCondition('BlazingCritical', cfg.conditionBlazingCritical ?? Boolean(cfg.rawInputs?.conditionBlazingCritical));
+    const valour = Number(cfg.rawInputs?.multiplierValourStacks ?? cfg.rawInputs?.bannerValour ??
+      db.getEvalContext().multipliers.ValourStacks ?? 0);
+    db.setMultiplier('ValourStacks', Number.isFinite(valour) ? Math.max(0, valour) : 0);
+  } else {
+    const raw = cfg.rawInputs;
+    for (const [name, pobInput] of [
+      ['FreshMeatActive', 'freshMeatBuffs'],
+      ['InnervationActive', 'innervateInnervation'],
+      ['HolyRelicBoonActive', 'summonHolyRelicEnableHolyRelicBoon'],
+    ] as const) db.setCondition(name, Boolean(raw?.[`condition${name}`] ?? raw?.[pobInput]));
+    const siphoningTargets = Number(raw?.multiplierEnemyAffectedBySiphoningTrap ?? raw?.siphoningTrapAffectedEnemies ?? 0);
+    db.setMultiplier('EnemyAffectedBySiphoningTrap', Number.isFinite(siphoningTargets) ? Math.max(0, siphoningTargets) : 0);
+    db.setCondition('SiphoningTrapSiphoning', Boolean(raw?.conditionSiphoningTrapSiphoning ?? siphoningTargets > 0));
   }
   const auraEval = evaluateAurasAndWatchersEye({
     build: { ...build, skills: attackAuraSkills.filter((g) => g.source !== 'Mercenary') },
@@ -1983,6 +1997,50 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
     shieldLocalEs, slotAttrReqs, beltCharmSlots, charmEval, corruptedEquippedCount,
     tree, uniqueGearResult,
   });
+  if (build.game === 'poe1' && (cfg.rawInputs?.conditionOnlyMinion || attackAuraSkills.some(group =>
+    group.enabled && group.gems.some(gem => gem.enabled && gem.gemId === 'poe1_supportcompanionship')))) {
+    const minionCounts = new Map<string, number>();
+    let companionship: { gem: GemDefinition; level: number } | undefined;
+    for (const group of attackAuraSkills) {
+      if (!group.enabled || (group.weaponSets?.length && !group.weaponSets.includes(build.activeWeaponSet)) ||
+          !isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game)) continue;
+      const minionGems = group.gems.flatMap(gem => {
+        const def = gem.enabled && gem.enableGlobal1 !== false && getGemById('poe1', gem.gemId);
+        return def && (def.minionBase || def.skillTypes?.includes('CreatesMinion')) ? [{ gem, def }] : [];
+      });
+      if (minionGems.length === 0) continue;
+      const linked = group.gems.find(gem => gem.enabled && gem.gemId === 'poe1_supportcompanionship');
+      const support = linked && getGemById('poe1', linked.gemId);
+      const item = group.slot ? build.items[build.equipped[group.slot] ?? ''] : undefined;
+      const socketed = item ? parseSocketedGemBonuses([...item.implicits, ...item.explicits]) : [];
+      if (support && linked && minionGems.some(({ def }) => canSupportActiveSkill(support, def))) {
+        const level = linked.level + resolveGemBonuses(support, db, socketed).levelBonus;
+        if (!companionship || level > companionship.level) companionship = { gem: support, level };
+      }
+      for (const { gem, def } of minionGems) {
+        const stat = def.minionBase?.limitStat;
+        const key = stat ?? def.id;
+        const bonus = resolveGemBonuses(def, db, socketed);
+        const level = Math.max(1, Math.min(40, gem.level + bonus.levelBonus));
+        const mods = resolveGemLevelEntry(def, level)?.compiledMods ?? def.compiledMods ?? [];
+        const gemLimit = Number(mods.find(mod => mod.name === stat && mod.type === 'BASE')?.value ?? def.minionBase?.baseLimit ?? 1);
+        const qualityLimit = Number(def.qualityCompiledMods?.find(mod => mod.name === stat && mod.type === 'BASE')?.value ?? 0) *
+          (gem.quality + bonus.qualityBonus);
+        const count = stat ? db.override(stat) ?? Math.max(0, Math.floor(gemLimit + qualityLimit + db.calcStat(stat).total)) : 1;
+        minionCounts.set(key, Math.max(count, minionCounts.get(key) ?? 0));
+      }
+    }
+    const total = [...minionCounts.values()].reduce((sum, count) => sum + count, 0);
+    const configured = Number(cfg.rawInputs?.multiplierSummonedMinion ?? 0);
+    const only = Boolean(cfg.rawInputs?.conditionOnlyMinion) || (configured > 0 ? configured : total) === 1;
+    db.setCondition('OnlyMinion', only);
+    auraMinionDb.setCondition('OnlyMinion', only);
+    if (companionship) {
+      const mods = resolveGemLevelEntry(companionship.gem, companionship.level)?.compiledMods ?? companionship.gem.compiledMods ?? [];
+      injectCompiledGemMods(db, auraEnemyDb, auraMinionDb, mods.filter(mod => mod.target === 'player'),
+        'Support Buff: Companionship', { game: 'poe1' });
+    }
+  }
 
   if (preUniqueRes.crystallisedOmniscienceActive) {
     resolveCrystallisedOmniscience(db, preUniqueRes, {

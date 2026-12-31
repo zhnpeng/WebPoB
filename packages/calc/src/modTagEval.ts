@@ -181,6 +181,18 @@ function evalSingleConditionVar(varExpr: string, ctx?: ModEvalContext): boolean 
     return Number.isFinite(thresh) && resolveSkillDistance(ctx) < thresh;
   }
   if (!ctx) return false;
+  if (varExpr.startsWith('SkillName:')) {
+    const wanted = varExpr.slice('SkillName:'.length).trim().toLowerCase();
+    return [ctx.skillName, ctx.summonSkillName, ...(ctx.skillNameAliases ?? [])].some(name => {
+      const actual = name?.toLowerCase();
+      const base = actual?.replace(/^vaal /, '');
+      return actual === wanted || base === wanted || Boolean(actual?.startsWith(`${wanted} of `) ||
+        base?.startsWith(`${wanted} of `));
+    });
+  }
+  if (varExpr.startsWith('SkillId:')) {
+    return ctx.skillId?.toLowerCase() === varExpr.slice('SkillId:'.length).trim().toLowerCase();
+  }
   if (varExpr === 'EnemyFireExposure' && ctx.conditions.CanApplyFireExposure === false) return false;
   if (varExpr === 'EnemyColdExposure' && ctx.conditions.CanApplyColdExposure === false) return false;
   if (varExpr === 'EnemyLightningExposure' && ctx.conditions.CanApplyLightningExposure === false) {
@@ -192,22 +204,6 @@ function evalSingleConditionVar(varExpr: string, ctx?: ModEvalContext): boolean 
     return ctx.multipliers.NearbyRareOrUniqueEnemies <= 1;
   }
   if (ctx.conditions[varExpr]) return true;
-  if (varExpr.startsWith('MultiplierThreshold:')) {
-    const parts = varExpr.split(':');
-    const name = parts[1] ?? '';
-    const thresh = Number(parts[2] ?? 0);
-    const upper = parts[3] === 'upper';
-    const val = resolveThresholdValue(name, ctx, false);
-    return upper ? val <= thresh : val >= thresh;
-  }
-  if (varExpr.startsWith('StatThreshold:')) {
-    const parts = varExpr.split(':');
-    const name = parts[1] ?? '';
-    const thresh = Number(parts[2] ?? 0);
-    const upper = parts[3] === 'upper';
-    const val = resolveThresholdValue(name, ctx, true);
-    return upper ? val <= thresh : val >= thresh;
-  }
   if (varExpr.startsWith('AffectedBy')) {
     const rest = varExpr.slice('AffectedBy'.length);
     if (rest.includes('Of')) {
@@ -777,6 +773,7 @@ function resolveThresholdValue(name: string, ctx: ModEvalContext, preferStat: bo
   const alias = STAT_ALIASES[name];
   if (preferStat) {
     if (ctx.stats[name] !== undefined) return ctx.stats[name];
+    if (name === 'Chain') return 0;
     if (alias && ctx.stats[alias] !== undefined) return ctx.stats[alias];
     if (ctx.multipliers[name] !== undefined) return ctx.multipliers[name];
     if (alias && ctx.multipliers[alias] !== undefined) return ctx.multipliers[alias];
@@ -792,8 +789,18 @@ function resolveThresholdValue(name: string, ctx: ModEvalContext, preferStat: bo
 }
 
 function evalConditionVar(varExpr: string, ctx?: ModEvalContext): boolean {
+  const encoded = /^(MultiplierThreshold|StatThreshold):([^:]+)(?::([^:|]+))?(?::(upper))?(?:\|(.*))?$/.exec(varExpr);
+  if (encoded) {
+    if (!ctx) return false;
+    if (ctx.conditions[varExpr]) return true;
+    const [, prefix, names = '', threshold = '0', bound, alternative] = encoded;
+    const value = names.split('|').reduce((sum, name) =>
+      sum + resolveThresholdValue(name.trim(), ctx, prefix === 'StatThreshold'), 0);
+    const passes = bound === 'upper' ? value <= Number(threshold) : value >= Number(threshold);
+    return passes || Boolean(alternative && evalConditionVar(alternative.trim(), ctx));
+  }
   if (varExpr.includes('|')) {
-    return varExpr.split('|').some((part) => evalSingleConditionVar(part.trim(), ctx));
+    return varExpr.split('|').some((part) => evalConditionVar(part.trim(), ctx));
   }
   return evalSingleConditionVar(varExpr, ctx);
 }

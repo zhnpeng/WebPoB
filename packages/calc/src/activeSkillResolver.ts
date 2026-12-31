@@ -26,7 +26,7 @@ import {
 import { isMartialArtistSkill, martialArtistOption } from './poe2/martialArtistRuntime.js';
 import { isPoe2SpectreOrCompanionGemId, resolveBoundPoe2SummonGemId } from './poe2/poe2SpectreOffence.js';
 import { ModDB } from './modDb.js';
-import { isMinionSupportCombatStat } from './actorBusRuntime.js';
+import { isMinionSupportCombatStat, isReaperMinionPenalty } from './actorBusRuntime.js';
 import { parseModLines } from './modParser.js';
 import { primePoe1GolemCounts, primePoe2ArmourBreakConditions } from './setupConfigAndCharges.js';
 import {
@@ -1514,24 +1514,6 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         enhanceQualityBonus += Math.max(0, effSupLevel - 1) * 8;
         continue;
       }
-      if (build.game === 'poe1' && lower === 'rage') {
-        const maxRage = Math.max(0, 30 + Math.round(baseBuses.playerDb.sum('BASE', 'MaximumRage')));
-        const activeRage = Math.min(maxRage, Math.max(0, Math.round(build.config.rage ?? 0)));
-        if (activeRage >= 10) {
-          const rageAs = Math.floor((effSupLevel + 19) / 2);
-          skillDb.addMod({
-            name: 'Speed',
-            type: 'INC',
-            value: rageAs,
-            flags: ModFlag.Attack,
-            keywordFlags: 0,
-            source: `Support: Rage (Lv.${effSupLevel}, >=10 Rage)`,
-          });
-        }
-        applyGemQualityStats(def, effSupQuality, 'Support', supSock.qualBonus);
-        continue;
-      }
-
       if (build.game === 'poe2' && lower === 'innervate' && skillDb.flag('InnervateBuffApplied')) continue;
       // Exceptional attack supports store their nominal level in the base
       // record (usually level 3), omitting it from the compact level map.
@@ -1652,12 +1634,12 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
                   return cm;
                 })
               : supCmods;
-        const evalMultsForSup = skillDb.getEvalContext().multipliers;
         const adjustedSupCmods =
           build.game === 'poe2'
             ? baseAdjustedSupCmods.filter((cm) => {
                 // These buffs belong to the global buff and companion collectors.
-                if (cm.target === 'player' && (def.id === 'poe2_blazingcriticalsupport' || def.id === 'poe2_loyaltysupport')) return false;
+                if (cm.target === 'player' && (def.id === 'poe2_blazingcriticalsupport' || def.id === 'poe2_loyaltysupport' ||
+                    /^poe2_refractionsupport(?:two)?$/.test(def.id))) return false;
                 // Avoid double-applying target='player' support buffs (e.g. Ice Bite I/II) already propagated via applyAuraAndBuffSkills
                 if (
                   cm.target === 'player' &&
@@ -1673,25 +1655,6 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
                 ) {
                   return false;
                 }
-                for (const tg of cm.tags ?? []) {
-                  if (tg.type === 'Condition' && typeof tg.var === 'string' && tg.var.startsWith('MultiplierThreshold:')) {
-                    const parts = tg.var.split(':');
-                    const mVar = parts[1];
-                    // Presence is resolved after supports and skill actors; keep
-                    // its dynamic threshold until the damage pass evaluates it.
-                    if (mVar === 'MinionPresenceCount') continue;
-                    const thresh = Number(parts[2] ?? 0);
-                    if (mVar && Number.isFinite(thresh)) {
-                      const curVal =
-                        mVar === 'Rage'
-                          ? Math.max(evalMultsForSup.Rage ?? 0, Math.round(build.config.rage ?? 0))
-                          : (evalMultsForSup[mVar] ?? 0);
-                      const ok = curVal >= thresh;
-                      skillDb.setCondition(tg.var, ok);
-                      if (!ok) return false;
-                    }
-                  }
-                }
                 return true;
               })
             : build.game === 'poe1' && /^(?:awakened |greater )?multistrike$/.test(lower) &&
@@ -1706,7 +1669,12 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
           ? adjustedSupCmods.map(cm => resolveDynamicSupportModFlags(cm,
               activeIsAttackForSup, activeIsSpellForSup, def))
           : adjustedSupCmods;
-        injectCompiledGemMods(skillDb, groupEnemyDb, groupMinionDb, dynamicAdjustedSupCmods, supSrc, {
+        const globalPlayerSupport = def.id === 'poe1_supportinnervate' || def.id === 'poe1_supportcompanionship';
+        const globalSupportSource = `Support Buff: ${def.name.en}`;
+        const routedSupportMods = globalPlayerSupport ? dynamicAdjustedSupCmods.filter(mod =>
+          mod.target !== 'player' || !skillDb.entriesByPrefix(mod.name).some(([name, mods]) => name === mod.name &&
+            mods.some(existing => existing.source === globalSupportSource))) : dynamicAdjustedSupCmods;
+        injectCompiledGemMods(skillDb, groupEnemyDb, groupMinionDb, routedSupportMods, supSrc, {
           game: build.game,
         });
         // Route skill-targeted support combat mods into groupMinionDb for minion active skills
@@ -1925,10 +1893,17 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     const activeCmods = (
       (hasPartOverride || activeDef.id === 'poe2_radiance') && resolvedPartStats.compiledMods.length > 0
         ? resolvedPartStats.compiledMods
-        : (chosenLevelEntry?.compiledMods ?? activeDef.compiledMods))?.filter((mod) =>
-          build.game !== 'poe1' || mod.target !== 'player' ||
-          !skillDb.calcStat(mod.name).sources.some((source) =>
-            source.source.toLowerCase().startsWith(`aura/buff: ${chosen.def.name.en.toLowerCase()}`)))
+        : (chosenLevelEntry?.compiledMods ?? activeDef.compiledMods))?.filter((mod) => {
+        if (build.game === 'poe1' && (isReaperMinionPenalty(mod) || (mod.target === 'minion' &&
+          mod.tags?.some(tag => tag.type === 'Condition' && tag.var === 'HolyRelicBoonActive')))) return false;
+        if (mod.target !== 'player') return true;
+        const source = `Aura/Buff: ${chosen.def.name.en}`;
+        if (build.game === 'poe1') return !skillDb.calcStat(mod.name).sources.some(existing =>
+          existing.source.toLowerCase().startsWith(source.toLowerCase()));
+        return !['poe2_manatempest', 'poe2_manabattery', 'poe2_attrition'].includes(chosen.def.id) ||
+          !skillDb.entriesByPrefix(mod.name).some(([name, mods]) => name === mod.name && mods.some(existing =>
+            existing.source === source || existing.source.startsWith(`${source} (`)));
+      })
       .map((mod) => build.game === 'poe1' && chosen.def.id === 'poe1_shieldcharge' &&
         mod.tags?.some((tag) => tag.type === 'Condition' && tag.var === 'DistanceRamp')
         ? { ...mod, flags: ModFlag.Hit, tags: mod.tags.map((tag) =>

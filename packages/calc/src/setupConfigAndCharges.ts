@@ -626,6 +626,23 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       0,
   );
   db.setStat('PiercedCount', Math.max(0, Number.isFinite(piercedCount) ? piercedCount : 0));
+  if (build.game === 'poe2') {
+    for (const [input, stat] of [['skillChainCount', 'ChainCount'], ['skillForkCount', 'ForkedCount']] as const) {
+      const count = configCount(cfg, input);
+      if (count !== undefined) db.addMod({ name: stat, type: 'BASE', value: count, flags: 0, keywordFlags: 0, source: 'Config' });
+    }
+    const presence = configCount(cfg, 'enemyMultiplierEnemyPresenceSeconds') ?? configCount(cfg, 'multiplierEnemyPresenceSeconds') ?? 0;
+    db.setMultiplier('EnemyPresenceSeconds', presence);
+    auraEnemyDb.setMultiplier('EnemyPresenceSeconds', presence);
+  } else {
+    const bloodMax = Math.max(0, 5 + db.sum('BASE', 'BloodChargesMax'));
+    const blood = cfg.rawInputs?.useBloodCharges === false ? 0 : Math.min(bloodMax,
+      configCount(cfg, 'overrideBloodCharges') ?? configCount(cfg, 'multiplierBloodCharges') ?? bloodMax);
+    db.setMultiplier('BloodCharge', blood);
+    db.setStat('BloodChargesMax', bloodMax);
+    db.setMultiplier('SteelShardConsumed', Math.min(12,
+      configCount(cfg, 'multiplierSteelShardConsumed') ?? configCount(cfg, 'shardsConsumed') ?? 0));
+  }
   const configuredStats = db.getEvalContext().stats;
   db.setStat('Rampage', configCount(cfg, 'multiplierRampage') ?? configCount(cfg, 'multiplierRampageKills') ?? configuredStats.Rampage ?? 0);
   db.setStat('ManaSpentRecently', configCount(cfg, 'multiplierManaSpentRecently') ?? configuredStats.ManaSpentRecently ?? 0);
@@ -1855,16 +1872,9 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     explicitEnduranceCharges: attackChargeOverride('Endurance', cfg.enduranceCharges),
     baseMaxRage,
     extraMaxRage: db.sum('BASE', 'MaximumRage'),
-    useRage: Boolean(
-      (cfg.rage && cfg.rage > 0) ||
-        (typeof cfg.rawInputs?.multiplierRage === 'number' && cfg.rawInputs.multiplierRage > 0),
-    ),
-    explicitRage:
-      cfg.rage && cfg.rage > 0
-        ? cfg.rage
-        : typeof cfg.rawInputs?.multiplierRage === 'number' && Number.isFinite(cfg.rawInputs.multiplierRage)
-          ? cfg.rawInputs.multiplierRage
-          : cfg.rage,
+    useRage: cfg.rawInputs?.useRage !== false && Boolean(cfg.rawInputs?.useRage || (cfg.rage ?? 0) > 0 ||
+      (configCount(cfg, 'multiplierRage') ?? configCount(cfg, 'rageCount') ?? 0) > 0),
+    explicitRage: (cfg.rage ?? 0) > 0 ? cfg.rage : configCount(cfg, 'multiplierRage') ?? configCount(cfg, 'rageCount'),
   });
 
   const maxPower =

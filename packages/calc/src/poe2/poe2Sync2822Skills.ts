@@ -1,7 +1,7 @@
 import type { Build, BuildConfig, CalcDefenceOutput, DamageType, GemLevelStats } from '@webpob/core';
 import { getRuleset } from '@webpob/data';
 import type { ModDB } from '../modDb.js';
-import { poe2FlaskMaxCharges, poe2FlaskRecovery, poe2FlaskResource } from './poe2GuardAndFlasks.js';
+import { poe2FlaskFitsSlot, poe2FlaskMaxCharges, poe2FlaskRecovery, poe2FlaskResource } from './poe2GuardAndFlasks.js';
 
 const DAMAGE_TYPES: readonly DamageType[] = ['Physical', 'Lightning', 'Cold', 'Fire', 'Chaos'];
 
@@ -237,6 +237,12 @@ export function primePoe2SkillConfig(input: {
   }
   // Preserve the tagged modifier for conditions supplied later by the skill.
   if (!db.flag('Condition:CanGainDarkWhispers')) primePoe2DarkWhispers(cfg, db);
+  for (const [slot, index] of [['Flask 1', 1], ['Flask 2', 2]] as const) {
+    const item = build.items[build.equipped[slot] ?? ''];
+    const resource = item && poe2FlaskResource(item);
+    if (!item || !resource || !poe2FlaskFitsSlot(build, slot, item)) continue;
+    db.setStat(`${resource}Flask${index}MaxCharges`, poe2FlaskMaxCharges(item));
+  }
   let usedLife = false;
   let usedMana = false;
   for (const slot of flaskEval.activeSlots) {

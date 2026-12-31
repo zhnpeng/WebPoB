@@ -2915,11 +2915,16 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       overkill,
     };
   };
+  const configuredMinionLife = Number(rawConfig.TotalMinionLife ?? NaN);
+  const minionLife = isPoe1 ? db.override('TotalMinionLife') ?? (Number.isFinite(configuredMinionLife)
+    ? configuredMinionLife : db.getEvalContext().stats.TotalMinionLife ?? (Number(rawConfig.minionPactLife) || 0)) : 0;
   const initialPools = {
     wardRemaining: wardPool, guardRemaining: guardPool, manaRemaining: defence.manaUnreserved,
     lifeRemaining: lifePool, esRemaining: esRecoveryCap, nightguardRemaining: nightguardUnreserved,
     darknessRemaining: legacyDarknessAbsorbPool, frostShieldRemaining: frostShieldPool,
+    minionRemaining: Number.isFinite(minionLife) ? Math.max(0, minionLife) : 0,
   };
+  const minionRedirect = isPoe1 ? clamp(db.sum('BASE', 'takenFromMinionBeforeYou'), 0, 100) / 100 : 0;
   const depletePools = (damage: readonly number[], hits: number, allowNightguard = true, state = initialPools,
     bypass = esBypass) => {
     const { wardRemaining: wardPool, guardRemaining: guardPool, lifeRemaining: lifePool,
@@ -2927,8 +2932,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const esProtectingLife = eldritchBattery ? 0 : state.esRemaining;
     const esProtectingMana = eldritchBattery ? state.esRemaining : 0;
     const perHit = damage.reduce((sum, value) => sum + value, 0);
-    const frostShieldAbsorbed = Math.min(state.frostShieldRemaining, perHit * hits * frostShieldRate);
-    const afterFrostShield = Math.max(0, perHit * hits - frostShieldAbsorbed);
+    const minionAbsorbed = Math.min(state.minionRemaining, perHit * hits * minionRedirect);
+    const afterMinion = perHit * hits - minionAbsorbed;
+    const frostShieldAbsorbed = Math.min(state.frostShieldRemaining, afterMinion * frostShieldRate);
+    const afterFrostShield = Math.max(0, afterMinion - frostShieldAbsorbed);
     let wardAbsorbed = 0;
     if (isPoe1 && hits > 0 && wardPool > 0 && perHit > 0) {
       const singleWard = Math.min(afterFrostShield / hits * (1 - wardBypass), wardPool);
@@ -2976,6 +2983,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         wardRemaining: rw.ward,
         guardRemaining: guardPool - (afterWard - afterGuard),
         frostShieldRemaining: state.frostShieldRemaining - frostShieldAbsorbed,
+        minionRemaining: state.minionRemaining - minionAbsorbed,
         esRemaining: nightguard ? state.esRemaining : rw.es + rw.manaEs,
         manaRemaining: rw.mana,
         lifeRemaining: nightguard ? lifePool : rw.life,
@@ -3020,6 +3028,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       wardRemaining: isPoe1 && wardAbsorbed > 0 && !persistentWard ? 0 : wardPool - runicWardLoss,
       guardRemaining: guardPool - (afterWard - afterGuard),
       frostShieldRemaining: state.frostShieldRemaining - frostShieldAbsorbed,
+      minionRemaining: state.minionRemaining - minionAbsorbed,
       esRemaining: nightguard ? state.esRemaining : remainingEs + manaEs,
       manaRemaining: state.manaRemaining - manaSpent,
       lifeRemaining: nightguard ? lifePool : Math.max(0, lifePool - (lifeLoss - runicWardLoss)),
@@ -3906,6 +3915,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           ...pools,
           guardRemaining: result.guardRemaining,
           frostShieldRemaining: Math.floor(result.frostShieldRemaining),
+          minionRemaining: Math.floor(result.minionRemaining),
           lifeRemaining: Math.min(lifePool, Math.floor(result.lifeRemaining) + lifeGain),
           manaRemaining: Math.min(defence.manaUnreserved, Math.floor(result.manaRemaining) + manaGain),
           esRemaining: Math.min(esRecoveryCap, Math.floor(result.esRemaining) + shieldGain),

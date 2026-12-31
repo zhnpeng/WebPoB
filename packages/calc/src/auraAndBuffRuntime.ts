@@ -42,7 +42,7 @@ import { parseModLines } from './modParser.js';
 import { evaluatePoe2UnbakedSocketedRunes } from './timelessAndTattooRuntime.js';
 import { applyPoe1AnimateGuardianBuffs } from './poe1/animateGuardianRuntime.js';
 
-import { injectCompiledGemMods } from './actorBusRuntime.js';
+import { injectCompiledGemMods, isReaperMinionPenalty } from './actorBusRuntime.js';
 import {
   collectCleanItemLines,
   hasStatSource,
@@ -1246,6 +1246,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   let poe2IceBiteOnMain = false;
   let poe2IceBiteBest: { def: GemDefinition; effLevel: number; tier: number } | null = null;
   const poe2PersistentSupFamilyBest = new Map<string, { def: GemDefinition; effLevel: number; tier: number }>();
+  let innervation: { def: GemDefinition; level: number } | undefined;
   const poe2OnHitSupportBuffs = new Map<string, { mod: CompiledGemMod; source: string }>();
   const collectPoe2OnHitSupportBuff = (def: GemDefinition, level: number, family: string) => {
     for (const compiled of resolveAuraLevelCompiledMods(def, level) ?? []) {
@@ -1672,6 +1673,11 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         (color === 'G' ? diallaGreenQuality : 0));
       const supStats = resolveAuraLevelStats(supDef, effSupLevel);
       applySupportByName(supDef.name.en, effSupLevel, effSupQuality, supStats);
+      if (build.game === 'poe1' && supDef.id === 'poe1_supportinnervate' &&
+          (!innervation || effSupLevel > innervation.level) && group.gems.some(gem => {
+            const active = gem.enabled && gem.enableGlobal1 !== false ? lookupGem('poe1', gem.gemId) : undefined;
+            return active?.category === 'active' && canSupportActiveSkill(supDef, active);
+          })) innervation = { def: supDef, level: effSupLevel };
       if (build.game === 'poe2') {
         if (supDef.compiledMods?.some((mod) => mod.name === 'CursesIgnoreCurseLimit' && mod.value === true)) {
           groupCursesIgnoreLimit = true;
@@ -1715,6 +1721,16 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
                 poe2IceBiteBest = { def: supDef, effLevel: effSupLevel, tier };
               }
             }
+          }
+        } else if (supNameL === 'refraction i' || supNameL === 'refraction ii') {
+          const bannerActive = group.gems.some(gem => {
+            const active = gem.enabled && gem.enableGlobal1 !== false ? lookupGem('poe2', gem.gemId) : undefined;
+            return active && supportsBanner(active) && canSupportActiveSkill(supDef, active) &&
+              isPoe2BannerActive(undefined, build.config.rawInputs?.bannerPlanted, playerDb.getEvalContext().conditions.BannerPlanted);
+          });
+          const tier = supNameL === 'refraction ii' ? 2 : 1;
+          if (bannerActive && tier > (poe2PersistentSupFamilyBest.get('refraction')?.tier ?? 0)) {
+            poe2PersistentSupFamilyBest.set('refraction', { def: supDef, effLevel: effSupLevel, tier });
           }
         } else if (resolvePoe2PersistentSupFamily(supNameL)) {
           poe2PersistentPlayerSupportMods.push({ def: supDef, effLevel: effSupLevel, effQuality: effSupQuality });
@@ -1910,9 +1926,8 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
 
       const subGems: Array<{ def: GemDefinition; fromVaalGem: boolean }> = [];
       if (build.game === 'poe1' && /^Vaal\s+/i.test(rawDef.name.en)) {
-        // In PoB 1 SkillsTab/CalcSetup, Vaal aura/buff gems list Base skill as [1] (enableGlobal1, default ON)
-        // and the temporary Vaal active skill as [2] (enableGlobal2, default OFF unless explicitly true).
-        const vaalFirst = rawDef.name.en === 'Vaal Blight';
+        // Cleave and Blight put the Vaal buff in the primary granted-effect slot.
+        const vaalFirst = rawDef.name.en === 'Vaal Blight' || /^poe1_vaalcleave(?:altx)?$/.test(rawDef.id);
         if ((vaalFirst ? gemInst.enableGlobal2 : gemInst.enableGlobal1) !== false) {
           const baseName = rawDef.name.en
             .replace(/^Vaal\s+Impurity\s+of\s+/i, 'Purity of ')
@@ -2128,7 +2143,11 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           !hasGlobalEffectCmod &&
           (isSmiteBuff || tags.has('aura') || (isPoe1ItemSkill && skillTypes.has('aura')) ||
             (def.manaReservationPct ?? 0) > 0 || canonicalAuraName !== null);
+        const isReaperBuff = build.game === 'poe1' && Boolean(def.compiledMods?.some(isReaperMinionPenalty));
         const isGlobalBuff =
+          isReaperBuff ||
+          (build.game === 'poe1' && ['vaal cleave', 'vaal cleave of rage', 'siphoning trap', 'summon holy relic'].includes(lowerGemName)) ||
+          (build.game === 'poe2' && ['mana tempest', 'mana battery', 'attrition'].includes(lowerGemName)) ||
           (build.game === 'poe1' && lowerGemName === 'vaal blight') ||
           isItemGuard ||
           (build.game === 'poe1' && (tags.has('buff') || (isPoe1ItemSkill && skillTypes.has('buff'))) &&
@@ -2251,7 +2270,9 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           ignoresCurseLimit: groupCursesIgnoreLimit,
         };
 
-        const prev = deduped.get(def.id);
+        const buffId = isReaperBuff ? 'Summon Reaper debuff' :
+          /^poe1_vaalcleave(?:altx)?$/.test(def.id) ? 'Vaal Cleave buff' : def.id;
+        const prev = deduped.get(buffId);
         const multiplier = candidate.zeroSocketedReservation ? 0 : candidate.enlightenMult;
         const previousMultiplier = prev?.zeroSocketedReservation ? 0 : prev?.enlightenMult ?? 1;
         let bannerStrengthDifference = 0;
@@ -2264,7 +2285,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         }
         if (!prev || (bannerStrengthDifference || candidate.effLevel - prev.effLevel ||
             previousMultiplier - multiplier || candidate.extraSpiritReservation - prev.extraSpiritReservation) > 0) {
-          deduped.set(def.id, candidate);
+          deduped.set(buffId, candidate);
         }
       }
     }
@@ -2396,6 +2417,10 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     }
   }
 
+  if (innervation) {
+    const mods = resolveAuraLevelCompiledMods(innervation.def, innervation.level)?.filter(mod => mod.target === 'player') ?? [];
+    injectCompiledGemMods(playerDb, enemyDb, minionDb, mods, 'Support Buff: Innervate', { game: 'poe1' });
+  }
   // Inject deduplicated PoE 2 Ice Bite & persistent support buffs (one highest-tier entry per family;
   // skip Ice Bite when already socketed on the main active skill group so engine.ts never double-counts it).
   if (build.game === 'poe2') {

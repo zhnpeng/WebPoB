@@ -799,6 +799,12 @@ export function coalesceSameGemQualityMoreMod(targetDb: ModDB, mod: Mod): boolea
   return false;
 }
 
+export function isReaperMinionPenalty(mod: CompiledGemMod): boolean {
+  return mod.target === 'minion' && mod.type === 'MORE' && typeof mod.value === 'number' && mod.value < 0 &&
+    (mod.name === 'Life' || mod.name === 'Damage') &&
+    Boolean(mod.tags?.some(tag => tag.type === 'Condition' && tag.var === 'SkillName:Summon Reaper'));
+}
+
 export function injectCompiledGemMods(
   skillDb: ModDB,
   enemyDb: ModDB,
@@ -851,6 +857,17 @@ export function injectCompiledGemMods(
       }
     }
 
+    const tags = cm.tags?.map(tag => {
+      if (opts.game === 'poe1' && isReaperMinionPenalty(cm) && tag.type === 'Condition' && tag.var === 'SkillName:Summon Reaper') {
+        return { ...tag, neg: true };
+      }
+      if (opts.game === 'poe2' && /^Multiplier:(?:Life|Mana)FlaskChargeConsumed$/.test(cm.name) &&
+          tag.type === 'Condition' && tag.var.startsWith('PercentStat:')) {
+        const [, stat, percentVar] = tag.var.split(':');
+        if (stat && percentVar) return { type: 'PercentStat' as const, stat, percentVar, floor: true };
+      }
+      return tag;
+    });
     const baseMod: Mod = {
       name: cm.name,
       type: cm.type,
@@ -859,7 +876,7 @@ export function injectCompiledGemMods(
       keywordFlags: cm.keywordFlags ?? 0,
       source: cm.source ?? source,
       ...(cm.condition ? { condition: cm.condition } : {}),
-      ...(cm.tags && cm.tags.length > 0 ? { tags: cm.tags } : {}),
+      ...(tags?.length ? { tags } : {}),
     };
 
     for (const mod of expandCanonicalCompiledMod(baseMod, cm.target)) {
