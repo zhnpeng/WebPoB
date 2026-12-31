@@ -113,11 +113,10 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
       mods: parseModLines(node.st ?? [], 'PoE 1 baseline', { game: 'poe1' }),
       lines: (node.st ?? []).map(line => parseModLine(line, 'PoE 1 baseline', { game: 'poe1' })),
     }));
-    // The PoE 1 Rounds 1–3 audit updated 204 nodes across mitigation, tinctures,
-    // reservation and cost scope, attack rage, and weapon hit and ailment flags.
-    // See poe1Round3OffenceAndMinions.test.ts for the corresponding node assertions.
+    // Since 45297c73, PoE 1 rules changed 24 stats on 20 nodes (staff and blind
+    // crit, weapon penetration, aggravated bleed) plus Ancestral Bond's packed text.
     expect(createHash('sha256').update(JSON.stringify(output)).digest('hex'))
-      .toBe('88a322fe4d505fbf1b08c25f486c9477023053947955c4352aa16c4c3bfae2b9');
+      .toBe('700b63213315e4ca3606a452da03f6d9766a28bfad93fcb2402b454fcc292b0b');
   });
   describe('F01 — Cadigan Forge canonical Ward', () => {
     it('emits canonical Ward with separate integer rounding and scales into defence.ward', () => {
@@ -369,6 +368,7 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
       const expected = parseModLines(node.st!, 'Wildsurge', { game: 'poe2' });
       expect(expected).toHaveLength(3);
       expect(parseModLines(node.sz!, 'Wildsurge', { game: 'poe2' })).toEqual(expected);
+      expect(parseModLines(node.sz![0]!.split('\n'), 'Wildsurge', { game: 'poe2' })).toEqual(expected);
       for (const header of ['風暴與植物法術：', '風暴和植物法術：']) {
         expect(parseModLines([
           header, '•造成的傷害總增 50%', '• 消耗總降 50%', '• 持續時間總降 75%',
@@ -377,6 +377,14 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
       expect(parseModLines([
         'Storm and Plant Spells:', '  deal 50% more damage', '  cost 50% less', '  have 75% less duration',
       ], 'Wildsurge', { game: 'poe2' })).toEqual(expected);
+    });
+
+    it('keeps independently translatable Chinese bullets under an unknown header', () => {
+      expect(parseModLines([
+        '未知法術：', '• 持續時間總降 75%', '10% increased Damage',
+      ], 'Unknown scope', { game: 'poe2' })).toEqual([
+        expect.objectContaining({ name: 'Damage', type: 'INC', value: 10 }),
+      ]);
     });
 
     it.each(['• ', '•', '· ', '● ', '▪ ', '‣ ', '- ', '  '])(

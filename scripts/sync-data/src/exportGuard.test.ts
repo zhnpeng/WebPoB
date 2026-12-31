@@ -330,14 +330,26 @@ return gems
       } else {
         const exported = await runProtectedLuaExport(options);
         expect(exported.counts.bases).toBeGreaterThanOrEqual(1780);
-        // Metadata variants sharing a granted effect occupy one identity key.
-        expect(exported.counts.gems).toBe(969);
+        // 970 upstream records plus the injected Vaal Spark variant.
+        expect(exported.counts.gems).toBe(971);
         expect(exported.counts.uniques).toBeGreaterThanOrEqual(420);
         const gems = JSON.parse(await fs.readFile(targets.gems, 'utf8')).gems;
-        // Both gem metadata records grant SparkPlayer, so sorted identity keying
-        // retains the later synthetic variant under that one granted effect.
-        expect(gems.SparkPlayer).toMatchObject({ en: 'Synthetic Vaal Spark',
-          gemId: 'Metadata/Items/Gems/SkillGemVaalSyntheticSpark', grantedEffectId: 'SparkPlayer' });
+        // The first gem keeps the effect key. Later variants retain their metadata keys.
+        expect(gems.SparkPlayer).toMatchObject({
+          en: 'Spark', gemId: 'Metadata/Items/Gems/SkillGemSpark', grantedEffectId: 'SparkPlayer',
+        });
+        const synthetic = 'Metadata/Items/Gems/SkillGemVaalSyntheticSpark';
+        expect(gems[synthetic]).toMatchObject({
+          en: 'Synthetic Vaal Spark', gemId: synthetic, grantedEffectId: 'SparkPlayer',
+        });
+        expect(gems.SupportEmpoweredSparksPlayer).toMatchObject({
+          en: 'Empowered Sparks I', gemId: 'Metadata/Items/Gems/SkillGemEmpoweredSparksSupport',
+          grantedEffectId: 'SupportEmpoweredSparksPlayer',
+        });
+        const empoweredTwo = 'Metadata/Items/Gems/SkillGemEmpoweredSparksSupportTwo';
+        expect(gems[empoweredTwo]).toMatchObject({
+          en: 'Empowered Sparks II', gemId: empoweredTwo, grantedEffectId: 'SupportEmpoweredSparksPlayer',
+        });
         expect(Object.keys(gems)).toHaveLength(exported.counts.gems);
         const xmlPath = path.join(dir, 'spark.xml');
         await fs.writeFile(xmlPath, `<?xml version="1.0"?>

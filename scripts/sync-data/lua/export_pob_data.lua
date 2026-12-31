@@ -822,7 +822,7 @@ end
 -- PoE 2 reuses enum values for renamed types. The reverse lookup built by
 -- pairs() can return either alias, so prefer the 1.0 names on both sides.
 local canonicalTypes = {}
-for name, id in pairs(SkillType) do
+for name, id in pairs(SkillType or {}) do
   if not canonicalTypes[id] or name < canonicalTypes[id] then canonicalTypes[id] = name end
 end
 if isPoe2 and type(SkillType) == "table" then

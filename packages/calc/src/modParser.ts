@@ -2928,9 +2928,10 @@ export function parseModLines(
   const flatLines: Array<{ index: number; text: string; indented: boolean }> = [];
   for (const [index, rawEntry] of lines.entries()) {
     if (typeof rawEntry !== 'string') continue;
-    // Translate a complete localized block before splitting it. This retains
-    // parent headers, bullet ownership and the boundaries of wrapped clauses.
+    // Translate complete localized blocks before splitting, but keep a standalone
+    // PoE 2 bullet intact until its parent header has determined its scope.
     const block = /[\u3400-\u9fff]/.test(rawEntry) && /[\n•]/.test(rawEntry)
+      && !(opts.game === 'poe2' && STRUCTURED_BULLET.test(rawEntry.trimStart()))
       ? normalizeStatLineToEn(rawEntry.replace(/\r?\n/g, ' '), opts.game) : rawEntry;
     const rawParts = (/[\u3400-\u9fff]/.test(block) ? rawEntry : block).split(/\r?\n/).filter(s => s.trim());
     const parts = rawParts.map(s => s.trim());
