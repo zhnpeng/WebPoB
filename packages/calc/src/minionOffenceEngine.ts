@@ -571,9 +571,11 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
   const fixedLevel = input.gemInst?.fromItem && definition?.reqLevels &&
     definition.reqLevels[0] > 0 && definition.reqLevels[0] === definition.reqLevels[1];
   const baseLevel = fixedLevel ? effLevel : minionBase.baseLevel ?? 20;
-  if (spider) {
+  // RavenousSwarmAttack grants global_poison_on_hit to the minion alone.
+  const swarm = game === 'poe2' && input.gemInst?.gemId === 'poe2_ravenousswarm';
+  if (spider || swarm) {
     minionDb.addMod({ name: 'PoisonChance', type: 'BASE', value: 100, flags: 0, keywordFlags: 0,
-      source: 'Minion: Viper Strike' });
+      source: swarm ? 'Minion: Ravenous Swarm' : 'Minion: Viper Strike' });
   }
   if (definition?.skillTypes?.includes('MinionsAreUndamagable')) {
     minionDb.setCondition('FullLife', true);
@@ -693,14 +695,17 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     minionDb.setEvalContext({ ...ctx, actorStats: { ...ctx.actorStats, parent: input.playerDb?.getEvalContext().stats ?? {} } });
     for (const [name, mods] of minionDb.entriesByPrefix('')) {
       for (const modifier of mods) {
-        if (typeof modifier.value !== 'number' || !modifier.source.endsWith('[Minion Offering]')) continue;
-        const offering = Object.keys(input.offeringSupportEffects ?? {}).find(name =>
-          modifier.source === `Aura/Buff: ${name} [Minion Offering]` ||
-          modifier.source.startsWith(`Aura/Buff: ${name} (`));
+        const prefix = 'mech:poe2.minion_offering:';
+        if (typeof modifier.value !== 'number' || (modifier.sourceId === undefined
+          ? !modifier.source.endsWith('[Minion Offering]') : !modifier.sourceId.startsWith(prefix))) continue;
+        const offering = modifier.sourceId === undefined
+          ? Object.keys(input.offeringSupportEffects ?? {}).find(name =>
+              modifier.source === `Aura/Buff: ${name} [Minion Offering]` || modifier.source.startsWith(`Aura/Buff: ${name} (`))
+          : getGemById('poe2', modifier.sourceId.slice(prefix.length))?.name.en;
         const supportEffect = offering ? input.offeringSupportEffects?.[offering] ?? 1 : 1;
         const effect = Math.max(0, supportEffect + (input.playerDb?.sum('INC', 'OfferingEffect') ?? 0) / 100);
         if (effect === 1) continue;
-        minionDb.addMod({ ...modifier, name, value: Math.floor(modifier.value * effect) - modifier.value, source: `${modifier.source} Buff/Offering effect` });
+        minionDb.addMod({ ...modifier, name, value: Math.floor(modifier.value * effect) - modifier.value, sourceId: 'mech:poe2.offering_effect', source: `${modifier.source} Buff/Offering effect` });
       }
     }
     if (minionDb.flag('Gigantic')) {
@@ -1044,6 +1049,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
   );
 
   const damageByType = emptyDamageRanges();
+  const ailmentRolls = emptyDamageRanges();
   const preMitigationHitByType: Record<DamageType, number> = {
     Physical: 0,
     Lightning: 0,
@@ -1166,6 +1172,8 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     const min = rawMin * finalMult;
     const max = rawMax * finalMult;
     const avg = (min + max) / 2;
+    // Overlapping poisons use the unrounded roll spread, before display rounding.
+    ailmentRolls[dt] = { min, max, average: avg };
     damageByType[dt] = { min: Math.round(min), max: Math.round(max), average: round2(avg) };
     totalAvgHit += avg;
   }
@@ -1244,17 +1252,20 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
 
   // Step I: Per-minion & Group Ailments (Poison / Bleed / Ignite / skillData DoTs)
   let ailmentEnemyDb = enemyDb;
+  const temporalChains = (mod: { sourceId?: string; source: string }) => mod.sourceId === undefined
+    ? /Temporal Chains/i.test(mod.source) : mod.sourceId === 'mech:poe1.temporal_chains';
   if (game === 'poe1' && enemyDb.entriesByPrefix('BuffExpireFaster').some(([, mods]) =>
-    mods.some((mod) => /Temporal Chains/i.test(mod.source)))) {
+    mods.some(temporalChains))) {
     // Current PoE 1 Temporal Chains scales its expiration modifier with curse
     // effect. Minions use that modifier without the legacy boss correction.
     ailmentEnemyDb = new ModDB();
     const curseEffect = Math.max(0, 1 + (input.playerDb?.sum('INC', 'CurseEffect') ?? 0) / 100);
     for (const [, mods] of enemyDb.entriesByPrefix('')) {
       for (const mod of mods) {
-        if (mod.source === 'Temporal Chains (Boss Curse Effect)') continue;
+        if (mod.sourceId === undefined ? mod.source === 'Temporal Chains (Boss Curse Effect)'
+          : mod.sourceId === 'mech:poe1.temporal_chains_boss_correction') continue;
         ailmentEnemyDb.addMod(mod.name === 'BuffExpireFaster' && mod.type === 'MORE' &&
-          typeof mod.value === 'number' && mod.value < 0 && /Temporal Chains/i.test(mod.source)
+          typeof mod.value === 'number' && mod.value < 0 && temporalChains(mod)
           ? { ...mod, value: -Math.floor(-mod.value * curseEffect) } : mod);
       }
     }
@@ -1268,7 +1279,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     baseDamageRangeByType: convertedBaseRange,
     baseDamagePacketsByType: packets,
     preMitigationHitByType,
-    hitDamageRangeByType: damageByType,
+    hitDamageRangeByType: ailmentRolls,
     flags,
     keywordFlags: kwFlags,
     speed: hitRate,

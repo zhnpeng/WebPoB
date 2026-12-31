@@ -360,7 +360,7 @@ const externalTags = {
     ],
     Multiplier: [
       // Skill caps, item-granted locust stacks and configured elemental rotation.
-      'DemonFlameMaximum', 'LocustStacks', 'StoicismCap',
+      'DemonFlameMaximum', 'LocustStacks',
       ...['Cold', 'Fire', 'Lightning'].map(element => `ElementalConflux${element}Effect`),
     ],
   },

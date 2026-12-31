@@ -151,6 +151,24 @@ describe('matrix classification', () => {
     expect(nanBase.reason).toMatch(/Non-finite baseline metric value/i);
   });
 
+  it('stores public Lua failure categories without the diagnostic text', () => {
+    const probe = { id: 'probe', game: 'poe1', mode: 'skills', name: 'Sample', pattern: 'Spell', xml: '<Build/>' } as const;
+    const record = { id: probe.id, ok: false, error: 'Data/Skills/act_str.lua:4694: missing parentSkill' };
+    const result = evaluate(probe, new Map([[probe.id, record]]));
+    expect(result.reason).toBe('LUA_PARENT_SKILL');
+    expect(baselineProbe(result).reasonCode).toBe('LUA_PARENT_SKILL');
+    expect(JSON.stringify(result)).not.toContain('act_str.lua');
+  });
+
+  it('rejects a matching support on the wrong observer carrier', () => {
+    const probe = { id: 'probe', game: 'poe1', mode: 'supports', name: 'Blessing', pattern: 'Aura',
+      xml: '<Build/>', carrierIds: ['Anger'], supportIds: ['SupportDivineBlessing'] } as const;
+    const record = { id: probe.id, ok: true, supports: ['SupportDivineBlessing'],
+      links: [{ skill: 'Wrath', support: 'SupportDivineBlessing' }] };
+    expect(evaluate({ ...probe, carrierIds: [...probe.carrierIds], supportIds: [...probe.supportIds] },
+      new Map([[probe.id, record]])).reason).toMatch(/did not apply/);
+  });
+
   it('rejects mismatched WebPoB baseline skill before reporting support ratios', () => {
     const baseXml = buildProbeXml('poe1', [{ gems: [{ effect, name: 'Fireball' }] }], { main: wand });
     const supXml = buildProbeXml('poe1', [{ gems: [{ effect, name: 'Fireball' }] }], { main: wand });

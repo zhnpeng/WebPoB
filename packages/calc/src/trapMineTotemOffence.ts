@@ -703,12 +703,13 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   if (
     build.game === 'poe1' &&
     skillDb.flag('Condition:Tailwind', flags, kwFlags) &&
-    !skillDb.calcStat('ActionSpeed', flags, kwFlags).sources.some((s) => s.source === 'Tailwind')
+    !skillDb.calcStat('ActionSpeed', flags, kwFlags).sources.some((s: { type: string; source: string; sourceId?: string }) =>
+      s.type === 'INC' && (s.sourceId === undefined ? /^Tailwind(?: \(|$)/.test(s.source) : s.sourceId === 'mech:poe1.tailwind'))
   ) {
     const twEff = skillDb.sum('INC', 'TailwindEffect', flags, kwFlags);
     const twVal = Math.floor(8 * Math.max(0, 1 + twEff / 100) + 1e-9);
     if (twVal > 0) {
-      skillDb.addMod({ name: 'ActionSpeed', type: 'INC', value: twVal, flags: 0, keywordFlags: 0, source: 'Tailwind' });
+      skillDb.addMod({ name: 'ActionSpeed', type: 'INC', value: twVal, flags: 0, keywordFlags: 0, source: 'Tailwind', sourceId: 'mech:poe1.tailwind' });
     }
   }
   const isTotemActionSpeed = build.game === 'poe1' && (proxyKwFlags & KeywordFlag.Totem) !== 0;
@@ -784,7 +785,9 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   // PoE 2 traps with `showAverage` (e.g. Cluster Trap) report Trap Throwing Speed rather than
   // capping Speed to `1 / effectiveCooldown` (matching PoB2 CalcOffence.lua:1892-1905).
   const skipPoe2AverageTrapCooldownCap =
-    build.game === 'poe2' && isTrapSkill && Boolean(activeSkillData?.showAverage);
+    build.game === 'poe2' && isTrapSkill && (Boolean(activeSkillData?.showAverage) ||
+      // The cooldown belongs to the throw, not its separately granted attack.
+      (effectiveSkillTypeSet.has('throwstrap') && !activeSkillData?.noDirectHit && isAttack));
   const cooldownDoesNotLimitSkillSpeed = skillDb.flag('CooldownDoesNotLimitSkillSpeed', flags, kwFlags);
   if (
     effCooldown &&
@@ -793,7 +796,10 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     !skipPoe2AverageTrapCooldownCap &&
     !cooldownDoesNotLimitSkillSpeed
   ) {
-    const cdr = Math.max(0, skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags));
+    // Payload reduces cooldown recovery. Negative increases lengthen the
+    // cooldown, subject to the same denominator floor as positive increases.
+    const recoveryInc = skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags);
+    const cdr = build.game === 'poe2' ? recoveryInc : Math.max(0, recoveryInc);
     const cdRepeats = Math.max(1, 1 + skillDb.sum('BASE', 'RepeatCount', flags, kwFlags));
     const cdrMore = Math.max(0.01, skillDb.more('CooldownRecovery', flags, kwFlags));
     let rawCooldownTime = rawEffCooldown / Math.max(0.01, (1 + cdr / 100) * cdrMore);

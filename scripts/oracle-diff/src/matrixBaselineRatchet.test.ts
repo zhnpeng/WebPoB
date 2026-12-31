@@ -23,8 +23,8 @@ describe('versioned Oracle matrix', () => {
     for (const game of games) expect(baseline.revisions[game]).toMatch(/^[a-f0-9]{40}$/);
     const files = games.flatMap(game => ['bases', 'classes', 'gems', 'passive-mods', 'stat-matcher',
       `tree-${baseline.treeVersions[game]}`, 'uniques'].map(name => `${game}-${name}.json`));
-    files.push('poe1-clusters.json', 'poe2-runes.json', 'poe2-spectres.json');
-    for (const file of ['i18n-item-templates.json', 'poe2-passive-mods-1_0.json', 'poe2-constants.json', 'poe1-constants.json']) {
+    files.push('poe1-clusters.json', 'poe2-runes.json', 'poe2-spectres.json', 'poe2-passive-mods-1_0.json');
+    for (const file of ['i18n-item-templates.json', 'poe2-constants.json', 'poe1-constants.json']) {
       if (existsSync(new URL(`../../../apps/web/public/data/${file}`, import.meta.url))) files.push(file);
     }
     expect(baseline.capabilities).toEqual(files.sort());
@@ -37,7 +37,11 @@ describe('versioned Oracle matrix', () => {
     const ids = new Set<string>();
     for (const probe of baseline.probes) {
       const { id, game, mode, status, metrics, maxRelErrPct } = probe;
-      if (Object.keys(probe).sort().join() !== 'game,id,maxRelErrPct,metrics,mode,status' ||
+      const keys = 'game,id,maxRelErrPct,metrics,mode,' + (status === 'ERROR' ? 'reasonCode,' : '') + 'status';
+      if (status === 'ERROR' && !/^LUA_(TRIGGER_CHANCE|PARENT_SKILL|MAIN_SKILL|MIRAGE_SOURCE|TRIGGER_SOURCE|ABYSS_HEADER|PASSIVE_SPEC)$/.test(probe.reasonCode ?? '')) {
+        throw new Error(`Unexpected failure reason on ${id}`);
+      }
+      if (Object.keys(probe).sort().join() !== keys ||
           !games.includes(game) || !modes.includes(mode) || !statuses.includes(status) ||
           !id.startsWith(`${mode.slice(0, -1)}-${game}`) || ids.has(id) || !/^[\w%'.!~()*-]+$/.test(id)) {
         throw new Error(`Invalid or duplicate matrix probe ${id}`);
@@ -72,13 +76,13 @@ describe('versioned Oracle matrix', () => {
     // PASS, GAP, MINOR_GAP, ZERO_MISMATCH, SKIP, ERROR
     expect(counts).toEqual([
       ['poe1', 'skills', 476, 130, 1, 39, 178, 2],
-      ['poe1', 'supports', 241, 28, 0, 29, 1, 7],
+      ['poe1', 'supports', 265, 29, 0, 8, 1, 3],
       ['poe1', 'uniques', 1191, 82, 0, 26, 0, 5],
       ['poe1', 'mechanics', 14, 0, 0, 0, 0, 0],
-      ['poe2', 'skills', 312, 19, 0, 103, 182, 2],
-      ['poe2', 'supports', 584, 14, 4, 67, 51, 39],
-      ['poe2', 'uniques', 476, 16, 1, 15, 0, 1],
-      ['poe2', 'mechanics', 9, 0, 0, 2, 0, 0],
+      ['poe2', 'skills', 339, 18, 0, 81, 180, 0],
+      ['poe2', 'supports', 690, 12, 4, 2, 51, 0],
+      ['poe2', 'uniques', 478, 16, 1, 13, 0, 1],
+      ['poe2', 'mechanics', 11, 0, 0, 0, 0, 0],
     ]);
   });
 });
@@ -107,6 +111,14 @@ describe('shard regression gate', () => {
     expect(check({ ...gap, maxRelErrPct: gap.maxRelErrPct + 0.251 }).join()).toContain('maxRelErrPct');
     expect(check({ ...gap, status: 'ZERO_MISMATCH' }).join()).toContain('ZERO_MISMATCH');
     expect(check({ ...gap, status: 'ERROR' }).join()).toContain('ERROR');
+  });
+
+  it('requires the current version-specific passive table even during upstream revision drift', () => {
+    const current = shard(baseline.probes.find(p => p.game === 'poe2' && p.status === 'PASS')!);
+    current.capabilities = current.capabilities.filter(file => file !== 'poe2-passive-mods-1_0.json');
+    expect(compareShardAgainstBaseline(current, baseline, { allowRevisionDrift: true })).toEqual([
+      'poe2: missing data capability poe2-passive-mods-1_0.json',
+    ]);
   });
 
   it('keeps tree versions locked when upstream revision drift is allowed', () => {
@@ -138,11 +150,58 @@ it.runIf(hasOracle)('ratchets both live LuaJIT catalogs against the pinned basel
     'skill-poe2_fireball', 'support-poe2-rapidcastingi', 'unique-poe2-Goldrim-Felt%20Cap',
     'skill-poe1_absolution', 'skill-poe2_bonestorm',
     'mechanic-poe1-cyclone', 'mechanic-poe2_weapon_set2_passives_swap',
+    'skill-poe2_arcticarmour', 'skill-poe2_apocalypsecoldplayer', 'support-poe2-catalog-poe2_claritysupport',
+    'support-poe1-catalog-poe1_supportdivineblessing', 'support-poe2-catalog-poe2_hardytotemssupport',
+    'mechanic-poe2_keystone_giants_blood_2h_shield', 'mechanic-poe2-cast-on-crit-spirit',
+    'support-poe2-catalog-poe2_curseeffectsupport', 'support-poe1-catalog-poe1_supportbloodsoakedbanner',
+    'support-poe2-catalog-poe2_flukesupport', 'support-poe2-catalog-poe2_decayinghexsupport',
   ];
-  const { baseline: shard } = await runMatrix({
+  const { baseline: shard, report } = await runMatrix({
     game: 'both', mode: 'all', concurrency: 2, filter: `/^(?:${ids.join('|')})$/`,
   });
   expect(shard.probes.map(p => p.id).sort()).toEqual(ids.sort());
   expect(shard.capabilities).toEqual(baseline.capabilities);
+  const lookup = (id: string) => report.results.find(row => row.id === id)!;
+  const armour = lookup('skill-poe2_arcticarmour');
+  expect(armour.oracle?.AverageHit).toBeGreaterThan(0);
+  expect(armour.web).toMatchObject({ Spirit: 350, SpiritReserved: 30, SpiritUnreserved: 320 });
+  const clarity = lookup('support-poe2-catalog-poe2_claritysupport');
+  expect(clarity.baseline?.web.SpiritReserved).toBe(30);
+  expect(clarity.differences).toContainEqual(expect.objectContaining({
+    metric: 'SpiritReserved', comparison: 'support-factor', oracle: 4 / 3, web: 4 / 3,
+  }));
+  const heightened = lookup('support-poe2-catalog-poe2_curseeffectsupport');
+  expect(heightened.baseline?.web.SpiritReserved).toBe(60);
+  expect(heightened.web?.SpiritReserved).toBe(84);
+  expect(heightened.differences).toContainEqual(expect.objectContaining({
+    metric: 'SpiritReserved', comparison: 'support-factor', oracle: 1.4, web: 1.4,
+  }));
+  const hailstorm = lookup('skill-poe2_apocalypsecoldplayer');
+  expect(hailstorm.oracle?.skillId).toBe('ApocalypseColdPlayer');
+  expect(hailstorm.webSkill).toBe('Apocalypse');
+  expect(hailstorm.web?.AverageHit).toBeCloseTo(89.6);
+  const hex = lookup('support-poe2-catalog-poe2_decayinghexsupport');
+  expect(hex.baseline?.web.FullDPS).toBeGreaterThan(0);
+  expect(hex.web!.ManaCost).toBeGreaterThan(hex.baseline!.web.ManaCost!);
+  const cry = lookup('support-poe2-catalog-poe2_flukesupport');
+  expect(cry.oracle?.skillId).toBe('EarthquakePlayer');
+  expect(cry.oracle?.links).toContainEqual({ skill: 'AncestralCryPlayer', support: 'SupportFlukePlayer' });
+  expect(cry.baseline?.web.TotalDPS).toBeGreaterThan(0);
+  const banner = lookup('support-poe1-catalog-poe1_supportbloodsoakedbanner');
+  expect(banner.oracle?.links).toContainEqual({ skill: 'DefianceBanner', support: 'SupportBloodsoakedBanner' });
+  expect(banner.differences).toContainEqual(expect.objectContaining({
+    metric: 'ManaUnreserved', comparison: 'support-factor', oracle: 1, web: 1,
+  }));
+  const blessing = lookup('support-poe1-catalog-poe1_supportdivineblessing');
+  expect(blessing.oracle?.links).toContainEqual({ skill: 'Anger', support: 'SupportDivineBlessing' });
+  expect(blessing.web!.ManaUnreserved).toBe(2 * blessing.baseline!.web.ManaUnreserved!);
+  expect(blessing.web!.AverageHit).toBeGreaterThan(blessing.baseline!.web.AverageHit!);
+  const bolt = lookup('support-poe2-catalog-poe2_hardytotemssupport');
+  expect(bolt.oracle?.skillId).toBe('ArtilleryBallistaProjectilePlayer');
+  expect(bolt.baseline?.web.TotalDPS).toBeGreaterThan(0);
+  expect(lookup('mechanic-poe2_keystone_giants_blood_2h_shield').web).toMatchObject({ Armour: 192, BlockChance: 26 });
+  const coc = lookup('mechanic-poe2-cast-on-crit-spirit');
+  expect(coc.web?.Speed).toBeCloseTo(coc.oracle!.Speed!, 12);
+  expect(coc.web?.IgniteDPS).toBeCloseTo(coc.oracle!.IgniteDPS!, 12);
   expect(compareShardAgainstBaseline(shard, baseline)).toEqual([]);
-}, 30_000);
+}, 120_000);

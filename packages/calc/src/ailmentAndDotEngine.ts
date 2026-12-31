@@ -51,6 +51,8 @@ export interface AuthenticDotInput {
   critMultiplierPct?: number;
   /** Minion actors have their own crit bonus and skill-level repeat modifiers. */
   isMinion?: boolean;
+  /** Cooldown-limited grenades retain fractional per-second ignite damage. */
+  isGrenade?: boolean;
   /** Raw pre-override PoE 1 critical strike multiplier percentage (used by Perfect Agony). */
   rawCritMultiplierPct?: number;
   /** Hits per skill use (default 1; e.g. 2 for Double Strike or multi-proj shotguns). */
@@ -1780,7 +1782,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
         effectiveStacks: round2(effectiveIgniteStacks),
         effectiveDurationSec: round2(effectiveIgniteDurationSec),
         fasterMult: round2(igniteFasterMult),
-        totalDps: round2(totalIgniteDps),
+        totalDps: totalIgniteDps > 0 && totalIgniteDps < (input.isGrenade ? 0.1 : 0.01) ? totalIgniteDps : round2(totalIgniteDps),
       },
       skillDot: {
         byType: skillDotByType,

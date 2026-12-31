@@ -146,6 +146,22 @@ export function resolveTrapMineLimit(
   return Math.max(0, Math.round(baseNumber ?? trapBaseLimit ?? 0));
 }
 
+// Old imports only have a display label. Never let a label override a
+// different mechanic ID, even if both render the same English text.
+function hasOffenceSource(mod: { source: string; sourceId?: string }, id: string, legacy: string) {
+  return mod.sourceId === undefined
+    ? mod.source === legacy || mod.source.startsWith(legacy + ' (')
+    : mod.sourceId === id;
+}
+
+export function applyStoicism(skillDb: ModDB, seconds: number) {
+  // The gem's limitTotal caps damage after applying its per-second rate.
+  const stoicismCap = Math.max(0, 20 + skillDb.sum('BASE', 'StoicismCap'));
+  skillDb.setCondition('UsingStoicism', true);
+  skillDb.setMultiplier('StoicismCap', stoicismCap);
+  skillDb.setMultiplier('StoicismSeconds', Number.isFinite(seconds) ? Math.min(stoicismCap, Math.max(0, seconds)) : 0);
+}
+
 /** PoB 2 #2621: apply Chill once, then scale its slow independently of its magnitude. */
 export function applyEnemyChill(
   build: Build, playerDb: ModDB, enemyDb: ModDB, flags = 0, kwFlags = 0,
@@ -173,20 +189,27 @@ export function applyEnemyChill(
 
   // Configured bosses are Unique enemies: 50% less slowing potency, not less Chill.
   if (build.config.enemyIsBoss && build.config.enemyIsBoss !== 'None' &&
-      !enemyDb.calcStat('SlowEffectOnSelf').sources.some(mod => mod.source === 'Unique')) {
+      !enemyDb.entriesByPrefix('SlowEffectOnSelf').some(([stat, mods]) => stat === 'SlowEffectOnSelf' &&
+        mods.some(mod => mod.type === 'MORE' && mod.value === -50 &&
+          hasOffenceSource(mod, 'mech:poe2.unique_slow_penalty', 'Unique')))) {
     enemyDb.addMod({ name: 'SlowEffectOnSelf', type: 'MORE', value: -50,
-      flags: 0, keywordFlags: 0, source: 'Unique' });
+      flags: 0, keywordFlags: 0, source: 'Unique', sourceId: 'mech:poe2.unique_slow_penalty' });
   }
   const potency = Math.max(0, 1 + enemyDb.sum('INC', ['SlowEffectOnSelf', 'SlowPotencyOnSelf']) / 100) *
     enemyDb.more(['SlowEffectOnSelf', 'SlowPotencyOnSelf']);
   const slowMagnitude = Math.max(0, 1 + playerDb.sum('INC', 'SlowMagnitude', flags, kwFlags) / 100) *
     playerDb.more('SlowMagnitude', flags, kwFlags);
-  const previous = enemyDb.calcStat('ActionSpeed').sources
-    .filter(mod => mod.type === 'INC' && (mod.source === 'Chill' || mod.source === 'Chill Stacks'))
-    .reduce((sum, mod) => sum + Number(mod.value), 0);
+  const previous = enemyDb.entriesByPrefix('ActionSpeed').flatMap(([stat, mods]) => stat === 'ActionSpeed' ? mods : [])
+    .reduce((sum, mod) => {
+      if (mod.type !== 'INC' || typeof mod.value !== 'number' ||
+          !(hasOffenceSource(mod, 'mech:poe2.chill', 'Chill') ||
+            hasOffenceSource(mod, 'mech:poe2.chill_stacks', 'Chill Stacks'))) return sum;
+      const result = evaluateModTags(mod, enemyDb.getEvalContext());
+      return result.active ? sum + applyModTagEval(mod.value, result) : sum;
+    }, 0);
   const adjustment = -chillEffect * potency * slowMagnitude - previous;
   if (adjustment !== 0) enemyDb.addMod({ name: 'ActionSpeed', type: 'INC', value: adjustment,
-    flags: 0, keywordFlags: 0, source: 'Chill' });
+    flags: 0, keywordFlags: 0, source: 'Chill', sourceId: 'mech:poe2.chill' });
   playerDb.setMultiplier('EnemyChillEffect', chillEffect);
   enemyDb.setStat('CurrentChill', chillEffect);
   const actionSpeed = calcActionSpeedMod(enemyDb, build.game);
@@ -462,6 +485,14 @@ export function computeGroupOffence(
     };
   }
 
+  // The parent and its granted storm share an import alias. Resolve the exact
+  // granted effect before part selection, keeping the parent display label.
+  const hailstorm = build.game === 'poe2' && mainGroup.gems.find(gem =>
+    gem.enabled && gem.gemId === 'poe2_apocalypse' && gem.skillIdAttr === 'ApocalypseColdPlayer');
+  if (hailstorm) {
+    mainGroup = { ...mainGroup, gems: mainGroup.gems.map(gem =>
+      gem === hailstorm ? { ...gem, gemId: 'poe2_apocalypsecoldplayer' } : gem) };
+  }
   const energySources: Poe2EnergySource[] = [];
   const metaDef = build.game === 'poe2' && !options?.preferMinionActor
     ? mainGroup.gems.map(inst => inst.enabled ? getGemById('poe2', inst.gemId) : undefined).find(isPoe2MetaGemDefinition)
@@ -582,6 +613,11 @@ export function computeGroupOffence(
         triggerInfoMessage: triggerRate > 0 ? undefined : 'Spellslinger gains no Energy',
       };
     }
+  }
+  // SupportMetaCastOnCritPlayer applies to the triggered spell only.
+  if (energyPerPowerOnCrit > 0 && poe2MetaResolution?.energy && activeDef !== metaDef) {
+    skillDb.addMod({ name: 'Damage', type: 'MORE', value: -20, flags: 0, keywordFlags: 0,
+      source: 'Cast on Critical', sourceId: 'mech:poe2.cast_on_critical' });
   }
   const unsatisfiedEnergyMeta = !options?.preferMinionActor && isPoe2EnergyMeta(poe2MetaResolution) &&
     poe2MetaResolution.estimatedTriggerRate <= 0;
@@ -1111,10 +1147,17 @@ export function computeGroupOffence(
   const offWeaponStats = isDualWield ? rawOffWeaponStats : undefined;
   const weaponStats = mainWeaponStats;
 
-  const isAttack =
-    usePartOverride && resolvedPartStats
-      ? resolvedPartStats.attack
-      : (activeDef.modFlags & ModFlag.Attack) !== 0;
+  // A totem's placement uses the player's cast time. Weapon multipliers
+  // belong to the separately granted attack, even on merged compact gems.
+  const placingTotem = build.game === 'poe2' && effectiveSkillTypeSet.has('summonstotem') &&
+    !effectiveSkillTypeSet.has('meta') && !effectiveSkillTypeSet.has('attack') && !effectiveSkillTypeSet.has('hit');
+  if (placingTotem && activeDef.castTime === undefined) {
+    // The compact loader omits castTime on attack gems. PoB's projectile
+    // ballistas take 1s to deploy, melee totems take 0.6s.
+    activeDef = { ...activeDef, castTime: effectiveSkillTypeSet.has('melee') ? 0.6 : 1 };
+  }
+  const isAttack = !placingTotem && (usePartOverride && resolvedPartStats
+    ? resolvedPartStats.attack : (activeDef.modFlags & ModFlag.Attack) !== 0);
   const isSpell = effectiveSkillTypeSet.has('spell') || activeDef.tags.some((tag) => tag.toLowerCase() === 'spell');
   if (build.game === 'poe1' && isAttack) {
     // PoB's default Animate Guardian equipment set is set 1. When there is
@@ -1347,7 +1390,7 @@ export function computeGroupOffence(
       // Scavenged Plating flat damage belongs exclusively to reflected Thorns.
       for (const name of ['PhysicalMin', 'PhysicalMax'] as const) {
         const thornsFlat = skillDb.calcStat(name, flags, kwFlags).sources.reduce((sum, mod) =>
-          sum + (mod.type === 'BASE' && mod.source === 'Aura/Buff: Scavenged Plating' &&
+          sum + (mod.type === 'BASE' && hasOffenceSource(mod, 'mech:poe2.scavenged_plating', 'Aura/Buff: Scavenged Plating') &&
             typeof mod.value === 'number' ? mod.value : 0), 0);
         if (thornsFlat !== 0) skillDb.addMod({ name, type: 'BASE', value: -thornsFlat,
           flags: 0, keywordFlags: 0, source: 'Scavenged Plating Thorns scope' });
@@ -1889,7 +1932,7 @@ export function computeGroupOffence(
       for (const [, mods] of groupEnemyDb.entriesByPrefix('ColdDamageTaken')) {
         for (let index = 0; index < mods.length; index++) {
           const mod = mods[index]!;
-          if (mod.source === 'Support: Bonechill' && mod.type === 'INC' && typeof mod.value === 'number') {
+          if (hasOffenceSource(mod, 'mech:poe1.bonechill', 'Support: Bonechill') && mod.type === 'INC' && typeof mod.value === 'number') {
             mods[index] = { ...mod, value: Math.min(30, Math.max(configuredChill, mod.value + Math.floor(genericChillEffect / 10))) };
           }
         }
@@ -2312,13 +2355,8 @@ export function computeGroupOffence(
   }
   skillDb.setCondition('MeleeProximity', true);
   skillDb.setCondition('averageRepeat', true);
-  const stoicismSec = Number(build.config.rawInputs?.stoicismSeconds ?? 0);
-  if (
-    stoicismSec > 0 &&
-    (compatibleSupportNames.has('stoicism i') || compatibleSupportNames.has('stoicism ii'))
-  ) {
-    skillDb.setCondition('UsingStoicism', true);
-    skillDb.setMultiplier('StoicismSeconds', Math.min(10, stoicismSec));
+  if (build.game === 'poe2' && (compatibleSupportNames.has('stoicism i') || compatibleSupportNames.has('stoicism ii'))) {
+    applyStoicism(skillDb, Number(build.config.rawInputs?.stoicismSeconds ?? 0));
   }
   if (
     effectiveSkillTypeSet.has('channelling') ||
@@ -2547,9 +2585,12 @@ export function computeGroupOffence(
     Object.values(resolvedPartOrBaseDmg ?? {}).some((range) => range[1] > 0) ||
     Object.values(computeOffenceBaseDamageResult.preFlatBaseDamageByType).some((range) => range.max > 0) ||
     Object.values(specialSkillDmg.flatAddedDamage).some((range) => range.max > 0);
-  const effectiveCanCrit = specialSkillDmg.canHit && !isPoe2DegenOnly && !activeSkillData?.noDirectHit &&
+  const effectiveCanCrit = !placingTotem && specialSkillDmg.canHit && !isPoe2DegenOnly && !activeSkillData?.noDirectHit &&
     (build.game !== 'poe2' || hasPoe2HitSource);
-  const effectiveCanHit = effectiveCanCrit && !isPoe2PureDotPart && !explicitHitFalsePoe2;
+  // RedbladeForgePlayer has base_deal_no_damage. Its thrown weapon's
+  // damage is for the separately triggered flare.
+  const placingForge = activeDef.id === 'poe2_forgeofthemoltenone' && chosenActiveInst?.skillIdAttr === 'RedbladeForgePlayer';
+  const effectiveCanHit = effectiveCanCrit && !placingForge && !isPoe2PureDotPart && !explicitHitFalsePoe2;
   if (build.game === 'poe2' && effectiveCanHit && !isFakeHitPoe2) {
     applyPoe2HitConditions(skillDb, groupEnemyDb, flags, kwFlags);
   }
@@ -2850,7 +2891,7 @@ export function computeGroupOffence(
     if (canExceedHitChance) {
       const hasAscCriticalStrike = skillDb
         .calcStat('BaseCritChance', flags, kwFlags)
-        .sources.some((s) => s.source === 'Ascendancy: Critical Strike');
+        .sources.some((s) => s.type === 'BASE' && hasOffenceSource(s, 'mech:poe2.critical_strike', 'Ascendancy: Critical Strike'));
       const uncappedHitChance = Math.max(
         hitChance,
         Math.max(5, Math.round(rawHitChance)) * hitChanceMod,
@@ -3125,6 +3166,9 @@ export function computeGroupOffence(
   let { speedExact, effCooldown, actionSpeedMult, hollowFormChannel, sustainedFocus, sustainedResonance,
     baseSkillCooldown, isTrapSkill, isMineSkill, triggerRate, triggerRateCap, speedBreakdownMeta } =
     crossbowCadence ?? resolveCadence(weaponBaseCrit, enemyCritBonus, hasDiamondShrine);
+  // An inbuilt trigger without its parent has a hit but no event rate.
+  const standaloneStorm = hailstorm && activeDef.id === 'poe2_apocalypsecoldplayer';
+  if (standaloneStorm) speedExact = 0;
   const release = activeDef.id === novaId ? plagueBearerRelease(skillDb, activeQuality, speedExact,
     build.config.enemyArmour, ruleset.armourFormulaFactor, (1 + enemyGlobalDmgTakenInc / 100) * enemyGlobalDmgTakenMore,
     damageByType, preMitigationHitByType) : undefined;
@@ -3151,7 +3195,7 @@ export function computeGroupOffence(
     triggerRate = 0;
   }
   const cannotUseSkill = zeroUsePoe2Trap || unsatisfiedEnergyMeta;
-  const speed = Math.round(speedExact * 100) / 100;
+  const speed = speedExact > 0 && speedExact < 0.01 ? speedExact : Math.round(speedExact * 100) / 100;
 
   // Fist of War cooldown-uptime average multiplier (CalcOffence.lua:2812)
   const fowDmgMult = isAttack ? skillDb.sum('BASE', 'FistOfWarDamageMultiplier', flags, kwFlags) : 0;
@@ -3222,9 +3266,10 @@ export function computeGroupOffence(
     hitRateForDps = 0;
     dpsMult = 0;
   }
-  let hitDps = effectiveCanHit && !cannotUseSkill
-    ? Math.round(averageDamage * hitRateForDps * dpsMult * 100) / 100
-    : 0;
+  // Preserve the contribution of rare triggers through the DPS sum too.
+  const roundDps = (value: number) => (speedExact > 0 && speedExact < 0.01 || value > 0 && value < 0.01)
+    ? value : Math.round(value * 100) / 100;
+  let hitDps = effectiveCanHit && !cannotUseSkill ? roundDps(averageDamage * hitRateForDps * dpsMult) : 0;
 
   // Impale DPS (PoB 1 CalcOffence.lua:5648-5680: 10% stored PRE-MITIGATION phys hit * (1 + impaleEffect) * impaleStacks,
   // mitigated by enemy armour against the combined impale hit + EnemyImpalePhysicalDamageReduction, capped at 75% PDR)
@@ -3510,7 +3555,7 @@ export function computeGroupOffence(
   // A non-hitting damage skill may still carry an intrinsic ailment, such as a poison cloud or fakeHit ground.
   const hasAilmentDamageSource =
     build.game !== 'poe2' ||
-    (!explicitHitFalsePoe2 &&
+    (!placingForge && !placingTotem && !explicitHitFalsePoe2 &&
       (effectiveCanHit || effectiveSkillTypeSet.has('damage') || effectiveSkillTypeSet.has('hit'))) ||
     isFakeHitPoe2;
   const dotResult = computeAuthenticAilmentAndSkillDots({
@@ -3525,6 +3570,7 @@ export function computeGroupOffence(
     flags,
     keywordFlags: kwFlags,
     speed: hitRateForDps,
+    isGrenade: build.game === 'poe2' && effectiveSkillTypeSet.has('grenade'),
     hitChancePct: hitChance,
     critChancePct: critChance,
     critMultiplierPct: critMultiplier,
@@ -3673,7 +3719,7 @@ export function computeGroupOffence(
     showAverage && impaleDps > 0 && speedExact > 0 ? impaleDps / (speedExact * whirlingStrikes) : 0;
   const totalDps = showAverage
     ? Math.round((avgDamagePerHit + showAvgImpalePerHit) * cullMult * reservationDpsMult * whirlingStrikes * 100) / 100
-    : Math.round(
+    : roundDps(
         (effectiveHitDps +
           impaleDps +
           mirageAndWispsHitDps +
@@ -3687,9 +3733,8 @@ export function computeGroupOffence(
               causticGroundDps +
               burningGroundDps,
           )) *
-          cullMult * reservationDpsMult *
-          100,
-      ) / 100;
+          cullMult * reservationDpsMult,
+      );
   const heraldStormInterval = activeSkillData?.repeatFrequency;
   const heraldStormSpeed = activeDef.id === 'poe1_heraldofthunder' && hitRateForDps > 0 &&
     typeof heraldStormInterval === 'number' && heraldStormInterval > 0
@@ -3936,7 +3981,7 @@ export function computeGroupOffence(
         ...(decayBonusUptime !== undefined ? { decayBonusUptime } : {}),
       } : {}),
       ...enemyChill,
-      mainSkillName: activeDef.name,
+      mainSkillName: standaloneStorm ? getGemById('poe2', hailstorm.gemId)!.name : activeDef.name,
       ...(chosenActiveInst?.instanceId ? { mainSkillGemInstanceId: chosenActiveInst.instanceId } : {}),
       mainSkillLevel: activeLevel,
       mainSkillBaseLevel: activeBaseLevel,
@@ -3964,6 +4009,10 @@ export function computeGroupOffence(
         averageBurstHits, averageBurstDamage: effectiveAvgHit ? averageDamage * averageBurstHits : 0,
       } : {}),
       speed: displaySpeed,
+      // Keep the displayed cadence stable while retaining fractional rates
+      // for support comparisons (e.g. 1/12 divided by 1/6).
+      ...(build.game === 'poe2' && effCooldown && speedExact > 0 && speedExact < 1 && displaySpeed === speed
+        ? { cooldownUseRate: speedExact } : {}),
       ...(build.game === 'poe2' ? {
         ...release,
         gasCloudPoison: Boolean(activeSkillData?.gasCloudPoison),

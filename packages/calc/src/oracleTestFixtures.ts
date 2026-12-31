@@ -55,7 +55,7 @@ export function registerOracleWorkerData(game: GameId): string[] {
   register(`${game}-constants.json`, (data: GameConstantsOverride) => registerGameConstants(game, data), true);
   register(`${game}-stat-matcher.json`, registerStatMatcher);
   register(`${game}-passive-mods.json`, registerPassiveMods);
-  if (game === 'poe2') register('poe2-passive-mods-1_0.json', registerPassiveMods, true);
+  if (game === 'poe2') register('poe2-passive-mods-1_0.json', registerPassiveMods);
   register('i18n-item-templates.json', registerOfficialItemTemplates, true);
   return loaded;
 }

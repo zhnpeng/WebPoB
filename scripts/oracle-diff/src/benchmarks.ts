@@ -36,11 +36,11 @@ function poe2MechanismBenchmarks(): OracleBenchmarkCase[] {
   const companion = (id: string, loyalty: boolean) => skill(`
     <Gem gemId="Metadata/Items/Gems/SkillGemSummonBeast" skillId="SummonBeastPlayer" nameSpec="Companion: {0}" enabled="true" level="20" quality="0" skillMinion="${id}"/>
     <Gem gemId="Metadata/Items/Gem/SupportGemLoyalty" skillId="SupportLoyaltyPlayer" nameSpec="Loyalty" enabled="${loyalty}" level="1" quality="0"/>`, 1, false);
-  function benchmark(id: string, title: string, skills: string, config = '', weapon = '', slot = 1, beasts = ''): OracleBenchmarkCase {
+  function benchmark(id: string, title: string, skills: string, config = '', weapon = '', slot = 1, beasts = '', mainGroup = 1): OracleBenchmarkCase {
     return {
       id: 'poe2_v1_' + id, title: 'PoE 2 1.0 — ' + title, game: 'poe2',
       xml: `<PathOfBuilding2>
-  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1">${beasts}</Build>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="${mainGroup}" activeWeaponSet="1">${beasts}</Build>
   <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,${campaignNodes}"/></Tree>
   <Skills activeSkillSet="1"><SkillSet id="1">${skills}</SkillSet></Skills>
   <Items activeItemSet="1">${weapon ? `<Item id="1">
@@ -55,7 +55,47 @@ ${weapon}
     };
   }
 
+  const legacyGiantsBlood = POE2_EXPANSION_BENCHMARKS.find(b => b.id === 'poe2_keystone_giants_blood_2h_shield')!;
+  const mace = '<Gem gemId="Metadata/Items/Gem/SkillGemPlayerDefault1HMace" skillId="Melee1HMacePlayer" nameSpec="Mace Strike" enabled="true" level="20" quality="0"/>';
+  const stoicism = ['', 'I', 'II'].flatMap(tier => (tier ? [0, 1, 10, 15, 20, 21] : [21]).map(seconds => {
+    const suffix = tier === 'II' ? 'Two' : '';
+    const support = tier ? `<Gem gemId="Metadata/Items/Gem/SupportGemStoicism${suffix}" skillId="SupportStoicismPlayer${suffix}" nameSpec="Stoicism ${tier}" enabled="true" level="1" quality="0"/>` : '';
+    return benchmark(`stoicism_${tier.toLowerCase() || 'unlinked'}_${seconds}`,
+      `Mace Strike with ${tier ? 'Stoicism ' + tier : 'no support'} at ${seconds}s`,
+      skill(mace + support), `<Input name="stoicismSeconds" number="${seconds}"/>`, 'Bandit Mace');
+  }));
   return [
+    ...stoicism,
+    benchmark('matrix_swarm', 'Ravenous Swarm minion poisons on hit', skill(
+      '<Gem gemId="Metadata/Items/Gem/SkillGemRavenousSwarm" skillId="RavenousSwarmPlayer" nameSpec="Ravenous Swarm" enabled="true" level="20" quality="0"/>', 1, false)),
+    benchmark('matrix_payload', 'Explosive Grenade with Payload cooldown reduction', skill(`
+      <Gem gemId="Metadata/Items/Gem/SkillGemExplosiveGrenade" skillId="ExplosiveGrenadePlayer" nameSpec="Explosive Grenade" enabled="true" level="20" quality="0"/>
+      <Gem gemId="Metadata/Items/Gem/SupportGemPayload" skillId="SupportPayloadPlayer" nameSpec="Payload" enabled="true" level="1" quality="0"/>`),
+      '', 'Esoteric Crossbow'),
+    benchmark('matrix_artillery_placement', 'Artillery Ballista placement before Ballista Bolt', skill(
+      '<Gem gemId="Metadata/Items/Gems/SkillGemRipwireBallista" skillId="ArtilleryBallistaPlayer" nameSpec="Artillery Ballista" enabled="true" level="20" quality="0"/>', 1, false),
+      '', 'Esoteric Crossbow'),
+    benchmark('matrix_forge_placement', 'Forge of the Molten One before a flare', skill(
+      '<Gem gemId="Metadata/Items/Gem/SkillGemAscendancyRedbladeForge" skillId="RedbladeForgePlayer" nameSpec="Forge of the Molten One" enabled="true" level="20" quality="0"/>', 1, false),
+      '', 'Giant Maul'),
+    benchmark('matrix_shrapnel_trap', 'Shrapnel Trap explosion at weapon speed', skill(
+      '<Gem gemId="Metadata/Items/Gems/SkillGemShrapnelTrap" skillId="ShrapnelTrapPlayer" nameSpec="Shrapnel Trap" enabled="true" level="20" quality="0"/>'),
+      '', 'Refined Trap'),
+    benchmark('matrix_hailstorm', 'Apocalypse granted Hailstorm without a trigger source',
+      skill('<Gem skillId="ApocalypseColdPlayer" nameSpec="Hailstorm" level="20" quality="0" enabled="true"/>')),
+    benchmark('matrix_cast_on_critical', 'Cast on Critical with Spark and Mace Strike',
+        skill(spark, 1, false) + skill(`
+          <Gem gemId="Metadata/Items/Gems/SkillGemCastOnCritical" skillId="MetaCastOnCritPlayer" nameSpec="Cast on Critical" enabled="true" level="20" quality="0"/>
+          <Gem gemId="Metadata/Items/Gem/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" enabled="true" level="20" quality="0"/>`, 2) +
+        skill('<Gem gemId="Metadata/Items/Gem/SkillGemPlayerDefault2HMace" skillId="Melee2HMacePlayer" nameSpec="Mace Strike" enabled="true" level="20" quality="0"/>', 1, false),
+        '', 'Giant Maul', 1, '', 2),
+    {
+      ...legacyGiantsBlood, id: 'poe2_v1_keystone_giants_blood_2h_shield',
+      title: "PoE 2 1.0 — Giant's Blood with two-handed mace and shield",
+      // 26725 is a jewel socket on 1.0. The connected attribute node is 16845.
+      xml: legacyGiantsBlood.xml.replace('treeVersion="0_5"', 'treeVersion="1_0"')
+        .replace('57703,26725,63114', '57703,16845,63114').replace('3446,32349"', `3446,32349,${campaignNodes}"`),
+    },
     benchmark('spark_mana_tempest', 'Spark with Mana Tempest', skill(spark) + skill(
       '<Gem gemId="Metadata/Items/Gems/SkillGemManaTempest" skillId="ManaTempestPlayer" nameSpec="Mana Tempest" enabled="true" level="20" quality="0"/>', 1, false)),
     benchmark('explosive_shot_fresh_clip', 'Explosive Shot with Fresh Clip and an additional bolt', skill(`

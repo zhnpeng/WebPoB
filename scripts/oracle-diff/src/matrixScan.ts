@@ -91,6 +91,9 @@ export interface Probe {
   supportIds?: string[];
   baseline?: { id: string; xml: string };
   reservation?: boolean;
+  carrierIds?: string[];
+  observeMana?: boolean;
+  placement?: boolean;
 }
 
 type Metrics = Partial<Record<Metric, number>>;
@@ -104,6 +107,7 @@ interface OracleRecord extends Metrics {
   part?: string;
   minion?: boolean;
   supports?: string[];
+  links?: Array<{ skill: string; support: string }>;
 }
 
 function xmlEscape(text: string) {
@@ -157,7 +161,12 @@ function resolveGem(game: GameId, entry: CompactGemEntry, index: ReturnType<type
   if (!match) return undefined;
   const weaponTypes = game === 'poe2' && entry.wreq === 'Trap' ? ['Trap'] :
     game === 'poe2' && entry.wreq === 'Unarmed' ? ['None'] : match.weaponTypes;
-  const effect = weaponTypes === match.weaponTypes ? match : { ...match, weaponTypes };
+  // PoB lists the explosion before the throw (grantedEffectDisplayOrder = {1,0}).
+  // Preserve the gem ID for linking but request the exact first effect in the XML.
+  const explosion = game === 'poe2' && entry.wreq === 'Trap' && match.skillId.endsWith('ThrowPlayer')
+    ? matches.find(candidate => candidate.skillId === match.skillId.replace('ThrowPlayer', 'Player')) : undefined;
+  const effect = explosion ? { ...match, weaponTypes, skillId: explosion.skillId }
+    : weaponTypes === match.weaponTypes ? match : { ...match, weaponTypes };
   const skillIds = [effect.skillId, ...matches.filter(candidate =>
     !candidate.gemId && normalize(candidate.name) === name).map(candidate => candidate.skillId)];
   // PoE 2 crossbow gems grant a load action and a separate firing skill.
@@ -232,7 +241,7 @@ export function selectWeapon(
 }
 
 export interface ProbeGroup {
-  gems: Array<{ effect: Effect; name: string }>;
+  gems: Array<{ effect: Effect; name: string; statSet?: number }>;
   active?: number;
   includeInFullDPS?: boolean;
   firingCrossbow?: boolean;
@@ -267,11 +276,11 @@ export function buildProbeXml(
   const sockets = jewelId && options.jewelPath?.length
     ? `<Sockets><Socket nodeId="${options.jewelPath.at(-1)}" itemId="${jewelId}"/></Sockets>` : '';
   const skillXml = groups.map(group => {
-    const gems = group.gems.map(({ effect, name }) => `<Gem ${xmlAttributes({
+    const gems = group.gems.map(({ effect, name, statSet }) => `<Gem ${xmlAttributes({
       gemId: effect.gemId, variantId: effect.variantId, skillId: effect.skillId,
       nameSpec: name, level: effect.level ?? 20, quality: 0, enabled: 'true',
       enableGlobal2: group.firingCrossbow ? 'true' : undefined,
-    })}/>`).join('\n');
+    })}${statSet ? `><StatSetIndex grantedEffect="${xmlEscape(effect.skillId)}" index="${statSet}"/></Gem>` : '/>'}`).join('\n');
     return `<Skill ${xmlAttributes({
       enabled: 'true', slot: 'Body Armour', mainActiveSkill: group.active ?? 1,
       mainActiveSkillCalcs: group.active ?? 1, set1: 'true', set2: 'true',
@@ -301,7 +310,13 @@ export function buildProbeXml(
 
 function linked(gems: MatrixGem[], active = 1): ProbeGroup {
   return {
-    gems: gems.map(({ effect, entry }) => ({ effect, name: entry.en })),
+    gems: gems.map(({ effect, entry }) => ({
+      effect, name: entry.en,
+      // The first stat set places the object. Explicitly request the impact
+      // or explosion when the second set carries the actual damage.
+      statSet: entry.stypes?.some(t => t === 'Hazard' || t === 'IsTempestBell') &&
+        entry.parts?.[0]?.am === undefined && entry.parts?.[1]?.am ? 2 : undefined,
+    })),
     active,
     firingCrossbow: gems[0]?.effect.name.startsWith('Load '),
   };
@@ -320,6 +335,8 @@ function skillPattern(gem: CompactGemEntry) {
 
 type ProbeFilter = (probe: Pick<Probe, 'id' | 'name' | 'pattern'>) => boolean;
 
+const spiritGear = [{ slot: 'Body Armour', text: 'Rarity: RARE\nMatrix Spirit\nSilk Robe\nImplicits: 0\n+250 to Spirit' }];
+
 function skillProbes(
   game: GameId, entries: CompactGemEntry[], catalog: Catalog, gems: Map<string, MatrixGem>, include: ProbeFilter,
 ): Probe[] {
@@ -332,10 +349,13 @@ function skillProbes(
     if (!equipment) return { ...probe, skip: 'No compatible weapon loadout' };
     const reservation = game === 'poe2' && Boolean(entry.sr);
     return {
-      ...probe, reservation, expectedSkills: gem.skillIds, expectedWebSkill: entry.en,
-      xml: buildProbeXml(game, [linked([gem])], equipment, reservation ? {
-        items: [{ slot: 'Body Armour', text: 'Rarity: RARE\nMatrix Spirit\nSilk Robe\nImplicits: 0\n+250 to Spirit' }],
-      } : {}),
+      ...probe, reservation, expectedSkills: gem.skillIds,
+      placement: game === 'poe2' && (entry.stypes?.includes('SummonsTotem') && !entry.stypes.includes('Meta') ||
+        gem.effect.skillId === 'RedbladeForgePlayer'),
+      // Gems.lua lists the hidden Hailstorm as Apocalypse's first additional effect.
+      expectedWebSkill: entry.id === 'poe2_apocalypsecoldplayer' && gem.effect.skillId === 'ApocalypseColdPlayer'
+        ? 'Apocalypse' : entry.en,
+      xml: buildProbeXml(game, [linked([gem])], equipment, reservation ? { items: spiritGear } : {}),
     };
   });
 }
@@ -387,12 +407,19 @@ function supportProbes(
   for (const gem of values) names.set(`${gem.entry.cat}/${normalize(gem.entry.en)}`, gem);
   const get = (name: string) => names.get(`active/${normalize(name)}`);
   const canonical = (game === 'poe1'
-    ? ['Heavy Strike', 'Lightning Arrow', 'Fireball', 'Spark', 'Ice Nova', 'Raise Zombie', 'Summon Skeletons', 'Puncture', 'Toxic Rain', 'Cyclone']
-    : ['Mace Strike', 'Lightning Arrow', 'Fireball', 'Spark', 'Ice Nova', 'Skeletal Warrior', 'Raise Zombie', 'Earthquake', 'Rapid Shot'])
+    ? ['Heavy Strike', 'Lightning Arrow', 'Fireball', 'Spark', 'Ice Nova', 'Raise Zombie', 'Summon Skeletons', 'Puncture', 'Toxic Rain', 'Cyclone',
+       'Bear Trap', 'Icicle Mine', 'Artillery Ballista', 'Vaal Arc', 'Smite']
+    : ['Mace Strike', 'Lightning Arrow', 'Fireball', 'Spark', 'Ice Nova', 'Skeletal Warrior', 'Raise Zombie', 'Earthquake', 'Rapid Shot',
+       'Frost Bomb', 'Explosive Grenade', 'Artillery Ballista', 'Conductive Runes', 'Hammer of the Gods',
+       'Seismic Cry', 'Ancestral Cry', 'Shrapnel Trap'])
     .flatMap(name => get(name) ?? []);
-  const candidates = [...new Set([...canonical, ...values.filter(({ entry, effect }) =>
-    entry.cat === 'active' && effect.gemId && (entry.bd || entry.am || entry.mb)),
-    ...values.filter(({ entry, effect }) => entry.cat === 'active' && effect.gemId)])];
+  // Keep archetypes in a fixed order before falling back to catalog order.
+  // Some buffs have base damage for a secondary trigger, not a castable hit.
+  const actives = values.filter(({ entry, effect }) => entry.cat === 'active' && effect.gemId);
+  const damaging = ({ entry }: MatrixGem) => (entry.bd || entry.am || entry.mb) &&
+    !entry.sr && !entry.tags.some(tag => ['persistent', 'aura', 'mark', 'curse', 'warcry'].includes(tag));
+  const candidates = [...new Set([...canonical, ...actives.filter(damaging),
+    ...actives.filter(({ entry }) => entry.bd || entry.am || entry.mb), ...actives])];
   const minionsFirst = [...candidates].sort((left, right) =>
     Number(Boolean(right.entry.mb)) - Number(Boolean(left.entry.mb)));
   const fixed = SUPPORTS[game].map(name => ({
@@ -412,33 +439,70 @@ function supportProbes(
     if (!support || (support.entry.cat !== 'support' && !slinger)) {
       return { ...probe, skip: 'Support absent in the current catalog' };
     }
-    const payload = trigger ? get('Fireball') : undefined;
+    // Arrogance converts the reservation of a persistent skill to life.
+    // Use a damaging herald instead of a mine with temporary reservation.
+    const payload = trigger ? get('Fireball') :
+      game === 'poe1' && support.effect.skillId === 'SupportArrogance' ? get('Herald of Agony') : undefined;
     const source = trigger ? get(slinger ? 'Frenzy' : 'Cyclone') : undefined;
     const pact = name === 'Minion Pact I';
     const preferred = support.entry.tags.includes('minion') && !pact ? minionsFirst : candidates;
     const active = payload ?? preferred.find(gem => supportMatches(support.entry, gem.entry) &&
       selectWeapon(gem.effect, gem.entry.tags, catalog.weapons, support.effect));
     if (!active || (trigger && !source)) return { ...probe, skip: 'No compatible active skill' };
-    const weaponSkill = source ?? active;
+    const types = active.entry.stypes ?? [];
+    const reservation = game === 'poe2' && !active.entry.mb && (Boolean(active.entry.sr) || types.includes('IsBlasphemy'));
+    // Observe the actual linked aura, warcry, curse or mark from a separate
+    // damaging group. Check the effect list of the carrier, not the observer.
+    const observe = !trigger && !reservation && (types.includes('Warcry') || types.includes('Mark') ||
+      game === 'poe1' && (types.some(t => ['AppliesCurse', 'Link', 'Offering'].includes(t)) ||
+        types.includes('Aura') && !types.includes('Attack') && !types.includes('Damage')));
+    const observer = observe ? get(types.includes('Warcry') ? (game === 'poe1' ? 'Heavy Strike' : 'Earthquake') :
+      types.includes('AppliesCurse') && !types.includes('Mark') ? 'Spark' : 'Fireball') : undefined;
+    const weaponSkill = source ?? observer ?? active;
     const equipment = selectWeapon(weaponSkill.effect, slinger ? ['attack', 'wand'] : weaponSkill.entry.tags,
       catalog.weapons, support.effect);
     if (!equipment) return { ...probe, skip: 'No compatible weapon loadout' };
     const base = slinger ? [linked([source!]), linked([active])] : [linked(source ? [source, active] : [active], source ? 2 : 1)];
     const linkedGroups = slinger ? [base[0]!, linked([support, active], 2)] :
       [linked(source ? [source, active, support] : [active, support], source ? 2 : 1)];
+    if (game === 'poe1' && support.effect.skillId === 'SupportDarkRitual') {
+      // The hidden support is granted by Bane, never socketed on its own.
+      linkedGroups[0] = linked([active, get('Bane')!]);
+    }
+    if (observer) {
+      base.unshift(linked([observer]));
+      linkedGroups.unshift(linked([observer]));
+    }
+    // Keep the curse as the main skill so its cast speed and mana cost stay
+    // covered, and measure its effect on a chaos spell through FullDPS.
+    if (game === 'poe2' && types.includes('AppliesCurse') && !observer && !reservation) {
+      const chaosSpell = { ...linked([get('Essence Drain')!]), includeInFullDPS: true };
+      base.push(chaosSpell);
+      linkedGroups.push(chaosSpell);
+    }
+    if (types.includes('IsBlasphemy')) {
+      const curse = get('Despair')!;
+      base[0] = linked([active, curse]);
+      linkedGroups[0] = linked([active, curse, support]);
+    }
+    const ballista = game === 'poe2' && types.includes('TotemsAreBallistae');
+    if (ballista) base[0]!.active = linkedGroups[0]!.active = 2;
     const companion = pact ? get('Skeletal Warrior') : undefined;
     if (companion) {
       base.push(linked([companion]));
       linkedGroups.push(linked([companion]));
     }
-    const options = { mainGroup: slinger ? 2 : 1, config: /^(?:Execute|Ambush)\b/.test(name)
+    const options = { mainGroup: slinger ? 2 : 1, items: reservation ? spiritGear : undefined, config: /^(?:Execute|Ambush)\b/.test(name)
       ? { [name === 'Ambush' ? 'conditionEnemyFullLife' : 'conditionEnemyLowLife']: true } : undefined };
     return {
       ...probe, pattern: trigger ? 'Trigger supports' : probe.pattern,
       xml: buildProbeXml(game, linkedGroups, equipment, options),
       baseline: { id: `${probe.id}-baseline`, xml: buildProbeXml(game, base, equipment, options) },
-      expectedSkills: active.skillIds, expectedWebSkill: active.entry.en,
-      supportIds: trigger ? undefined : support.skillIds,
+      expectedSkills: observer?.skillIds ?? (ballista ? ['ArtilleryBallistaProjectilePlayer'] : active.skillIds),
+      expectedWebSkill: observer?.entry.en ?? (ballista ? 'Ballista Bolt' : active.entry.en),
+      supportIds: trigger ? undefined : support.skillIds, reservation,
+      carrierIds: observer || ballista ? active.skillIds : undefined,
+      observeMana: Boolean(observer && types.includes('Aura')),
     };
   });
 }
@@ -532,7 +596,8 @@ const MECHANIC_BENCHMARKS = {
 
 function mechanicProbes(game: GameId, catalog: Catalog, gems: Map<string, MatrixGem>): Probe[] {
   const probes: Probe[] = MECHANIC_BENCHMARKS[game].map(([id, pattern]) => {
-    const benchmark = ORACLE_BENCHMARKS.find(entry => entry.id === id && entry.game === game);
+    const fixtureId = id === 'poe2_keystone_giants_blood_2h_shield' ? 'poe2_v1_keystone_giants_blood_2h_shield' : id;
+    const benchmark = ORACLE_BENCHMARKS.find(entry => entry.id === fixtureId && entry.game === game);
     if (!benchmark) throw new Error(`Missing mechanic benchmark ${id}`);
     // Some snapshot fixtures intentionally target older trees. Only the matrix uses the current tree.
     const xml = benchmark.xml.replace(/treeVersion="[^"]+"/g, `treeVersion="${VERSIONS[game]}"`)
@@ -574,12 +639,13 @@ function mechanicProbes(game: GameId, catalog: Catalog, gems: Map<string, Matrix
     const spell = get('Fireball');
     const meta = get('Cast on Critical');
     const spark = get('Spark');
-    const wand = selectWeapon(spell.effect, spell.entry.tags, catalog.weapons)!;
-    add('cast-on-crit-spirit', 'Cast on Critical Fireball with Spark', 'Spirit reservation and meta gems',
-      buildProbeXml(game, [linked([spark]), linked([meta, spell], 2)], wand, {
-        mainGroup: 2,
-        items: [{ slot: 'Body Armour', text: 'Rarity: RARE\nMatrix Spirit\nSilk Robe\nImplicits: 0\n+250 to Spirit' }],
-      }));
+    // PoB automatically includes the equipped two-handed mace's default
+    // attack as an energy source. Spell out that third group on both sides.
+    const mace = catalog.effects.find(effect => effect.skillId === 'Melee2HMacePlayer')!;
+    const maul = selectWeapon(mace, ['attack'], catalog.weapons)!;
+    add('cast-on-crit-spirit', 'Cast on Critical Fireball with Spark and Mace Strike', 'Spirit reservation and meta gems',
+      buildProbeXml(game, [linked([spark]), linked([meta, spell], 2), { gems: [{ effect: mace, name: mace.name }] }],
+        maul, { mainGroup: 2, items: spiritGear }));
     const crossbow = probes.find(probe => probe.id.endsWith('crossbow_additional_bolt_instant_reload'))!;
     add('reload-speed', 'Crossbow additional bolt and 40% increased reload speed', 'Crossbow reload',
       crossbow.xml!.replace('Loads an additional bolt\n', 'Loads an additional bolt\n40% increased Reload Speed\n'));
@@ -714,7 +780,9 @@ function oracleMetrics(record: OracleRecord): Metrics {
 
 function webMetrics({ offence, defence }: CalcOutput): Metrics {
   return {
-    Speed: offence.speed, SkillTriggerRate: offence.triggerRate ?? 0,
+    Speed: 'cooldownUseRate' in offence && typeof offence.cooldownUseRate === 'number'
+      ? offence.cooldownUseRate : offence.speed,
+    SkillTriggerRate: offence.triggerRate ?? 0,
     AverageDamage: offence.averageHit * offence.hitChance / 100, AverageHit: offence.averageHit,
     TotalDPS: offence.hitDps, CombinedDPS: offence.totalDps, FullDPS: offence.fullDps ?? 0,
     IgniteDPS: offence.igniteDps, BleedDPS: offence.bleedDps, TotalPoisonDPS: offence.poisonDps,
@@ -755,7 +823,24 @@ export interface MatrixReport {
   probes: BaselineProbe[];
 }
 
+const luaReasons = {
+  LUA_TRIGGER_CHANCE: /triggerChance/,
+  LUA_PARENT_SKILL: /parentSkill/,
+  LUA_MAIN_SKILL: /mainSkill/,
+  LUA_MIRAGE_SOURCE: /CalcMirages\.lua/,
+  LUA_TRIGGER_SOURCE: /CalcTriggers\.lua/,
+  LUA_ABYSS_HEADER: /Invalid Abyss timeless jewel header/,
+  LUA_PASSIVE_SPEC: /PassiveSpec\.lua/,
+  LUA_EXECUTION: /[\s\S]*/,
+} as const;
+
+function luaReason(error = '') {
+  if (Object.hasOwn(luaReasons, error)) return error as keyof typeof luaReasons;
+  return (Object.keys(luaReasons) as Array<keyof typeof luaReasons>).find(code => luaReasons[code].test(error))!;
+}
+
 type BaselineProbe = Pick<Result, 'id' | 'game' | 'mode'> & {
+  reasonCode?: keyof typeof luaReasons | 'WEB_CALC' | 'WEB_SKILL_IDENTITY';
   status: 'PASS' | 'GAP' | 'MINOR_GAP' | 'ZERO_MISMATCH' | 'SKIP' | 'ERROR';
   maxRelErrPct: number;
   metrics: Partial<Record<Metric, Pick<Difference, 'relative' | 'gap' | 'comparison'> & { absolute: number }>>;
@@ -764,6 +849,8 @@ type BaselineProbe = Pick<Result, 'id' | 'game' | 'mode'> & {
 export function baselineProbe(row: Result): BaselineProbe {
   return {
     id: row.id, game: row.game, mode: row.mode,
+    ...(row.status === 'ERROR' ? { reasonCode: !row.oracle?.ok ? luaReason(row.oracle?.error) :
+      row.reason?.startsWith('WebPoB') ? 'WEB_SKILL_IDENTITY' as const : 'WEB_CALC' as const } : {}),
     status: row.status === 'ORACLE_SKIPPED' ? 'SKIP' : row.status === 'ZERO_VS_NONZERO' ? 'ZERO_MISMATCH' :
       row.status === 'PASS' || row.status === 'ERROR' || row.status === 'MINOR_GAP' ? row.status : 'GAP',
     maxRelErrPct: 100 * Math.max(0, ...(row.differences ?? []).map(diff => Math.abs(diff.relative ?? 0))),
@@ -796,6 +883,11 @@ export function compareShardAgainstBaseline(shard: MatrixReport, baseline: Matri
 export function compareBaseline(current: MatrixReport, baseline: MatrixReport, opts?: ComparisonOptions): string[] {
   const failures: string[] = [];
   for (const game of new Set(current.probes.map(probe => probe.game))) {
+    const required = new Set(baseline.capabilities.filter(name => !/^poe[12]-/.test(name) || name.startsWith(game + '-')));
+    if (game === 'poe2') required.add(`poe2-passive-mods-${VERSIONS.poe2}.json`);
+    for (const file of required) {
+      if (!current.capabilities.includes(file)) failures.push(`${game}: missing data capability ${file}`);
+    }
     if (baseline.revisions && opts?.allowRevisionDrift !== true &&
         (!baseline.revisions[game] || current.revisions?.[game] !== baseline.revisions[game])) {
       failures.push(`${game}: revision mismatch (expected ${baseline.revisions[game]}, got ${current.revisions?.[game]})`);
@@ -817,6 +909,7 @@ export function compareBaseline(current: MatrixReport, baseline: MatrixReport, o
     }
     if (unavailable(probe)) {
       if (before?.status !== probe.status) failures.push(`${probe.id}: new ${probe.status}`);
+      else if (before.reasonCode && before.reasonCode !== probe.reasonCode) failures.push(`${probe.id}: error reason changed`);
       continue;
     }
     if ((!before || unavailable(before)) && probe.status !== 'PASS') {
@@ -879,13 +972,18 @@ export function evaluate(probe: Probe, records: Map<string, OracleRecord>): Resu
   const row = { id, game, mode, name, pattern };
   if (!xml) return { ...row, status: 'ORACLE_SKIPPED', reason: probe.skip };
   const oracle = records.get(id);
-  if (!oracle?.ok) return { ...row, status: 'ERROR', reason: oracle?.error ?? 'Missing batch result', oracle };
+  if (!oracle?.ok) {
+    const reason = luaReason(oracle?.error);
+    return { ...row, status: 'ERROR', reason, oracle: { id, ok: false, error: reason } };
+  }
   const oracleRow = { ...row, oracle };
   if (oracle.disabled) return { ...oracleRow, status: 'ORACLE_SKIPPED', reason: oracle.disabled };
   if (probe.expectedSkills && !probe.expectedSkills.includes(oracle.skillId ?? '')) {
     return { ...oracleRow, status: 'ORACLE_SKIPPED', reason: `Unexpected upstream active effect ${oracle.skillId ?? '(none)'}` };
   }
-  if (probe.supportIds && !oracle.supports?.some(support => probe.supportIds!.includes(support))) {
+  const supports = probe.carrierIds
+    ? oracle.links?.filter(link => probe.carrierIds!.includes(link.skill)).map(link => link.support) : oracle.supports;
+  if (probe.supportIds && !supports?.some(support => probe.supportIds!.includes(support))) {
     return { ...oracleRow, status: 'ORACLE_SKIPPED', reason: 'Upstream did not apply the linked support' };
   }
   try {
@@ -898,26 +996,32 @@ export function evaluate(probe: Probe, records: Map<string, OracleRecord>): Resu
     const webDamage = DAMAGE.some(metric => (web[metric] ?? 0) > 0);
     const differentSkill = probe.expectedWebSkill && normalize(probe.expectedWebSkill) !== normalize(webSkill);
     const spiritMetrics = ['Spirit', 'SpiritReserved', 'SpiritUnreserved'] as const;
-    if (probe.reservation && !oracleDamage && (!webDamage || differentSkill)) {
-      return { ...pairedRow, ...classify(upstream, web, spiritMetrics) };
+    const spiritOnly = probe.reservation && (mode === 'supports' || webSkill === 'No Active Skill' || !oracleDamage && (!webDamage || differentSkill));
+    if (spiritOnly) {
+      if (spiritMetrics.some(key => upstream[key] === undefined || web[key] === undefined)) {
+        return { ...pairedRow, status: 'ERROR', reason: 'Incomplete Spirit reservation metrics' };
+      }
+      const direct = classify(upstream, web, spiritMetrics);
+      if (!probe.baseline || direct.status !== 'PASS') return { ...pairedRow, ...direct };
     }
-    if (mode === 'skills' && !oracleDamage && (!webDamage || differentSkill)) {
+    if (mode === 'skills' && !oracleDamage && (!webDamage || differentSkill) && !probe.placement) {
       return { ...pairedRow, status: 'ORACLE_SKIPPED', reason: 'Upstream selected a non-damaging skill' };
     }
-    if (differentSkill) {
+    if (differentSkill && !spiritOnly) {
       return { ...pairedRow, status: 'ERROR', reason: `WebPoB selected ${webSkill || '(none)'} instead of ${probe.expectedWebSkill}` };
     }
     if (probe.baseline) {
       const rawBase = records.get(probe.baseline.id);
       if (!rawBase?.ok || rawBase.disabled) {
-        return { ...pairedRow, status: 'ERROR', reason: rawBase?.error ?? rawBase?.disabled ?? 'Missing upstream support baseline' };
+        return { ...pairedRow, status: 'ERROR', reason: rawBase?.ok ? 'Disabled upstream baseline' : luaReason(rawBase?.error) };
       }
       if (probe.expectedSkills && !probe.expectedSkills.includes(rawBase.skillId ?? '')) {
         return { ...pairedRow, status: 'ORACLE_SKIPPED', reason: `Unexpected upstream baseline effect ${rawBase.skillId ?? '(none)'}` };
       }
       const baselineOutput = calculateBuild(xmlToBuild(probe.baseline.xml));
       const baseWebSkill = baselineOutput.offence.mainSkillName.en;
-      if (probe.expectedWebSkill && normalize(probe.expectedWebSkill) !== normalize(baseWebSkill)) {
+      if (spiritOnly ? baseWebSkill !== webSkill :
+          probe.expectedWebSkill && normalize(probe.expectedWebSkill) !== normalize(baseWebSkill)) {
         return {
           ...pairedRow,
           status: 'ERROR',
@@ -925,7 +1029,16 @@ export function evaluate(probe: Probe, records: Map<string, OracleRecord>): Resu
         };
       }
       const base = { oracle: oracleMetrics(rawBase), web: webMetrics(baselineOutput) };
-      return { ...pairedRow, baseline: { oracle: rawBase, web: base.web }, ...classify(upstream, web, MARGINAL, base) };
+      if (spiritOnly) {
+        if (spiritMetrics.some(key => base.oracle[key] === undefined || base.web[key] === undefined) ||
+            !base.oracle.SpiritReserved || !base.web.SpiritReserved) {
+          return { ...pairedRow, status: 'ERROR', reason: 'Missing baseline Spirit reservation' };
+        }
+        const direct = classify(base.oracle, base.web, spiritMetrics);
+        if (direct.status !== 'PASS') return { ...pairedRow, baseline: { oracle: rawBase, web: base.web }, ...direct };
+      }
+      const metrics = spiritOnly ? spiritMetrics : probe.observeMana ? [...MARGINAL, 'ManaUnreserved' as const] : MARGINAL;
+      return { ...pairedRow, baseline: { oracle: rawBase, web: base.web }, ...classify(upstream, web, metrics, base) };
     }
     const metrics = mode === 'mechanics' || mode === 'uniques' ? Object.keys(METRICS) as Metric[] :
       probe.reservation ? [...OFFENCE, ...spiritMetrics] : OFFENCE;

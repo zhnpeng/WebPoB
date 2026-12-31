@@ -142,7 +142,23 @@ local function scan(id, path)
       end
     end
   end
+  -- Observer probes have their supported skill in a different socket group.
+  -- Retain the link on that specific effect, never pool unrelated supports.
+  for _, active in ipairs(tab.mainEnv.player.activeSkillList or {}) do
+    if not active.disableReason and active.activeEffect and active.activeEffect.grantedEffect then
+      for _, applied in ipairs(active.effectList or {}) do
+        if applied.grantedEffect.support then
+          result.links = result.links or {}
+          result.links[#result.links + 1] = { skill = active.activeEffect.grantedEffect.id, support = applied.grantedEffect.id }
+        end
+      end
+    end
+  end
   addFields(result, offensive, off)
+  -- Same fallback as PoB 2 CalcOffence's CombinedDPS and run_oracle.lua.
+  if not result.TotalPoisonDPS and off.PoisonDPS then
+    result.TotalPoisonDPS = off.PoisonDPS
+  end
   addFields(result, player, output)
   return result
 end
