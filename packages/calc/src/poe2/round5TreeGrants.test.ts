@@ -1,6 +1,9 @@
 import { beforeAll, expect, it } from 'vitest';
 import { createEmptyBuild } from '@webpob/data';
 import { xmlToBuild } from '@webpob/codec';
+import { prepareCalcSetup, runCalcSetup } from '../calcSetup.js';
+import { prepareTriggerActivation } from '../calcOffence.js';
+import { runCalcDefence } from '../calcDefence.js';
 import { calculateBuild } from '../engine.js';
 import { synthesizeUnmountedTreeSkillGroups as synthesize } from '../grantedSkills.js';
 import { registerOracleData, snapshots } from '../oracleTestFixtures.js';
@@ -83,5 +86,43 @@ it.each([
   if (id === 'poe2_leylines') {
     groups[0]!.gems.push({ instanceId: 'clarity', gemId: 'poe2_claritysupport', level: 1, quality: 0, enabled: true });
     expect(calculateBuild(build).defence.spiritReserved).toBe(40);
+    build.tree.weaponSet2NodeIds = [15622];
+    expect(calculateBuild(build).defence.spiritReserved).toBe(30);
+    build.activeWeaponSet = 2;
+    // The original 30 Spirit group is restricted to set 1.
+    expect(calculateBuild(build).defence.spiritReserved).toBe(10);
+    build.tree.masteryEffects[15622] = '51605';
+    expect(calculateBuild(build).defence.spiritReserved).toBe(0);
   }
+});
+
+it.each([true, false])('checks mounted Waking Dream ownership with manual alias = %s', manual => {
+  const build = monk();
+  build.skills = synthesize(build);
+  const group = build.skills[0]!;
+  if (manual) {
+    group.id = 'manual';
+    delete group.source;
+    delete group.gems[0]!.fromItem;
+  }
+  const usable = () => {
+    const setup = runCalcSetup(build);
+    const graph = prepareTriggerActivation(build, setup, runCalcDefence(build, setup));
+    return Object.values(graph.byKey).some(node => node.usable);
+  };
+  expect(prepareCalcSetup(build).build.skills).toHaveLength(1);
+  expect(usable()).toBe(true);
+  group.enabled = false;
+  expect(synthesize(build)).toHaveLength(0);
+  expect(runCalcSetup(build).db.getEvalContext().multipliers.PurpleFlamesCount).toBeUndefined();
+  group.enabled = true;
+  build.tree.weaponSet2NodeIds = [50098];
+  expect(usable()).toBe(false);
+  build.activeWeaponSet = 2;
+  expect(usable()).toBe(true);
+  build.ascendancyId = 'Invoker';
+  expect(usable()).toBe(false);
+  build.ascendancyId = 'Acolyte of Chayula';
+  build.tree.allocatedNodeIds = [44683, 74, 50098];
+  expect(usable()).toBe(false);
 });

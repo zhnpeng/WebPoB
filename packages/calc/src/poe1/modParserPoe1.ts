@@ -2097,7 +2097,42 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     ],
   },
   {
-    pattern: /^Count as having maximum number of (Frenzy|Power|Endurance) Charges$/i,
+    pattern: /^Ward does not Break during (?:Flask )?Effect$/i,
+    build: (_, src) => ['WardNotBreak', 'UnbrokenWard'].map(name => ({
+      ...mkMod('Condition:' + name, 'FLAG', true, src),
+      tags: [{ type: 'Condition' as const, var: 'UsingFlask' }],
+    })),
+  },
+  {
+    pattern: /^You can apply an additional Curse while at maximum Power Charges$/i,
+    build: (_, src) => [{
+      ...mkMod('EnemyCurseLimit', 'BASE', 1, src),
+      tags: [{ type: 'StatThreshold', stat: 'PowerCharges', thresholdVar: 'PowerChargesMax' }],
+    }],
+  },
+  {
+    pattern: /^Minimum (Power|Frenzy|Endurance) Charges equal to Maximum while stationary$/i,
+    build: (m, src) => [{
+      ...mkMod(`Min${capFirst(m[1]!)}ChargesEqualMax`, 'FLAG', true, src),
+      tags: [{ type: 'Condition', var: 'Stationary' }],
+    }],
+  },
+  ...[['Power', 'Absorption'], ['Frenzy', 'Affliction'], ['Endurance', 'Brutal']].flatMap<ModRule>(([name, alt]) => [
+    {
+      pattern: new RegExp(`^Gain ${alt} Charges instead of ${name} Charges$`, 'i'),
+      build: (_, src) => [mkMod(`${alt}ChargesInsteadOf${name}`, 'FLAG', true, src)],
+    },
+    {
+      pattern: new RegExp(`^Modifiers to Minimum ${name} Charges instead apply to Minimum ${alt} Charges$`, 'i'),
+      build: (_, src) => [mkMod(`Minimum${name}ChargesEqualsMinimum${alt}Charges`, 'FLAG', true, src)],
+    },
+    {
+      pattern: new RegExp(`^Maximum ${alt} Charges is equal to Maximum ${name} Charges$`, 'i'),
+      build: (_, src) => [mkMod(`Maximum${name}ChargesEqualsMaximum${alt}Charges`, 'FLAG', true, src)],
+    },
+  ]),
+  {
+    pattern: /^Count as having maximum (?:number of )?(Frenzy|Power|Endurance) Charges$/i,
     build: (m, src) => [mkMod(`CountAsMax${capFirst(m[1]!)}Charges`, 'FLAG', true, src)],
   },
   // Wave 4S: High-yield PoE 1 Mastery rules (wired directly into engine.ts)

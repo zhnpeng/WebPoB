@@ -322,27 +322,27 @@ const externalTags = {
   poe1: {
     version: '3_30',
     Condition: [
-      // Upstream combat, enemy and skill configuration.
-      'BloodSacramentReservationEHP', 'Disgorged', 'EnemyInFrostGlobe',
-      'EnemySapped', 'EnemyStunned', 'Maimed', 'MistyReflection',
-      // Buff, debuff and conversion state without a dedicated runtime producer.
-      'RejuvenationTotemManaRegen',
+      // PoB1 55021d3 A: EHP-only reservation and Gluttony's Disgorge skill state.
+      'BloodSacramentReservationEHP', 'Disgorged',
+      // B: enemy actor flags (ConfigOptions.lua:2072,556).
+      'EnemyInFrostGlobe', 'MistyReflection',
+      // C: self Maim and equipment-granted Rejuvenation Totem aura (ModParser.lua:4513).
+      'Maimed', 'RejuvenationTotemManaRegen',
     ],
     Multiplier: [
-      // Item-granted skills and creature counters.
-      'CinderflameStacks', 'CrabBarrier', 'LunarProtection', 'LunarResistance', 'NearbyBleedingEnemies',
-      'SpiderWebApplyStack', 'SunscaldStack', 'WeepingBlackStacks',
-      // Configured counters and upstream-only skill limits and duration calculations.
-      'AdditionalMeleeRange', 'AllocatedKeystone',
-      'CritRecently', 'MomentumStacksRemoved',
-      'OverloadedIntensity', 'PlacedDuration',
-      'RageSacrificed', 'SteelWardCount', 'VoltaxicWaitingStages',
+      // PoB1 55021d3 A: trap placement time, removed Momentum and temporary Steel Wards.
+      'PlacedDuration', 'MomentumStacksRemoved', 'SteelWardCount',
+      // B: recent crit count and Aspect of the Spider's skill-local ExtraSkillMod.
+      'CritRecently', 'SpiderWebApplyStack',
+      // D: local attack range, sacrificed Rage and queued Voltaxic stages (CalcOffence.lua:2538).
+      'AdditionalMeleeRange', 'RageSacrificed', 'VoltaxicWaitingStages',
     ],
   },
   poe2: {
     version: '1_0',
     Condition: [
-      // Projectile return still lacks a dedicated writer.
+      // E: PoB2 1c42e596 SkillStatMap.lua:2196,2199 only consumes projectile state.
+      // Revisit when an upstream per-projectile return event is available.
       'ReturningProjectile',
     ],
     Multiplier: [] as string[],

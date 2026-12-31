@@ -19,12 +19,42 @@ export function waveExposure(raw: BuildConfig['rawInputs']) {
   return undefined;
 }
 
-export function primePoe1GemTags(db: ModDB, minionBaseDb: ModDB, raw: BuildConfig['rawInputs']) {
+function stackCount(raw: BuildConfig['rawInputs'], key: string, max = Infinity, fallback = 0) {
+  const input = raw?.[key];
+  if (typeof input !== 'number' && !(typeof input === 'string' && input.trim())) return fallback;
+  const count = Number(input);
+  return Number.isFinite(count) ? Math.max(0, Math.min(max, Math.trunc(count))) : fallback;
+}
+
+// CalcPerform.lua resolves the override against the buff's final cap after reservation.
+export function publishCrabBarriers(db: ModDB, raw: BuildConfig['rawInputs']) {
+  const max = Math.max(0, Math.floor(db.sum('BASE', 'CrabBarriersMax')));
+  const override = raw?.conditionCombat === false || db.getEvalContext().conditions.Combat === false
+    ? max : stackCount(raw, 'overrideCrabBarriers', max, max);
+  db.setMultiplier('CrabBarrier', Math.min(max, Math.max(0, db.override('CrabBarriers') ?? override)));
+}
+
+export function primePoe1GemTags(db: ModDB, minionBaseDb: ModDB, raw: BuildConfig['rawInputs'], enemyDb?: ModDB) {
   const conditions = db.getEvalContext().conditions;
   const combat = raw?.conditionCombat !== false && conditions.Combat !== false;
   const effective = combat && raw?.conditionEffective !== false && conditions.Effective !== false;
   db.setCondition('Effective', effective);
   minionBaseDb.setCondition('Effective', effective);
+  // ConfigOptions.lua 55021d3. The item skills consume their own stack counters.
+  db.setMultiplier('CinderflameStacks', stackCount(raw, 'cinderflameStacks', 10));
+  db.setMultiplier('WeepingBlackStacks', stackCount(raw, 'weepingBlackStacks', 5));
+  db.setMultiplier('LunarProtection', stackCount(raw, 'aspectOfLunarisLunarProtection', 8, 8));
+  db.setMultiplier('LunarResistance', stackCount(raw, 'aspectOfLunarisLunarResistance', 8, 8));
+  db.setMultiplier('SunscaldStack', effective ? stackCount(raw, 'aspectOfSolarisSunscaldStacks', 5, 5) : 0);
+  db.setMultiplier('OverloadedIntensity', stackCount(raw, 'OverloadedIntensity', 3));
+  db.setMultiplier('NearbyBleedingEnemies', stackCount(raw, 'nearbyBleedingEnemies'));
+  const stunned = effective && (raw?.conditionEnemyStunned === true || enemyDb?.getEvalContext().conditions.Stunned === true);
+  const sapped = effective && (raw?.conditionEnemySapped === true || enemyDb?.getEvalContext().conditions.Sapped === true);
+  db.setCondition('EnemyStunned', stunned);
+  db.setCondition('EnemySapped', sapped);
+  enemyDb?.setCondition('Stunned', stunned);
+  enemyDb?.setCondition('Sapped', sapped);
+  enemyDb?.setCondition('SappedConfig', sapped && raw?.conditionEnemySapped === true);
   db.setCondition('CombatRushActive', raw?.closeCombatCombatRush === true);
   db.setCondition('ChannellingCyclone', raw?.channellingCycloneCheck === true);
   db.setCondition('MeatShieldEnemyNearYou', raw?.meatShieldEnemyNearYou === true);

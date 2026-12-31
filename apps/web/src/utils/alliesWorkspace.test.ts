@@ -239,6 +239,24 @@ describe('alliesWorkspace visibility & Ally in Presence toggle transitions (#62)
     expect(hound).toMatchObject({ gemId: 'poe2_ascendancysummoninfernalhound', maxCount: 1 });
     const updated = updateAllyCountInBuild(build, hound, 3);
     expect(updated.skills.at(-1)?.gems[0]).toMatchObject({ gemId: hound.gemId, count: 1 });
+    for (const groupId of [undefined, 'unmounted']) {
+      const ref = ensureAllySkillGroupMounted(build, { ...hound, groupId });
+      expect(ref?.build.skills.at(-1)?.gems[0]?.gemId).toBe(hound.gemId);
+    }
+    expect(ensureAllySkillGroupMounted(build, { ...hound, grantKey: 'expired' })).toBeNull();
+    const full = toggleAllyFullDpsInBuild(build, hound, true);
+    expect(full.skills.at(-1)?.includeInFullDps).toBe(true);
+    const main = setAllyAsMainSkillInBuild(build, hound);
+    expect(main.mainSkillGroupId).toBe(main.skills.at(-1)?.id);
+    const mounted = ensureAllySkillGroupMounted(build, hound)!;
+    const linked = mounted.build.skills.find(group => group.id === mounted.groupId)!;
+    linked.gems.push({ instanceId: 'support', gemId: 'poe2_meatshieldsupport', level: 1, quality: 0, enabled: true });
+    expect(calculateBuild(mounted.build).allies?.[0]?.supportGems).toHaveLength(1);
+    linked.enabled = false;
+    expect(updateAllyCountInBuild(mounted.build, hound, 2)).toBe(mounted.build);
+    const removed = { ...build, tree: { ...build.tree, allocatedNodeIds: [] } };
+    expect(ensureAllySkillGroupMounted(removed, hound)).toBeNull();
+    expect(toggleAllyFullDpsInBuild(removed, hound, true)).toBe(removed);
     Object.assign(mockStore, { build, calc, locale: 'en' });
     const html = renderToStaticMarkup(createElement(AlliesTab));
     expect(html).toMatch(/data-testid="ally-count-input"[^>]*max="1"/);

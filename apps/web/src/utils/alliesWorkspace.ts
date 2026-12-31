@@ -416,7 +416,14 @@ export function ensureAllySkillGroupMounted(
 
   // A stale card may refer to a now-displaced item or an inactive weapon set.
   // Reuse the detector's virtual group so only current grants can be mounted.
-  const candidate = detectActiveAllyCandidates(build).find((entry) => {
+  const virtualTree = ally.groupId && ally.grantKey &&
+    !cur.skills.some(group => group.id === ally.groupId) &&
+    (ally.sourceKind === 'ascendancy' || ally.sourceKind === 'passive');
+  const matches = detectActiveAllyCandidates(build).filter((entry) => {
+    if (virtualTree) {
+      return Boolean(ally.grantKey && !entry.groupId && entry.grantKey === ally.grantKey &&
+        entry.sourceKind === ally.sourceKind && entry.rawGemId === ally.gemId);
+    }
     if (ally.groupId) {
       return entry.groupId === ally.groupId && (ally.gemInstanceId
         ? entry.gemInstanceId === ally.gemInstanceId
@@ -426,6 +433,7 @@ export function ensureAllySkillGroupMounted(
     return entry.grantKey && entry.rawGemId === ally.gemId &&
       entry.sourceKind === ally.sourceKind && entry.slot === ally.slot;
   });
+  const candidate = matches.length === 1 ? matches[0] : undefined;
   if (!candidate) return null;
   if (candidate.groupId && candidate.gemInstanceId) {
     return { build, groupId: candidate.groupId, gemInstanceId: candidate.gemInstanceId };

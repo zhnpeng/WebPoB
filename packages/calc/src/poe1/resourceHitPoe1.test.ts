@@ -50,21 +50,45 @@ describe('PoE 1 resource pipeline', () => {
     expect(simulate([mod('Ward', 100), persistent, mod('Condition:UsingFlask', true)], 0).steps[0]!.wardRemaining).toBe(100);
   });
 
-  it('reuses the whole Ward capacity only while the flask modifier is active', () => {
+  it.each(['Ward does not Break during Effect', '效果期间守卫不会破坏', '效果期間守衛不會破壞'])(
+    'reuses the whole Ward capacity only while the flask modifier %s is active', line => {
     const build = createEmptyBuild('poe1');
     build.skills = [];
     build.config.rawInputs = { enemyPhysicalDamage: 400, enemyFireDamage: 0, enemyColdDamage: 0,
       enemyLightningDamage: 0, enemyChaosDamage: 0, enemyCritChance: 0, enemyHitCount: 2, enemyHitIntervalSec: 0 };
     build.items.flask = { id: 'flask', name: "Olroth's Resolve", baseName: 'Iron Flask', slotType: 'Flask 1',
-      quality: 0, rarity: 'UNIQUE', implicits: [], explicits: ['Ward does not Break during Effect'] };
+      quality: 0, rarity: 'UNIQUE', implicits: [], explicits: [line] };
     build.equipped['Flask 1'] = 'flask';
-    for (const active of [false, true]) {
-      build.activeFlaskSlots = { 'Flask 1': active };
+    build.items.other = { ...build.items.flask, id: 'other', name: 'Jade Flask', baseName: 'Jade Flask',
+      slotType: 'Flask 2', explicits: [] };
+    build.equipped['Flask 2'] = 'other';
+    for (const active of [false, true, false]) {
+      build.activeFlaskSlots = { 'Flask 1': active, 'Flask 2': true };
       const setup = runCalcSetup(build);
+      expect(setup.db.getEvalContext().conditions.UsingFlask).toBe(true);
+      expect(setup.db.flag('Condition:WardNotBreak')).toBe(active);
+      expect(setup.db.flag('Condition:UnbrokenWard')).toBe(active);
       setup.db.addMods([mod('Life', 1000, 'OVERRIDE'), mod('Ward', 100, 'OVERRIDE')]);
       const { defence } = runCalcDefence(build, setup);
       expect(defence.mitigationBreakdown!.pools.wardRemaining).toBe(active ? 100 : 0);
     }
+  });
+
+  it('rechecks the equipped slot and disabled utilities before allowing Ward protection', () => {
+    const build = createEmptyBuild('poe1');
+    build.skills = [];
+    build.items.flask = { id: 'flask', name: "Olroth's Resolve", baseName: 'Iron Flask', slotType: 'Flask 5',
+      quality: 0, rarity: 'UNIQUE', implicits: [], explicits: ['Ward does not Break during Effect'] };
+    build.equipped['Flask 5'] = 'flask';
+    build.activeFlaskSlots = { 'Flask 1': true, 'Flask 5': true };
+    for (const rule of ['', "Can't use Flask in Fifth Slot", 'Utility Flasks are Disabled']) {
+      build.config.customMods = rule;
+      expect(runCalcSetup(build).db.flag('Condition:WardNotBreak')).toBe(!rule);
+    }
+    build.config.customMods = "Can't use Flask in Fifth Slot";
+    delete build.equipped['Flask 5'];
+    build.equipped['Flask 1'] = 'flask';
+    expect(runCalcSetup(build).db.flag('Condition:WardNotBreak')).toBe(true);
   });
 
   it('ceils MoM per type and pays the EB share before Mana', () => {

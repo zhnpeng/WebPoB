@@ -728,13 +728,10 @@ function publishCharges(input: ChargeInput, final: boolean) {
     masterfulForm: hasMasterfulForm || db.flag('MaxEnduranceEqualsMaxFrenzy'),
     badgeOfTheBrotherhood: hasBadgeOfBrotherhood || db.flag('MaxFrenzyEqualsMaxPower'),
     usePowerCharges: cfg.usePowerCharges,
-    countAsMaxPower: uniqueGearResult.ralakeshCharges.power || db.flag('CountAsMaxPowerCharges'),
     explicitPowerCharges: configuredChargeCount('Power', cfg.powerCharges),
     useFrenzyCharges: cfg.useFrenzyCharges,
-    countAsMaxFrenzy: uniqueGearResult.ralakeshCharges.frenzy || db.flag('CountAsMaxFrenzyCharges'),
     explicitFrenzyCharges: configuredChargeCount('Frenzy', cfg.frenzyCharges),
     useEnduranceCharges: cfg.useEnduranceCharges,
-    countAsMaxEndurance: uniqueGearResult.ralakeshCharges.endurance || db.flag('CountAsMaxEnduranceCharges'),
     explicitEnduranceCharges: configuredChargeCount('Endurance', cfg.enduranceCharges),
     baseMaxRage,
     extraMaxRage: db.sum('BASE', 'MaximumRage') + (final ? 0 : convertedRage),
@@ -743,20 +740,33 @@ function publishCharges(input: ChargeInput, final: boolean) {
   });
 
   const { maxPower, maxFrenzy, maxEndurance } = chargesAndRage;
-  function publish(name: 'Power' | 'Frenzy' | 'Endurance', max: number, effective: number,
-    enabled: boolean, explicit: number, converted = false) {
-    const min = Math.min(max, Math.max(0, Math.round(db.override(`Min${name}Charges`) ??
-      db.sum('BASE', [`Min${name}Charges`, `${name}ChargesMin`]))));
-    const current = Math.max(min, enabled ? Math.min(max, Math.floor(configuredChargeCount(name, explicit) ?? max)) : 0);
-    const removable = converted ? 0 : current - min;
-    const active = Math.max(min, effective);
-    const ordinary = converted ? 0 : active;
+  // Resolve spendable charges before applying any "count as having" effects.
+  function publish(name: 'Power' | 'Frenzy' | 'Endurance', max: number, held: number, counted: boolean) {
+    const alt = { Power: 'Absorption', Frenzy: 'Affliction', Endurance: 'Brutal' }[name];
+    const converted = build.game === 'poe1' && db.flag(`${alt}ChargesInsteadOf${name}`);
+    const min = db.flag(`Min${name}ChargesEqualMax`) ? max :
+      Math.min(max, Math.max(0, Math.round(db.override(`Min${name}Charges`) ??
+        db.sum('BASE', [`Min${name}Charges`, `${name}ChargesMin`]))));
+    const current = converted ? 0 : Math.max(min, held);
+    const removable = Math.max(0, current - min);
+    const ordinary = counted || db.flag(`CountAsMax${name}Charges`) ? max : current;
+    let alternate = 0;
+    if (build.game === 'poe1') {
+      const altMin = db.flag(`Minimum${name}ChargesEqualsMinimum${alt}Charges`) ? min : 0;
+      const altMax = db.flag(`Maximum${name}ChargesEqualsMaximum${alt}Charges`) ? max : 0;
+      // The alternate cap limits the transferred minimum, never the actual override.
+      if (converted) alternate = Math.max(held, Math.min(altMin, altMax));
+      db.setStat(`${alt}ChargesMin`, altMin);
+      db.setStat(`${alt}ChargesMax`, altMax);
+      db.setStat(`${alt}Charges`, alternate);
+      db.setMultiplier(`${alt}Charge`, alternate);
+    }
     for (const alias of [`${name}ChargesMax`, `${name}ChargeMax`, `Max${name}Charge`, `Max${name}Charges`]) {
       db.setStat(alias, max);
       db.setMultiplier(alias, max);
     }
     db.setStat(`${name}ChargesMin`, min);
-    db.setStat(`${name}ChargesCurrent`, converted ? 0 : current);
+    db.setStat(`${name}ChargesCurrent`, current);
     db.setStat(`${name}Charges`, ordinary);
     db.setMultiplier(`${name}Charge`, ordinary);
     db.setMultiplier(`${name}Charges`, ordinary);
@@ -766,21 +776,20 @@ function publishCharges(input: ChargeInput, final: boolean) {
       const explicitCondition = cfg.rawInputs?.['condition' + key];
       db.setCondition(key, explicitCondition === true || (removable > 0 && explicitCondition !== false));
     }
-    return active;
+    return { ordinary, alternate };
   }
-  const activePower = publish('Power', maxPower, chargesAndRage.power, cfg.usePowerCharges, cfg.powerCharges);
-  const convertsFrenzyToAffliction = build.game === 'poe1' && db.flag('AfflictionChargesInsteadOfFrenzy');
-  const countsAsMaxFrenzy = uniqueGearResult.ralakeshCharges.frenzy || db.flag('CountAsMaxFrenzyCharges');
-  const activeFrenzy = publish('Frenzy', maxFrenzy, chargesAndRage.frenzy, cfg.useFrenzyCharges, cfg.frenzyCharges,
-    convertsFrenzyToAffliction && !countsAsMaxFrenzy);
-  const ordinaryFrenzy = convertsFrenzyToAffliction && !countsAsMaxFrenzy ? 0 : activeFrenzy;
-  const activeEndurance = publish('Endurance', maxEndurance, chargesAndRage.endurance, cfg.useEnduranceCharges, cfg.enduranceCharges);
+  const { ralakeshCharges } = uniqueGearResult;
+  const { ordinary: activePower } = publish('Power', maxPower, chargesAndRage.power, ralakeshCharges.power);
+  const { ordinary: ordinaryFrenzy, alternate: affliction } =
+    publish('Frenzy', maxFrenzy, chargesAndRage.frenzy, ralakeshCharges.frenzy);
+  const { ordinary: activeEndurance, alternate: brutal } =
+    publish('Endurance', maxEndurance, chargesAndRage.endurance, ralakeshCharges.endurance);
   db.setMultiplier('Rage', chargesAndRage.rage);
   db.setStat('Rage', chargesAndRage.rage);
   db.setMultiplier('RageMax', chargesAndRage.maxRage);
   db.setCondition('HaveMaximumRage', chargesAndRage.maxRage > 0 && chargesAndRage.rage >= chargesAndRage.maxRage);
-  return { maxPower, maxFrenzy, maxEndurance, activePower, activeFrenzy, activeEndurance,
-    ordinaryFrenzy, convertsFrenzyToAffliction, chargesAndRage };
+  return { maxPower, maxFrenzy, maxEndurance, activePower, activeEndurance,
+    ordinaryFrenzy, affliction, brutal, chargesAndRage };
 }
 
 export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPrimingResult {
@@ -1990,8 +1999,8 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     db.addMod({ name: 'MinionSpeed', type: 'INC', value: speedBonus, flags: 0, keywordFlags: 0, source: 'Ascendancy: Commander of Darkness' });
   }
 
-  const { maxPower, maxFrenzy, maxEndurance, activePower, activeFrenzy, activeEndurance,
-    ordinaryFrenzy, convertsFrenzyToAffliction, chargesAndRage } = publishCharges(input, true);
+  const { maxPower, maxFrenzy, maxEndurance, activePower, activeEndurance,
+    ordinaryFrenzy, affliction, brutal, chargesAndRage } = publishCharges(input, true);
   // PoE 1 Berserk gem (`poe1_berserk`) grants `40 + (lv - 1) + floor(qual * 0.5)%` increased Rage Effect
   // (must be injected BEFORE effRageEffect & Crave the Slaughter so both MORE Attack Damage and Attack Speed scale!).
   if (build.game === 'poe1' && chargesAndRage.rage > 0) {
@@ -2206,18 +2215,19 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       });
     }
   }
-  if (build.game === 'poe1' && activeFrenzy > 0) {
-    // Gaining alternate charges is independent of Ralakesh's counted ordinary charges.
-    if (convertsFrenzyToAffliction && cfg.useFrenzyCharges) {
-      db.setMultiplier('AfflictionCharge', activeFrenzy);
-      db.addMod({
-        name: 'Damage',
-        type: 'MORE',
-        value: activeFrenzy * 8,
-        flags: 0,
-        keywordFlags: KeywordFlag.Ailment,
-        source: `Affliction Charges (${activeFrenzy})`,
-      });
+  if (build.game === 'poe1') {
+    if (brutal > 0) {
+      db.addMod({ name: 'TripleDamageChance', type: 'BASE', value: brutal * 3,
+        flags: 0, keywordFlags: 0, source: `Brutal Charges (${brutal})` });
+    }
+    if (affliction > 0) {
+      const source = `Affliction Charges (${affliction})`;
+      db.addMod({ name: 'Damage', type: 'MORE', value: affliction * 8,
+        flags: 0, keywordFlags: KeywordFlag.Ailment, source });
+      for (const ailment of ['Chill', 'Shock', 'Freeze', 'Scorch', 'Brittle', 'Sap']) {
+        db.addMod({ name: `Enemy${ailment}Effect`, type: 'MORE', value: affliction * 8,
+          flags: 0, keywordFlags: 0, source });
+      }
     }
     if (ordinaryFrenzy > 0) {
       db.addMod({ name: 'Speed', type: 'INC', value: ordinaryFrenzy * 4, flags: ModFlag.Attack, keywordFlags: 0, source: `Frenzy Charges (${ordinaryFrenzy})` });

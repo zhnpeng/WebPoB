@@ -8,13 +8,13 @@ import {
   type SpiritReservationEntry, type WeaponSetId,
 } from '@webpob/core';
 import { enduringLegacy, isEnduringLegacy, resolvePoe2LinkedSupportEffects, supportsBanner } from './bannerSupports.js';
-import { findSpectreCompanionEntry, getBaseItemStats, getGemById, getPoe2SpectreMonsterData, getSelectedPassiveVariantEffect, getTreeForGame } from '@webpob/data';
-import { CHOSEN_SKILL_WARD_RULE } from './modParserPoe2.js';
+import { findSpectreCompanionEntry, getBaseItemStats, getGemById, getPoe2SpectreMonsterData, getTreeForGame } from '@webpob/data';
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { ModDB } from '../modDb.js';
 import { resolveGemBonuses, parseSocketedGemBonuses } from '../gemBonus.js';
 import { injectCompiledGemMods } from '../skillActorRuntime.js';
-import { matchesEquippedItemSourceRef } from '../grantedSkills.js';
+import { isSkillGroupValidForActiveWeaponSet } from '../skillGroupEligibility.js';
+import { discoverGrantedSkills, isTreeOnlyGem, matchesEquippedItemSourceRef } from '../grantedSkills.js';
 import { collectCleanItemLines } from '../reservationHelpers.js';
 // Skill level tables and alternate quality stats: PoB2 v0.26.0 (3d6df1a6).
 import monsterReservations from './poe2MonsterReservations.json';
@@ -161,10 +161,9 @@ export function meetsPoe2SkillWeaponRequirement(
     // UI-created grants identify their equipped slot; imported PoB XML identifies
     // the item itself (often by a numeric suffix). Both refer to an active item.
     if (!itemId || !build.items[itemId] || !isSlotActiveForWeaponSet(group.slot, weaponSet, 'poe2')) return false;
+    if (group.sourceItemId && group.sourceItemId !== itemId) return false;
     if (sourceId && sourceId !== group.slot) {
       if (!matchesEquippedItemSourceRef(build.items, itemId, sourceId)) return false;
-    } else if (group.sourceItemId && group.sourceItemId !== itemId) {
-      return false;
     }
     if (isOffHandWeaponSlot(group.slot)) {
       const targetSet = getWeaponSetForSlot(group.slot) ?? weaponSet;
@@ -216,6 +215,8 @@ export function spiritSkillAvailability(build: Build, group: SkillGroup, gem: Ge
       return 'weapon_requirement';
     }
   }
+  if ((/^(?:Ascendancy|Tree|Node):/i.test(group.source ?? '') || (!group.source && isTreeOnlyGem(def))) &&
+      !isSkillGroupValidForActiveWeaponSet(build, group, undefined, db)) return 'inactive_weapon_set';
   if (def.skillData?.reservesInAllWeaponSets) return undefined;
   if (!gem.fromItem && !group.source) {
     const granted = build.skills.find(g => g.source?.startsWith('Item:') &&
@@ -239,24 +240,17 @@ export function spiritSkillAvailability(build: Build, group: SkillGroup, gem: Ge
 }
 
 /** Cadigan's chosen skill is the grant on the selected passive effect, independent of the main skill. */
-function chosenWardSkill(build: Build): string | undefined {
-  const tree = getTreeForGame('poe2', build.tree.treeVersion);
-  for (const id of [...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)]) {
-    const node = tree.nodes[id];
-    if (node?.ascendancyId && node.ascendancyId !== build.ascendancyId) continue;
-    const variant = getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[id]);
-    const stats = variant?.stats ?? build.tree.nodeOverrides?.[id]?.stats;
-    if (!stats?.some(line => CHOSEN_SKILL_WARD_RULE.test(line))) continue;
-    for (const line of stats) {
-      const grant = /^Grants Skill:\s*(?:Level \d+ )?(.+)$/i.exec(line);
-      if (grant) return grant[1]!.trim().toLowerCase();
-    }
-  }
+function chosenWardSkill(build: Build, db: ModDB): string | undefined {
+  const source = db.rawMods('SkillHasNoBaseReservation').find(mod => mod.sourceNodeId !== undefined &&
+    mod.tags?.some(tag => tag.type === 'Condition' && tag.var === 'ChosenSkill'));
+  if (source?.sourceNodeId === undefined) return undefined;
+  const grant = discoverGrantedSkills(build).find(g => g.sourceNodeId === source.sourceNodeId);
+  return (grant?.gem?.name.en ?? grant?.skillNameRaw)?.toLowerCase();
 }
 
 /** PoB2 CalcDefence.doActorLifeManaSpiritReservation, evaluated after the final pool is known. */
 export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: number) {
-  const chosenSkill = chosenWardSkill(build);
+  const chosenSkill = chosenWardSkill(build, db);
   const equipped = getActiveEquippedItems(build).map(({ item }) => item);
   const equippedSkillGrants = new Set<string>();
   for (const item of equipped) {

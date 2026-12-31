@@ -257,9 +257,22 @@ describe('PoE 1 equipped Timeless runtime', () => {
     const ward = computeOffence(build, setup.db, defence).averageHit;
     if (addsCold) {
       expect(ward).toBeGreaterThan(baseline);
-      // Olroth's Resolve ("Ward does not Break") prevents breaking Ward so Celestial Mathematics adds 0 cold damage
-      setup.db.setCondition('WardNotBreak', true);
-      expect(computeOffence(build, setup.db, defence).averageHit).toBe(baseline);
+      setup.db.addMod({ name: 'WardAvoidBreakChance', type: 'BASE', value: 100, flags: 0, keywordFlags: 0, source: 'Test' });
+      expect(computeOffence(build, setup.db, defence).averageHit).toBe(ward);
+      build.items.flask = { id: 'flask', name: "Olroth's Resolve", baseName: 'Iron Flask', slotType: 'Flask 1',
+        quality: 0, rarity: 'UNIQUE', implicits: [], explicits: ['Ward does not Break during Effect'] };
+      build.equipped['Flask 1'] = 'flask';
+      build.config.rawInputs = { conditionUnbrokenWard: true };
+      for (const active of [false, true]) {
+        build.activeFlaskSlots = { 'Flask 1': active };
+        const flaskSetup = runCalcSetup(build);
+        flaskSetup.db.addMod({ name: 'Ward', type: 'OVERRIDE', value: 100, flags: 0, keywordFlags: 0, source: 'Test' });
+        const flaskDefence = runCalcDefence(build, flaskSetup).defence;
+        flaskSetup.db.addMods(conquer('Remembrancing 500 songworthy deeds by the line of Uhtred').addedMods);
+        expect(computeOffence(build, flaskSetup.db, flaskDefence).averageHit).toBe(active ? baseline : ward);
+        flaskSetup.db.addMods(parseModLines(['Gain Added Chaos Damage equal to 12% of Ward'], 'Test', { game: 'poe1' }));
+        expect(flaskSetup.db.sum('BASE', 'ChaosMin')).toBe(active ? 0 : 12);
+      }
     } else {
       expect(ward).toBe(baseline);
     }

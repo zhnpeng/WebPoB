@@ -2,7 +2,6 @@ import { advanceTo, applyHit, hitTypes, initialHitState, lifeHitPool, recoupTota
   type RecoupRule, type Resource } from './resourceHitKernel.js';
 import { compilePoe1HitRules } from './poe1/resourceHitPoe1.js';
 import { compilePoe2HitRules } from './poe2/resourceHitPoe2.js';
-import { resolveActiveFlaskSlots } from './equipmentAndFlasks.js';
 import { companionPool } from './poe2/poe2Sync2779Mechanics.js';
 import { evaluateAttributesTwoPass } from './modDb.js';
 import { normalizeEnemyStat } from './actorBusRuntime.js';
@@ -2883,12 +2882,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const esBypass = db.flag('UnblockedDamageDoesBypassES') ? types.map(() => 1) : baseEsBypass;
   const wardPool = defence.ward ?? 0;
   const wardBypass = clamp(db.sum('BASE', 'WardBypass') / 100, 0, 1);
-  const flaskWard = isPoe1 && db.getEvalContext().conditions.UsingFlask && resolveActiveFlaskSlots(build, {
-    disableUtilityFlasks: db.flag(['DisableUtilityFlasks', 'UtilityFlasksDoNotApplyToPlayer']),
-    cannotUseFlaskInFifthSlot: db.flag('CannotUseFlaskInFifthSlot'),
-  }).activeFlasks.some(({ item }) => item.explicits.some(line =>
-    /^Ward does not Break during (?:Flask )?Effect$/i.test(normalizeStatLineToEn(line.replace(/\{[^}]*\}/g, '').trim(), 'poe1'))));
-  const wardAvoidBreakChance = db.flag(['Condition:WardNotBreak', 'WardNotBreak']) || db.getEvalContext().conditions.WardNotBreak || flaskWard
+  const wardAvoidBreakChance = db.flag(['Condition:WardNotBreak', 'WardNotBreak']) || db.getEvalContext().conditions.WardNotBreak
     ? 1
     : clamp(db.sum('BASE', 'WardAvoidBreakChance') / 100, 0, 1);
   const persistentWard = wardAvoidBreakChance >= 1;

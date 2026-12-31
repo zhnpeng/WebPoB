@@ -49,6 +49,7 @@ it.each([0, 1])('gates Storm Caster by weapon set and separates capacity +%i fro
   const group = build.skills[0]!;
   group.slot = 'Body Armour';
   group.gems[0]!.skillIdAttr = 'ByrnabasTornadoColdPlayer';
+  build.config.rawInputs = { ...build.config.rawInputs, conditionEnemyInYourStorm: true };
   group.weaponSets = [2];
   expect(runCalcSetup(build).db.getEvalContext().conditions.EnemyInYourStorm).toBeFalsy();
   group.weaponSets = [1];
@@ -60,6 +61,37 @@ it.each([0, 1])('gates Storm Caster by weapon set and separates capacity +%i fro
   expect(result.hitDps / result.averageHit).toBeCloseTo(5, 2);
   group.enabled = false;
   expect(runCalcSetup(build).auraEnemyDb.getEvalContext().conditions.EnemyInYourStorm).toBeFalsy();
+});
+
+it.each(['item', 'custom', 'tree'])('routes %s storm penalties to the enemy only, once per condition', source => {
+  const build = single('poe2_stormcaster');
+  build.level = 90;
+  build.config = xmlToBuild('<PathOfBuilding2><Build level="90"/><Tree><Spec treeVersion="1_0"/></Tree><Config/></PathOfBuilding2>').config;
+  build.skills[0]!.gems[0]!.skillIdAttr = 'ByrnabasTornadoColdPlayer';
+  const before = calculateBuild(build).defence;
+  const line = 'Enemies in your Storms have -22% to all Elemental Resistances';
+  if (source === 'item') {
+    build.items.ring = { id: 'ring', name: 'Test', baseName: 'Amethyst Ring', rarity: 'RARE',
+      slotType: 'Ring 1', quality: 0, implicits: [], explicits: [line] };
+    build.equipped['Ring 1'] = 'ring';
+  } else if (source === 'custom') {
+    build.config.customMods = line;
+  } else {
+    build.tree.allocatedNodeIds.push(44871);
+    build.tree.nodeOverrides = { 44871: { stats: [line] } };
+  }
+  for (const active of [true, false]) {
+    build.config.rawInputs = { ...build.config.rawInputs, conditionEnemyInYourStorm: active };
+    const { db, auraEnemyDb } = runCalcSetup(build);
+    for (const stat of ['FireResist', 'ColdResist', 'LightningResist']) {
+      expect(db.rawMods(stat).some(mod => mod.target === 'enemy')).toBe(false);
+      expect(auraEnemyDb.sum('BASE', stat)).toBe(active ? -22 : 0);
+    }
+    const { defence, offence } = calculateBuild(build);
+    expect(defence).toMatchObject({ fireResist: -50, coldResist: -50, lightningResist: -50,
+      effectiveHitPool: before.effectiveHitPool });
+    expect(offence).toMatchObject(active ? { averageHit: 85.88, hitDps: 429.41 } : { averageHit: 59.64, hitDps: 298.2 });
+  }
 });
 
 it('recovers an unmounted trigger even if the wand only carries the fractured line', () => {
@@ -82,7 +114,12 @@ it('repairs only the support-only row, retains both wand grants and preserves th
     const grants = discoverGrantedSkills(build).filter(g => g.slot === 'Weapon 1');
     expect(grants.map(g => g.alreadyLinkedGroupId)).toEqual([build.skills[0]!.id, wand.id]);
     const { offence } = calculateBuild(build);
-    expect(offence.mainSkillLevel).toBe(27);
+    // PoB2 1c42e596 after item-source repair. Fire Mastery cannot raise a non-gem grant.
+    expect(offence).toMatchObject({ mainSkillLevel: 26, averageHit: 182396.64, hitDps: 0 });
+    const storm = calculateBuild({ ...build, mainSkillGroupId: build.skills[3]!.id }).offence;
+    expect(storm).toMatchObject({ mainSkillLevel: 29, averageHit: 19657.21, hitDps: 98286.05 });
+    expect(storm.offenceSummary).toMatchObject({ dominantIncDamagePct: 581, dominantEnemyResistPct: 4,
+      dominantEnemyDamageTakenPct: 26 });
     expect(offence.damageByType.Fire.average).toBe(0);
     expect(offence.damageByType.Cold.average).toBeGreaterThan(0);
     expect(offence.totalDps).toBeGreaterThan(0);
@@ -94,6 +131,14 @@ it('repairs only the support-only row, retains both wand grants and preserves th
     build.mainSkillGroupId = gloves.id;
     expect(calculateBuild(build).offence.averageHit).toBeGreaterThan(0);
   }
+});
+
+it('keeps item level bonuses and removes precisely the Blasphemy resistance penalty', () => {
+  const build = xmlToBuild(diagnostic);
+  build.skills[8]!.enabled = false;
+  const { offence } = calculateBuild(build);
+  expect(offence).toMatchObject({ mainSkillLevel: 26, averageHit: 132997.55 });
+  expect(offence.offenceSummary?.dominantEnemyResistPct).toBe(30);
 });
 
 it.each([false, true])('calculates the linked storm, wand hit and explosion with Infernalist = %s', infernalist => {
@@ -115,7 +160,9 @@ it.each([false, true])('calculates the linked storm, wand hit and explosion with
   expect(linked.averageHit).toBeGreaterThan(0);
   expect(linked.hitDps / linked.averageHit).toBeCloseTo(5, 2);
   storm.gems = storm.gems.slice(0, 1);
-  expect(linked.hitDps).toBeGreaterThan(calculateBuild(build).offence.hitDps);
+  const unlinked = calculateBuild(build).offence;
+  expect(linked.hitDps).toBeGreaterThan(unlinked.hitDps);
+  if (!infernalist) expect(unlinked).toMatchObject({ averageHit: 17075.84, hitDps: 85379.19 });
   const buff = build.skills[10]!;
   build.mainSkillGroupId = buff.id;
   expect(calculateBuild(build).offence.averageHit).toBe(0);

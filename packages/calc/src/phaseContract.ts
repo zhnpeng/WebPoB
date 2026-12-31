@@ -20,7 +20,9 @@ export interface PhaseDependencyContract {
 
 const actorInputs = ['mods.*', 'conditions.*', 'multipliers.*'];
 const context = [...actorInputs, 'stats.*'];
-const charges = ['Power', 'Frenzy', 'Endurance'].flatMap(name => [
+const charges = Object.entries({ Power: 'Absorption', Frenzy: 'Affliction', Endurance: 'Brutal' }).flatMap(([name, alt]) => [
+  'stats.' + alt + 'Charges', 'stats.' + alt + 'ChargesMin', 'stats.' + alt + 'ChargesMax',
+  'multipliers.' + alt + 'Charge',
   ...[name + 'ChargesMax', name + 'ChargeMax', 'Max' + name + 'Charge', 'Max' + name + 'Charges',
     name + 'Charges'].flatMap(key => ['stats.' + key, 'multipliers.' + key]),
   'stats.' + name + 'ChargesCurrent', 'stats.' + name + 'ChargesMin',

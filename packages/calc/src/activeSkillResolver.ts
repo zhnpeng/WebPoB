@@ -371,7 +371,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
   let activeQuality = 0;
   let activeCount = 1;
   const skillDb = baseBuses.playerDb.clone();
-  if (build.game === 'poe1') skillDb.separateInheritedDamageMultipliers();
+  skillDb.separateInheritedDamageMultipliers();
   const groupEnemyDb = baseBuses.enemyDb.clone();
   const groupMinionDb = baseBuses.minionDb.clone();
   if (build.game === 'poe2') {
@@ -1426,7 +1426,10 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
               : undefined;
       const uhtredCountSatisfied =
         uhtredRequiredOtherSupports === undefined || bestSupports.length - 1 === uhtredRequiredOtherSupports;
-      if ((build.game === 'poe2' || def.id === 'poe1_supporteclipse') && uhtredCountSatisfied) {
+      // CalcActiveSkill.getSourceGemPropertyInfo requires gemData. An item-granted
+      // action can take ordinary supports and global levels, but is not a socketed gem.
+      const hasSourceGem = build.game === 'poe2' && !chosen.inst.fromItem && !chosen.def.skillData?.fromItem;
+      if ((hasSourceGem || def.id === 'poe1_supporteclipse') && uhtredCountSatisfied) {
         const supLvCmods = resolveGemLevelEntry(def, effSupLevel)?.compiledMods ?? def.compiledMods ?? [];
         const activeTagsLowerForSup = new Set(chosen.def.tags.map((t) => t.toLowerCase()));
         for (const cm of supLvCmods) {

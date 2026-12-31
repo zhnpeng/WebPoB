@@ -372,6 +372,7 @@ function normalizeTinctureWeaponLine(line: string, tinctureWeaponEquipped: boole
  * and strips trailing `during Effect`).
  */
 function normalizeFlaskBuffLine(line: string): string {
+  if (/^Ward does not Break during (?:Flask )?Effect$/i.test(line)) return line;
   const mAddEleRes = line.match(/^(\d+)% additional Elemental Resistances(?: during Effect)?$/i);
   if (mAddEleRes) {
     return `+${mAddEleRes[1]}% to all Elemental Resistances`;
@@ -2013,71 +2014,11 @@ export function evaluateSpecialUniqueGearMechanics(
 
   applyEquippedGlovesBootsBonusEffect(db, equippedItems, appliedSources);
 
-  // Apply Ralakesh's Impatience charge flags & min-equals-max syncing
-  if (ralakeshCharges.power) {
-    db.addMod({
-      name: 'CountAsMaxPowerCharges',
-      type: 'FLAG',
-      value: true,
-      flags: 0,
-      keywordFlags: 0,
-      source: "Ralakesh's Impatience",
-    });
-    const maxPower = Math.max(0, 3 + Math.round(db.sum('BASE', 'MaxPowerCharges')));
-    const curMin = Math.max(0, Math.round(db.sum('BASE', 'MinPowerCharges')));
-    if (maxPower > curMin) {
-      db.addMod({
-        name: 'MinPowerCharges',
-        type: 'BASE',
-        value: maxPower - curMin,
-        flags: 0,
-        keywordFlags: 0,
-        source: "Ralakesh's Impatience",
-      });
-    }
-  }
-  if (ralakeshCharges.frenzy) {
-    db.addMod({
-      name: 'CountAsMaxFrenzyCharges',
-      type: 'FLAG',
-      value: true,
-      flags: 0,
-      keywordFlags: 0,
-      source: "Ralakesh's Impatience",
-    });
-    const maxFrenzy = Math.max(0, 3 + Math.round(db.sum('BASE', 'MaxFrenzyCharges')));
-    const curMin = Math.max(0, Math.round(db.sum('BASE', 'MinFrenzyCharges')));
-    if (maxFrenzy > curMin) {
-      db.addMod({
-        name: 'MinFrenzyCharges',
-        type: 'BASE',
-        value: maxFrenzy - curMin,
-        flags: 0,
-        keywordFlags: 0,
-        source: "Ralakesh's Impatience",
-      });
-    }
-  }
-  if (ralakeshCharges.endurance) {
-    db.addMod({
-      name: 'CountAsMaxEnduranceCharges',
-      type: 'FLAG',
-      value: true,
-      flags: 0,
-      keywordFlags: 0,
-      source: "Ralakesh's Impatience",
-    });
-    const maxEndurance = Math.max(0, 3 + Math.round(db.sum('BASE', 'MaxEnduranceCharges')));
-    const curMin = Math.max(0, Math.round(db.sum('BASE', 'MinEnduranceCharges')));
-    if (maxEndurance > curMin) {
-      db.addMod({
-        name: 'MinEnduranceCharges',
-        type: 'BASE',
-        value: maxEndurance - curMin,
-        flags: 0,
-        keywordFlags: 0,
-        source: "Ralakesh's Impatience",
-      });
+  // Counted charges never change the minimum or the number available to spend.
+  for (const [key, charge] of [['power', 'Power'], ['frenzy', 'Frenzy'], ['endurance', 'Endurance']] as const) {
+    const name = `CountAsMax${charge}Charges`;
+    if (ralakeshCharges[key] && !db.flag(name)) {
+      db.addMod({ name, type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: "Ralakesh's Impatience" });
     }
   }
 

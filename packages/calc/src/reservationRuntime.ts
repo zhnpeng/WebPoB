@@ -922,10 +922,19 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
           build.game === 'poe2' && isCurseOrMark && !isMark && build.config.enemyIsBoss !== 'None'
             ? 0.5
             : 1;
+        // Standard Blasphemy quality grants reservation efficiency. Only
+        // the alternate quality of its hidden support increases curse effect.
+        const group = build.game === 'poe2' && cand.isAuraCurse && isCurseOrMark
+          ? build.skills.find(g => g.gems.some(gem => gem.instanceId === gemInst.instanceId)) : undefined;
+        const blasphemy = group?.gems.find(gem => gem.enabled && gem.gemId === 'poe2_blasphemy');
+        const blasphemyDef = blasphemy && lookupGem('poe2', blasphemy.gemId);
+        const standardQuality = blasphemyDef?.qualityCompiledMods?.some(m => m.name === 'ReservationEfficiency');
+        const reservationQuality = standardQuality && blasphemy && blasphemyDef && !playerDb.flag('GemlingQuality')
+          ? Math.max(0, blasphemy.quality + resolveGemBonuses(blasphemyDef, playerDb, []).qualityBonus) : 0;
         const totalCurseInc =
           (isMark ? baseMarkEffectPct : baseCurseEffectPct) +
           cand.groupCurseEffectInc +
-          cand.groupMarkEffectInc +
+          cand.groupMarkEffectInc - reservationQuality +
           qualCurseEffInc +
           skillSpecificCurseEffectPct;
         const spiderWebStacks =
@@ -978,10 +987,14 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
               remainingStormblastEffect -= value;
               return { ...mod, value };
             })
+          // ModStore:ScaleAddList(..., true) rounds signed integer hex stats symmetrically.
+          : standardQuality ? enemyCmods.map(mod => typeof mod.value === 'number' && Number.isInteger(mod.value) &&
+              (mod.type === 'BASE' || mod.type === 'INC')
+            ? { ...mod, value: Math.sign(mod.value) * Math.round(Math.abs(mod.value * enemyMult)) } : mod)
           : enemyCmods;
         injectCompiledGemMods(playerDb, enemyDb, minionDb, stackedEnemyCmods, sourceLabel, {
           game: build.game, sourceId: cand.sourceId,
-          effectMultiplier: isStormblastMine ? 1 : enemyMult,
+          effectMultiplier: isStormblastMine || standardQuality ? 1 : enemyMult,
           scaleMore: build.game === 'poe1' || !isCurseOrMark,
         });
       }

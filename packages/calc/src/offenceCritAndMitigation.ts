@@ -679,6 +679,13 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       rawMin += pktMin;
       rawMax += pktMax;
     }
+    // Item-triggered spell hits use PoB2 calcDamage's integer range after
+    // conversion and extra damage, before luck, mitigation and crit.
+    if (build.game === 'poe2' && isSpell && activeDef.skillTypes?.includes('InbuiltTrigger') &&
+        (chosenActiveInst?.fromItem || activeSkillData?.fromItem) && !activeSkillData?.unscalableDamage) {
+      rawMin = Math.round(rawMin);
+      rawMax = Math.round(rawMax);
+    }
     const typeLuckyChance = isUnexcitingDmg
       ? 0
       : hasLuckyHits

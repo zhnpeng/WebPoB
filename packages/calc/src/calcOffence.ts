@@ -449,7 +449,9 @@ export function prepareTriggerActivation(build: Build, setup: CalcSetupResult, d
     return result;
   };
   for (const group of build.skills) {
-    const valid = isSkillGroupValidForActiveWeaponSet(build, group, setup.allAllocatedNodeDefs, setup.db);
+    const conflictingOwner = group.sourceItemId && group.slot && build.equipped[group.slot] &&
+      group.sourceItemId !== build.equipped[group.slot];
+    const valid = !conflictingOwner && isSkillGroupValidForActiveWeaponSet(build, group, setup.allAllocatedNodeDefs, setup.db);
     const metaDef = valid && build.game === 'poe2'
       ? group.gems.map(g => g.enabled ? getGemById('poe2', g.gemId) : undefined).find(isPoe2EnergyMetaDefinition)
       : undefined;
@@ -479,7 +481,7 @@ export function prepareTriggerActivation(build: Build, setup: CalcSetupResult, d
       const action: Action = { ...identity, sourceId: grantSourceId(inst, grant?.slot),
         fullDps: Boolean(group.includeInFullDps && (build.game === 'poe2' || index + 1 === (group.mainActiveSkillIndex ?? 1))),
         count: inst.count, temporary: def.skillTypes?.includes('Duration'),
-        reason: !group.enabled ? 'disabled' : !valid ? 'wrong_set' : undefined,
+        reason: !group.enabled ? 'disabled' : conflictingOwner ? 'missing_grant' : !valid ? 'wrong_set' : undefined,
         cadence: { kind: identity.executor === 'player' ? 'native' : 'proxy', useHz: 0 },
       };
       // A sustained storm has periodic hits even without a player use
@@ -843,10 +845,6 @@ export function computeGroupOffence(
       !['Ignite', 'Freeze', 'Shock'].some(ailment => build.config.rawInputs?.['condition' + ailment + 'Consumed'] !== undefined) &&
       !activation?.usable) {
     for (const ailment of ['Ignite', 'Freeze', 'Shock']) skillDb.setCondition(ailment + 'Consumed', true);
-  }
-  if (build.game === 'poe2' && effectiveSkillTypeSet.has('storm')) {
-    skillDb.setCondition('EnemyInYourStorm', true);
-    groupEnemyDb.setCondition('EnemyInYourStorm', true);
   }
   if (!solvedEnergy && metaDef && isSpellslingerMeta(metaDef)) {
     applySpellslinger(metaDef, poe2MetaResolution, baseBuses, sources?.spellEnergySource);

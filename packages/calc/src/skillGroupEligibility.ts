@@ -24,7 +24,7 @@ import {
   hasCantUseHelmet,
   resolveItemWeaponHandedness,
 } from './calcSharedHelpers.js';
-import { discoverGrantedSkills, matchesEquippedItemSourceRef, type GrantedSkillCandidate } from './grantedSkills.js';
+import { discoverGrantedSkills, hasAllocatedTreeSource, isTreeOnlyGem, matchesEquippedItemSourceRef, type GrantedSkillCandidate } from './grantedSkills.js';
 import type { ModDB } from './modDb.js';
 import { isPoe2MetaGemDefinition } from './multiPartAndMetaRuntime.js';
 import { isPoe2SpectreOrCompanionGemId } from './poe2/poe2SpectreOffence.js';
@@ -204,6 +204,9 @@ export function findActiveGrant(
   return grants.find(grant => {
     if (grant.gem?.id !== gem.gemId && !(gem.skillIdAttr &&
       (grant.skillIdAttr === gem.skillIdAttr || grant.gem?.grantedEffectId === gem.skillIdAttr))) return false;
+    if (!source && !group.slot && !group.sourceItemId && !gem.fromItem && isTreeOnlyGem(grant.gem)) {
+      return grant.sourceNodeId !== undefined && grant.alreadyLinkedGroupId === group.id;
+    }
     if (tree) {
       // discoverGrantedSkills also canonicalizes numeric and legacy node IDs.
       return grant.sourceKind !== 'item' && (grant.alreadyLinkedGroupId === group.id ||
@@ -211,11 +214,9 @@ export function findActiveGrant(
     }
     if (grant.sourceKind !== 'item' || !grant.slot || (group.slot && grant.slot !== group.slot)) return false;
     const itemId = build.equipped[grant.slot];
+    if (group.sourceItemId && group.sourceItemId !== itemId) return false;
     if (sourceId && sourceId !== grant.slot) {
       return matchesEquippedItemSourceRef(build.items, itemId, sourceId);
-    }
-    if (group.sourceItemId) {
-      return group.sourceItemId === itemId;
     }
     return true;
   });
@@ -236,6 +237,12 @@ export function isSkillGroupValidForActiveWeaponSet(
   const metaGem = build.game === 'poe2' ? findGrantedMetaGem(group) : undefined;
   if (metaGem) {
     return Boolean(findActiveGrant(build, group, metaGem, grants ?? activeSkillGrants(build, allocatedNodes, db)));
+  }
+  if (build.game === 'poe2' && !group.source && !group.slot && !group.sourceItemId) {
+    const alias = group.gems.find(gem => !gem.fromItem && isTreeOnlyGem(getGemById('poe2', gem.gemId)));
+    if (alias && hasAllocatedTreeSource(build, getGemById('poe2', alias.gemId)!)) {
+      return alias.enabled && Boolean(findActiveGrant(build, group, alias, grants ?? activeSkillGrants(build, allocatedNodes, db)));
+    }
   }
   const sourced = ITEM_SOURCE.test(group.source ?? '') || TREE_SOURCE.test(group.source ?? '');
   if (!sourced && !group.gems.some(gem => gem.fromItem)) return true;

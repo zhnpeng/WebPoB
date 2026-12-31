@@ -111,3 +111,16 @@ it('rejects writes outside the charge snapshot and follows synthetic mod replace
   run.stage('pools_conditions', 'replace', () => db.setDerivedBase({ ...mod, value: 2 }, 'Test'));
   expect(() => run.publish()).toThrow(/mods.Life.*synthetic.*sourceId=replace/);
 });
+
+it.each(['Absorption', 'Affliction', 'Brutal'])('invalidates consumers when %s conversion changes', name => {
+  const run = new StrictPhaseRun();
+  const db = run.wrap(scope);
+  run.stage('preCurse', 'conversion', () => db.setStat(name + 'Charges', 1));
+  const read = () => run.stage('effects', 'bonus', () => db.getEvalContext().stats[name + 'Charges']);
+  const settle = () => run.stage('pools_conditions', 'charges', () => db.setStat(name + 'Charges', 0));
+  expect(read()).toBe(1);
+  settle();
+  expect(() => run.publish()).toThrow(/Charges 1 -> 0/);
+  run.replay('effects', () => { expect(read()).toBe(0); settle(); });
+  run.publish();
+});

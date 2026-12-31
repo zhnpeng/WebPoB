@@ -837,7 +837,8 @@ const COMMON_PRE_RULES: ParserRule[] = [
       opts.game === 'poe1'
         ? ['ChaosMin', 'ChaosMax'].map((name) => ({
             ...mkMod(name, 'BASE', 1, src),
-            tags: [{ type: 'PercentStat' as const, stat: 'Ward', percent: Number(m[1]) }],
+            tags: [{ type: 'PercentStat' as const, stat: 'Ward', percent: Number(m[1]) },
+              { type: 'Condition' as const, var: 'WardNotBreak', neg: true }],
           }))
         : [mkMod('WardAsChaosPct', 'BASE', Number(m[1]), src)],
   },
@@ -2235,10 +2236,6 @@ const COMMON_POST_RULES: ParserRule[] = [
         tags: [{ type: 'Condition', var: 'EnemyFrozen' }],
       },
     ],
-  },
-  {
-    pattern: /^Gain Affliction Charges instead of Frenzy Charges$/i,
-    build: (_, src) => [mkMod('AfflictionChargesInsteadOfFrenzy', 'FLAG', true, src)],
   },
   {
     pattern: /^(Spell |Attack )?(?:Critical Strike Chance Bifurcates|Forks Critical Hits|Bifurcates Critical Hits|Critical Hits? Fork|Your Critical (?:Hits|Strikes) Bifurcate)$/i,

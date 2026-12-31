@@ -3,8 +3,10 @@ import { isSkillGroupValidForActiveWeaponSet } from './skillGroupEligibility.js'
 import { activeGrants, grantDefinition, hasEnabledEffect } from './grantedEffects.js';
 import { collectSetupEquipment } from './setupCollectionRuntime.js';
 import { primePreCurseCharges, primeCombatStancesAndResources, primeSetupConfig } from './setupConfigAndCharges.js';
-import { primePoe1GemTags, waveExposure } from './poe1/gemTagProducersPoe1.js';
+import { primePoe1GemTags, publishCrabBarriers, waveExposure } from './poe1/gemTagProducersPoe1.js';
 import { confluxOption, primePoe2GemTags } from './poe2/gemTagProducersPoe2.js';
+import { normalizeEnemyStat } from './actorBusRuntime.js';
+import { parseModLines } from './modParser.js';
 import { collectSetupTree } from './setupTreeCollection.js';
 /**
  * Stage 1 — CalcSetup:
@@ -199,6 +201,23 @@ function collectSetupSeed(build: Build) {
     classDef,
   });
 
+  // The tree and equipment collectors share a standalone ModDB. Move explicit
+  // enemy targets once, before player pools, defences or replay clones read them.
+  // Enemy-prefixed stats already occupy a separate namespace. The actor bus
+  // splits those into the enemy DB after evaluating player-side conditions.
+  const auraEnemyDb = new ModDB();
+  for (const [, mods] of db.entriesByPrefix('')) {
+    for (let i = 0; i < mods.length;) {
+      const mod = mods[i]!;
+      if (mod.target !== 'enemy' || mod.name.startsWith('Enemy')) {
+        i++;
+        continue;
+      }
+      auraEnemyDb.addMods(normalizeEnemyStat(mod, build.game));
+      mods.splice(i, 1);
+    }
+  }
+
   if (build.game === 'poe1') {
     if (build.equipped['Graft 1'] || build.equipped['Graft 2']) {
       // Grafts now have normal equipment sources. The legacy extra-socket
@@ -240,10 +259,24 @@ function collectSetupSeed(build: Build) {
   });
 
   const customAuraEffect = 0;
-  const customCurseEffect = 0;
+  // PassiveSpec.lua (1c42e596) retains native notable modifiers unless
+  // the saved spec explicitly replaces them. Project that curse magnitude
+  // for PoB's curse pass without changing the editor's seed predictions.
+  let customCurseEffect = 0;
+  if (build.game === 'poe2') {
+    for (const [id, solved] of timelessEval.poe2SolvedNotables) {
+      const node = tree.nodes[id];
+      if (!node || !activeTreeNodes.has(id) || build.tree.nodeOverrides?.[id]) continue;
+      const magnitude = (lines: readonly string[]) => {
+        const mods = new ModDB();
+        mods.addMods(parseModLines([...lines], 'Tree: ' + node.name.en, { game: 'poe2' }));
+        return mods.sum('INC', 'CurseEffect', ModFlag.Spell, KeywordFlag.Curse);
+      };
+      customCurseEffect += magnitude(node.stats) - magnitude(solved.stats);
+    }
+  }
 
   const auraMinionDb = new ModDB();
-  const auraEnemyDb = new ModDB();
   if (build.game === 'poe2') {
     auraEnemyDb.addMod({ name: 'SelfIgniteChance', type: 'INC', value: 100, flags: 0, keywordFlags: 0,
       source: 'Covered in Ash', sourceId: MECHANIC_SOURCE.coveredInAsh, tags: [{ type: 'Condition', var: 'CoveredInAsh' }] });
@@ -420,7 +453,9 @@ function collectSetupSeed(build: Build) {
     db.setMultiplier('LinkedTargets', linkedTargets);
     if (linkedTargets > 0) db.setCondition('HaveLinkedTarget', true);
   }
-  if (build.game === 'poe2' && build.skills.some(group =>
+  // A storm skill alone does not put the target inside its area. PoB2
+  // 1c42e596 has no automatic producer for this enemy condition.
+  if (build.game === 'poe2' && cfg.rawInputs?.conditionEnemyInYourStorm === true && build.skills.some(group =>
       group.gems.some(gem => gem.enabled && getGemById(build.game, gem.gemId)?.skillTypes?.includes('Storm')) &&
       isSkillGroupValidForActiveWeaponSet(build, group, allAllocatedNodeDefs, db))) {
     db.setCondition('EnemyInYourStorm', true);
@@ -580,6 +615,7 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
       if (typeof rawVal === 'boolean') {
         if (rawKey.startsWith('conditionEnemy') && rawKey.length > 'conditionEnemy'.length) {
           const enemyVar = rawKey.slice('conditionEnemy'.length);
+          if (build.game === 'poe2' && enemyVar === 'InYourStorm') continue;
           // PoE 2 Exposure conditions are gated on CanApply<El>Exposure in applyPoe2ExposureCfg (CalcPerform.lua:472-485)
           if (
             build.game === 'poe2' &&
@@ -904,7 +940,8 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
     db.setCondition('TargetingBrandedEnemy', true);
   }
   if (build.game === 'poe1') {
-    primePoe1GemTags(db, auraMinionDb, cfg.rawInputs);
+    primePoe1GemTags(db, auraMinionDb, cfg.rawInputs, auraEnemyDb);
+    db.setMultiplier('AllocatedKeystone', [...activeTreeNodes].filter(id => tree.nodes[id]?.kind === 'keystone').length);
     const limit = db.getEvalContext().multipliers.IntensityLimit;
     const intensity = CONFIG_FIELDS.poe1.intensity;
     if (intensity.storedValue(cfg) !== undefined) {
@@ -1387,6 +1424,7 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
     mainWeaponType: mainWeaponResolved?.weaponType,
   });
   if (build.game === 'poe1') {
+    publishCrabBarriers(db, cfg.rawInputs);
     const enemyConditions = auraEnemyDb.getEvalContext().conditions;
     const equipmentLines = nonFlaskEquippedForUniques.flatMap(({ item }) => collectCleanItemLines(item));
     const hasEquipmentLine = (pattern: RegExp) => equipmentLines.some((line) => pattern.test(line));
@@ -1910,8 +1948,9 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
             const curseLevel = Math.min(40, Math.max(1, inst.level + curseBonus.levelBonus));
             poe2CurseScalingBySource.set(lowerName, {
               multiplier: computePoe2BlasphemyCurseMultiplier(build.game, {
-                level: bLv, quality: blasphemyGem.inst.quality + bBonus.qualityBonus,
-                curseEffectIncPct: db.sum('INC', 'CurseEffect', ModFlag.Spell, KeywordFlag.Curse) + Math.trunc(quality * 0.5) + groupExtraCurseInc,
+                level: bLv, quality: blasphemyGem.def.qualityCompiledMods?.some(m => m.name === 'ReservationEfficiency') &&
+                  !db.flag('GemlingQuality') ? 0 : blasphemyGem.inst.quality + bBonus.qualityBonus,
+                curseEffectIncPct: db.sum('INC', 'CurseEffect', ModFlag.Spell, KeywordFlag.Curse) + customCurseEffect + Math.trunc(quality * 0.5) + groupExtraCurseInc,
                 auraMagnitudeIncPct: db.sum('INC', 'AuraMagnitude'),
                 bossMultiplier: cfg.enemyIsBoss === 'None' ? 1 : 0.5,
               }),
