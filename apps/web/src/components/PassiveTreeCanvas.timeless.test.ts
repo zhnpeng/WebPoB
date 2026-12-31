@@ -736,7 +736,10 @@ it('keeps Finder seed preview lossless on right-click and outside-circle clicks,
     expect(store.getState().build.tree.nodeOverrides).toBeUndefined();
     expect(store.getState().canUndo).toBe(false);
 
-    // P1-1 defense-in-depth: Poe2ConqueredNotableModal refuses to write when context.jewel is not equipped in build
+    // P1-1 defense-in-depth: Poe2ConqueredNotableModal refuses writes AND disables Undo/Redo when context.jewel is not equipped
+    const priorOverride = { name: 'Prior Override', stats: ['+10 to Strength'] };
+    store.getState().setPassiveNodeOverride(outsideAllocated, priorOverride);
+    expect(store.getState().canUndo).toBe(true);
     const virtualJewel = heroic(500, 'Vorana');
     const virtualContext = {
       jewel: virtualJewel,
@@ -759,13 +762,26 @@ it('keeps Finder seed preview lossless on right-click and outside-circle clicks,
       onClose: vi.fn(),
     }));
     byId(guardModal, 'poe2-conquered-option').props.onDoubleClick();
-    expect(store.getState().build.tree.nodeOverrides).toBeUndefined();
+    expect(store.getState().build.tree.nodeOverrides?.[49088]).toBeUndefined();
+    const undoBtn = elements(guardModal).find(el => el.type === 'button' && content(el) === 'Undo');
+    const redoBtn = elements(guardModal).find(el => el.type === 'button' && content(el) === 'Redo');
+    expect(undoBtn.props.disabled).toBe(true);
+    expect(redoBtn.props.disabled).toBe(true);
+    undoBtn.props.onClick();
+    redoBtn.props.onClick();
+    expect(store.getState().build.tree.nodeOverrides?.[outsideAllocated]).toEqual(priorOverride);
+    expect(store.getState().past).toHaveLength(1);
+    expect(store.getState().future).toHaveLength(0);
 
-    // P1-2: Left-clicking an allocated passive OUTSIDE the circle during seed preview must NOT unallocate it
+    // P1-2 & Round 2 P2: Left-clicking an allocated passive OUTSIDE the circle during seed preview preserves it AND hides edit instructions in tooltip
     const outsideClick = eventFor(outsideAllocated, 0);
     render().canvas.props.onPointerDown(outsideClick);
     render().canvas.props.onPointerUp(outsideClick);
     expect(store.getState().build.tree.allocatedNodeIds).toEqual([startId, outsideAllocated]);
+    const outsideTooltip = byId(render().root, 'tree-node-tooltip');
+    expect(outsideTooltip).toBeDefined();
+    expect(content(outsideTooltip)).not.toContain('Click to unallocate passive');
+    expect(content(outsideTooltip)).toContain('Seed preview: inspect only');
 
     // P2-3: Locate displays the node tooltip, and closing the Finder clears it immediately
     finderProps().onLocateNode(49088, 'node_focus');

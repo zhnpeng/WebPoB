@@ -6238,7 +6238,7 @@ export function PassiveTreeCanvas() {
               ))}
             </div>
           )}
-          {hoveredClusterNode.kind === 'jewel' && hoveredClusterNode.allocated && (
+          {!isPoe2FinderPreviewActive && hoveredClusterNode.kind === 'jewel' && hoveredClusterNode.allocated && (
             <div className="pt-1 text-amber-200">{treeJewelHint(locale, Boolean(hoveredClusterNode.socketedItem), 0)}</div>
           )}
         </div>
@@ -6351,7 +6351,9 @@ export function PassiveTreeCanvas() {
               <div className="text-sky-300">
                 {build.tree.masteryEffects[hoveredNode.id]
                   ? getDisplayStats(hoveredNode).join(' / ')
-                  : uiText(locale, '点击选择专精词缀效果', 'Click to choose a Mastery effect')}
+                  : isPoe2FinderPreviewActive
+                    ? uiText(locale, '专精节点', 'Mastery', '專精節點')
+                    : uiText(locale, '点击选择专精词缀效果', 'Click to choose a Mastery effect')}
               </div>
             ) : hoveredNode.kind === 'jewel' && build.tree.socketedJewels?.[hoveredNode.id] ? (
               (() => {
@@ -6385,7 +6387,7 @@ export function PassiveTreeCanvas() {
               );
             })()}
 
-            {hoveredNode.kind === 'jewel' && inspectedJewel?.id === hoveredNode.id && (
+            {!isPoe2FinderPreviewActive && hoveredNode.kind === 'jewel' && inspectedJewel?.id === hoveredNode.id && (
               <div className="pt-1 text-amber-200">{treeJewelHint(locale, inspectedJewel.occupied, inspectedJewel.points)}</div>
             )}
             {isTimelessReplace && showConqueredAction(hoveredNode.id)}
@@ -6509,7 +6511,11 @@ export function PassiveTreeCanvas() {
               )}
             </div>
           )}
-          {isNodeAllocated(hoveredNode) && hoveredNode.kind !== 'start' ? (
+          {isPoe2FinderPreviewActive ? (
+            <div data-testid="timeless-preview-tooltip-note" className="text-[10px] text-[var(--accent)]/90 pt-1.5 border-t border-[#262d40]/80">
+              {uiText(locale, '种子预览中：仅查看词缀，点击「装备」后生效', 'Seed preview: inspect only; click Equip to apply', '種子預覽中：僅查看詞綴，點擊「裝備」後生效')}
+            </div>
+          ) : isNodeAllocated(hoveredNode) && hoveredNode.kind !== 'start' ? (
             <div className="text-[10px] text-zinc-400 pt-1.5 border-t border-[#262d40]/80">
               {build.game === 'poe2' && hoveredNode.variantEffects?.length
                 ? uiText(locale, '点击选择升华效果 · Ctrl/⌘ + 点击取消分配', 'Click to choose ascendancy option · Ctrl/⌘ + Click to unallocate', '點擊選擇昇華效果 · Ctrl/⌘ + 點擊取消配置')

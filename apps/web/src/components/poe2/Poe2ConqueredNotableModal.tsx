@@ -100,8 +100,8 @@ export function Poe2ConqueredNotableModal({ context, annotations, initialNodeId,
       </>}
     </div>
     <div className="mt-3 flex shrink-0 flex-wrap items-center gap-2 border-t border-slate-700 pt-3">
-      <button type="button" className={historyButton} disabled={!canUndo} onClick={undo}>{text('撤销', 'Undo', '復原')}</button>
-      <button type="button" className={historyButton} disabled={!canRedo} onClick={redo}>{text('重做', 'Redo', '重做')}</button>
+      <button type="button" className={historyButton} disabled={!canUndo || !isEquippedOwner} onClick={() => isEquippedOwner && undo()}>{text('撤销', 'Undo', '復原')}</button>
+      <button type="button" className={historyButton} disabled={!canRedo || !isEquippedOwner} onClick={() => isEquippedOwner && redo()}>{text('重做', 'Redo', '重做')}</button>
       <button type="button" data-testid="poe2-conquered-apply-btn" disabled={!selected || !isEquippedOwner} onClick={() => selected && apply(selected)}
         className="ml-auto rounded-md border border-amber-400/60 bg-amber-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-40">
         {text('应用转化', 'Apply replacement', '套用轉化')}
