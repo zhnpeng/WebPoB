@@ -170,24 +170,44 @@ it.each([
 });
 
 it.each([
-  ['zh-CN', '仅限: 1 史实', '梅德韦德', '欧罗什', '阿曼娜姆', '古加尔'],
-  ['zh-TW', '僅限: 1 史實', '梅德韋德', '歐羅什', '阿姆納姆', '古加爾'],
-] as const)('renders official conqueror names and Historic terminology in %s', async (language, limit, medved, olroth, amanamu, kurgal) => {
+  ['zh-CN', '仅限: 1 史实'],
+  ['zh-TW', '僅限: 1 史實'],
+] as const)('renders official conqueror names and Historic terminology in %s', async (language, limit) => {
   locale = language;
   try {
     const { render } = await openTimelessWorkshop('1_0', 38615);
-    const expectLabels = (jewel: string, labels: Record<string, string>) => {
+    const jewels = [
+      ['Heroic Tragedy', [
+        ['Vorana', '沃拉娜', '沃拉娜'],
+        ['Medved', '梅德韦德', '梅德韋德'],
+        ['Olroth', '欧罗什', '歐羅什'],
+      ]],
+      ['Undying Hate', [
+        ['Amanamu', '阿曼娜姆', '阿姆納姆'],
+        ['Kulemak', '库勒马克', '庫勒馬克'],
+        ['Kurgal', '古加尔', '古加爾'],
+        ['Tecrod', '特克罗德', '特克羅德'],
+        ['Ulaman', '乌拉曼', '烏拉曼'],
+      ]],
+    ] as const;
+    for (const [jewel, conquerors] of jewels) {
       render()('kind')!.props.onChange({ target: { value: jewel } });
-      const field = render();
-      const options = workshopElements(field('conqueror')).filter(element => element.type === 'option');
-      for (const [conqueror, label] of Object.entries(labels)) {
-        expect(options.find(option => option.props.value === conqueror)?.props.children).toMatch(new RegExp(`^${label} — `));
-      }
-      expect(field('item-preview')!.props.children.split('\n')).toContain(limit);
-    };
+      for (const [conqueror, zh, zhTw] of conquerors) {
+        render()('conqueror')!.props.onChange({ target: { value: conqueror } });
+        const field = render();
+        const select = field('conqueror')!;
+        expect(select.props.value).toBe(conqueror);
+        const option = workshopElements(select).find(element => element.type === 'option' && element.props.value === select.props.value);
+        const expectedLabel = language === 'zh-TW' ? zhTw : zh;
+        expect(option?.props.children).toMatch(new RegExp(`^${expectedLabel} — `));
 
-    expectLabels('Heroic Tragedy', { Medved: medved, Olroth: olroth });
-    expectLabels('Undying Hate', { Amanamu: amanamu, Kurgal: kurgal });
+        const preview = field('item-preview')!.props.children;
+        expect.soft(preview, conqueror).toContain(expectedLabel);
+        expect(preview.split('\n')).toContain(limit);
+        expect(preview).not.toMatch(/[A-Za-z{}|]/);
+        if (language === 'zh-TW') expect(preview).toBe(toTraditionalZh(preview));
+      }
+    }
   } finally {
     locale = 'en';
   }

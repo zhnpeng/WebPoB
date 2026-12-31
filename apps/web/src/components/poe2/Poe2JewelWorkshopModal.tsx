@@ -347,8 +347,15 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
                 return text(`所有【${name}】技能等级 +${level}`, clean, `所有【${name}】技能等級 +${level}`);
               }
             }
-            if (leader === 'Zorath' && clean.startsWith('Glorifying')) {
-              return text(`赞颂以佐拉斯之名亵渎的 ${seed} 个灵魂`, clean, `讚頌以佐拉斯之名褻瀆的 ${seed} 個靈魂`);
+            const heroicMatch = clean.match(/^Remembrancing\s+([\d,]+)\s+songworthy deeds by the line of\s+([A-Za-z]+)$/i);
+            if (heroicMatch) {
+              const conq = poe2ConquerorLabel(heroicMatch[2]!, locale);
+              return text(`纪念 ${heroicMatch[1]} 件${conq}世系值得传唱的事迹`, clean, `緬懷 ${heroicMatch[1]} 個${conq}血脈值得歌頌的事蹟`);
+            }
+            const undyingMatch = clean.match(/^(?:Glorifying the defilement of|Honouring)\s+([\d,]+)\s+souls\s+(?:in tribute to|desecrated in the name of)\s+([A-Za-z]+)$/i);
+            if (undyingMatch) {
+              const conq = poe2ConquerorLabel(undyingMatch[2]!, locale);
+              return text(`赞颂以${conq}之名亵渎的 ${undyingMatch[1]} 个灵魂`, clean, `讚頌以${conq}之名褻瀆的 ${undyingMatch[1]} 個靈魂`);
             }
             const allocMatch = clean.match(/^Allocates\s+(.+)$/i);
             if (allocMatch) {
