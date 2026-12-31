@@ -6415,9 +6415,11 @@ export function PassiveTreeCanvas() {
 
             {hoveredNode.kind === 'start' && activeAlternateStartSet.has(hoveredNode.id) && <p
               data-testid="alternate-class-start-unlocked" className="rounded border border-amber-500/50 bg-amber-950/30 p-2 text-xs text-amber-200">
-              {uiText(locale, '已解锁异职业起点（可直接从此处点亮天赋）',
-                'Alternate Class Start Unlocked (allocate passives directly from here)',
-                '已解鎖異職業起點（可直接從此處點亮天賦）')}
+              {isPoe2FinderPreviewActive
+                ? uiText(locale, '已解锁异职业起点', 'Alternate Class Start Unlocked', '已解鎖異職業起點')
+                : uiText(locale, '已解锁异职业起点（可直接从此处点亮天赋）',
+                    'Alternate Class Start Unlocked (allocate passives directly from here)',
+                    '已解鎖異職業起點（可直接從此處點亮天賦）')}
             </p>}
             {hoveredNode.kind === 'notable' && anointRecipes[String(hoveredNode.id)] && (
               <div

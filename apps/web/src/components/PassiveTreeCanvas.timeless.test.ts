@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerTimelessJewelData, registerTreeData } from '@webpob/data';
+import { createPoe2SplitPersonalityItem } from '@webpob/calc';
 import type { Build, Item, Locale, PassiveTreeData } from '@webpob/core';
 import { useWebPobStore as store } from '../store/useWebPobStore';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
@@ -713,6 +714,28 @@ it('keeps Finder seed preview lossless on right-click and outside-circle clicks,
     pointerType: 'mouse', button, preventDefault: vi.fn(),
   });
   try {
+    // Round 3 P2: Unlocked alternate class start hides allocation prompt during preview, and shows it in normal mode
+    const warriorStartId = tree.classStartNodeIds.Warrior!;
+    const splitSocketId = 344;
+    const allocatedWithSocket = new Set(store.getState().build.tree.allocatedNodeIds);
+    for (const step of findShortestPathToNode(tree, allocatedWithSocket, splitSocketId)) allocatedWithSocket.add(step);
+    allocatedWithSocket.add(splitSocketId);
+    const splitJewel = createPoe2SplitPersonalityItem('Warrior', 'split-warrior');
+    const withSplit = {
+      ...store.getState().build,
+      items: { ...store.getState().build.items, [splitJewel.id]: splitJewel },
+      tree: {
+        ...store.getState().build.tree,
+        allocatedNodeIds: [...allocatedWithSocket],
+        socketedJewels: { ...store.getState().build.tree.socketedJewels, [splitSocketId]: splitJewel.id },
+      },
+    };
+    store.setState({ build: withSplit });
+    // Normal mode (before seed preview): unlocked alternate start advertises direct allocation
+    render().canvas.props.onPointerMove(eventFor(warriorStartId, 0));
+    const normalAltStart = byId(render().root, 'alternate-class-start-unlocked');
+    expect(content(normalAltStart)).toContain('allocate passives directly from here');
+
     // Open PoE 2 Timeless Finder via Tools dropdown on empty socket #28544 and publish a lossless preview for seed #500
     byId(render().root, 'mobile-tree-tools-btn').props.onClick();
     byId(render().root, 'open-poe2-timeless-finder-btn').props.onClick();
@@ -726,6 +749,12 @@ it('keeps Finder seed preview lossless on right-click and outside-circle clicks,
       matchedNodeIds: [49088],
       previewSeed: { seed: 500, conqueror: 'Vorana', desecratedOverrideNames: [] },
     });
+
+    // Seed preview mode: unlocked alternate start keeps its status but omits the allocation instruction
+    finderProps().onLocateNode(warriorStartId, 'node_focus');
+    const previewAltStart = byId(render().root, 'alternate-class-start-unlocked');
+    expect(content(previewAltStart)).toBe('Alternate Class Start Unlocked');
+    expect(content(previewAltStart)).not.toContain('allocate passives directly from here');
 
     // P1-1: Right-clicking preview-owned notable Armed Force (#49088) must NOT open Conquered Notable modal or mutate build
     const rightClick = eventFor(49088, 2);
@@ -774,10 +803,11 @@ it('keeps Finder seed preview lossless on right-click and outside-circle clicks,
     expect(store.getState().future).toHaveLength(0);
 
     // P1-2 & Round 2 P2: Left-clicking an allocated passive OUTSIDE the circle during seed preview preserves it AND hides edit instructions in tooltip
+    const allocatedBeforeClick = [...store.getState().build.tree.allocatedNodeIds];
     const outsideClick = eventFor(outsideAllocated, 0);
     render().canvas.props.onPointerDown(outsideClick);
     render().canvas.props.onPointerUp(outsideClick);
-    expect(store.getState().build.tree.allocatedNodeIds).toEqual([startId, outsideAllocated]);
+    expect(store.getState().build.tree.allocatedNodeIds).toEqual(allocatedBeforeClick);
     const outsideTooltip = byId(render().root, 'tree-node-tooltip');
     expect(outsideTooltip).toBeDefined();
     expect(content(outsideTooltip)).not.toContain('Click to unallocate passive');
