@@ -5,23 +5,25 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import type { CalcOutput, GameId } from '../../../packages/core/src/index.js';
+import { isShieldItemType, type CalcOutput, type GameId, type PassiveTreeData } from '../../../packages/core/src/index.js';
 import { xmlToBuild } from '../../../packages/codec/src/index.js';
 import { calculateBuild } from '../../../packages/calc/src/index.js';
 import { doesTypeExpressionMatch } from '../../../packages/calc/src/supportCompatibility.js';
 import {
-  hydrateCompactTree, registerBaseItems, registerGemsData, registerPoe2RunesData,
+  hydrateCompactTree, instantiateUniqueItem, registerBaseItems, registerGemsData, registerPoe2RunesData,
+  registerPoe2SpectresData, registerUniques, type CompactUniqueEntry, type CompactUniquesPayload,
   registerTreeData, type CompactBaseItemsPayload, type CompactGemEntry,
   type CompactGemsPayload, type CompactTreePayload,
 } from '../../../packages/data/src/index.js';
+import { resolveLuaCacheDir } from '../../sync-data/src/exportGuard.js';
 import { ORACLE_BENCHMARKS } from './benchmarks.js';
 
 const run = promisify(execFile);
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const DATA = path.join(ROOT, 'apps/web/public/data');
 const RUNNER = fileURLToPath(new URL('../lua/run_oracle_batch.lua', import.meta.url));
-const VERSIONS = { poe1: '3_30', poe2: '0_5' } as const;
-const MODES = ['skills', 'supports', 'mechanics'] as const;
+const VERSIONS = { poe1: '3_30', poe2: '1_0' } as const;
+const MODES = ['skills', 'supports', 'uniques', 'mechanics'] as const;
 type Mode = typeof MODES[number];
 
 interface Options {
@@ -29,6 +31,7 @@ interface Options {
   mode: Mode | 'all';
   concurrency: number;
   limit?: number;
+  filter?: string;
   out?: string;
   mdOut?: string;
   baseline?: string;
@@ -57,7 +60,7 @@ interface Weapon {
   level: number;
 }
 
-interface Catalog {
+export interface Catalog {
   effects: Effect[];
   weapons: Weapon[];
 }
@@ -73,7 +76,7 @@ interface MatrixGem {
   skillIds: string[];
 }
 
-interface Probe {
+export interface Probe {
   id: string;
   game: GameId;
   mode: Mode;
@@ -118,21 +121,41 @@ function normalize(value: string) {
   return value.toLowerCase().replace(/\bsupport$/i, '').replace(/[^a-z0-9]/g, '');
 }
 
-function resolveGem(game: GameId, entry: CompactGemEntry, catalog: Catalog): MatrixGem | undefined {
-  const aliases = new Set([entry.id.replace(/^poe[12]_/, ''), ...(entry.altIds ?? [])].map(normalize));
+const gemKey = (value: string) => normalize(value.split('/').at(-1)!);
+
+function indexEffects(effects: Effect[]) {
+  const aliases = new Map<string, Effect[]>();
+  const names = new Map<string, Effect[]>();
+  const index = (map: Map<string, Effect[]>, key: string, effect: Effect) => {
+    const matches = map.get(key);
+    if (matches) matches.push(effect);
+    else map.set(key, [effect]);
+  };
+  for (const effect of effects) {
+    for (const key of new Set([effect.skillId, effect.variantId, effect.gemId].flatMap(id => id ? [gemKey(id)] : []))) {
+      index(aliases, key, effect);
+    }
+    if (effect.gemId) index(names, normalize(effect.name), effect);
+  }
+  return { aliases, names };
+}
+
+function resolveGem(game: GameId, entry: CompactGemEntry, index: ReturnType<typeof indexEffects>): MatrixGem | undefined {
+  const aliases = [entry.id.replace(/^poe[12]_/, ''), ...(entry.altIds ?? []), ...(entry.gid ? [entry.gid] : [])];
   const name = normalize(entry.en);
-  const matches = catalog.effects.filter(effect => {
-    if (effect.support !== (entry.cat === 'support')) return false;
-    return [effect.skillId, effect.variantId, effect.gemId?.split('/').at(-1)]
-      .some(value => value && aliases.has(normalize(value)));
-  });
-  const byScore = (effect: Effect) => Number(normalize(effect.name) === name) * 2 + Number(Boolean(effect.gemId)) * 4;
-  matches.sort((left, right) => byScore(right) - byScore(left));
+  const sameCategory = (effect: Effect) => effect.support === (entry.cat === 'support');
+  const matches = [...new Set(aliases.flatMap(alias => index.aliases.get(gemKey(alias)) ?? []))].filter(sameCategory);
+  const byScore = (effect: Effect) =>
+    Number(normalize(effect.name) === name) * 2 + Number(Boolean(effect.gemId)) * 4 +
+    Number(Boolean(entry.gid) && effect.gemId === entry.gid) * 8;
+  matches.sort((left, right) => byScore(right) - byScore(left) || left.skillId.localeCompare(right.skillId));
   // An exact-name fallback is safe only when upstream has a unique matching gem.
-  const named = catalog.effects.filter(effect => effect.gemId &&
-    effect.support === (entry.cat === 'support') && normalize(effect.name) === name);
-  const effect = matches[0] ?? (named.length === 1 ? named[0] : undefined);
-  if (!effect) return undefined;
+  const named = index.names.get(name)?.filter(sameCategory);
+  const match = matches[0] ?? (named?.length === 1 ? named[0] : undefined);
+  if (!match) return undefined;
+  const weaponTypes = game === 'poe2' && entry.wreq === 'Trap' ? ['Trap'] :
+    game === 'poe2' && entry.wreq === 'Unarmed' ? ['None'] : match.weaponTypes;
+  const effect = weaponTypes === match.weaponTypes ? match : { ...match, weaponTypes };
   const skillIds = [effect.skillId, ...matches.filter(candidate =>
     !candidate.gemId && normalize(candidate.name) === name).map(candidate => candidate.skillId)];
   // PoE 2 crossbow gems grant a load action and a separate firing skill.
@@ -142,34 +165,68 @@ function resolveGem(game: GameId, entry: CompactGemEntry, catalog: Catalog): Mat
   return { entry, effect, skillIds };
 }
 
+const weaponType = (type: string) => type.replace('Handed', 'Hand').replace(/^Unarmed$/, 'None');
+const isOffhand = (type: string) => isShieldItemType(type) || type === 'Focus' || type === 'Quiver';
+
+function matchesWeapon(requirement: string, type: string) {
+  return weaponType(requirement) === weaponType(type) ||
+    ((requirement === 'Any Shield' || requirement === 'Shield') && isShieldItemType(type)) ||
+    (requirement === 'Armoured Shield' && isShieldItemType(type) && type !== 'Buckler');
+}
+
+function catalogWeapons(bases: CompactBaseItemsPayload, upstream: Weapon[]) {
+  if (bases.game === 'poe1' && upstream.length) return upstream;
+  const upstreamByName = new Map(upstream.map(base => [base.name, base]));
+  return Object.entries(bases.bases).flatMap<Weapon>(([name, base]) => {
+    if (!base.t || (!base.w && !isOffhand(base.t) && base.t !== 'Sceptre')) return [];
+    const type = bases.game === 'poe2' && base.t === 'Shield'
+      ? (base.g?.includes('buckler') ? 'Buckler' : 'Targe') : base.t;
+    const upstreamBase = upstreamByName.get(name);
+    return {
+      name, type, oneHand: !isOffhand(type) && (upstreamBase?.oneHand ?? base.w?.[5] !== 1),
+      damage: upstreamBase?.damage ?? (base.w ? base.w[0] + base.w[1] : 0),
+      level: upstreamBase?.level ?? base.rq?.[0] ?? base.r?.[0] ?? 1,
+    };
+  });
+}
+
 export function selectWeapon(
   effect: Effect, tags: readonly string[], weapons: readonly Weapon[], support?: Effect,
 ): Equipment | undefined {
   const attack = tags.includes('attack');
-  const allowed = (type: string) => [effect, support].every(source =>
-    !source?.weaponTypes.length || source.weaponTypes.includes(type));
-  const unarmed = effect.unarmed || (effect.weaponTypes.length === 1 && effect.weaponTypes[0] === 'None');
+  const restrictions = [effect.weaponTypes, support?.weaponTypes ?? []];
+  const offhandTypes = restrictions.map(types => types.filter(type => isOffhand(type) || type.endsWith('Shield')));
+  const mainTypes = restrictions.map((types, index) => types.filter(type => !offhandTypes[index]!.includes(type)));
+  const allowed = (type: string) => mainTypes.every(types => !types.length || types.some(req => matchesWeapon(req, type)));
+  const unarmed = effect.unarmed || support?.unarmed ||
+    mainTypes.some(types => types.length === 1 && matchesWeapon(types[0]!, 'None'));
   const candidates = weapons.filter(weapon => weapon.level <= 90);
-  const shield = effect.shield ? candidates.filter(weapon => weapon.type === 'Shield')
-    .sort((left, right) => Math.abs(60 - left.level) - Math.abs(60 - right.level))[0] : undefined;
-  if (effect.shield && !shield) return undefined;
-  if (unarmed) return allowed('None') ? { off: shield } : undefined;
+  const byLevel = (left: Weapon, right: Weapon) => Math.abs(60 - left.level) - Math.abs(60 - right.level);
+  const needsOffhand = effect.shield || support?.shield || offhandTypes.some(types => types.length);
+  const offhand = needsOffhand ? candidates.filter(weapon => isOffhand(weapon.type) &&
+    (!(effect.shield || support?.shield) || isShieldItemType(weapon.type)) &&
+    offhandTypes.every(types => !types.length || types.some(type => matchesWeapon(type, weapon.type))))
+    .sort((left, right) => byLevel(left, right) || left.name.localeCompare(right.name))[0] : undefined;
+  if (needsOffhand && !offhand || offhand && effect.dualWield) return undefined;
+  if (unarmed) return allowed('None') && !effect.dualWield ? (offhand ? { off: offhand } : {}) : undefined;
   const preferred = !attack || tags.includes('wand') ? 'Wand' : tags.includes('bow') ? 'Bow' :
     tags.includes('crossbow') || tags.includes('ammunition') ? 'Crossbow' :
-    tags.includes('spear') ? 'Spear' : tags.includes('quarterstaff') ? 'Staff' : 'One Hand Sword';
-  const rank = (weapon: Weapon) => Number(weapon.type.replace('Handed', 'Hand') === preferred);
+    tags.includes('spear') ? 'Spear' : tags.includes('quarterstaff') ? 'Quarterstaff' : 'One Hand Sword';
+  const rank = (weapon: Weapon) => Number(matchesWeapon(preferred, weapon.type));
   const compatible = candidates.filter(weapon =>
-    weapon.type !== 'Shield' && allowed(weapon.type) &&
-    (!attack || weapon.damage > 0) && (!(effect.dualWield || shield) || weapon.oneHand));
+    !isOffhand(weapon.type) && allowed(weapon.type) &&
+    (!attack || weapon.damage > 0) &&
+    (offhand?.type === 'Quiver' ? weapon.type === 'Bow' : !(effect.dualWield || offhand) || weapon.oneHand));
   compatible.sort((left, right) => rank(right) - rank(left) ||
-    Math.abs(60 - left.level) - Math.abs(60 - right.level) ||
+    byLevel(left, right) ||
     right.damage - left.damage || left.name.localeCompare(right.name));
   for (const main of compatible) {
-    if (!effect.dualWield) return { main, off: shield };
+    if (!effect.dualWield) return { main, off: offhand };
     const off = compatible.find(weapon => !effect.differentWeapons || weapon.type !== main.type);
     if (off) return { main, off };
   }
-  return allowed('None') && !effect.dualWield && effect.weaponTypes.length > 0 ? { off: shield } : undefined;
+  return allowed('None') && !effect.dualWield && offhand?.type !== 'Quiver' &&
+    (offhand || mainTypes.some(types => types.length)) ? (offhand ? { off: offhand } : {}) : undefined;
 }
 
 export interface ProbeGroup {
@@ -184,16 +241,21 @@ export function buildProbeXml(
     mainGroup?: number;
     items?: Array<{ slot: string; text: string }>;
     config?: Record<string, number | boolean | string>;
+    jewelPath?: number[];
   } = {},
 ) {
   const poe2 = game === 'poe2';
   const root = poe2 ? 'PathOfBuilding2' : 'PathOfBuilding';
-  const items = [
+  const loadout = [
     ...([['Weapon 1', equipment.main], ['Weapon 2', equipment.off]] as const)
       .flatMap(([slot, base]) => base ? [{ slot, text: `Rarity: NORMAL\n${base.name}\nImplicits: 0` }] : []),
     { slot: 'Amulet', text: `Rarity: RARE\nMatrix Attributes\n${poe2 ? 'Azure' : 'Paua'} Amulet\nImplicits: 0\n+400 to all Attributes` },
     ...(options.items ?? []),
   ];
+  const items = [...new Map(loadout.map(item => [item.slot, item])).values()];
+  const jewelId = items.findIndex(item => item.slot === 'Jewel') + 1;
+  const sockets = jewelId && options.jewelPath?.length
+    ? `<Sockets><Socket nodeId="${options.jewelPath.at(-1)}" itemId="${jewelId}"/></Sockets>` : '';
   const skillXml = groups.map(group => {
     const gems = group.gems.map(({ effect, name }) => `<Gem ${xmlAttributes({
       gemId: effect.gemId, variantId: effect.variantId, skillId: effect.skillId,
@@ -214,13 +276,14 @@ export function buildProbeXml(
   return `<?xml version="1.0" encoding="UTF-8"?>
 <${root}>
   <Build level="90" targetVersion="${poe2 ? '0_1' : '3_0'}" className="${poe2 ? 'Sorceress' : 'Witch'}" ascendClassName="None" bandit="None" mainSocketGroup="${options.mainGroup ?? 1}"/>
-  <Tree activeSpec="1"><Spec treeVersion="${VERSIONS[game]}" classId="${poe2 ? 7 : 3}" ${poe2 ? 'classInternalId="7"' : ''} ascendClassId="0" nodes="54447"/></Tree>
+  <Tree activeSpec="1"><Spec treeVersion="${VERSIONS[game]}" classId="${poe2 ? 7 : 3}" ${poe2 ? 'classInternalId="7"' : ''} ascendClassId="0" nodes="${options.jewelPath?.join(',') ?? '54447'}">${sockets}</Spec></Tree>
   <Skills activeSkillSet="1" defaultGemQuality="0"><SkillSet id="1">
     ${skillXml}
   </SkillSet></Skills>
   <Items activeItemSet="1">
     ${items.map(({ text }, index) => `<Item id="${index + 1}">\n${xmlEscape(text)}\n</Item>`).join('\n')}
-    <ItemSet id="1">${items.map(({ slot }, index) => `<Slot name="${xmlEscape(slot)}" itemId="${index + 1}"/>`).join('')}</ItemSet>
+    <ItemSet id="1">${items.map(({ slot }, index) => slot === 'Jewel' ? '' :
+      `<Slot name="${xmlEscape(slot)}" itemId="${index + 1}"${/^(Flask|Charm) /.test(slot) ? ' active="true"' : ''}/>`).join('')}</ItemSet>
   </Items>
   <Config activeConfigSet="1"><ConfigSet id="1">${inputs}</ConfigSet></Config>
 </${root}>`;
@@ -245,9 +308,14 @@ function skillPattern(gem: CompactGemEntry) {
   return tags.includes('spell') ? 'Spells' : 'Other skills';
 }
 
-function skillProbes(game: GameId, entries: CompactGemEntry[], catalog: Catalog, gems: Map<string, MatrixGem>): Probe[] {
-  return entries.filter(entry => entry.cat === 'active').map(entry => {
+type ProbeFilter = (probe: Pick<Probe, 'id' | 'name' | 'pattern'>) => boolean;
+
+function skillProbes(
+  game: GameId, entries: CompactGemEntry[], catalog: Catalog, gems: Map<string, MatrixGem>, include: ProbeFilter,
+): Probe[] {
+  return entries.filter(entry => entry.cat === 'active').flatMap(entry => {
     const probe: Probe = { id: `skill-${entry.id}`, game, mode: 'skills', name: entry.en, pattern: skillPattern(entry) };
+    if (!include(probe)) return [];
     const gem = gems.get(entry.id);
     if (!gem) return { ...probe, skip: 'No matching upstream skill or gem ID' };
     const equipment = selectWeapon(gem.effect, entry.tags, catalog.weapons);
@@ -301,7 +369,9 @@ function supportMatches(support: CompactGemEntry, active: CompactGemEntry) {
     !doesTypeExpressionMatch(support.excTypes, playerTypes, minionTypes));
 }
 
-function supportProbes(game: GameId, catalog: Catalog, gems: Map<string, MatrixGem>): Probe[] {
+function supportProbes(
+  game: GameId, entries: CompactGemEntry[], catalog: Catalog, gems: Map<string, MatrixGem>, include: ProbeFilter,
+): Probe[] {
   const values = [...gems.values()];
   const names = new Map<string, MatrixGem>();
   for (const gem of values) names.set(`${gem.entry.cat}/${normalize(gem.entry.en)}`, gem);
@@ -311,28 +381,34 @@ function supportProbes(game: GameId, catalog: Catalog, gems: Map<string, MatrixG
     : ['Mace Strike', 'Lightning Arrow', 'Fireball', 'Spark', 'Ice Nova', 'Skeletal Warrior', 'Raise Zombie', 'Earthquake', 'Rapid Shot'])
     .flatMap(name => get(name) ?? []);
   const candidates = [...new Set([...canonical, ...values.filter(({ entry, effect }) =>
-    entry.cat === 'active' && effect.gemId && (entry.bd || entry.am || entry.mb))])];
+    entry.cat === 'active' && effect.gemId && (entry.bd || entry.am || entry.mb)),
+    ...values.filter(({ entry, effect }) => entry.cat === 'active' && effect.gemId)])];
+  const minionsFirst = [...candidates].sort((left, right) =>
+    Number(Boolean(right.entry.mb)) - Number(Boolean(left.entry.mb)));
   const fixed = SUPPORTS[game].map(name => ({
     name, id: normalize(name), support: name === 'Spellslinger' ? get(name) : names.get(`support/${normalize(name)}`),
   }));
-  const covered = new Set(fixed.map(({ support }) => support?.entry.id));
-  const discovered = values.filter(gem => gem.entry.cat === 'support' && !covered.has(gem.entry.id))
-    .map(support => ({ name: support.entry.en, id: `catalog-${support.entry.id}`, support }));
-  return [...fixed, ...discovered].map(({ name, id, support }) => {
+  const covered = new Set(fixed.flatMap(({ name, support }) => {
+    const entry = support?.entry ?? entries.find(entry => entry.cat === 'support' && normalize(entry.en) === normalize(name));
+    return entry ? [entry.id] : [];
+  }));
+  const discovered = entries.filter(entry => entry.cat === 'support' && !covered.has(entry.id))
+    .map(entry => ({ name: entry.en, id: `catalog-${entry.id}`, support: gems.get(entry.id) }));
+  return [...fixed, ...discovered].flatMap(({ name, id, support }) => {
     const probe: Probe = { id: `support-${game}-${id}`, name, game, mode: 'supports', pattern: 'Linked support effects' };
     const slinger = name === 'Spellslinger' && game === 'poe1';
     const trigger = slinger || (game === 'poe1' && name.startsWith('Cast '));
+    if (!include({ ...probe, pattern: trigger ? 'Trigger supports' : probe.pattern })) return [];
     if (!support || (support.entry.cat !== 'support' && !slinger)) {
       return { ...probe, skip: 'Support absent in the current catalog' };
     }
     const payload = trigger ? get('Fireball') : undefined;
     const source = trigger ? get(slinger ? 'Frenzy' : 'Cyclone') : undefined;
     const pact = name === 'Minion Pact I';
-    const preferred = support.entry.tags.includes('minion') && !pact ? [...candidates].sort((left, right) =>
-      Number(Boolean(right.entry.mb)) - Number(Boolean(left.entry.mb))) : candidates;
+    const preferred = support.entry.tags.includes('minion') && !pact ? minionsFirst : candidates;
     const active = payload ?? preferred.find(gem => supportMatches(support.entry, gem.entry) &&
       selectWeapon(gem.effect, gem.entry.tags, catalog.weapons, support.effect));
-    if (!active || (trigger && !source)) return { ...probe, skip: 'No compatible canonical active skill' };
+    if (!active || (trigger && !source)) return { ...probe, skip: 'No compatible active skill' };
     const weaponSkill = source ?? active;
     const equipment = selectWeapon(weaponSkill.effect, slinger ? ['attack', 'wand'] : weaponSkill.entry.tags,
       catalog.weapons, support.effect);
@@ -355,6 +431,69 @@ function supportProbes(game: GameId, catalog: Catalog, gems: Map<string, MatrixG
       supportIds: trigger ? undefined : support.skillIds,
     };
   });
+}
+
+function jewelPath(tree: PassiveTreeData, cluster: boolean) {
+  const start = tree.classStartNodeIds[tree.game === 'poe1' ? 'Witch' : 'Sorceress']!;
+  const socketName = tree.game === 'poe2' ? 'Jewel Socket' : cluster ? 'Large Jewel Socket' : 'Basic Jewel Socket';
+  const paths = [[start]];
+  const visited = new Set([start]);
+  for (const path of paths) {
+    const node = tree.nodes[path.at(-1)!]!;
+    if (node.kind === 'jewel' && node.name.en === socketName) return path;
+    for (const id of node.adjacent) {
+      const next = tree.nodes[id];
+      if (visited.has(id) || !next || next.ascendancyId || next.kind === 'start' || next.isClassOptionShadow) continue;
+      visited.add(id);
+      paths.push([...path, id]);
+    }
+  }
+  throw new Error(`No ${cluster ? 'outer ' : ''}jewel socket reachable from ${tree.game} class start`);
+}
+
+function uniqueProbes(
+  game: GameId, data: ReturnType<typeof registerData>, catalog: Catalog, gems: Map<string, MatrixGem>, include: ProbeFilter,
+): Probe[] {
+  const findSkill = (id: string) => gems.get(`${game}_${id}`);
+  const arrow = findSkill('lightningarrow');
+  const spark = findSkill('spark');
+  const paths = new Map<boolean, number[]>();
+  return data.uniques.flatMap<Probe>(entry => {
+    const probe: Probe = {
+      id: `unique-${game}-${encodeURIComponent(entry.en)}-${encodeURIComponent(entry.b)}`,
+      game, mode: 'uniques', name: entry.en, pattern: `Unique ${entry.s}`,
+    };
+    if (!include(probe)) return [];
+    const baseType = data.bases.bases[entry.b]?.t;
+    const quiver = entry.s === 'Weapon 2' && (baseType === 'Quiver' || entry.b.endsWith('Quiver'));
+    // Bow attacks need a bow. Spells can still exercise non-bow weapons and offhands.
+    const active = quiver || (game === 'poe1' && (
+      entry.s === 'Weapon 1' ? baseType === 'Bow' : entry.s !== 'Weapon 2'
+    )) ? arrow : spark;
+    if (!active) return { ...probe, skip: 'Missing upstream reference skill' };
+    const equipment = entry.s === 'Weapon 1' ? {} : selectWeapon(
+      active.effect, active.entry.tags, catalog.weapons.filter(weapon =>
+        entry.s !== 'Weapon 2' || quiver || weapon.oneHand),
+    );
+    if (!equipment) return { ...probe, skip: 'No compatible reference loadout' };
+    const cluster = game === 'poe1' && entry.b.endsWith('Cluster Jewel');
+    if (entry.s === 'Jewel' && !paths.has(cluster)) paths.set(cluster, jewelPath(data.tree, cluster));
+    return {
+      ...probe, expectedSkills: active.skillIds, expectedWebSkill: active.entry.en,
+      xml: buildProbeXml(game, [linked([active])], equipment, {
+        items: [{ slot: entry.s, text: uniqueText(game, entry) }],
+        jewelPath: entry.s === 'Jewel' ? paths.get(cluster) : undefined,
+      }),
+    };
+  });
+}
+
+function uniqueText(game: GameId, entry: CompactUniqueEntry) {
+  const item = instantiateUniqueItem(game, entry, 0);
+  return item.rawText ?? [
+    'Rarity: UNIQUE', item.name, item.baseName,
+    `Implicits: ${item.implicits.length}`, ...item.implicits, ...item.explicits,
+  ].join('\n');
 }
 
 const MECHANIC_BENCHMARKS = {
@@ -700,7 +839,7 @@ export function evaluate(probe: Probe, records: Map<string, OracleRecord>): Resu
     if (probe.reservation && !oracleDamage && (!webDamage || differentSkill)) {
       return { ...pairedRow, ...classify(upstream, web, spiritMetrics) };
     }
-    if (mode !== 'mechanics' && !oracleDamage && (!webDamage || differentSkill) && !probe.baseline) {
+    if (mode === 'skills' && !oracleDamage && (!webDamage || differentSkill)) {
       return { ...pairedRow, status: 'ORACLE_SKIPPED', reason: 'Upstream selected a non-damaging skill' };
     }
     if (differentSkill) {
@@ -726,7 +865,7 @@ export function evaluate(probe: Probe, records: Map<string, OracleRecord>): Resu
       const base = { oracle: oracleMetrics(rawBase), web: webMetrics(baselineOutput) };
       return { ...pairedRow, baseline: { oracle: rawBase, web: base.web }, ...classify(upstream, web, MARGINAL, base) };
     }
-    const metrics = mode === 'mechanics' ? Object.keys(METRICS) as Metric[] :
+    const metrics = mode === 'mechanics' || mode === 'uniques' ? Object.keys(METRICS) as Metric[] :
       probe.reservation ? [...OFFENCE, ...spiritMetrics] : OFFENCE;
     return { ...pairedRow, ...classify(upstream, web, metrics) };
   } catch (error) {
@@ -740,15 +879,56 @@ function readData<T>(filename: string): T {
 
 function registerData(game: GameId) {
   const payload = readData<CompactGemsPayload>(`${game}-gems.json`);
+  const tree = hydrateCompactTree(readData<CompactTreePayload>(`${game}-tree-${VERSIONS[game]}.json`));
+  const bases = readData<CompactBaseItemsPayload>(`${game}-bases.json`);
+  const uniques = readData<CompactUniquesPayload>(`${game}-uniques.json`);
   registerGemsData(game, payload);
-  registerTreeData(hydrateCompactTree(readData<CompactTreePayload>(`${game}-tree-${VERSIONS[game]}.json`)));
-  registerBaseItems(readData<CompactBaseItemsPayload>(`${game}-bases.json`));
-  if (game === 'poe2') registerPoe2RunesData(readData('poe2-runes.json'));
-  return payload.gems;
+  registerTreeData(tree);
+  registerBaseItems(bases);
+  registerUniques(uniques);
+  if (game === 'poe2') {
+    registerPoe2RunesData(readData('poe2-runes.json'));
+    registerPoe2SpectresData(readData('poe2-spectres.json'));
+  }
+  return { entries: payload.gems, tree, bases, uniques: uniques.uniques };
 }
 
-async function upstreamPaths(game: GameId) {
-  const cache = path.join(path.resolve(process.env.WEBPOB_ORACLE_ROOT ?? ROOT), '.cache');
+function probeFilter(filter: string | undefined): ProbeFilter {
+  if (!filter) return () => true;
+  const explicit = /^\/(.*)\/$/.exec(filter);
+  const substring = filter.toLowerCase();
+  let regex: RegExp | undefined;
+  try {
+    regex = new RegExp(explicit?.[1] ?? filter, 'i');
+  } catch {
+    if (explicit) throw new Error(`Invalid --filter regular expression: ${filter}`);
+  }
+  return probe => [probe.id, probe.name, probe.pattern].some(value =>
+    (!explicit && value.toLowerCase().includes(substring)) || regex?.test(value));
+}
+
+export function planProbes(
+  game: GameId, upstream: Catalog, modes: readonly Mode[], options: Pick<Options, 'filter' | 'limit'> = {},
+): Probe[] {
+  const data = registerData(game);
+  const catalog = { effects: upstream.effects, weapons: catalogWeapons(data.bases, upstream.weapons) };
+  const effects = indexEffects(catalog.effects);
+  const gems = new Map(data.entries.flatMap(entry => {
+    const match = resolveGem(game, entry, effects);
+    return match ? [[entry.id, match] as const] : [];
+  }));
+  const include = probeFilter(options.filter);
+  const planned: Record<Mode, () => Probe[]> = {
+    skills: () => skillProbes(game, data.entries, catalog, gems, include),
+    supports: () => supportProbes(game, data.entries, catalog, gems, include),
+    uniques: () => uniqueProbes(game, data, catalog, gems, include),
+    mechanics: () => mechanicProbes(game, catalog, gems).filter(include),
+  };
+  return modes.flatMap(mode => planned[mode]().slice(0, options.limit));
+}
+
+export function upstreamPaths(game: GameId) {
+  const cache = resolveLuaCacheDir(path.resolve(process.env.WEBPOB_ORACLE_ROOT || ROOT));
   const repo = path.join(cache, game === 'poe1' ? 'upstream-pob' : 'upstream-pob2');
   const cwd = path.join(repo, 'src');
   const executable = process.env.LUAJIT_BIN ?? path.join(cache, 'luajit-src/src/luajit');
@@ -758,11 +938,10 @@ async function upstreamPaths(game: GameId) {
     LUA_PATH: `${runtime}/?.lua;${runtime}/?/init.lua;${cwd}/?.lua;;`,
     LUA_CPATH: `${path.join(cache, 'clibs/?.so')};;`,
   };
-  const { stdout } = await run('git', ['rev-parse', 'HEAD'], { cwd });
-  return { cwd, executable, env, revision: stdout.trim() };
+  return { cwd, executable, env };
 }
 
-async function runLua(upstream: Awaited<ReturnType<typeof upstreamPaths>>, arg: string, scratch: string) {
+async function runLua(upstream: ReturnType<typeof upstreamPaths>, arg: string, scratch: string) {
   await mkdir(scratch, { recursive: true });
   const { stdout } = await run(upstream.executable, [RUNNER, arg, scratch], {
     cwd: upstream.cwd, env: upstream.env, maxBuffer: 32 * 1024 * 1024,
@@ -775,8 +954,14 @@ async function runLua(upstream: Awaited<ReturnType<typeof upstreamPaths>>, arg: 
   return stdout.slice(begin + start.length, end).trim().split('\n').filter(Boolean);
 }
 
-async function runChunk(
-  upstream: Awaited<ReturnType<typeof upstreamPaths>>,
+export async function readUpstreamCatalog(upstream: ReturnType<typeof upstreamPaths>, scratch: string): Promise<Catalog> {
+  const [line] = await runLua(upstream, '--catalog', scratch);
+  if (!line) throw new Error(`Empty upstream catalog for ${upstream.cwd}`);
+  return JSON.parse(line) as Catalog;
+}
+
+export async function runChunk(
+  upstream: ReturnType<typeof upstreamPaths>,
   files: Array<{ id: string; xml: string }>,
   dir: string,
 ) {
@@ -816,13 +1001,18 @@ export function parseOptions(args: string[]): Options {
         options.game = value;
         break;
       case '--mode':
-        if (value !== 'skills' && value !== 'supports' && value !== 'mechanics' && value !== 'all') {
-          throw new Error('Expected --mode skills|supports|mechanics|all');
+        if (value !== 'skills' && value !== 'supports' && value !== 'uniques' && value !== 'mechanics' && value !== 'all') {
+          throw new Error(`Expected --mode ${MODES.join('|')}|all`);
         }
         options.mode = value;
         break;
       case '--limit': options.limit = positiveInt(value, flag); break;
       case '--concurrency': options.concurrency = positiveInt(value, flag); break;
+      case '--filter':
+        if (!value || value.startsWith('--')) throw new Error('--filter requires a substring or regex');
+        probeFilter(value);
+        options.filter = value;
+        break;
       case '--out':
       case '--md-out':
       case '--baseline':
@@ -834,7 +1024,9 @@ export function parseOptions(args: string[]): Options {
       default: throw new Error(`Unknown option ${flag}`);
     }
   }
-  if ((options.baseline || options.writeBaseline) && options.limit) throw new Error('Baseline runs require complete cohorts');
+  if ((options.baseline || options.writeBaseline) && (options.limit || options.filter)) {
+    throw new Error('Baseline runs require complete cohorts');
+  }
   if (options.baseline && options.writeBaseline) throw new Error('Choose --baseline or --write-baseline');
   return options;
 }
@@ -914,7 +1106,7 @@ function markdown(report: { runtimeSeconds: number; coverage: Array<ReturnType<t
 async function main() {
   const args = process.argv.slice(2);
   if (args.includes('--help') || args.includes('-h')) {
-    console.log('pnpm oracle:matrix [--game poe1|poe2|both] [--mode skills|supports|mechanics|all] [--limit N] [--concurrency N] [--out PATH] [--md-out PATH] [--baseline PATH | --write-baseline PATH]');
+    console.log(`pnpm oracle:matrix [--game poe1|poe2|both] [--mode ${MODES.join('|')}|all] [--filter SUBSTRING|/REGEX/] [--limit N] [--concurrency N] [--out PATH] [--md-out PATH] [--baseline PATH | --write-baseline PATH]`);
     return;
   }
   const options = parseOptions(args);
@@ -924,22 +1116,10 @@ async function main() {
   const start = performance.now();
   try {
     const prepare = async (game: GameId) => {
-      const upstream = await upstreamPaths(game);
-      const [line] = await runLua(upstream, '--catalog', path.join(scratch, game, 'catalog'));
-      if (!line) throw new Error(`Empty upstream gem catalog for ${game}`);
-      const catalog = JSON.parse(line) as Catalog;
-      const entries = registerData(game);
-      const gems = new Map(entries.flatMap(entry => {
-        const match = resolveGem(game, entry, catalog);
-        return match ? [[entry.id, match] as const] : [];
-      }));
-      const planned: Record<Mode, () => Probe[]> = {
-        skills: () => skillProbes(game, entries, catalog, gems),
-        supports: () => supportProbes(game, catalog, gems),
-        mechanics: () => mechanicProbes(game, catalog, gems),
-      };
-      const probes = modes.flatMap(mode => planned[mode]().slice(0, options.limit));
-      return { game, upstream, probes };
+      const upstream = upstreamPaths(game);
+      const { stdout } = await run('git', ['rev-parse', 'HEAD'], { cwd: upstream.cwd });
+      const catalog = await readUpstreamCatalog(upstream, path.join(scratch, game, 'catalog'));
+      return { game, upstream, revision: stdout.trim(), probes: planProbes(game, catalog, modes, options) };
     };
     const plans = [];
     for (let offset = 0; offset < games.length; offset += options.concurrency) {
@@ -995,7 +1175,7 @@ async function main() {
     })));
     const report = {
       runtimeSeconds: (performance.now() - start) / 1000,
-      revisions: Object.fromEntries(plans.map(({ game, upstream }) => [game, upstream.revision])),
+      revisions: Object.fromEntries(plans.map(({ game, revision }) => [game, revision])),
       summary: summarize(results), coverage, rankedGaps: rankGaps(results), results,
     };
     const baseline = {

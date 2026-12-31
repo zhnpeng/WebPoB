@@ -35,6 +35,21 @@ describe('matrix weapon selection', () => {
     expect(selectWeapon(attack, ['attack'], weapons, support)).toEqual({ main: axe });
     expect(selectWeapon({ ...attack, weaponTypes: [sword.type] }, ['attack'], weapons, support)).toBeUndefined();
   });
+
+  it('selects the required PoE 2 offhand alongside a one-handed weapon', () => {
+    const buckler = { ...shield, name: 'Edged Buckler', type: 'Buckler' };
+    const targe = { ...shield, name: 'Emblazoned Targe', type: 'Targe' };
+    const focus = { ...shield, name: 'Arrayed Focus', type: 'Focus' };
+    const bases = [...weapons, targe, buckler, focus];
+    expect(selectWeapon({ ...effect, weaponTypes: ['Buckler'], shield: true }, ['attack'], bases))
+      .toEqual({ main: sword, off: buckler });
+    expect(selectWeapon({ ...effect, weaponTypes: ['Targe'], shield: true }, ['attack'], bases))
+      .toEqual({ main: sword, off: targe });
+    expect(selectWeapon({ ...effect, weaponTypes: ['Focus'] }, ['spell'], bases))
+      .toEqual({ main: wand, off: focus });
+    expect(selectWeapon({ ...effect, weaponTypes: ['Targe', 'One Hand Sword'] }, ['attack'], bases))
+      .toEqual({ main: sword, off: targe });
+  });
 });
 
 describe('matrix XML', () => {
@@ -48,7 +63,7 @@ describe('matrix XML', () => {
       expect(decoded.skills[0]?.gems[0]?.level).toBe(20);
       expect(xml).toContain(`skillId="${skill.skillId}"`);
       expect(xml).toContain('variantId="Fireball"');
-      expect(xml).toContain(`treeVersion="${game === 'poe2' ? '0_5' : '3_30'}"`);
+      expect(xml).toContain(`treeVersion="${game === 'poe2' ? '1_0' : '3_30'}"`);
       expect(xml).toContain(wand.name);
     }
   });
@@ -70,6 +85,15 @@ describe('matrix XML', () => {
     expect(xml).toContain('mainSocketGroup="2"');
     expect(xml).toContain('mainActiveSkillCalcs="2"');
     expect(xml).toContain('includeInFullDPS="true"');
+  });
+
+  it('uses one equipped item per slot when a unique replaces a probe default', () => {
+    const xml = buildProbeXml('poe1', [{ gems: [{ effect, name: 'Fireball' }] }], { main: wand }, {
+      items: [{ slot: 'Amulet', text: 'Rarity: UNIQUE\nAstramentis\nOnyx Amulet\nImplicits: 0' }],
+    });
+    const build = xmlToBuild(xml);
+    expect(xml.match(/<Slot name="Amulet"/g)).toHaveLength(1);
+    expect(Object.values(build.items).map(item => item.name)).toEqual([wand.name, 'Astramentis']);
   });
 });
 
@@ -169,6 +193,12 @@ describe('matrix CLI', () => {
     expect(() => parseOptions(['--limit', '0'])).toThrow('positive integer');
     expect(() => parseOptions(['--out', '--game'])).toThrow('requires a path');
     expect(() => parseOptions(['--typo'])).toThrow('Unknown option');
+    expect(parseOptions(['--mode', 'uniques', '--filter', '^Astramentis$']))
+      .toMatchObject({ mode: 'uniques', filter: '^Astramentis$' });
+    expect(() => parseOptions(['--filter', '--game'])).toThrow('requires a substring or regex');
+    expect(() => parseOptions(['--filter', '/[/'])).toThrow('Invalid --filter regular expression');
+    expect(() => parseOptions(['--baseline', 'baseline.json', '--filter', 'Astramentis']))
+      .toThrow('Baseline runs require complete cohorts');
   });
 });
 
