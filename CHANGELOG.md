@@ -1,3 +1,7 @@
+## v0.9.96 - 2026-12-31
+
+- Exact Timeless Jewel seed, conqueror, and Militant Faith Devotion market searches across Items & sub-sockets, inline CN/Intl Trade2 switcher in PoE 2 Jewel Workshop, and official CN/TW conqueror & Historic label parity
+
 ## v0.9.95 - 2026-12-30
 
 - Sync PoE 2 1.0 Spectre Spirit reservations and monster skills, Kalandra's Touch and corruption enchant affinities, Transcendent Limb imports, and keystone/passive combat calculations
