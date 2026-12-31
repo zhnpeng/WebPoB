@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  compareBaseline, compareShardAgainstBaseline, runMatrix, upstreamPaths, type MatrixReport,
+  buildProbeXml, compareBaseline, compareShardAgainstBaseline, evaluate, runMatrix, upstreamPaths, type MatrixReport,
 } from './matrixScan.js';
 
 const raw = readFileSync(new URL('../../../fixtures/oracle/matrix-baseline.json', import.meta.url), 'utf8');
@@ -75,11 +75,11 @@ describe('versioned Oracle matrix', () => {
     }));
     // PASS, GAP, MINOR_GAP, ZERO_MISMATCH, SKIP, ERROR
     expect(counts).toEqual([
-      ['poe1', 'skills', 476, 130, 1, 39, 178, 2],
+      ['poe1', 'skills', 488, 123, 1, 34, 178, 2],
       ['poe1', 'supports', 265, 29, 0, 8, 1, 3],
-      ['poe1', 'uniques', 1191, 82, 0, 26, 0, 5],
+      ['poe1', 'uniques', 1193, 82, 0, 24, 0, 5],
       ['poe1', 'mechanics', 14, 0, 0, 0, 0, 0],
-      ['poe2', 'skills', 339, 18, 0, 81, 180, 0],
+      ['poe2', 'skills', 351, 18, 0, 69, 180, 0],
       ['poe2', 'supports', 690, 12, 4, 2, 51, 0],
       ['poe2', 'uniques', 478, 16, 1, 13, 0, 1],
       ['poe2', 'mechanics', 11, 0, 0, 0, 0, 0],
@@ -148,6 +148,8 @@ it.runIf(hasOracle)('ratchets both live LuaJIT catalogs against the pinned basel
   const ids = [
     'skill-poe1_fireball', 'support-poe1-fasterattacks', 'unique-poe1-Astramentis-Onyx%20Amulet',
     'skill-poe2_fireball', 'support-poe2-rapidcastingi', 'unique-poe2-Goldrim-Felt%20Cap',
+    'skill-poe1_animateweaponaltx', 'skill-poe1_manifestdancingdervishes', 'skill-poe1_vaalflickerstrike',
+    'unique-poe1-Wings%20of%20Entropy-Ezomyte%20Axe', 'skill-poe2_chargedstaff', 'skill-poe2_galvanicfield',
     'skill-poe1_absolution', 'skill-poe2_bonestorm',
     'mechanic-poe1-cyclone', 'mechanic-poe2_weapon_set2_passives_swap',
     'skill-poe2_arcticarmour', 'skill-poe2_apocalypsecoldplayer', 'support-poe2-catalog-poe2_claritysupport',
@@ -162,6 +164,32 @@ it.runIf(hasOracle)('ratchets both live LuaJIT catalogs against the pinned basel
   expect(shard.probes.map(p => p.id).sort()).toEqual(ids.sort());
   expect(shard.capabilities).toEqual(baseline.capabilities);
   const lookup = (id: string) => report.results.find(row => row.id === id)!;
+  for (const id of ['skill-poe1_animateweaponaltx', 'skill-poe1_manifestdancingdervishes', 'skill-poe1_vaalflickerstrike']) {
+    const row = lookup(id);
+    expect(row.oracle?.TotalDPS).toBeGreaterThan(0);
+    expect(row.web?.TotalDPS).toBeGreaterThan(0);
+    expect(row.status).toBe('PASS');
+  }
+  expect(lookup('unique-poe1-Wings%20of%20Entropy-Ezomyte%20Axe').web?.BlockChance).toBe(30);
+  for (const id of ['skill-poe2_chargedstaff', 'skill-poe2_galvanicfield']) {
+    const row = lookup(id);
+    expect(row.status).toBe('PASS');
+    expect(row.oracle?.Speed).toBeGreaterThan(0);
+    expect(row.web?.Speed).toBeCloseTo(row.oracle!.Speed!, 2);
+    expect(row.web?.AverageHit).toBe(0);
+    expect(row.differences).toContainEqual(expect.objectContaining({ metric: 'AverageHit', oracle: 0, web: 0 }));
+  }
+  // Matching idle zeros are insufficient evidence of a successful cast.
+  const buff = lookup('skill-poe2_galvanicfield');
+  const effect = { name: buff.webSkill!, skillId: buff.oracle!.skillId!, support: false, level: 20,
+    gemId: 'Metadata/Items/Gems/SkillGemGalvanicField', variantId: 'GalvanicField', weaponTypes: [] };
+  const xml = buildProbeXml('poe2', [{ gems: [{ effect, name: effect.name }] }], {});
+  const probe = { id: buff.id, game: buff.game, mode: buff.mode, pattern: buff.pattern, name: buff.name,
+    buffCast: true, expectedWebSkill: effect.name, xml };
+  const idle = evaluate(probe, new Map([[buff.id, { ...buff.oracle!, Speed: 0 }]]));
+  expect(idle.status).toBe('ORACLE_SKIPPED');
+  const wrong = evaluate({ ...probe, expectedWebSkill: 'Spark' }, new Map([[buff.id, buff.oracle!]]));
+  expect(wrong.status).toBe('ORACLE_SKIPPED');
   const armour = lookup('skill-poe2_arcticarmour');
   expect(armour.oracle?.AverageHit).toBeGreaterThan(0);
   expect(armour.web).toMatchObject({ Spirit: 350, SpiritReserved: 30, SpiritUnreserved: 320 });

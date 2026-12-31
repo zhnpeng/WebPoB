@@ -1,4 +1,5 @@
 /** PoE 1 and PoE 2 ailment magnitude, duration, stacks and skill DoTs. */
+import { poe1RepeatPlan } from './poe1/gemTagProducersPoe1.js';
 import { DAMAGE_TYPES, KeywordFlag, ModFlag, type DamageType, type GameId } from '@webpob/core';
 import { WEAPON_MOD_FLAGS } from './actorBusRuntime.js';
 import { clamp, round2, type SkillDataMap } from './actorRuntimeTypes.js';
@@ -338,25 +339,9 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
       ? 1 - ruthlessBlowChanceFrac + ruthlessBlowChanceFrac * ruthlessBlowAilmentMult
       : 1;
 
-  // PoB1 CalcOffence.lua — Multistrike / Awakened Multistrike repeat damage multiplier for Ailments:
-  // Single-stack ailments (Bleed without Crimson Dance, 1-stack Ignite, single-poison Mamba) keep the
-  // highest-damage final repeat (RepeatTwoDamage +44% / RepeatThreeDamage +66%); multi-stack ailments
-  // (Poison, Crimson Dance Bleed, multi-stack Ignite) average across all repeats.
-  let finalRepeatAilmentMult = 1;
-  let avgRepeatAilmentMult = 1;
-  if (game === 'poe1' && !skillDb.flag('NoRepeatBonuses', flags, kwFlags)) {
-    const repeatCountVal = Math.max(1, 1 + Math.round(skillDb.sum('BASE', 'RepeatCount', flags, kwFlags)));
-    const r1More = skillDb.more('RepeatOneDamage', flags, kwFlags);
-    const r2More = skillDb.more('RepeatTwoDamage', flags, kwFlags);
-    const r3More = skillDb.more('RepeatThreeDamage', flags, kwFlags);
-    if (r1More !== 1 || r2More !== 1 || r3More !== 1) {
-      const hasThird = r3More !== 1 || repeatCountVal >= 4;
-      finalRepeatAilmentMult = Math.max(1, r1More, r2More, hasThird ? r3More : 1);
-      avgRepeatAilmentMult = hasThird
-        ? (1 + r1More + r2More + r3More) / 4
-        : (1 + r1More + r2More) / 3;
-    }
-  }
+  const repeats = game === 'poe1' ? poe1RepeatPlan(skillDb, flags, kwFlags) : undefined;
+  const finalRepeatAilmentMult = repeats?.last ?? 1;
+  const avgRepeatAilmentMult = repeats?.damage ?? 1;
 
   const getPoe1ScaledBaseForAilment = (dt: DamageType, rollFrac: number): number => {
     const range = input.baseDamageRangeByType?.[dt];
@@ -863,6 +848,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
             nonCritScaledBase * nonCritMulti,
             critScaledBase * critMulti,
           );
+          // Stackable minion poison already includes its attributed repeat modifier.
           const poisonRepeatMult = input.isMinion && !cannotPoisonAlreadyPoisoned ? 1 : cannotPoisonAlreadyPoisoned
             ? finalRepeatAilmentMult
             : avgRepeatAilmentMult;

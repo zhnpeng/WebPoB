@@ -38,6 +38,8 @@ interface NumericDefinition {
 export interface ConfigNumericFieldSpec extends NumericDefinition {
   canonicalRawKey: string;
   uiMax: number;
+  /** HTML number inputs must omit max for unbounded or actor-capped fields. */
+  inputMax?: number;
   storageMax: number;
   isSupported(context?: ConfigContext): boolean;
   parseValue(raw: unknown, maxOverride?: number): number | undefined;
@@ -97,7 +99,7 @@ function numericField<const T extends NumericDefinition>(definition: T): ConfigN
   }
 
   return {
-    ...definition, uiMax: max, storageMax, canonicalRawKey, isSupported, parseValue, storedValue,
+    ...definition, uiMax: max, inputMax: Number.isFinite(storageMax) ? storageMax : undefined, storageMax, canonicalRawKey, isSupported, parseValue, storedValue,
     resolve(cfg, context) {
       if (!isSupported(context)) return { state: 'unsupported', value: min };
       if (enabledKey && cfg?.rawInputs?.[enabledKey] === false) {

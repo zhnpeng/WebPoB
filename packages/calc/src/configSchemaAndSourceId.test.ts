@@ -286,3 +286,32 @@ describe('stable source attribution', () => {
     expect(db.calcStat('BlockChance').sources).toHaveLength(3);
   });
 });
+
+describe('late config resolution', () => {
+  it('adds BASE PiercedCount once to the resolved count, up to PierceCount', () => {
+    const calc = (raw: BuildConfig['rawInputs'], extra = 0) => {
+      const build = fixture('poe2', raw, 'poe2_spark');
+      build.config.customMods = 'Projectiles Pierce 3 additional Targets\n' +
+        'Projectiles deal 15% increased Damage with Hits for each time they have Pierced';
+      build.config.importedPartyMods = [base('PiercedCount', extra)];
+      return calculateBuild(build).offence.hitDps;
+    };
+    const plain = calc({});
+    const two = calc({ skillPierceCount: 2 });
+    expect(two).toBeGreaterThan(plain);
+    expect(calc({ skillPierceCount: 'invalid', multiplierPiercedCount: 2.8 })).toBe(two);
+    expect(calc({ skillPierceCount: 2.8 })).toBe(two);
+    expect(calc({ conditionEffective: false, skillPierceCount: 3 })).toBe(plain);
+    expect(calc({ conditionEffective: false, skillPierceCount: 3 }, 2)).toBe(two);
+    expect(calc({ multiplierEnemyPiercedCount: 1 }, 1)).toBe(two);
+    expect(calc({ skillPierceCount: 2 }, 2)).toBe(calc({ skillPierceCount: 3 }));
+  });
+
+  it('uses maximum blood charges outside Combat without losing an explicit zero', () => {
+    const build = fixture('poe1', { overrideBloodCharges: 0, conditionCombat: false }, 'poe1_reap');
+    build.config.importedPartyMods = [base('BloodChargesMax', 2)];
+    expect(runCalcSetup(build).db.getEvalContext().multipliers.BloodCharge).toBe(7);
+    build.config.rawInputs!.conditionCombat = true;
+    expect(runCalcSetup(build).db.getEvalContext().multipliers.BloodCharge).toBe(0);
+  });
+});

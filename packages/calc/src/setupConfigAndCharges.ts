@@ -1,3 +1,4 @@
+import { applyEmbankmentAuras } from './poe2/gemTagProducersPoe2.js';
 import { MECHANIC_SOURCE } from './modDb.js';
 import { applySelfCurses } from './poe2/itemCurses.js';
 import { collectPoe2ExposureEffects } from './poe2/exposure.js';
@@ -282,8 +283,41 @@ export function publishCombinedAttributes(db: ModDB): void {
   db.setStat('LowestStrInt', Math.min(str, int));
 }
 
+/** Merge before buffs, then again after grants. Read both actors before deriving downstream states. */
+export function mergeEnemyConditions(cfg: BuildConfig, db: ModDB, enemyDb: ModDB): void {
+  const player = db.getEvalContext().conditions;
+  const enemy = enemyDb.getEvalContext().conditions;
+  const effective = player.Effective !== false;
+  type Ailment = 'Electrocuted' | 'Frozen' | 'Pinned' | 'HeavyStunned' | 'Immobilised' | 'Ignited' |
+    'Burning' | 'Shocked' | 'Chilled' | 'AffectedByElementalAilment' | 'Taunted';
+  const publish = (name: Ailment, implied = false) => {
+    const key = `Enemy${name}` as const;
+    const active = effective && Boolean(implied || player[key] || enemy[name] || cfg.rawInputs?.['condition' + key]);
+    db.setCondition(key, active);
+    enemyDb.setCondition(name, active);
+    return active;
+  };
+  const electrocuted = publish('Electrocuted');
+  const frozen = publish('Frozen', electrocuted && db.flag('TreatElectrocutedAsFrozen'));
+  const pinned = publish('Pinned');
+  const stunned = publish('HeavyStunned');
+  publish('Immobilised', frozen || pinned || electrocuted || stunned);
+  const ignited = publish('Ignited');
+  const burning = publish('Burning', ignited);
+  const shocked = publish('Shocked', cfg.enemyShocked);
+  const chilled = publish('Chilled', cfg.enemyChilled);
+  publish('AffectedByElementalAilment', frozen || burning || shocked || chilled || electrocuted);
+  publish('Taunted', cfg.enemyTaunted);
+  const bleeding = effective && Boolean(player.EnemyBleeding || enemy.Bleeding || cfg.rawInputs?.conditionEnemyBleeding);
+  db.setCondition('EnemyBleeding', bleeding);
+  enemyDb.setCondition('Bleeding', bleeding);
+}
+
 /** Prime explicit combat state before aura and buff evaluation; typed controls override imported inputs. */
 export function primeCombatStancesAndResources(cfg: BuildConfig, db: ModDB, enemyDb: ModDB): void {
+  mergeEnemyConditions(cfg, db, enemyDb);
+  db.setCondition('Bleeding', db.getEvalContext().conditions.Combat !== false &&
+    Boolean(cfg.rawInputs?.conditionBleeding || db.getEvalContext().conditions.Bleeding));
   // The PoE 2 item flag must scale curses before the aura pass snapshots them.
   if (db.flag('Condition:CanGainDarkWhispers')) primePoe2DarkWhispers(cfg, db);
   const typedStance = typeof cfg.stance === 'string' ? cfg.stance.trim().toLowerCase() : '';
@@ -606,7 +640,9 @@ function primePoe1SummonedMinionCounts(
 export function syncPoe1BloodCharges(cfg: BuildConfig, db: ModDB): void {
   const spec = POE1_BLOOD_CHARGES_CONFIG_SPEC;
   const bloodMax = Math.max(0, spec.max + db.sum('BASE', 'BloodChargesMax'));
-  const blood = spec.resolve(cfg, { maxOverride: bloodMax }).value;
+  // Combat gates the override, not the underlying maximum (CalcPerform.lua:1116).
+  const blood = cfg.rawInputs?.useBloodCharges === false ? 0 :
+    db.getEvalContext().conditions.Combat === false ? bloodMax : spec.resolve(cfg, { maxOverride: bloodMax }).value;
   db.setMultiplier('BloodCharge', blood);
   db.setStat('BloodChargesMax', bloodMax);
 }
@@ -635,7 +671,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     const count = effective ? field.resolve(cfg).value : 0;
     db.setStat(stat, count);
     db.setMultiplier(stat, count);
-    // Offence already adds the raw pierce override to BASE when it applies the skill's pierce limit.
+    // Offence adds BASE PiercedCount to this resolved stat before applying the skill's limit.
     if (stat !== 'PiercedCount' && count > 0) {
       db.addMod({ name: stat, type: 'BASE', value: count, flags: 0, keywordFlags: 0, source: 'Config' });
     }
@@ -655,6 +691,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     db.setStat('BloodCharges', blood);
   } else {
     syncPoe1BloodCharges(cfg, db);
+    auraEnemyDb.setMultiplier('RuptureStack', effective ? Math.trunc(configCount(cfg, 'multiplierRuptureStacks') ?? 0) : 0);
     db.setMultiplier('SteelShardConsumed', CONFIG_FIELDS.poe1.steelShardConsumed.resolve(cfg).value);
   }
   const configuredStats = db.getEvalContext().stats;
@@ -1290,7 +1327,18 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       db.flag('ChaosInoculation'),
   );
   db.setCondition('FullMana', Boolean(cfg.rawInputs?.conditionFullMana) || db.flag('Condition:FullMana'));
-  db.setCondition('DualWielding', isDualWielding);
+  const dualWeapon = build.game === 'poe1' && !isDualWielding && db.flag('CountsAsDualWielding');
+  db.setCondition('DualWielding', isDualWielding || dualWeapon);
+  // A single weapon counting as two is discovered after tree collection seeds normal dual wielding.
+  if (dualWeapon) {
+    const doubled = db.flag('DualWieldBonusesDoubled');
+    db.addMod({ name: 'Speed', type: 'MORE', value: doubled || db.flag('DoubledInherentDualWieldingSpeed') ? 20 : 10,
+      flags: ModFlag.Attack, keywordFlags: 0, source: 'Dual Wielding' });
+    if (!db.flag('NoInherentBlock')) {
+      db.addMod({ name: 'BlockChance', type: 'BASE', value: doubled || db.flag('DoubledInherentDualWieldingBlock') ? 40 : 20,
+        flags: 0, keywordFlags: 0, source: 'Dual Wielding', sourceId: MECHANIC_SOURCE.dualWieldBlock });
+    }
+  }
   db.setCondition('UsingShield', usingShield);
   db.setCondition('UsingStaff', usingStaff);
   db.setCondition('UsingTwoHandedWeapon', usingTwoHanded);
@@ -1333,26 +1381,8 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   }
   if (shieldLocalArmour > 0) db.setStat('ShieldArmour', shieldLocalArmour);
   if (shieldLocalEvasion > 0) db.setStat('ShieldEvasion', shieldLocalEvasion);
-  const treatAsFrozen = build.game === 'poe2' && db.flag('TreatElectrocutedAsFrozen') &&
-    (cfg.rawInputs?.conditionEnemyElectrocuted || db.getEvalContext().conditions.EnemyElectrocuted);
-  if (treatAsFrozen) {
-    db.setCondition('EnemyFrozen', true);
-    auraEnemyDb.setCondition('Frozen', true);
-  }
-  if (
-    cfg.rawInputs?.conditionEnemyHeavyStunned ||
-    cfg.rawInputs?.conditionEnemyPinned ||
-    cfg.rawInputs?.conditionEnemyFrozen ||
-    cfg.rawInputs?.conditionEnemyElectrocuted ||
-    treatAsFrozen
-  ) {
-    if (cfg.rawInputs?.conditionEnemyHeavyStunned) {
-      db.setCondition('EnemyHeavyStunned', true);
-      auraEnemyDb.setCondition('HeavyStunned', true);
-    }
-    db.setCondition('EnemyImmobilised', true);
-    auraEnemyDb.setCondition('Immobilised', true);
-  }
+  mergeEnemyConditions(cfg, db, auraEnemyDb);
+  if (build.game === 'poe2') applyEmbankmentAuras(build, db);
   if (typeof cfg.rawInputs?.multiplierMinionsInPresence === 'number') {
     const mpc = Math.max(0, cfg.rawInputs.multiplierMinionsInPresence);
     db.setMultiplier('MinionPresenceCount', mpc);
@@ -1371,26 +1401,6 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
         source: 'Inspiring Ally (Companion Damage)',
       });
     }
-  }
-  const curConds = db.getEvalContext().conditions;
-  const enemyShocked = Boolean(cfg.enemyShocked || cfg.rawInputs?.conditionEnemyShocked || curConds.EnemyShocked);
-  const enemyChilled = Boolean(cfg.enemyChilled || cfg.rawInputs?.conditionEnemyChilled || curConds.EnemyChilled);
-  const enemyIgnited = Boolean(cfg.rawInputs?.conditionEnemyIgnited || curConds.EnemyIgnited);
-  const enemyTaunted = Boolean(cfg.enemyTaunted || cfg.rawInputs?.conditionEnemyTaunted || curConds.EnemyTaunted);
-  db.setCondition('EnemyShocked', enemyShocked);
-  db.setCondition('EnemyChilled', enemyChilled);
-  db.setCondition('EnemyIgnited', enemyIgnited);
-  db.setCondition('EnemyTaunted', enemyTaunted);
-  const anyEleAilmentOnEnemy = Boolean(
-    enemyShocked ||
-      enemyChilled ||
-      enemyIgnited ||
-      cfg.rawInputs?.conditionEnemyFrozen ||
-      treatAsFrozen ||
-      cfg.rawInputs?.conditionEnemyBurning,
-  );
-  if (anyEleAilmentOnEnemy) {
-    db.setCondition('EnemyAffectedByElementalAilment', true);
   }
   db.setCondition('AffectedByHerald', hasActiveHerald);
   const onConsGround = Boolean(flaskEval.grantsConsecratedGround || cfg.rawInputs?.conditionOnConsecratedGround);

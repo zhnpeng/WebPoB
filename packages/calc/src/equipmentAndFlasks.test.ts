@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Build, Item } from '@webpob/core';
+import { evaluateMagebloodFlasks } from './uniqueMechanicsRuntime.js';
+import { evaluateIngenuityAndRingBonuses, evaluatePerSocketItemModifiers } from './poe2/uniqueMechanicsPoe2.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import {
@@ -1143,5 +1145,52 @@ describe('structured modifier scaling', () => {
     const en = evaluate('25% increased Armour');
     expect(en.mods).toMatchObject([{ value: 2250 }, { value: 37 }]);
     expect(evaluate('护甲提高 25%')).toEqual(en);
+  });
+});
+
+describe('ModStore ScaleAddMod (55021d35 and 1c42e596)', () => {
+  const lines = ['20% increased Skill Effect Duration', '20% increased Poison Duration',
+    '20% increased Stun Duration on Enemies', '+20 to Strength'];
+  const names = ['Duration', 'PoisonDuration', 'EnemyStunDuration', 'Str'];
+
+  it.each(['poe1', 'poe2'] as const)('scales percentages beside fixed BASE values in %s', game => {
+    const parsed = parseModLines(lines, 'Test', { game });
+    expect(parsed.map(mod => mod.name)).toEqual(names);
+    const mods = [...parsed, { ...parsed[0]!, type: 'MORE' as const, name: 'SkillRadius' },
+      { ...parsed[0]!, name: 'CooldownRecovery' },
+      { ...parsed[0]!, type: 'BASE' as const, name: 'BuffDuration', value: 4 }];
+    expect(scaleParsedMods(mods, 1.5).map(m => m.value)).toEqual([30, 30, 30, 30, 30, 30, 4]);
+    expect(scaleParsedMods(mods, 0, 'delta').map(m => m.value)).toEqual(Array(6).fill(-20));
+    const scaled = (value: number, scale: number) =>
+      scaleParsedMods([{ ...parsed[0]!, value }], scale)[0]!.value;
+    expect(scaled(-12.55, 0.5)).toBe(-6.3);
+    expect(scaled(-21, 0.5)).toBe(-10);
+    expect(scaled(1e-7, 1.5)).toBe(0);
+    expect(scaled(20, 1.4999)).toBe(30);
+    expect(scaled(45, 1.4)).toBe(63);
+  });
+
+  it.each([50, -50])('adds only the rounded ring difference at %i%%', allRingsBonusPct => {
+    const item = makeItem({ id: 'r', name: 'Test', baseName: 'Gold Ring', explicits: lines });
+    const { mods } = evaluateIngenuityAndRingBonuses([{ slot: 'Ring 1', item }], new ModDB(), { allRingsBonusPct });
+    expect(mods.map(m => [m.name, m.value])).toEqual(names.map(name => [name, allRingsBonusPct / 5]));
+  });
+
+  it('scales duration per filled socket', () => {
+    const item = makeItem({ id: 'a', name: 'Test', baseName: 'Plate', sockets: 'S S S',
+      explicits: ['20% increased Skill Effect Duration per Socket filled'] });
+    const { mods } = evaluatePerSocketItemModifiers([{ slot: 'Body Armour', item }], new ModDB());
+    expect(mods).toMatchObject([{ name: 'Duration', value: 60 }]);
+  });
+
+  it.each([false, true])('applies Mageblood effect once with an already active flask = %s', active => {
+    const belt = makeItem({ id: 'b', name: 'Mageblood', baseName: 'Heavy Belt', rarity: 'UNIQUE',
+      explicits: ['Leftmost 4 Magic Utility Flasks constantly apply their Flask Effects to you'] });
+    const flask = makeItem({ id: 'f', name: 'Test', baseName: 'Granite Flask', rarity: 'MAGIC',
+      explicits: ['20% increased Skill Effect Duration during Effect'] });
+    const db = new ModDB();
+    evaluateMagebloodFlasks([{ slot: 'Belt', item: belt }, { slot: 'Flask 1', item: flask }], db,
+      { globalFlaskEffectPct: 50, alreadyActiveFlaskSlots: { 'Flask 1': active } });
+    expect(db.sum('INC', 'Duration')).toBe(active ? 10 : 30);
   });
 });

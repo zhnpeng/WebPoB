@@ -175,6 +175,16 @@ function dmgModName(raw?: string): string {
  * combat, defences, block, reservation, flasks, ailments, and endgame tree/cluster/unique mods.
  */
 export const POE1_EXTRA_MOD_RULES: ModRule[] = [
+  { pattern: /^Counts as Dual Wielding$/i,
+    build: (_, src) => [mkMod('CountsAsDualWielding', 'FLAG', true, src)] },
+  { pattern: /^You can't deal Damage with Skills yourself$/i,
+    build: (_, src) => [mkMod('DealNoDamageYourself', 'FLAG', true, src)] },
+  { pattern: /^Exsanguinate Debuffs deal Fire Damage per second instead of Physical Damage per second$/i,
+    build: (_, src) => [{ ...mkMod('Condition:ExsanguinateDebuffIsFireDamage', 'FLAG', true, src),
+      tags: [{ type: 'SkillName', skillName: 'Exsanguinate', includeTransfigured: true }] }] },
+  { pattern: /^Reap Debuffs deal Fire Damage per second instead of Physical Damage per second$/i,
+    build: (_, src) => [{ ...mkMod('Condition:ReapDebuffIsFireDamage', 'FLAG', true, src),
+      tags: [{ type: 'SkillName', skillName: 'Reap' }] }] },
   {
     pattern: /^Primordial$/i,
     build: (m, src) => parseModCompositional(m[0], src, { game: 'poe1' }),

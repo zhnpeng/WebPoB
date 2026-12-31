@@ -94,6 +94,8 @@ export interface Probe {
   carrierIds?: string[];
   observeMana?: boolean;
   placement?: boolean;
+  /** A primary buff with an attack follow-up or a separate damaging stat set. */
+  buffCast?: boolean;
 }
 
 type Metrics = Partial<Record<Metric, number>>;
@@ -352,6 +354,9 @@ function skillProbes(
       ...probe, reservation, expectedSkills: gem.skillIds,
       placement: game === 'poe2' && (entry.stypes?.includes('SummonsTotem') && !entry.stypes.includes('Meta') ||
         gem.effect.skillId === 'RedbladeForgePlayer'),
+      buffCast: game === 'poe2' && entry.stypes?.includes('Buff') && Boolean(entry.ct) && !entry.sdata?.fakeHit &&
+        (entry.tags.includes('attack') && !entry.stypes.includes('Attack') && !entry.stypes.includes('Hit') ||
+          entry.parts?.[0]?.name === 'Buff' && entry.parts[0].hit === false),
       // Gems.lua lists the hidden Hailstorm as Apocalypse's first additional effect.
       expectedWebSkill: entry.id === 'poe2_apocalypsecoldplayer' && gem.effect.skillId === 'ApocalypseColdPlayer'
         ? 'Apocalypse' : entry.en,
@@ -1004,7 +1009,10 @@ export function evaluate(probe: Probe, records: Map<string, OracleRecord>): Resu
       const direct = classify(upstream, web, spiritMetrics);
       if (!probe.baseline || direct.status !== 'PASS') return { ...pairedRow, ...direct };
     }
-    if (mode === 'skills' && !oracleDamage && (!webDamage || differentSkill) && !probe.placement) {
+    // Retain all offence metrics when a cast can be verified by its nonzero cadence.
+    // Missing or mismatched effects and an idle pair of zeros are never positive evidence.
+    const measuredCast = probe.buffCast && !differentSkill && (upstream.Speed ?? 0) > 0;
+    if (mode === 'skills' && !oracleDamage && (!webDamage || differentSkill) && !probe.placement && !measuredCast) {
       return { ...pairedRow, status: 'ORACLE_SKIPPED', reason: 'Upstream selected a non-damaging skill' };
     }
     if (differentSkill && !spiritOnly) {

@@ -132,19 +132,16 @@ export function scaleParsedMods(
   for (const mod of mods) {
     const value = mod.value;
     if (multiplier === 1 && mode !== 'full') continue;
+    const fixedBase = mod.type === 'BASE' && (mod.name === 'GuardAbsorbRate' ||
+      /(?:Duration|Threshold|Limit|Cap|Interval|Cooldown|Maximum|Radius|Divisor|Seconds)$/.test(mod.name));
     if (!Number.isFinite(multiplier) || typeof value !== 'number' || !Number.isFinite(value) ||
-        !['BASE', 'INC', 'MORE'].includes(mod.type) ||
-        /(?:Duration|Threshold|Limit|Cap|Interval|Cooldown|Maximum|Radius|Divisor|Seconds)$/.test(mod.name) ||
-        mod.name === 'GuardAbsorbRate') {
+        !['BASE', 'INC', 'MORE'].includes(mod.type) || fixedBase) {
       if (mode === 'full') result.push(mod);
       continue;
     }
-    const precision = HIGH_PRECISION_MODS[mod.name]?.[mod.type] ?? String(value).split('.')[1]?.length ?? 0;
-    const unit = 10 ** precision;
-    const total = multiplier === 1 ? value : mode === 'focus'
-      ? scaleModNumericValue(mod.name, mod.type, value, multiplier - 1)
-      : truncPoB(value * multiplier * unit) / unit;
-    const scaled = mode === 'delta' ? Math.round((total - value) * unit) / unit : total;
+    const total = multiplier === 1 ? value :
+      scaleModNumericValue(mod.name, mod.type, value, mode === 'focus' ? multiplier - 1 : multiplier);
+    const scaled = mode === 'delta' ? total - value : total;
     if (scaled !== 0 || mode === 'full') result.push({ ...mod, value: scaled || 0 });
   }
   return result;

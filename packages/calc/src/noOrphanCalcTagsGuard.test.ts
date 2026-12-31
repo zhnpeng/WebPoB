@@ -324,33 +324,33 @@ const externalTags = {
     Condition: [
       // Upstream combat, enemy and skill configuration.
       'AnimatingLingeringBlades', 'BlockedRecently', 'BloodSacramentReservationEHP', 'ChangedStanceRecently',
-      'ChannellingCyclone', 'CombatRushActive', 'ConsumedCorpseRecently', 'Disgorged', 'Effective',
-      'EnemyBleeding', 'EnemyInFrostGlobe', 'EnemySapped', 'EnemyStunned', 'Maimed', 'MeatShieldEnemyNearYou',
-      'MistyReflection', 'RavenousCorpseConsumed', 'WardBrokenPast2Seconds', 'alwaysFinalRepeat',
+      'ChannellingCyclone', 'CombatRushActive', 'Disgorged', 'Effective',
+      'EnemyInFrostGlobe', 'EnemySapped', 'EnemyStunned', 'Maimed', 'MeatShieldEnemyNearYou',
+      'MistyReflection', 'RavenousCorpseConsumed', 'WardBrokenPast2Seconds',
       // Buff, debuff and conversion state without a dedicated runtime producer.
-      'AffectedByVaalSmite', 'ExsanguinateDebuffIsFireDamage', 'InflictedAilmentRecently', 'PhantasmalMight',
-      'ReapDebuffIsFireDamage', 'RejuvenationTotemManaRegen', 'enemyMalignantMadness',
+      'AffectedByVaalSmite', 'InflictedAilmentRecently', 'PhantasmalMight',
+      'RejuvenationTotemManaRegen', 'enemyMalignantMadness',
     ],
     Multiplier: [
       // Item-granted skills and creature counters.
       'CinderflameStacks', 'CrabBarrier', 'LunarProtection', 'LunarResistance', 'NearbyBleedingEnemies',
       'RaisedSpider', 'SpectralWolfCount', 'SpiderWebApplyStack', 'SunscaldStack', 'WeepingBlackStacks',
       // Configured counters and upstream-only skill limits and duration calculations.
-      '100msFrostBombDuration', 'AdditionalMeleeRange', 'AllocatedKeystone', 'CorpseConsumedRecently',
+      '100msFrostBombDuration', 'AdditionalMeleeRange', 'AllocatedKeystone',
       'CritRecently', 'MomentumStacksRemoved', 'NearbyEnemies', 'NearbyNonGolemMinion',
-      'OtherworldlyPressure', 'OverloadedIntensity', 'PerforateSpikeOverlap', 'PlacedDuration',
-      'RageSacrificed', 'RuptureStack', 'SteelWardCount', 'VoltaxicWaitingStages',
+      'OtherworldlyPressure', 'OverloadedIntensity', 'PlacedDuration',
+      'RageSacrificed', 'SteelWardCount', 'VoltaxicWaitingStages',
     ],
   },
   poe2: {
     version: '1_0',
     Condition: [
       // External combat history, target state and skill choices from ConfigOptions.
-      'AilmentConsumed', 'Bleeding', 'BlockedRecently', 'Effective', 'EnemyBleeding', 'EnemyCrushed',
+      'AilmentConsumed', 'BlockedRecently', 'Effective', 'EnemyCrushed',
       'EnemyHigherLifePercent', 'EnemyIsolated', 'FrozenEnemyRecently', 'HitMeleeRecently', 'HitProjectileRecently',
       'KilledShockedLast3Seconds', 'UsedLifeFlaskInPast8Sec', 'UsedManaFlaskInPast8Sec', 'UsedTravelSkillRecently',
-      // Projectile return and ancestral totem state still lack dedicated writers.
-      'ReturningProjectile', 'StrategicEmbankments',
+      // Projectile return still lacks a dedicated writer.
+      'ReturningProjectile',
     ],
     Multiplier: [
       // Item-granted locust stacks.

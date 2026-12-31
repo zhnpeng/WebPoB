@@ -166,7 +166,7 @@ export function applyStoicism(skillDb: ModDB, seconds: number) {
 export function applyEnemyChill(
   build: Build, playerDb: ModDB, enemyDb: ModDB, flags = 0, kwFlags = 0,
 ): EnemyChillOutput | undefined {
-  if (build.game !== 'poe2') return undefined;
+  if (build.game !== 'poe2' || playerDb.getEvalContext().conditions.Effective === false) return undefined;
   const chilled = build.config.enemyChilled || build.config.rawInputs?.conditionEnemyChilled === true ||
     playerDb.getEvalContext().conditions.EnemyChilled || enemyDb.getEvalContext().conditions.Chilled ||
     enemyDb.flag('Chill');
@@ -941,6 +941,14 @@ export function computeGroupOffence(
           .flatMap(([, id]) => id && build.items[id] ? [build.items[id]!] : []),
       ) : undefined,
       mainWeaponStats: (() => {
+        // Animate Weapon defaults to the first equipment set. Self Reflection and
+        // Manifest Dancing Dervishes instead copy the active hand (CalcActiveSkill.lua).
+        if (build.game === 'poe1' && /^poe1_(?:vaal)?animateweapon/.test(activeDef.id) &&
+            !activeSkillData?.minionUseMainHandWeapon && build.itemSets?.length) {
+          const set = build.itemSets.find(s => s.id === chosenActiveInst?.skillMinionItemSet) ?? build.itemSets[0]!;
+          const item = build.items[set.equipped[getWeaponSlotsForSet(set.weaponSet ?? 1).main] ?? ''];
+          return item && resolveItemEffectiveStats(item, 'poe1').weaponStats;
+        }
         const weapon = getActiveWeapons(build).main;
         if (!weapon) return undefined;
         const slot = getWeaponSlotsForSet(build.activeWeaponSet).main;
@@ -1156,7 +1164,24 @@ export function computeGroupOffence(
     // ballistas take 1s to deploy, melee totems take 0.6s.
     activeDef = { ...activeDef, castTime: effectiveSkillTypeSet.has('melee') ? 0.6 : 1 };
   }
-  const isAttack = !placingTotem && (usePartOverride && resolvedPartStats
+  // The compact attack tag can belong to a follow-up skill. A buff without
+  // Attack or Hit in its own skill types only performs the initial cast.
+  const castingBuff = build.game === 'poe2' && activeDef.tags.includes('attack') &&
+    activeDef.skillTypes?.includes('Buff') &&
+    (!activeDef.skillTypes.includes('HasReservation') || activeDef.skillTypes.includes('Limit')) &&
+    !activeDef.skillTypes.some(type => type === 'Attack' || type === 'Hit') &&
+    !usePartOverride && !activeSkillData?.fakeHit && !activeSkillData?.usesDefaultSkillFlags;
+  const castingBuffPart = build.game === 'poe2' && activeDef.skillTypes?.includes('Buff') &&
+    activeDef.parts?.[0]?.name === 'Buff' &&
+    activeDef.parts[0].hit === false && (chosenActiveInst?.skillPart ?? chosenActiveInst?.statSetIndex ??
+      mainGroup.skillPart ?? mainGroup.statSetIndex ?? 1) === 1;
+  if (castingBuff && activeDef.castTime === undefined) {
+    const types = activeDef.skillTypes ?? [];
+    const castTime = types.includes('Warcry') ? 0.8 : types.includes('Channel') ? 1.125 :
+      activeDef.id === 'poe2_icetippedarrows' ? 0.7 : types.includes('Spell') ? 0.75 : 1;
+    activeDef = { ...activeDef, castTime };
+  }
+  const isAttack = !castingBuff && !placingTotem && (usePartOverride && resolvedPartStats
     ? resolvedPartStats.attack : (activeDef.modFlags & ModFlag.Attack) !== 0);
   const isSpell = effectiveSkillTypeSet.has('spell') || activeDef.tags.some((tag) => tag.toLowerCase() === 'spell');
   if (build.game === 'poe1' && isAttack) {
@@ -1653,14 +1678,8 @@ export function computeGroupOffence(
             skillDb.sum('BASE', 'PierceCount', flags, kwFlags) +
               (build.game === 'poe2' ? skillDb.sum('BASE', 'PierceChance', flags, kwFlags) / 100 : 0),
           );
-  const rawConfiguredPierce = Number(
-    build.config.rawInputs?.skillPierceCount ??
-      build.config.rawInputs?.multiplierPiercedCount ??
-      build.config.rawInputs?.multiplierEnemyPiercedCount ??
-      0,
-  );
-  const configuredPiercedCount =
-    Math.max(0, Number.isFinite(rawConfiguredPierce) ? rawConfiguredPierce : 0) +
+  // Setup resolves the config aliases, integer count and Effective gate exactly once.
+  const configuredPiercedCount = (skillDb.getEvalContext().stats.PiercedCount ?? 0) +
     skillDb.sum('BASE', 'PiercedCount', flags, kwFlags);
   const effPiercedCount = Math.max(0, Math.min(maxPierceCount, configuredPiercedCount));
   skillDb.setStat('PiercedCount', effPiercedCount);
@@ -2354,7 +2373,6 @@ export function computeGroupOffence(
     }
   }
   skillDb.setCondition('MeleeProximity', true);
-  skillDb.setCondition('averageRepeat', true);
   if (build.game === 'poe2' && (compatibleSupportNames.has('stoicism i') || compatibleSupportNames.has('stoicism ii'))) {
     applyStoicism(skillDb, Number(build.config.rawInputs?.stoicismSeconds ?? 0));
   }
@@ -2420,7 +2438,7 @@ export function computeGroupOffence(
   }
   let {
     repeatCountVal,
-    repeatQueryFlags,
+    repeatRate,
     poe1FistOfWarHitEffect,
     generalsCry,
     isExertableMelee,
@@ -2585,7 +2603,7 @@ export function computeGroupOffence(
     Object.values(resolvedPartOrBaseDmg ?? {}).some((range) => range[1] > 0) ||
     Object.values(computeOffenceBaseDamageResult.preFlatBaseDamageByType).some((range) => range.max > 0) ||
     Object.values(specialSkillDmg.flatAddedDamage).some((range) => range.max > 0);
-  const effectiveCanCrit = !placingTotem && specialSkillDmg.canHit && !isPoe2DegenOnly && !activeSkillData?.noDirectHit &&
+  const effectiveCanCrit = !castingBuff && !castingBuffPart && !placingTotem && specialSkillDmg.canHit && !isPoe2DegenOnly && !activeSkillData?.noDirectHit &&
     (build.game !== 'poe2' || hasPoe2HitSource);
   // RedbladeForgePlayer has base_deal_no_damage. Its thrown weapon's
   // damage is for the separately triggered flare.
@@ -3126,7 +3144,7 @@ export function computeGroupOffence(
     isUnarmedConcoction, isDualWield, offWeaponStats, weaponStats,
     isSpell, effectiveCanHit: effectiveCanCrit, linkedSupportNames, ruleset, hitChance, handHitChances,
     weaponModFlags, activeNameLower, resolvedPartStats, chosenActiveInst,
-    activeQuality, specialSkillDmg, repeatCountVal, repeatQueryFlags,
+    activeQuality, specialSkillDmg,
     baseDoubleDamagePct, baseTripleDamagePct, emptyRanges, packets,
     enemyGlobalDmgTakenInc, enemyGlobalDmgTakenMore, poe1FistOfWarHitEffect, curseFireRes,
     curseColdRes, postUniqueRes, curseLightRes, uniqueGearResult,
@@ -3194,7 +3212,10 @@ export function computeGroupOffence(
     speedExact = 0;
     triggerRate = 0;
   }
-  const cannotUseSkill = zeroUsePoe2Trap || unsatisfiedEnergyMeta;
+  // Minion actors have already returned above. Proxies still use the player's damage stats.
+  const selfDamageBlocked = build.game === 'poe1' && skillDb.flag('DealNoDamageYourself') &&
+    !isTrapSkill && !isMineSkill && !effectiveSkillTypeSet.has('totem') && !(kwFlags & KeywordFlag.Totem);
+  const cannotUseSkill = zeroUsePoe2Trap || unsatisfiedEnergyMeta || selfDamageBlocked;
   const speed = speedExact > 0 && speedExact < 0.01 ? speedExact : Math.round(speedExact * 100) / 100;
 
   // Fist of War cooldown-uptime average multiplier (CalcOffence.lua:2812)
@@ -3219,6 +3240,14 @@ export function computeGroupOffence(
     } else if (activeNameLower === 'divine ire of disintegration') {
       activeSkillData.hitTimeMultiplier = Math.max(1, skillDb.getEvalContext().multipliers.DivineIreofDisintegrationStage ?? 10);
     }
+  }
+
+  if (build.game === 'poe1' && activeSkillData && /^perforate(?: of |$)/.test(activeNameLower)) {
+    const max = skillDb.sum('BASE', 'Multiplier:' + activeDef.name.en.replace(/ /g, '') + 'MaxSpikes', flags, kwFlags);
+    const count = Number(build.config.rawInputs?.perforateSpikeOverlap);
+    skillDb.setMultiplier('PerforateSpikeOverlap', Number.isFinite(count) ? Math.max(0, Math.min(max, Math.trunc(count))) : 0);
+    // Compiled dpsMultiplier carries BloodStance on Perforate and Duality only.
+    activeSkillData.dpsMultiplier = Math.max(1, skillDb.sum('BASE', 'dpsMultiplier', flags, kwFlags));
   }
 
   // Dynamic PoB `preDamageFunc` multi-projectile & sequence `dpsMultiplier` rules
@@ -3261,7 +3290,8 @@ export function computeGroupOffence(
   // Upstream PoB1 `act_dex.lua:6723` (`explosiveArrowFunc`): Barrage projectiles accelerate EA fuse
   // stacking above, so cancel out the sequential-projectile damage multiplier on Part 1/2 explosions.
   if (eaBarrageProjToCancel > 1) dpsMult /= eaBarrageProjToCancel;
-  hitRateForDps *= strikesPerUse;
+  // Keep cycle frequency exact. MORE buckets would round 1/3 to 0.33.
+  hitRateForDps *= strikesPerUse * repeatRate;
   if (cannotUseSkill) {
     hitRateForDps = 0;
     dpsMult = 0;
@@ -3362,15 +3392,15 @@ export function computeGroupOffence(
     build.game === 'poe1' && activeNameLower === 'wintertide brand'
       ? Math.max(1, Math.round(skillDb.sum('BASE', 'BrandsAttachedLimit', flags, kwFlags)))
       : 0;
-  const hasCompiledReapDot = build.game === 'poe1' && skillDb.entriesByPrefix('PhysicalDot').some(([name, mods]) =>
+  const hasCompiledDebuffDot = build.game === 'poe1' && skillDb.entriesByPrefix('PhysicalDot').some(([name, mods]) =>
     name === 'PhysicalDot' && mods.some(mod => mod.type === 'BASE' && mod.tags?.some(tag =>
-      tag.type === 'Condition' && tag.var === 'ReapDebuffIsFireDamage')));
+      tag.type === 'Condition' && (tag.var === 'ReapDebuffIsFireDamage' || tag.var === 'ExsanguinateDebuffIsFireDamage'))));
   const mergedSkillData: Record<string, unknown> = {
     ...(activeSkillData ?? {}),
     ...(build.game === 'poe1' ? { dotIsArea: Boolean(activeSkillData?.dotIsArea),
       dotIsProjectile: Boolean(activeSkillData?.dotIsProjectile) } : {}),
     ...(wintertideAttachedLimit > 1 ? { dotMaxStacks: wintertideAttachedLimit } : {}),
-    ...(!hasCompiledReapDot && Object.keys(specialSkillDmg.baseDotDps).length > 0
+    ...(!hasCompiledDebuffDot && Object.keys(specialSkillDmg.baseDotDps).length > 0
       ? {
           dotDamageByType: specialSkillDmg.baseDotDps,
           spellDmgAppliesToDot: specialSkillDmg.spellDmgAppliesToDot,
@@ -3555,7 +3585,7 @@ export function computeGroupOffence(
   // A non-hitting damage skill may still carry an intrinsic ailment, such as a poison cloud or fakeHit ground.
   const hasAilmentDamageSource =
     build.game !== 'poe2' ||
-    (!placingForge && !placingTotem && !explicitHitFalsePoe2 &&
+    (!castingBuff && !castingBuffPart && !placingForge && !placingTotem && !explicitHitFalsePoe2 &&
       (effectiveCanHit || effectiveSkillTypeSet.has('damage') || effectiveSkillTypeSet.has('hit'))) ||
     isFakeHitPoe2;
   const dotResult = computeAuthenticAilmentAndSkillDots({
@@ -3712,7 +3742,7 @@ export function computeGroupOffence(
     (!hasHitTimeOverride || (build.game === 'poe1' && Boolean(activeSkillData?.requiresManaReservation))) &&
     (!selfCastCooldownDisablesAvg || (build.game === 'poe1' && Boolean(activeSkillData?.requiresManaReservation)));
   // Upstream PoB 2 CalcOffence.lua:4819: fakeHit damage feeds ailments only; AverageHit and HitDPS are 0.
-  const effectiveAvgHit = isFakeHitPoe2 || zeroUsePoe2Trap ? 0 : avgHitWithCrit;
+  const effectiveAvgHit = isFakeHitPoe2 || cannotUseSkill ? 0 : avgHitWithCrit;
   const effectiveHitDps = isFakeHitPoe2 || cannotUseSkill ? 0 : hitDps;
   const avgDamagePerHit = effectiveAvgHit ? Math.round(averageDamage * 100) / 100 : 0;
   const showAvgImpalePerHit =
@@ -4003,7 +4033,7 @@ export function computeGroupOffence(
         energyCostTotal: poe2MetaResolution.energy.energyCostTotal,
         ...(poe2MetaResolution.energy.triggerInfoMessage ? { triggerInfoMessage: poe2MetaResolution.energy.triggerInfoMessage } : {}),
       } : {}),
-      damageByType,
+      damageByType: selfDamageBlocked || castingBuff || castingBuffPart ? emptyRanges : damageByType,
       averageHit: Math.round(effectiveAvgHit * 100) / 100,
       ...(build.game === 'poe2' ? {
         averageBurstHits, averageBurstDamage: effectiveAvgHit ? averageDamage * averageBurstHits : 0,

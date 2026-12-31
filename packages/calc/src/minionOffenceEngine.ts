@@ -1,4 +1,5 @@
 /** Minion profiles, active counts and per-entity/group offence calculation. */
+import { poe1RepeatPlan } from './poe1/gemTagProducersPoe1.js';
 import {
   type DamageRange,
   type DamageType,
@@ -551,8 +552,14 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
   const poe2MinionBase = game === 'poe2'
     ? resolvePoe2MinionProfile(input.gemInst, input.minionBase, effLevel)
     : undefined;
+  const animatedWeapon = game === 'poe1' && input.minionBase.limitStat === 'ActiveAnimatedWeaponLimit'
+    ? input.mainWeaponStats : undefined;
   const minionBase = game === 'poe2'
     ? poe2MinionBase
+    : animatedWeapon ? { ...input.minionBase, physicalMin: animatedWeapon.physicalMin,
+      physicalMax: animatedWeapon.physicalMax, elementalDamage: animatedWeapon.elementalDamage,
+      critChance: animatedWeapon.critChance, baseLevel: effLevel,
+      attacksPerSecond: animatedWeapon.attacksPerSecond * input.minionBase.attacksPerSecond }
     : spider ? { ...input.minionBase, ...poe1SpiderWeapon(effLevel, definition?.reqLevels) }
     : input.minionBase;
   if (!minionBase) {
@@ -609,6 +616,15 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     game === 'poe1' && gemIdLower === 'poe1_heraldofagony';
   const isPoe1RangedAnimateWeapon =
     game === 'poe1' && gemIdLower === 'poe1_animateweaponalty';
+  // UniqueAnimatedWeapon (Data/Minions.lua): MonsterUnique5 and MonsterUnique8.
+  // The profile already includes the latter's 33% more attack speed.
+  if (game === 'poe1' && (gemIdLower === 'poe1_manifestdancingdervishes' ||
+      input.gemInst?.skillMinion === 'UniqueAnimatedWeapon')) {
+    for (const value of [70, -33]) {
+      minionDb.addMod({ name: 'Damage', type: 'MORE', value, flags: value < 0 ? ModFlag.Attack : 0,
+        keywordFlags: 0, source: 'Dancing Dervish' });
+    }
+  }
   const isPoe1RagingSpirit =
     game === 'poe1' &&
     (gemIdLower === 'poe1_summonragingspirit' ||
@@ -820,26 +836,14 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
   const effectiveness =
     (minionBase.damageEffectivenessPct ?? (isPoe1HolyRelic ? 250 : 100)) / 100;
 
-  if (game === 'poe1') {
-    minionDb.setCondition('averageRepeat', true);
-    minionDb.setCondition('averageRepeat|alwaysFinalRepeat', true);
-    const repeatCount = Math.max(1, 1 + minionDb.sum('BASE', 'RepeatCount', flags, kwFlags));
-    if (repeatCount > 1 && !minionDb.flag('NoRepeatBonuses', flags, kwFlags)) {
-      const perRepeat = (minionDb.more('RepeatPerRepeatDamage', flags, kwFlags) - 1) * 100;
-      const first = minionDb.more('RepeatOneDamage', flags, kwFlags);
-      const second = minionDb.more('RepeatTwoDamage', flags, kwFlags);
-      const third = minionDb.more('RepeatThreeDamage', flags, kwFlags);
-      const average = third !== 1 || repeatCount >= 4
-        ? (1 + first + second + third) / 4 : (1 + first + second) / 3;
-      if (perRepeat !== 0 || average !== 1) {
-        minionDb.addMod({ name: 'Damage', type: 'MORE',
-          value: ((1 + perRepeat * (repeatCount - 1) / 200) * average - 1) * 100,
-          flags: ModFlag.Hit, keywordFlags: 0, source: 'Minion Repeats (Average)' });
-        if (!input.skillData?.cannotPoisonAlreadyPoisoned && !minionDb.flag('CannotPoisonAlreadyPoisoned', flags, kwFlags)) {
-          minionDb.addMod({ name: 'Damage', type: 'MORE', value: (average - 1) * 100,
-            flags: ModFlag.Ailment, keywordFlags: KeywordFlag.Poison, source: 'Minion Repeats (Poison)' });
-        }
-      }
+  const repeats = game === 'poe1' ? poe1RepeatPlan(minionDb, flags, kwFlags) : undefined;
+  if (repeats && repeats.damage !== 1) {
+    minionDb.addMod({ name: 'Damage', type: 'MORE', value: (repeats.damage - 1) * 100,
+      flags: ModFlag.Hit, keywordFlags: 0, source: minionDb.getEvalContext().conditions.alwaysFinalRepeat
+        ? 'Minion Repeats (Final)' : 'Minion Repeats (Average)' });
+    if (!input.skillData?.cannotPoisonAlreadyPoisoned && !minionDb.flag('CannotPoisonAlreadyPoisoned', flags, kwFlags)) {
+      minionDb.addMod({ name: 'Damage', type: 'MORE', value: (repeats.damage - 1) * 100,
+        flags: ModFlag.Ailment, keywordFlags: KeywordFlag.Poison, source: 'Minion Repeats (Poison)' });
     }
   }
 
@@ -853,7 +857,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
   } else if (minionBase.baseDamage?.Physical) {
     baseMin.Physical += minionBase.baseDamage.Physical[0] * levelDamageScale;
     baseMax.Physical += minionBase.baseDamage.Physical[1] * levelDamageScale;
-  } else if (isPoe1RangedAnimateWeapon) {
+  } else if (isPoe1RangedAnimateWeapon && !animatedWeapon) {
     // Upstream PoB1 default animated ranged weapon (Wand/Lingering Blade: 25-47 base phys, 1.5 APS, 8% crit)
     baseMin.Physical += 25;
     baseMax.Physical += 47;
@@ -950,7 +954,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
   const noCritExtra = minionDb.flag('NoCritExtraDamage', flags, kwFlags);
   const enemyCritBonus = enemyDb.sum('BASE', 'SelfCritChance', flags, kwFlags);
   const enemyCritMulti = enemyDb.sum('BASE', 'SelfCritMultiplier', flags, kwFlags);
-  const innateCrit = isPoe1RangedAnimateWeapon && minionBase.critChance === 5 ? 8 : minionBase.critChance;
+  const innateCrit = isPoe1RangedAnimateWeapon && !animatedWeapon && minionBase.critChance === 5 ? 8 : minionBase.critChance;
   const baseCrit = Math.max(
     0,
     innateCrit +
@@ -1019,7 +1023,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
   }
 
   // Step E: Scaled Hit Damage + Enemy Mitigation (Resistances, Curses, Penetration, Armour, Damage Taken)
-  const doubleDamageBasePct = minionDb.sum('BASE', 'DoubleDamageChance', flags, kwFlags);
+  const doubleDamageBasePct = minionDb.sum('BASE', 'DoubleDamageChance', flags, kwFlags) + (repeats?.doubleChance ?? 0);
   const doubleDamageOnCritPct = minionDb.sum('BASE', 'DoubleDamageChanceOnCrit', flags, kwFlags);
   const doubleDamagePct = clamp(doubleDamageBasePct + (doubleDamageOnCritPct * critChance) / 100, 0, 100);
   const tripleDamagePct = clamp(minionDb.sum('BASE', 'TripleDamageChance', flags, kwFlags), 0, 100);
@@ -1093,7 +1097,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     const maxMore = minionDb.more(['MaxDamage', `Max${dt}Damage`, `${dt}MaxDamage`], flags, kwFlags);
     rawMin *= minMore;
     rawMax *= maxMore;
-    if (isPoe1Guardian || spider ||
+    if (isPoe1Guardian || animatedWeapon || spider ||
       (game === 'poe2' && (minionBase.poe2MonsterDamage || minionBase.limitStat === SKITTERING_STONE.limit))) {
       // CalcOffence.lua rounds final min/max hit rolls per type before mitigation.
       rawMin = Math.round(rawMin);
@@ -1198,7 +1202,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     const profileAttackRate =
       isPoe1HeraldOfAgony && POE1_MINION_PROFILES.HeraldOfAgonySpiderPlated?.attackTime
         ? 1 / POE1_MINION_PROFILES.HeraldOfAgonySpiderPlated.attackTime
-        : isPoe1RangedAnimateWeapon && minionBase.attacksPerSecond === 1
+        : isPoe1RangedAnimateWeapon && !animatedWeapon && minionBase.attacksPerSecond === 1
           ? 1.5
           : undefined;
     baseSpeed =
@@ -1228,7 +1232,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
   }
   // Repeated hits use PoB's HitSpeed while Speed still reflects cooldown-limited use.
   const hitTimeOverride = poe2MinionBase?.hitTimeOverride;
-  const hitRate = hitTimeOverride !== undefined ? 1 / hitTimeOverride : speedExact;
+  const hitRate = (hitTimeOverride !== undefined ? 1 / hitTimeOverride : speedExact) * (repeats?.rate ?? 1);
   const avgHitWithCrit = totalAvgHit * effectiveCritMultiplier * doubleDamageMult;
   const minionDpsMultiplier =
     game === 'poe1'

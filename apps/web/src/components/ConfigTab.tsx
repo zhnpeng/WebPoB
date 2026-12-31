@@ -393,7 +393,7 @@ export function ConfigTab() {
   const numeric = CONFIG_FIELDS[build.game];
   const poe2 = CONFIG_FIELDS.poe2;
   const editCount = (spec: ConfigNumericFieldSpec, input: string) => {
-    const value = spec.parseValue(input, spec.defaultToActorMaximum ? undefined : spec.uiMax);
+    const value = spec.parseValue(input);
     if (spec.typedField) {
       updateConfig(spec.writeEdit(cfg, value, configContext));
     } else {
@@ -789,7 +789,7 @@ export function ConfigTab() {
                         data-testid={`config-${input.spec.canonicalRawKey}`}
                         className="w-20 min-w-0 max-w-full rounded border border-[#343b54] bg-[#121725] px-2 py-1"
                         min={input.spec.min}
-                        max={input.spec.uiMax}
+                        max={input.spec.inputMax}
                         step={1}
                         placeholder={key === 'demonform' ? String(input.spec.defaultValue) : undefined}
                         value={inputValue}
@@ -1175,7 +1175,7 @@ export function ConfigTab() {
                   <input
                     type="number"
                     min={0}
-                    max={numeric.rage.uiMax}
+                    max={numeric.rage.inputMax}
                     value={numeric.rage.storedValue(cfg) ?? ''}
                     placeholder={raw.useRage ? uiText(locale, '自动', 'Auto', '自動') : '0'}
                     onChange={e => editCount(numeric.rage, e.target.value)}
@@ -1896,7 +1896,7 @@ export function ConfigTab() {
                 <input
                   type="number"
                   min={0}
-                  max={poe2.combo.uiMax}
+                  max={poe2.combo.inputMax}
                   value={poe2.combo.storedValue(cfg) ?? ''}
                   placeholder="0"
                   onChange={e => editCount(poe2.combo, e.target.value)}
@@ -1969,7 +1969,7 @@ export function ConfigTab() {
             {additionalNumericControls(build.game).map(([spec]) => isVisible(spec.canonicalRawKey) && (
               <label key={spec.id} className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{controlLabel(spec.canonicalRawKey)}</span>
-                <input type="number" min={spec.min} max={spec.defaultToActorMaximum ? undefined : spec.uiMax}
+                <input type="number" min={spec.min} max={spec.inputMax}
                   step={1} data-testid={`config-${spec.canonicalRawKey}`}
                   disabled={spec.enabledKey !== undefined && raw[spec.enabledKey] === false}
                   placeholder={spec.defaultToActorMaximum ? uiText(locale, '自动', 'Auto', '自動') : String(spec.defaultValue)}
@@ -1984,7 +1984,7 @@ export function ConfigTab() {
             ] as const).map(([spec, key, id]) => isVisible(key) && (
               <label key={key} className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{controlLabel(key)}</span>
-                <input type="number" min={spec.min} max={spec.uiMax} step={1} data-testid={`config-${build.game}-${id}`}
+                <input type="number" min={spec.min} max={spec.inputMax} step={1} data-testid={`config-${build.game}-${id}`}
                   value={spec.storedValue(cfg) ?? ''} placeholder="0"
                   onChange={e => editCount(spec, e.target.value)}
                   className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
@@ -2050,7 +2050,7 @@ export function ConfigTab() {
               .map(spec => isVisible(spec.canonicalRawKey) && (
               <label key={spec.id} className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{controlLabel(spec.canonicalRawKey)}</span>
-                <input type="number" min={spec.min} max={spec.uiMax} step={1} data-testid={`config-${spec.canonicalRawKey}`}
+                <input type="number" min={spec.min} max={spec.inputMax} step={1} data-testid={`config-${spec.canonicalRawKey}`}
                   placeholder={String(spec.defaultValue)}
                   value={spec.storedValue(cfg) ?? ''}
                   onChange={e => editCount(spec, Number(e.target.value) < 0 ? '' : e.target.value)}
@@ -2177,7 +2177,7 @@ export function ConfigTab() {
                 <input
                   type="number"
                   min={0}
-                  max={numeric.witheredStacks.uiMax}
+                  max={numeric.witheredStacks.inputMax}
                   value={numeric.witheredStacks.storedValue(cfg) ?? ''} placeholder="0"
                   onChange={e => editCount(numeric.witheredStacks, e.target.value)}
                   className="pob-input rounded w-16 shrink-0 px-2 py-1 text-center font-mono"

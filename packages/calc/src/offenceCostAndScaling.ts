@@ -1,4 +1,5 @@
 /** Skill stat context, costs, exertion and repeat scaling. */
+import { poe1RepeatPlan } from './poe1/gemTagProducersPoe1.js';
 import type { CompiledGemMod, SkillGroup, WeaponBaseStats } from '@webpob/core';
 import type { ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
 import {
@@ -613,7 +614,7 @@ export interface OffenceCostAndExertionInput {
 }
 export interface OffenceCostAndExertionResult {
   repeatCountVal: number;
-  repeatQueryFlags: number;
+  repeatRate: number;
   poe1FistOfWarHitEffect: number;
   generalsCry: { cooldown: number; warriorCount: number } | undefined;
   isExertableMelee: boolean;
@@ -1532,68 +1533,21 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
     isAttack && hasMultistrikeSupForRepeat && (activeDef.modFlags & ModFlag.Melee) !== 0
       ? flags | ModFlag.Melee
       : flags;
-  skillDb.setCondition('averageRepeat|alwaysFinalRepeat', true);
-  const repeatCountVal = Math.max(1, 1 + Math.round(skillDb.sum('BASE', 'RepeatCount', repeatQueryFlags, kwFlags)));
-  if (repeatCountVal > 1 && !skillDb.flag('NoRepeatBonuses', repeatQueryFlags, kwFlags)) {
-    const rFinalMore = skillDb.more('RepeatFinalDamage', repeatQueryFlags, kwFlags);
-    const rFinalPct = (rFinalMore - 1) * 100;
-    if (rFinalPct !== 0) {
-      skillDb.addMod({
-        name: 'Damage',
-        type: 'MORE',
-        value: rFinalPct / repeatCountVal,
-        flags: ModFlag.Hit,
-        keywordFlags: 0,
-        source: 'Repeat Final Damage (Average)',
-      });
-    }
-    const rPerRepeatMore = skillDb.more('RepeatPerRepeatDamage', repeatQueryFlags, kwFlags);
-    const rPerRepeatPct = (rPerRepeatMore - 1) * 100;
-    if (rPerRepeatPct !== 0) {
-      const avgPerRepeatMore =
-        rFinalMore !== 1
-          ? (((100 + (rPerRepeatPct * (repeatCountVal - 2)) / 2) * (repeatCountVal - 1) +
-              (100 + rPerRepeatPct * (repeatCountVal - 1)) * rFinalMore) /
-              (repeatCountVal + rFinalPct / 100)) -
-            100
-          : (rPerRepeatPct * (repeatCountVal - 1)) / 2;
-      if (avgPerRepeatMore !== 0) {
-        skillDb.addMod({
-          name: 'Damage',
-          type: 'MORE',
-          value: avgPerRepeatMore,
-          flags: ModFlag.Hit,
-          keywordFlags: 0,
-          source: 'Repeat Per Repeat Damage (Average)',
-        });
-      }
-    }
+  const repeatable = !['instant', 'channel', 'triggered', 'retaliation', 'nonrepeatable']
+    .some(type => effectiveSkillTypeSet.has(type));
+  const plan = build.game === 'poe1' ? poe1RepeatPlan(skillDb, repeatQueryFlags, kwFlags, repeatable) : undefined;
+  const repeatCountVal = plan?.count ?? Math.max(1, 1 + skillDb.sum('BASE', 'RepeatCount', repeatQueryFlags, kwFlags));
+  if (plan && plan.damage !== 1) {
+    skillDb.addMod({ name: 'Damage', type: 'MORE', value: (plan.damage - 1) * 100,
+      flags: ModFlag.Hit, keywordFlags: 0, source: 'Repeat Damage' });
   }
-  const r1More = skillDb.more('RepeatOneDamage', repeatQueryFlags, kwFlags);
-  const r2More = skillDb.more('RepeatTwoDamage', repeatQueryFlags, kwFlags);
-  const r3More = skillDb.more('RepeatThreeDamage', repeatQueryFlags, kwFlags);
-  if (r1More !== 1 || r2More !== 1 || r3More !== 1) {
-    const hasThird = r3More !== 1 || (!(build.game === 'poe1' && isAttack) && repeatCountVal >= 4);
-    const avgRepeatMult = build.game === 'poe1' && isAttack && repeatCountVal > (hasThird ? 4 : 3)
-      ? (repeatCountVal + (r1More - 1) + (r2More - 1) + (r3More - 1)) / repeatCountVal
-      : hasThird
-      ? (1 + r1More + r2More + r3More) / 4
-      : (1 + r1More + r2More) / 3;
-    const pctMore = Math.round((avgRepeatMult - 1) * 10000) / 100;
-    if (pctMore !== 0) {
-      skillDb.addMod({
-        name: 'Damage',
-        type: 'MORE',
-        value: pctMore,
-        flags: ModFlag.Attack | ModFlag.Hit,
-        keywordFlags: 0,
-        source: 'Multistrike (Average Repeat)',
-      });
-    }
+  if (plan?.doubleChance) {
+    skillDb.addMod({ name: 'DoubleDamageChance', type: 'BASE', value: plan.doubleChance,
+      flags: 0, keywordFlags: 0, source: 'Final Repeat' });
   }
   return {
     repeatCountVal,
-    repeatQueryFlags,
+    repeatRate: plan?.rate ?? 1,
     poe1FistOfWarHitEffect,
     generalsCry,
     isExertableMelee,

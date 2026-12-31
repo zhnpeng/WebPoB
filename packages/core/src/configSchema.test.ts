@@ -150,3 +150,29 @@ describe('PoE 1 Blood Charges', () => {
     expect(blood.writeEdit(cfg, 9).rawInputs).toEqual({ useBloodCharges: false, overrideBloodCharges: 9 });
   });
 });
+
+describe('numeric storage and input ceilings', () => {
+  it.each([
+    [CONFIG_FIELDS.poe1.lifeSpentRecently, 200000],
+    [CONFIG_FIELDS.poe1.intensity, 4],
+    [CONFIG_FIELDS.poe2.enemyFrozenPast8s, 70],
+    [CONFIG_FIELDS.poe2.demonFormStacks, 120],
+    [CONFIG_FIELDS.poe2.rage, 110],
+  ] as const)('retains $0.id across import, edit, clear and re-entry', (field, value) => {
+    let cfg: BuildConfig = { ...base, rawInputs: { [field.canonicalRawKey]: value } };
+    expect(field.inputMax).toBeUndefined();
+    expect(field.uiMax).toBeLessThan(value);
+    expect(field.storedValue(cfg)).toBe(value);
+    for (const input of [String(value + 1), '', String(value + 2)]) {
+      cfg = { ...cfg, ...field.writeEdit(cfg, field.parseValue(input)) };
+      expect(field.serializeXmlValue(cfg)?.value).toBe(input ? Number(input) : undefined);
+    }
+    expect(field.resolve(cfg, { maxOverride: 2 }).value).toBe(2);
+    expect(field.storedValue(cfg)).toBe(value + 2);
+  });
+
+  it('preserves upstream hard limits', () => {
+    expect(wounds.inputMax).toBe(20);
+    expect(wounds.parseValue('21')).toBe(20);
+  });
+});

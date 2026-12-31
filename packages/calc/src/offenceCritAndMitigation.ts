@@ -77,8 +77,6 @@ export interface OffenceCriticalHitInput {
   chosenActiveInst: GemInstance | undefined;
   activeQuality: number;
   specialSkillDmg: SkillSpecialDamageResult;
-  repeatCountVal: number;
-  repeatQueryFlags: number;
   baseDoubleDamagePct: number;
   baseTripleDamagePct: number;
   emptyRanges: Record<DamageType, DamageRange>;
@@ -134,7 +132,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     isUnarmedConcoction, isDualWield, offWeaponStats, weaponStats,
     isSpell, effectiveCanHit, linkedSupportNames, ruleset, hitChance, handHitChances,
     weaponModFlags, activeNameLower, resolvedPartStats, chosenActiveInst,
-    activeQuality, specialSkillDmg, repeatCountVal, repeatQueryFlags,
+    activeQuality, specialSkillDmg,
     baseDoubleDamagePct, baseTripleDamagePct, emptyRanges, packets,
     enemyGlobalDmgTakenInc, enemyGlobalDmgTakenMore, poe1FistOfWarHitEffect, curseFireRes,
     curseColdRes, postUniqueRes, curseLightRes, uniqueGearResult,
@@ -551,13 +549,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
   const critShareForMult = neverCrit ? 0 : Math.min(1, Math.max(0, critChance / 100));
   const ddOnCritPct = Math.min(100, Math.max(0, skillDb.sum('BASE', 'DoubleDamageChanceOnCrit', flags, kwFlags)));
   const tdOnCritPct = Math.min(100, Math.max(0, skillDb.sum('BASE', 'TripleDamageChanceOnCrit', flags, kwFlags)));
-  const repeatMode = build.config.rawInputs?.repeatMode;
-  const finalRepeatDoubleDamage = build.game === 'poe1' && repeatCountVal > 1 && repeatMode !== 'NONE' &&
-    !skillDb.flag('NoRepeatBonuses', repeatQueryFlags, kwFlags) && !skillDb.flag('CannotRepeat', repeatQueryFlags, kwFlags)
-    ? skillDb.sum('BASE', 'RepeatFinalDoubleDamageChance', repeatQueryFlags, kwFlags) /
-      (repeatMode === 'FINAL' || repeatMode === 'FINAL_DPS' ? 1 : repeatCountVal)
-    : 0;
-  const doubleDamagePct = Math.min(100, Math.max(0, baseDoubleDamagePct + finalRepeatDoubleDamage + ddOnCritPct * critShareForMult));
+  const doubleDamagePct = Math.min(100, Math.max(0, baseDoubleDamagePct + ddOnCritPct * critShareForMult));
   const tripleDamagePct = Math.min(100, Math.max(0, baseTripleDamagePct + tdOnCritPct * critShareForMult));
   const effDoubleDamagePct = Math.max(0, doubleDamagePct * (1 - tripleDamagePct / 100));
   const doubleDamageMult = 1 + effDoubleDamagePct / 100 + (2 * tripleDamagePct) / 100;

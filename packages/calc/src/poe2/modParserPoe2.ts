@@ -312,6 +312,8 @@ function exposureMods(src: string, element?: string, tags: ModTag[] = [], value 
 const firstPoison = { type: 'ActorCondition', actor: 'enemy', var: 'Poisoned', neg: true } as const;
 
 const rules: readonly Poe2ParserRule[] = [
+  { pattern: /^Totems you place grant Embankment Auras$/i,
+    build: (_, src) => [mkMod('StrategicEmbankments', 'FLAG', true, src)] },
   { pattern: /^(?:Life and Mana Flasks can be equipped in (?:either slot|any Flask slot)|生命[和与與]魔力[药藥][剂劑](?:可[装裝][备備][于於]任意[药藥][剂劑][栏欄]位[内內]?|可以[装裝][备備]在任一[药藥][剂劑][栏欄]位[内內]?))$/i,
     build: (_, src) => [mkMod('LifeManaFlaskAnySlot', 'FLAG', true, src)] },
   { pattern: /^(.+) if you(?:'ve| have) used a Skill that Requires Glory in the past 20 seconds$/i,

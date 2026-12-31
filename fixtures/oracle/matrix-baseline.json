@@ -588,13 +588,13 @@
       "id": "skill-poe1_animateguardiansweapon",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 51.20607709514257,
+      "status": "PASS",
+      "maxRelErrPct": 0.0053347029873104,
       "metrics": {
         "Speed": {
-          "absolute": 0.6000000000000001,
-          "relative": 0.37500000000000006,
-          "gap": "SPEED_GAP",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "SkillTriggerRate": {
@@ -604,21 +604,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 11.047687500000002,
-          "relative": 0.21929723352228112,
-          "gap": "DPS_GAP",
+          "absolute": 0.00231250000000216,
+          "relative": 0.00004590325826293952,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 41.2743,
-          "relative": 0.5120607709514257,
-          "gap": "DPS_GAP",
+          "absolute": 0.004300000000000637,
+          "relative": 0.000053347029873104,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 41.2743,
-          "relative": 0.5120607709514257,
-          "gap": "DPS_GAP",
+          "absolute": 0.004300000000000637,
+          "relative": 0.000053347029873104,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -652,9 +652,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 3.5,
-          "relative": 0.4117647058823529,
-          "gap": "CRIT_HIT_GAP",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -687,13 +687,13 @@
       "id": "skill-poe1_animateweapon",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 51.175502258064576,
+      "status": "PASS",
+      "maxRelErrPct": 0.09057971014491756,
       "metrics": {
         "Speed": {
-          "absolute": 0.8280000000000003,
-          "relative": 0.3750000000000001,
-          "gap": "SPEED_GAP",
+          "absolute": 0.0019999999999997797,
+          "relative": 0.0009057971014491755,
+          "gap": null,
           "comparison": "direct"
         },
         "SkillTriggerRate": {
@@ -703,21 +703,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 15.197625000000002,
-          "relative": 0.21874128541382928,
-          "gap": "DPS_GAP",
+          "absolute": 0.002375000000000682,
+          "relative": 0.00003418366704389625,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 78.506596,
-          "relative": 0.5117550225806458,
-          "gap": "DPS_GAP",
+          "absolute": 0.0034039999999890824,
+          "relative": 0.000022189397905609497,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 78.506596,
-          "relative": 0.5117550225806458,
-          "gap": "DPS_GAP",
+          "absolute": 0.0034039999999890824,
+          "relative": 0.000022189397905609497,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -751,9 +751,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 3.5,
-          "relative": 0.4117647058823529,
-          "gap": "CRIT_HIT_GAP",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -786,13 +786,13 @@
       "id": "skill-poe1_animateweaponalty",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 8.947852542142321,
+      "status": "PASS",
+      "maxRelErrPct": 0.09057971014491756,
       "metrics": {
         "Speed": {
-          "absolute": 0.13800000000000034,
-          "relative": 0.06250000000000015,
-          "gap": "SPEED_GAP",
+          "absolute": 0.0019999999999997797,
+          "relative": 0.0009057971014491755,
+          "gap": null,
           "comparison": "direct"
         },
         "SkillTriggerRate": {
@@ -802,21 +802,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 1.9976249999999993,
-          "relative": 0.02875206226464994,
-          "gap": "MINOR_GAP",
+          "absolute": 0.002375000000000682,
+          "relative": 0.00003418366704389625,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 13.726596,
-          "relative": 0.0894785254214232,
-          "gap": "DPS_GAP",
+          "absolute": 0.0034039999999890824,
+          "relative": 0.000022189397905609497,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 13.726596,
-          "relative": 0.0894785254214232,
-          "gap": "DPS_GAP",
+          "absolute": 0.0034039999999890824,
+          "relative": 0.000022189397905609497,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -850,9 +850,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 0.5,
-          "relative": 0.058823529411764705,
-          "gap": "CRIT_HIT_GAP",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -885,13 +885,13 @@
       "id": "skill-poe1_animateweaponaltx",
       "game": "poe1",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
-      "maxRelErrPct": 100,
+      "status": "PASS",
+      "maxRelErrPct": 0.22296544035674493,
       "metrics": {
         "Speed": {
-          "absolute": 0.41400000000000015,
-          "relative": 0.23076923076923084,
-          "gap": "SPEED_GAP",
+          "absolute": 0.0040000000000000036,
+          "relative": 0.002229654403567449,
+          "gap": null,
           "comparison": "direct"
         },
         "SkillTriggerRate": {
@@ -901,21 +901,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 40.0925,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0.0024999999999977263,
+          "relative": 0.00006235580220733868,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 71.925945,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0.004055000000008135,
+          "relative": 0.000056377430981381414,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 71.925945,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0.004055000000008135,
+          "relative": 0.000056377430981381414,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -19714,8 +19714,8 @@
       "id": "skill-poe1_exsanguinate",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 16.31462446685808,
+      "status": "PASS",
+      "maxRelErrPct": 0.0011720810298585824,
       "metrics": {
         "Speed": {
           "absolute": 0,
@@ -19748,9 +19748,9 @@
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 1010.9056250000003,
-          "relative": 0.16314624466858083,
-          "gap": "DPS_GAP",
+          "absolute": 0.005624999999781721,
+          "relative": 9.077975268217104e-7,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -33940,13 +33940,13 @@
       "id": "skill-poe1_manifestdancingdervishes",
       "game": "poe1",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
-      "maxRelErrPct": 100,
+      "status": "PASS",
+      "maxRelErrPct": 0.15060240963855434,
       "metrics": {
         "Speed": {
-          "absolute": 0.9960000000000002,
-          "relative": 0.37500000000000006,
-          "gap": "SPEED_GAP",
+          "absolute": 0.0040000000000000036,
+          "relative": 0.0015060240963855433,
+          "gap": null,
           "comparison": "direct"
         },
         "SkillTriggerRate": {
@@ -33956,21 +33956,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 25.381125,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0.001125000000001819,
+          "relative": 0.000044324276406259336,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 67.412268,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0.0977320000000077,
+          "relative": 0.0014497657904049112,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 67.412268,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0.0977320000000077,
+          "relative": 0.0014497657904049112,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -34004,9 +34004,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 3.5,
-          "relative": 0.4117647058823529,
-          "gap": "CRIT_HIT_GAP",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -53849,13 +53849,13 @@
       "id": "skill-poe1_vaalanimateweapon",
       "game": "poe1",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
-      "maxRelErrPct": 100,
+      "status": "PASS",
+      "maxRelErrPct": 0.09057971014491756,
       "metrics": {
         "Speed": {
-          "absolute": 0.8280000000000003,
-          "relative": 0.3750000000000001,
-          "gap": "SPEED_GAP",
+          "absolute": 0.0019999999999997797,
+          "relative": 0.0009057971014491755,
+          "gap": null,
           "comparison": "direct"
         },
         "SkillTriggerRate": {
@@ -53865,21 +53865,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 22.04825,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0.0017500000000012506,
+          "relative": 0.0000793713786809044,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 48.682536,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0.0025359999999992056,
+          "relative": 0.00005209260257105763,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 48.682536,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0.0025359999999992056,
+          "relative": 0.00005209260257105763,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -53913,9 +53913,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 3.5,
-          "relative": 0.4117647058823529,
-          "gap": "CRIT_HIT_GAP",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -53948,13 +53948,13 @@
       "id": "skill-poe1_vaalanimateweaponalty",
       "game": "poe1",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
-      "maxRelErrPct": 100,
+      "status": "PASS",
+      "maxRelErrPct": 0.09057971014491756,
       "metrics": {
         "Speed": {
-          "absolute": 0.8280000000000003,
-          "relative": 0.3750000000000001,
-          "gap": "SPEED_GAP",
+          "absolute": 0.0019999999999997797,
+          "relative": 0.0009057971014491755,
+          "gap": null,
           "comparison": "direct"
         },
         "SkillTriggerRate": {
@@ -53964,21 +53964,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 22.04825,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0.0017500000000012506,
+          "relative": 0.0000793713786809044,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 48.682536,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0.0025359999999992056,
+          "relative": 0.00005209260257105763,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 48.682536,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0.0025359999999992056,
+          "relative": 0.00005209260257105763,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -54012,9 +54012,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 3.5,
-          "relative": 0.4117647058823529,
-          "gap": "CRIT_HIT_GAP",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -54047,13 +54047,13 @@
       "id": "skill-poe1_vaalanimateweaponaltx",
       "game": "poe1",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
-      "maxRelErrPct": 100,
+      "status": "PASS",
+      "maxRelErrPct": 0.09057971014491756,
       "metrics": {
         "Speed": {
-          "absolute": 0.8280000000000003,
-          "relative": 0.3750000000000001,
-          "gap": "SPEED_GAP",
+          "absolute": 0.0019999999999997797,
+          "relative": 0.0009057971014491755,
+          "gap": null,
           "comparison": "direct"
         },
         "SkillTriggerRate": {
@@ -54063,21 +54063,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 22.04825,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0.0017500000000012506,
+          "relative": 0.0000793713786809044,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 48.682536,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0.0025359999999992056,
+          "relative": 0.00005209260257105763,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 48.682536,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0.0025359999999992056,
+          "relative": 0.00005209260257105763,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -54111,9 +54111,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 3.5,
-          "relative": 0.4117647058823529,
-          "gap": "CRIT_HIT_GAP",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -58066,8 +58066,8 @@
       "id": "skill-poe1_vaalflickerstrike",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 98.00556429436556,
+      "status": "PASS",
+      "maxRelErrPct": 0.006477172270785522,
       "metrics": {
         "Speed": {
           "absolute": 0,
@@ -58082,21 +58082,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 3479.2335246723,
-          "relative": 0.9800556429436555,
-          "gap": "DPS_GAP",
+          "absolute": 0.20327532769988466,
+          "relative": 0.00005726006333600641,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 256.37550870085,
-          "relative": 0.481451373763865,
-          "gap": "DPS_GAP",
+          "absolute": 0.03449129914997684,
+          "relative": 0.00006477172270785522,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 256.37550870085,
-          "relative": 0.481451373763865,
-          "gap": "DPS_GAP",
+          "absolute": 0.03449129914997684,
+          "relative": 0.00006477172270785522,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -58165,8 +58165,8 @@
       "id": "skill-poe1_vaalflickerstrikealtx",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 98.00556429436556,
+      "status": "PASS",
+      "maxRelErrPct": 0.006477172270785522,
       "metrics": {
         "Speed": {
           "absolute": 0,
@@ -58181,21 +58181,21 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 3479.2335246723,
-          "relative": 0.9800556429436555,
-          "gap": "DPS_GAP",
+          "absolute": 0.20327532769988466,
+          "relative": 0.00005726006333600641,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 256.37550870085,
-          "relative": 0.481451373763865,
-          "gap": "DPS_GAP",
+          "absolute": 0.03449129914997684,
+          "relative": 0.00006477172270785522,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 256.37550870085,
-          "relative": 0.481451373763865,
-          "gap": "DPS_GAP",
+          "absolute": 0.03449129914997684,
+          "relative": 0.00006477172270785522,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -64676,8 +64676,8 @@
       "id": "skill-poe1_waveofconviction",
       "game": "poe1",
       "mode": "skills",
-      "status": "GAP",
-      "maxRelErrPct": 29.930580634805988,
+      "status": "PASS",
+      "maxRelErrPct": 0.1999999999979889,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -64692,27 +64692,27 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 71.00125000000003,
-          "relative": 0.09959653592513563,
-          "gap": "DPS_GAP",
+          "absolute": 0.2587499999999636,
+          "relative": 0.00036295985874368705,
+          "gap": null,
           "comparison": "direct"
         },
         "AverageHit": {
-          "absolute": 71.00125000000003,
-          "relative": 0.09959653592513563,
-          "gap": "DPS_GAP",
+          "absolute": 0.2587499999999636,
+          "relative": 0.00036295985874368705,
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 118.33208333330003,
-          "relative": 0.0995937304382739,
-          "gap": "DPS_GAP",
+          "absolute": 0.4279166666999572,
+          "relative": 0.00036015437194087736,
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 155.6270833333001,
-          "relative": 0.11855017144312534,
-          "gap": "DPS_GAP",
+          "absolute": 0.4929166667000118,
+          "relative": 0.00037548320056420817,
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -64722,9 +64722,9 @@
           "comparison": "direct"
         },
         "IgniteDPS": {
-          "absolute": 37.295,
-          "relative": 0.29930580634805987,
-          "gap": "DPS_GAP",
+          "absolute": 0.06499999999999773,
+          "relative": 0.0005216484089723344,
+          "gap": null,
           "comparison": "direct"
         },
         "BleedDPS": {
@@ -85703,7 +85703,7 @@
       "game": "poe1",
       "mode": "supports",
       "status": "GAP",
-      "maxRelErrPct": 12.272978490220765,
+      "maxRelErrPct": 12.290120343740224,
       "metrics": {
         "Speed": {
           "absolute": 0.004060150375899019,
@@ -85736,8 +85736,8 @@
           "comparison": "support-factor"
         },
         "CombinedDPS": {
-          "absolute": 0.06638093916478094,
-          "relative": 0.04191096361965426,
+          "absolute": 0.06650890145868305,
+          "relative": 0.041991755231100214,
           "gap": "MINOR_GAP",
           "comparison": "support-factor"
         },
@@ -85748,8 +85748,8 @@
           "comparison": "direct"
         },
         "IgniteDPS": {
-          "absolute": 0.15253091508024808,
-          "relative": 0.12272978490220765,
+          "absolute": 0.15274395730187162,
+          "relative": 0.12290120343740224,
           "gap": "DPS_GAP",
           "comparison": "support-factor"
         },
@@ -118434,8 +118434,8 @@
       "id": "unique-poe1-Replica%20Wings%20of%20Entropy-Ezomyte%20Axe",
       "game": "poe1",
       "mode": "uniques",
-      "status": "ZERO_MISMATCH",
-      "maxRelErrPct": 100,
+      "status": "PASS",
+      "maxRelErrPct": 0.1999999999979889,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -118576,9 +118576,9 @@
           "comparison": "direct"
         },
         "BlockChance": {
-          "absolute": 30,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "ChaosResist": {
@@ -118623,8 +118623,8 @@
       "id": "unique-poe1-Wings%20of%20Entropy-Ezomyte%20Axe",
       "game": "poe1",
       "mode": "uniques",
-      "status": "ZERO_MISMATCH",
-      "maxRelErrPct": 100,
+      "status": "PASS",
+      "maxRelErrPct": 0.1999999999979889,
       "metrics": {
         "Speed": {
           "absolute": 0.0033333333332998816,
@@ -118765,9 +118765,9 @@
           "comparison": "direct"
         },
         "BlockChance": {
-          "absolute": 30,
-          "relative": 1,
-          "gap": "ZERO_VS_NONZERO",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "ChaosResist": {
@@ -338554,13 +338554,13 @@
       "id": "skill-poe2_ancestralcry",
       "game": "poe2",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
-      "maxRelErrPct": 15.999999999999998,
+      "status": "PASS",
+      "maxRelErrPct": 0,
       "metrics": {
         "Speed": {
-          "absolute": 0.19999999999999996,
-          "relative": 0.15999999999999998,
-          "gap": "SPEED_GAP",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "SkillTriggerRate": {
@@ -338570,27 +338570,27 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 56.6,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "AverageHit": {
-          "absolute": 56.6,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 82.06,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 82.36,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -338600,9 +338600,9 @@
           "comparison": "direct"
         },
         "IgniteDPS": {
-          "absolute": 0.3,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "BleedDPS": {
@@ -338624,9 +338624,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 5,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -338922,13 +338922,13 @@
       "id": "skill-poe2_archonofchayula",
       "game": "poe2",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
-      "maxRelErrPct": 44.99999999999999,
+      "status": "PASS",
+      "maxRelErrPct": 0,
       "metrics": {
         "Speed": {
-          "absolute": 0.44999999999999996,
-          "relative": 0.44999999999999996,
-          "gap": "SPEED_GAP",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "SkillTriggerRate": {
@@ -338938,27 +338938,27 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "AverageHit": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 24.28,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 24.28,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -338992,9 +338992,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 5,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -341719,12 +341719,12 @@
       "id": "skill-poe2_chargedstaff",
       "game": "poe2",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
-      "maxRelErrPct": 1.2500000000025415,
+      "status": "PASS",
+      "maxRelErrPct": 0.24999999999749736,
       "metrics": {
         "Speed": {
-          "absolute": 0.016666666666700136,
-          "relative": 0.012500000000025414,
+          "absolute": 0.0033333333332998816,
+          "relative": 0.0024999999999749736,
           "gap": null,
           "comparison": "direct"
         },
@@ -341735,27 +341735,27 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 26.92,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "AverageHit": {
-          "absolute": 26.92,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 36.34,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 36.34,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -341789,9 +341789,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 10,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -348701,7 +348701,7 @@
       "id": "skill-poe2_galvanicfield",
       "game": "poe2",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
+      "status": "PASS",
       "maxRelErrPct": 0.10000000000251058,
       "metrics": {
         "Speed": {
@@ -348717,27 +348717,27 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 39.79,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "AverageHit": {
-          "absolute": 39.79,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 66.31,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 66.31,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -348771,9 +348771,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 9,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -352057,7 +352057,7 @@
       "id": "skill-poe2_icetippedarrows",
       "game": "poe2",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
+      "status": "PASS",
       "maxRelErrPct": 0.10000000000029699,
       "metrics": {
         "Speed": {
@@ -352073,27 +352073,27 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 22.84,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "AverageHit": {
-          "absolute": 22.84,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 1.9,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 1.9,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -352127,9 +352127,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 5,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -356704,7 +356704,7 @@
       "id": "skill-poe2_rainofblades",
       "game": "poe2",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
+      "status": "PASS",
       "maxRelErrPct": 0.32000000000032475,
       "metrics": {
         "Speed": {
@@ -356720,27 +356720,27 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "AverageHit": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 1.67,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 1.67,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -356774,9 +356774,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 5,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -363666,13 +363666,13 @@
       "id": "skill-poe2_temperweapon",
       "game": "poe2",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
-      "maxRelErrPct": 12.499999999999865,
+      "status": "PASS",
+      "maxRelErrPct": 1.2490009027032996e-13,
       "metrics": {
         "Speed": {
-          "absolute": 0.11111111111111005,
-          "relative": 0.12499999999999865,
-          "gap": "SPEED_GAP",
+          "absolute": 1.1102230246251565e-15,
+          "relative": 1.2490009027032995e-15,
+          "gap": null,
           "comparison": "direct"
         },
         "SkillTriggerRate": {
@@ -363682,27 +363682,27 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "AverageHit": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -363736,9 +363736,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 5,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -371561,13 +371561,13 @@
       "id": "skill-poe2_slicingwinds",
       "game": "poe2",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
-      "maxRelErrPct": 8.75000000000272,
+      "status": "PASS",
+      "maxRelErrPct": 0.24999999999749736,
       "metrics": {
         "Speed": {
-          "absolute": 0.1166666666667,
-          "relative": 0.0875000000000272,
-          "gap": "SPEED_GAP",
+          "absolute": 0.0033333333332998816,
+          "relative": 0.0024999999999749736,
+          "gap": null,
           "comparison": "direct"
         },
         "SkillTriggerRate": {
@@ -371577,27 +371577,27 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "AverageHit": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 24.28,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -371631,9 +371631,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 5,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -374008,7 +374008,7 @@
       "id": "skill-poe2_marakethstandard",
       "game": "poe2",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
+      "status": "PASS",
       "maxRelErrPct": 0.5714285714282425,
       "metrics": {
         "Speed": {
@@ -374024,27 +374024,27 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "AverageHit": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 7.97,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 7.97,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -374078,9 +374078,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 5,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -374113,7 +374113,7 @@
       "id": "skill-poe2_karuistandard",
       "game": "poe2",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
+      "status": "PASS",
       "maxRelErrPct": 1.538461538461203,
       "metrics": {
         "Speed": {
@@ -374129,27 +374129,27 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "AverageHit": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 12.88,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 12.88,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -374183,9 +374183,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 5,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -374234,13 +374234,13 @@
       "id": "skill-poe2_kalguuranstandard",
       "game": "poe2",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
-      "maxRelErrPct": 42.99999999999999,
+      "status": "PASS",
+      "maxRelErrPct": 0,
       "metrics": {
         "Speed": {
-          "absolute": 0.42999999999999994,
-          "relative": 0.42999999999999994,
-          "gap": "SPEED_GAP",
+          "absolute": 0,
+          "relative": 0,
+          "gap": null,
           "comparison": "direct"
         },
         "SkillTriggerRate": {
@@ -374250,27 +374250,27 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "AverageHit": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 23.92,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 23.92,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -374304,9 +374304,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 5,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {
@@ -378591,13 +378591,13 @@
       "id": "skill-poe2_shockandawe",
       "game": "poe2",
       "mode": "skills",
-      "status": "ZERO_MISMATCH",
-      "maxRelErrPct": 8.75000000000272,
+      "status": "PASS",
+      "maxRelErrPct": 0.24999999999749736,
       "metrics": {
         "Speed": {
-          "absolute": 0.1166666666667,
-          "relative": 0.0875000000000272,
-          "gap": "SPEED_GAP",
+          "absolute": 0.0033333333332998816,
+          "relative": 0.0024999999999749736,
+          "gap": null,
           "comparison": "direct"
         },
         "SkillTriggerRate": {
@@ -378607,27 +378607,27 @@
           "comparison": "direct"
         },
         "AverageDamage": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "AverageHit": {
-          "absolute": 16.75,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "TotalDPS": {
-          "absolute": 24.28,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CombinedDPS": {
-          "absolute": 24.28,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "FullDPS": {
@@ -378661,9 +378661,9 @@
           "comparison": "direct"
         },
         "CritChance": {
-          "absolute": 5,
+          "absolute": 0,
           "relative": null,
-          "gap": "ZERO_VS_NONZERO",
+          "gap": null,
           "comparison": "direct"
         },
         "CritMultiplier": {

@@ -135,10 +135,10 @@ describe('Smart Config combat signals', () => {
     }
   });
 
-  it('renders the four PoE 2 controls and writes bounded numbers and booleans', () => {
+  it('preserves edits above PoE 2 UI hints and writes integer counts and booleans', () => {
     const build = createEmptyBuild('poe2');
     build.config.rawInputs = {
-      multiplierLifeSpentRecently: 200, skillPierceCount: 5, conditionEnemyPinned: true, conditionEnemyDazed: true,
+      multiplierLifeSpentRecently: 200000, skillPierceCount: 5, conditionEnemyPinned: true, conditionEnemyDazed: true,
     };
     mockStore.build = build;
     mockStore.calc = calculateBuild(build);
@@ -157,8 +157,9 @@ describe('Smart Config combat signals', () => {
       const transform = mockStore.transformBuild.mock.lastCall![0] as (cur: Build) => Build;
       expect(transform(build).config.rawInputs).toEqual({ ...build.config.rawInputs, [key]: expected });
     };
-    checkEdit('life-spent-recently', 'multiplierLifeSpentRecently', { value: '100001' }, 100000);
-    checkEdit('pierced-count', 'skillPierceCount', { value: '51' }, 50);
+    expect(findInputByTestId(rendered, 'config-poe2-life-spent-recently')).toMatchObject({ value: 200000, max: undefined });
+    checkEdit('life-spent-recently', 'multiplierLifeSpentRecently', { value: '200001' }, 200001);
+    checkEdit('pierced-count', 'skillPierceCount', { value: '51' }, 51);
     checkEdit('pierced-count', 'skillPierceCount', { value: '7.9' }, 7);
     checkEdit('life-spent-recently', 'multiplierLifeSpentRecently', { value: '-1' }, 0);
     checkEdit('enemy-pinned', 'conditionEnemyPinned', { checked: false }, false);
