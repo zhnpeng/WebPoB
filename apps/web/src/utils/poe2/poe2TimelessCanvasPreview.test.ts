@@ -102,4 +102,23 @@ describe('PoE 2 Timeless Canvas preview & docked camera framing', () => {
     expect(ring).toMatchObject({ nodeId: 344, label: 'Very Large' });
     expect(ring!.radius).toBeGreaterThan(1000);
   });
+
+  it('fits the full Very Large radius circle inside a narrow 1024px opening without clipping and centers on the exact measured drawer edge', () => {
+    const socket = tree.nodes[28544]!;
+    // 1024x860 with 288px stats sidebar -> 736px canvas, 440px drawer + 8px padding = 448px edge -> 288px open width.
+    const cam = computeDockedTimelessCamera({
+      targetX: socket.x,
+      targetY: socket.y,
+      viewportWidth: 736,
+      viewportHeight: 800,
+      drawerWidthPx: 448,
+      mode: 'socket_radius',
+      worldRadiusPx: 1260,
+      isOfficialFull: true,
+    });
+    const screenX = 736 / 2 + cam.x + socket.x * cam.zoom;
+    expect(screenX).toBeCloseTo(448 + (736 - 448) / 2, 5);
+    // Rendered diameter (2 * 1260 * zoom) must fit comfortably inside the 288px uncovered canvas width.
+    expect(1260 * 2 * cam.zoom).toBeLessThan(288);
+  });
 });

@@ -5,11 +5,15 @@ import {
   type Poe2TimelessFinderJewelId,
 } from '@webpob/calc';
 import type { Build, Item, PassiveTreeData, TimelessJewelDataset } from '@webpob/core';
+import type { Poe2TimelessFinderMode } from './poe2TimelessFinderHelpers';
 import { createPoe2TimelessJewelItem } from './poe2TimelessFinderHelpers';
+import type { Poe2TimelessLiveMatch } from './poe2TimelessLiveScoring';
 
 export interface Poe2TimelessCanvasPreview {
   socketNodeId: number;
   jewelKey: Poe2TimelessFinderJewelId;
+  /** All solver-eligible candidate notable IDs inside this socket (excludes Sinister Jewel Sockets). */
+  eligibleNodeIds?: readonly number[];
   /** Target notable IDs currently evaluated by the Finder (highlighted on the real Canvas). */
   targetNodeIds: readonly number[];
   /** Notable IDs matched by desired effects or desecrated overrides for the active preview seed. */
@@ -24,10 +28,16 @@ export interface Poe2TimelessCanvasPreview {
 
 export interface Poe2TimelessTreeHandoff {
   socketNodeId?: number;
+  initialMode?: Poe2TimelessFinderMode;
   initialJewelKey?: Poe2TimelessFinderJewelId;
   initialConqueror?: string;
+  initialScope?: 'allocated' | 'all_in_radius';
+  initialSelectedNodes?: readonly number[];
   initialExactSeed?: number;
   initialDesecratedOverrides?: readonly string[];
+  initialResults?: readonly Poe2TimelessLiveMatch[];
+  initialActiveSeed?: number;
+  initialLastSearchMode?: Poe2TimelessFinderMode;
   focusNodeId?: number;
 }
 
@@ -61,15 +71,15 @@ export function computeDockedTimelessCamera(params: {
     worldRadiusPx,
     isOfficialFull,
   } = params;
-  const safeDrawer = Math.max(0, Math.min(drawerWidthPx, Math.max(0, viewportWidth - 220)));
-  const openW = Math.max(240, viewportWidth - safeDrawer - 48);
-  const openH = Math.max(240, viewportHeight - 88);
-  const minZoom = isOfficialFull ? 0.11 : 0.4;
+  const safeDrawer = Math.max(0, Math.min(drawerWidthPx, Math.max(0, viewportWidth - 120)));
+  const openW = Math.max(120, viewportWidth - safeDrawer - 28);
+  const openH = Math.max(200, viewportHeight - 88);
+  const minZoom = isOfficialFull ? 0.04 : 0.25;
   const maxZoom = isOfficialFull ? 0.34 : 1.4;
   const radius = Math.max(100, worldRadiusPx);
-  const fitZoom = Math.min(maxZoom, Math.max(minZoom, Math.min(openW, openH) / (radius * 2.22)));
+  const fitZoom = Math.min(maxZoom, Math.max(minZoom, Math.min(openW, openH) / (radius * 2.18)));
   const zoom = mode === 'node_focus'
-    ? Math.min(isOfficialFull ? 0.36 : 1.5, Math.max(fitZoom * 1.45, isOfficialFull ? 0.26 : 1.05))
+    ? Math.min(isOfficialFull ? 0.36 : 1.5, Math.max(fitZoom * 1.45, isOfficialFull ? 0.24 : 1.05))
     : fitZoom;
   // Screen X projection is `viewportW / 2 + camera.x + worldX * zoom`; shifting by +safeDrawer / 2
   // places the world point at `safeDrawer + (viewportW - safeDrawer) / 2` (open canvas center).

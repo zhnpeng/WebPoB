@@ -19,8 +19,9 @@ const field = 'block w-full min-w-0 max-w-full rounded-md border border-slate-60
 const historyButton = 'rounded px-2 py-2 text-xs hover:bg-slate-800 disabled:opacity-40';
 
 export function Poe2ConqueredNotableModal({ context, annotations, initialNodeId, onClose }: Props) {
-  const { locale, setPassiveNodeOverride, undo, redo, canUndo, canRedo } = useWebPobStore();
-  const { parsed, socketNodeId, notables, candidates, desecratedOverrides, allocated, solved } = context;
+  const { build, locale, setPassiveNodeOverride, undo, redo, canUndo, canRedo } = useWebPobStore();
+  const { jewel, parsed, socketNodeId, notables, candidates, desecratedOverrides, allocated, solved } = context;
+  const isEquippedOwner = Boolean(jewel?.id && build.tree.socketedJewels?.[socketNodeId] === jewel.id);
   const [focusId, setFocusId] = useState(initialNodeId);
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState('');
@@ -44,7 +45,7 @@ export function Poe2ConqueredNotableModal({ context, annotations, initialNodeId,
   const options = indexed.filter(entry => entry.search.includes(query.trim().toLowerCase()));
   const selected = options.find(entry => entry.option.id === chosen)?.option;
   const apply = (option: Poe2TimelessPassive) => {
-    if (nodeId === undefined) return;
+    if (nodeId === undefined || !isEquippedOwner) return;
     setPassiveNodeOverride(nodeId, {
       name: option.en, stats: option.stats, conqueredBy: formatPoe2ConqueredByKey(parsed, socketNodeId),
     });
@@ -75,7 +76,8 @@ export function Poe2ConqueredNotableModal({ context, annotations, initialNodeId,
           <p className="font-semibold text-amber-200">{resultName(active)} · {sourceLabel(active.resolutionSource)}</p>
           {formatPoe2TimelessPassiveStats(active, locale).map((s, i) => <p key={i}>{s}</p>)}
           {active.resolutionSource === 'manual_override' && <button type="button" data-testid="poe2-conquered-clear-btn" className="mt-1 py-1 text-rose-200 hover:underline"
-            onClick={() => { setPassiveNodeOverride(nodeId, null); setChosen(''); }}>
+            disabled={!isEquippedOwner}
+            onClick={() => { if (!isEquippedOwner) return; setPassiveNodeOverride(nodeId, null); setChosen(''); }}>
             {solved?.notables.has(nodeId)
               ? text('恢复自动推算结果', 'Reset to auto-solved', '恢復自動推算結果')
               : text('恢复待指定 / 原天赋', 'Reset to unassigned / original passive', '恢復待指定 / 原天賦')}
@@ -100,7 +102,7 @@ export function Poe2ConqueredNotableModal({ context, annotations, initialNodeId,
     <div className="mt-3 flex shrink-0 flex-wrap items-center gap-2 border-t border-slate-700 pt-3">
       <button type="button" className={historyButton} disabled={!canUndo} onClick={undo}>{text('撤销', 'Undo', '復原')}</button>
       <button type="button" className={historyButton} disabled={!canRedo} onClick={redo}>{text('重做', 'Redo', '重做')}</button>
-      <button type="button" data-testid="poe2-conquered-apply-btn" disabled={!selected} onClick={() => selected && apply(selected)}
+      <button type="button" data-testid="poe2-conquered-apply-btn" disabled={!selected || !isEquippedOwner} onClick={() => selected && apply(selected)}
         className="ml-auto rounded-md border border-amber-400/60 bg-amber-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-40">
         {text('应用转化', 'Apply replacement', '套用轉化')}
       </button>

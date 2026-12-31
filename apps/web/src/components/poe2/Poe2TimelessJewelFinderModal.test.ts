@@ -760,9 +760,9 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
 
     const view = await mounted();
     const html = view.html();
-    // Desktop docked shell uses non-blocking outer overlay + 500px left panel and zero retired minimap markup
+    // Desktop docked shell uses non-blocking outer overlay + responsive left panel and zero retired minimap markup
     expect(html).toContain('lg:pointer-events-none');
-    expect(html).toContain('lg:w-[min(500px,calc(100%-16px))]');
+    expect(html).toContain('lg:w-[min(440px,calc(100%-280px))] xl:w-[min(500px,calc(100%-360px))]');
     expect(html).not.toContain('poe2-timeless-minimap');
     expect(html).not.toContain('violet-');
 
@@ -852,5 +852,103 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
       initialConqueror: 'Kurgal',
       initialExactSeed: 12345,
     }));
+  });
+
+  it('transfers and restores active seed results on Items->Tree Locate, rejects ineligible Sinister Jewel Socket toggles, and disables aria-modal/Tab trap in desktop dock', async () => {
+    locale = 'en';
+    const onDockOnTree = vi.fn();
+    props = {
+      socketNodeId: 28544,
+      initialJewelKey: 'heroicTragedy',
+      initialConqueror: 'Vorana',
+      initialExactSeed: 500,
+      onDockOnTree,
+      onClose,
+    };
+    const itemsView = await mounted();
+    const seed500Match: Poe2TimelessLiveMatch = {
+      ...match(500),
+      notableChanges: [{
+        nodeId: 8483, nodeName: 'Ruin', replacementName: "Triskelion's Light", allocated: false,
+        passiveId: 'kalguur_notable12', source: 'conquered', stats: ['Empowered Attacks deal 50% increased Damage'],
+      }],
+    };
+    searchWorker.mockResolvedValueOnce([seed500Match]);
+    await itemsView.click('scope-all');
+    await render().click('search-btn');
+    const itemsWithResult = render();
+    expect(itemsWithResult.byId('active-preview-bar')).toBeDefined();
+
+    // P2-1: Clicking Locate on Triskelion's Light from Items modal hands off active result + focusNodeId
+    await itemsWithResult.click('preview-locate-8483');
+    expect(onDockOnTree).toHaveBeenCalledWith(expect.objectContaining({
+      socketNodeId: 28544,
+      initialMode: 'exact',
+      initialScope: 'all_in_radius',
+      initialExactSeed: 500,
+      initialActiveSeed: 500,
+      initialLastSearchMode: 'exact',
+      initialResults: [seed500Match],
+      focusNodeId: 8483,
+    }));
+
+    // Hydrating the Tree-docked Finder from that handoff immediately restores the active preview bar, seed #500 preview, and node focus
+    const handoff = onDockOnTree.mock.calls[0]![0];
+    hooks.slots = [];
+    const onPreviewChange = vi.fn();
+    const onLocateNode = vi.fn();
+    let canvasToggle: ((nodeId: number) => void) | null = null;
+    vi.stubGlobal('window', { innerWidth: 1440, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    props = {
+      socketNodeId: handoff.socketNodeId,
+      initialMode: handoff.initialMode,
+      initialJewelKey: handoff.initialJewelKey,
+      initialConqueror: handoff.initialConqueror,
+      initialScope: handoff.initialScope,
+      initialExactSeed: handoff.initialExactSeed,
+      initialResults: handoff.initialResults,
+      initialActiveSeed: handoff.initialActiveSeed,
+      initialLastSearchMode: handoff.initialLastSearchMode,
+      initialFocusNodeId: handoff.focusNodeId,
+      dockedToTree: true,
+      onPreviewChange,
+      onLocateNode,
+      onRegisterCanvasNodeToggle: fn => { canvasToggle = fn; },
+      onClose,
+    };
+    const dockedView = await mounted();
+    expect(dockedView.byId('active-preview-bar')).toBeDefined();
+    expect(onPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      socketNodeId: 28544,
+      previewSeed: { seed: 500, conqueror: 'Vorana', desecratedOverrideNames: [] },
+    }));
+    expect(onLocateNode).toHaveBeenCalledWith(8483, 'node_focus');
+
+    // P2-4: Desktop non-blocking dock omits aria-modal and allows native Tab traversal out of the panel
+    const dialog = elements(dockedView.node).find(el => el.props.role === 'dialog')!;
+    expect(dialog.props['aria-modal']).toBeUndefined();
+    const tabEvent = {
+      key: 'Tab',
+      shiftKey: true,
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+      currentTarget: { querySelectorAll: vi.fn(() => []) },
+    };
+    (dialog.props.onKeyDown as (event: typeof tabEvent) => void)(tabEvent);
+    expect(tabEvent.preventDefault).not.toHaveBeenCalled();
+    expect(tabEvent.currentTarget.querySelectorAll).not.toHaveBeenCalled();
+
+    // P2-2: Switching to socket #33631 excludes Zarokh's Gift (#11184 Sinister Jewel Socket) from eligible targets
+    render().change('socket-select', '33631');
+    await render().click('scope-all');
+    const socket33631View = render();
+    const lastPreview = onPreviewChange.mock.calls.at(-1)?.[0];
+    expect(lastPreview.eligibleNodeIds).not.toContain(11184);
+    const eligibleCount = lastPreview.eligibleNodeIds.length;
+    expect(socket33631View.html()).toContain(`(${eligibleCount}/${eligibleCount})`);
+    canvasToggle!(11184);
+    const afterIneligibleToggle = render();
+    expect(afterIneligibleToggle.html()).toContain(`(${eligibleCount}/${eligibleCount})`);
+    expect(onPreviewChange.mock.calls.at(-1)?.[0]?.targetNodeIds).not.toContain(11184);
   });
 });

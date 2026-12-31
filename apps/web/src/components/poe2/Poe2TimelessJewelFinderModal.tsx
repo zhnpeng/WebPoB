@@ -75,10 +75,16 @@ import { Poe2TimelessScatterChart } from './Poe2TimelessScatterChart';
 
 export interface Poe2TimelessJewelFinderModalProps {
   socketNodeId?: number;
+  initialMode?: Poe2TimelessFinderMode;
   initialJewelKey?: Poe2TimelessFinderJewelId;
   initialConqueror?: string;
+  initialScope?: Scope;
+  initialSelectedNodes?: readonly number[];
   initialExactSeed?: number;
   initialDesecratedOverrides?: readonly string[];
+  initialResults?: readonly Poe2TimelessLiveMatch[];
+  initialActiveSeed?: number;
+  initialLastSearchMode?: Poe2TimelessFinderMode;
   initialFocusNodeId?: number;
   dockedToTree?: boolean;
   onPreviewChange?: (preview: Poe2TimelessCanvasPreview | null) => void;
@@ -222,10 +228,23 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   const [pasteError, setPasteError] = useState(false);
   const [modImpacts, setModImpacts] = useState<Record<string, Poe2TimelessModImpact> | null>(null);
   const [scoringMods, setScoringMods] = useState(false);
-  const [rows, setRows] = useState<Poe2TimelessLiveMatch[] | null>(null);
-  const [lastSearchMode, setLastSearchMode] = useState<Poe2TimelessFinderMode | null>(null);
-  const [resultsView, setResultsView] = useState<ResultsView>('list');
-  const [activeSeed, setActiveSeed] = useState<number | null>(null);
+  const [rows, setRows] = useState<Poe2TimelessLiveMatch[] | null>(() =>
+    props.initialResults?.length ? [...props.initialResults] : null,
+  );
+  const [lastSearchMode, setLastSearchMode] = useState<Poe2TimelessFinderMode | null>(() =>
+    props.initialLastSearchMode ?? (props.initialResults?.length ? (props.initialMode ?? 'exact') : null),
+  );
+  const [resultsView, setResultsView] = useState<ResultsView>(() => {
+    const seededMode = props.initialLastSearchMode ?? props.initialMode;
+    const isRank = seededMode === 'best_dps' || seededMode === 'best_ehp';
+    return isRank && props.initialResults?.some(entry => entry.impact) ? 'map' : 'list';
+  });
+  const [activeSeed, setActiveSeed] = useState<number | null>(() =>
+    props.initialActiveSeed ?? props.initialResults?.[0]?.seed ?? null,
+  );
+  const [isLargeViewport, setIsLargeViewport] = useState(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 1024,
+  );
   const [pickedSeeds, setPickedSeeds] = useState<number[]>([]);
   const [copiedSeed, setCopiedSeed] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -259,6 +278,14 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
       if (previousFocus && previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
     };
   }, []);
+
+  useEffect(() => {
+    if (!props.dockedToTree || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    const onResize = () => setIsLargeViewport(window.innerWidth >= 1024);
+    onResize();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [props.dockedToTree]);
 
   useEffect(() => {
     if (!modOpen) return;
@@ -319,12 +346,12 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     [props.initialDesecratedOverrides, detected, allDesecratedOverrideOptions],
   );
   const editor: FinderSelection = selection ?? {
-    mode: resolveInitialPoe2FinderMode(props.initialExactSeed),
+    mode: props.initialMode ?? resolveInitialPoe2FinderMode(props.initialExactSeed),
     jewelKey,
     conqueror,
     socket: initialSocket?.socketNodeId,
-    scope: initialSocket?.scope ?? 'allocated',
-    selectedNodes: null,
+    scope: props.initialScope ?? initialSocket?.scope ?? 'allocated',
+    selectedNodes: props.initialSelectedNodes ? [...props.initialSelectedNodes] : null,
     exactSeed: String(props.initialExactSeed ?? detected?.seed ?? ''),
     overrides: initialOverrideIds,
     requireOverride: false,
@@ -363,11 +390,13 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   const notables = useMemo(() => tree && socket !== undefined
     ? listPoe2TimelessRadiusNotables(tree, socket, allocated, locale, dataset)
     : [], [tree, socket, allocated, locale, dataset]);
+  const eligibleNodeIds = useMemo(() => notables.map(node => node.nodeId), [notables]);
+  const eligibleNodeIdSet = useMemo(() => new Set(eligibleNodeIds), [eligibleNodeIds]);
   const targetNodes = useMemo(
     () => editor.selectedNodes === null
       ? notables.filter(node => editor.scope === 'all_in_radius' || node.allocated).map(node => node.nodeId)
-      : editor.selectedNodes,
-    [editor.selectedNodes, editor.scope, notables],
+      : editor.selectedNodes.filter(id => eligibleNodeIdSet.has(id)),
+    [editor.selectedNodes, editor.scope, notables, eligibleNodeIdSet],
   );
   const targetNodeSet = useMemo(() => new Set(targetNodes), [targetNodes]);
   const mods = useMemo(() => tree && supported ? listPoe2SearchableTimelessMods(jewelKey, locale, tree.version, dataset) : [],
@@ -486,6 +515,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     return {
       socketNodeId: socket,
       jewelKey,
+      eligibleNodeIds,
       targetNodeIds: targetNodes,
       matchedNodeIds,
       previewSeed: activeMatch && previewConqueror
@@ -496,14 +526,14 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
           }
         : null,
     };
-  }, [supported, socket, jewelKey, targetNodes, matchedNodeIds, activeMatch, activeConquerorInfo, equipConqueror, overrideIds]);
+  }, [supported, socket, jewelKey, eligibleNodeIds, targetNodes, matchedNodeIds, activeMatch, activeConquerorInfo, equipConqueror, overrideIds]);
 
   const onPreviewChangeRef = useRef(props.onPreviewChange);
   onPreviewChangeRef.current = props.onPreviewChange;
   const lastPreviewSignatureRef = useRef<string | null>(null);
   useEffect(() => {
     const signature = canvasPreview
-      ? `${canvasPreview.socketNodeId}|${canvasPreview.jewelKey}|${canvasPreview.targetNodeIds.join(',')}|${(canvasPreview.matchedNodeIds ?? []).join(',')}|${
+      ? `${canvasPreview.socketNodeId}|${canvasPreview.jewelKey}|${(canvasPreview.eligibleNodeIds ?? []).join(',')}|${canvasPreview.targetNodeIds.join(',')}|${(canvasPreview.matchedNodeIds ?? []).join(',')}|${
           canvasPreview.previewSeed
             ? `${canvasPreview.previewSeed.seed}:${canvasPreview.previewSeed.conqueror}:${(canvasPreview.previewSeed.desecratedOverrideNames ?? []).join(',')}`
             : ''
@@ -640,6 +670,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   }
 
   function toggleTargetNode(nodeId: number) {
+    if (!eligibleNodeIdSet.has(nodeId)) return;
     const next = targetNodeSet.has(nodeId)
       ? targetNodes.filter(id => id !== nodeId)
       : [...targetNodes, nodeId];
@@ -658,16 +689,32 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   }, [onRegisterCanvasNodeToggle]);
 
   function buildTreeHandoff(focusNodeId?: number, matchOverride?: Poe2TimelessLiveMatch): Poe2TimelessTreeHandoff {
-    const seedNum = matchOverride?.seed ?? activeMatch?.seed ?? (validExactSeed ? Number(editor.exactSeed.trim()) : undefined);
+    const effectiveMatch = matchOverride ?? activeMatch;
+    const seedNum = effectiveMatch?.seed ?? (validExactSeed ? Number(editor.exactSeed.trim()) : undefined);
     const conq = conqueror !== 'any'
       ? conqueror
-      : matchOverride?.simulatedConqueror ?? activeMatch?.simulatedConqueror;
+      : effectiveMatch?.simulatedConqueror;
+    const transferredResults = rows?.length
+      ? rows
+      : effectiveMatch
+        ? [effectiveMatch]
+        : undefined;
     return {
       socketNodeId: socket,
+      initialMode: mode,
       initialJewelKey: jewelKey,
       initialConqueror: conq,
+      initialScope: editor.scope,
+      ...(editor.selectedNodes !== null ? { initialSelectedNodes: editor.selectedNodes } : {}),
       initialExactSeed: seedNum,
       initialDesecratedOverrides: overrideIds.length ? overrideIds : undefined,
+      ...(transferredResults?.length
+        ? {
+            initialResults: transferredResults,
+            initialActiveSeed: effectiveMatch?.seed ?? transferredResults[0]!.seed,
+            initialLastSearchMode: lastSearchMode ?? mode,
+          }
+        : {}),
       ...(focusNodeId !== undefined ? { focusNodeId } : {}),
     };
   }
@@ -707,6 +754,9 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     pasteToggleRef.current?.focus();
   }
 
+  const isDocked = Boolean(props.dockedToTree);
+  const isNonBlockingDock = Boolean(props.dockedToTree && isLargeViewport);
+
   function handleDialogKey(event: KeyboardEvent<HTMLElement>) {
     if (event.key === 'Escape') {
       event.stopPropagation();
@@ -719,7 +769,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
       }
       return;
     }
-    if (event.key !== 'Tab') return;
+    if (event.key !== 'Tab' || isNonBlockingDock) return;
     const focusable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
       'button:enabled, input:enabled, select:enabled, textarea:enabled, a[href], summary',
     )).filter(element => element.getClientRects().length > 0);
@@ -903,7 +953,6 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   const matchedBadgeLabel = text('命中目标', 'Matched', '命中目標');
   const modifierSearchLabel = text('按属性或名称搜索全部大点', 'Search All Notables by Stat or Name', '依屬性或名稱搜尋全部大點');
   const locateLabel = text('定位', 'Locate', '定位');
-  const isDocked = Boolean(props.dockedToTree);
   const searchError = error === 'timeout'
     ? text('种子搜索超时，请重试。', 'Seed search timed out.', '種子搜尋逾時，請重試。')
     : error === 'equip'
@@ -1071,21 +1120,21 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     ? 'fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 backdrop-blur-[2px] lg:pointer-events-none lg:absolute lg:inset-0 lg:z-[25] lg:items-stretch lg:justify-start lg:bg-transparent lg:p-2 lg:backdrop-blur-none'
     : 'fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 backdrop-blur-[2px] sm:p-4';
   const dialogClass = isDocked
-    ? 'max-h-[92vh] w-full max-w-4xl min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain rounded-[var(--radius)] border border-[var(--hair)] bg-[var(--plate)] p-3 text-[var(--ink)] shadow-[0_24px_64px_rgba(0,0,0,0.78)] sm:p-4 lg:pointer-events-auto lg:h-full lg:max-h-full lg:w-[min(500px,calc(100%-16px))] lg:max-w-none lg:bg-[color-mix(in_srgb,var(--plate)_96%,transparent)] lg:p-3 lg:backdrop-blur-md'
+    ? 'max-h-[92vh] w-full max-w-4xl min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain rounded-[var(--radius)] border border-[var(--hair)] bg-[var(--plate)] p-3 text-[var(--ink)] shadow-[0_24px_64px_rgba(0,0,0,0.78)] sm:p-4 lg:pointer-events-auto lg:h-full lg:max-h-full lg:w-[min(440px,calc(100%-280px))] xl:w-[min(500px,calc(100%-360px))] lg:max-w-none lg:bg-[color-mix(in_srgb,var(--plate)_96%,transparent)] lg:p-3 lg:backdrop-blur-md'
     : 'max-h-[92vh] w-full max-w-4xl min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain rounded-[var(--radius)] border border-[var(--hair)] bg-[var(--plate)] p-3 text-[var(--ink)] shadow-[0_24px_64px_rgba(0,0,0,0.78)] sm:p-4';
 
   return (
     <div
       className={wrapperClass}
       onClick={event => {
-        if (event.target === event.currentTarget && !(isDocked && typeof window !== 'undefined' && window.innerWidth >= 1024)) {
+        if (event.target === event.currentTarget && !isNonBlockingDock) {
           props.onClose();
         }
       }}
     >
       <section
         role="dialog"
-        aria-modal="true"
+        aria-modal={isNonBlockingDock ? undefined : true}
         aria-labelledby={titleId}
         aria-describedby={subtitleId}
         data-testid="poe2-timeless-finder-modal"
