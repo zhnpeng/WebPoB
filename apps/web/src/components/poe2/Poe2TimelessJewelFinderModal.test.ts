@@ -9,6 +9,7 @@ import {
   registerTreeData, TimelessTimeoutError, type CompactTreePayload,
 } from '@webpob/data';
 import { createPoe2TimelessJewelItem, equipPoe2TimelessFinderItem, listPoe2FinderSocketOptions } from '../../utils/poe2/poe2TimelessFinderHelpers';
+import { loadTreeNodeSprites, type TreeNodeSpriteManifest } from '../../utils/treeNodeSprites';
 import type { Poe2TimelessLiveMatch } from '../../workers/calc.worker';
 import { searchPoe2TimelessJewelsInWorker } from '../../workers/calcWorkerClient';
 import { Poe2TimelessJewelFinderModal, type Poe2TimelessJewelFinderModalProps } from './Poe2TimelessJewelFinderModal';
@@ -57,11 +58,17 @@ vi.mock('@webpob/data', async original => ({
   loadOfficialTimelessJewels: vi.fn(),
 }));
 vi.mock('../../workers/calcWorkerClient', () => ({ searchPoe2TimelessJewelsInWorker: vi.fn() }));
+vi.mock('../../utils/treeNodeSprites', async original => ({
+  ...await original<typeof import('../../utils/treeNodeSprites')>(),
+  getLoadedTreeNodeSprites: () => spriteManifest,
+  loadTreeNodeSprites: vi.fn(async () => spriteManifest),
+}));
 vi.mock('../../store/useWebPobStore', () => ({
   useWebPobStore: () => ({ build, locale, transformBuild }),
 }));
 
 const loadMetadata = vi.mocked(loadOfficialTimelessJewels);
+const loadSprites = vi.mocked(loadTreeNodeSprites);
 const searchWorker = vi.mocked(searchPoe2TimelessJewelsInWorker);
 const transformBuild = vi.fn((update: (value: Build) => Build) => { build = update(build); });
 const writeText = vi.fn<(value: string) => Promise<void>>();
@@ -71,6 +78,7 @@ let build: Build;
 let locale: Locale;
 let tree: PassiveTreeData;
 let dataset: TimelessJewelDataset;
+let spriteManifest: TreeNodeSpriteManifest;
 let allocatedNotableId: number;
 let props: Poe2TimelessJewelFinderModalProps;
 
@@ -155,6 +163,7 @@ beforeAll(() => {
   registerTreeData(tree);
   registerTreeData(hydrateCompactTree(fixture<CompactTreePayload>('poe2-tree-0_5.json')));
   dataset = fixture<TimelessJewelDataset>('poe2-timeless-jewels.json');
+  spriteManifest = fixture<TreeNodeSpriteManifest>('sprites/poe2-tree-sprites.json');
   allocatedNotableId = dataset.poe2SolverByTree!['1_0']!.sockets[String(socketNodeId)]!.candidates[0]!;
 });
 
@@ -170,6 +179,7 @@ beforeEach(() => {
   build.tree.allocatedNodeIds = [tree.classStartNodeIds[build.classId]!, allocatedNotableId];
   registerTimelessJewelData('poe2', dataset);
   loadMetadata.mockResolvedValue(dataset);
+  loadSprites.mockResolvedValue(spriteManifest);
   writeText.mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { clipboard: { writeText } });
   vi.stubGlobal('document', { activeElement: null, addEventListener: vi.fn(), removeEventListener: vi.fn() });
@@ -251,21 +261,85 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     expect(render().field('search-btn').props.disabled).toBe(true);
   });
 
-  it('hydrates an equipped Undying Hate unless the caller specifies an initial jewel', async () => {
+  it('shows localized modifier stat lines and official game icons in Obsidian Black-Gold theme on presets, selected rows, and all-effects browser', async () => {
+    locale = 'zh-CN';
+    props.initialConqueror = 'Vorana';
+    const view = await mounted();
+    const modalHtml = view.html();
+    // Uses Scheme A Obsidian & Champagne Gold tokens with zero leftover violet classes
+    expect(modalHtml).toContain('bg-[var(--plate)]');
+    expect(modalHtml).toContain('pob-panel');
+    expect(modalHtml).toContain('pob-primary');
+    expect(modalHtml).not.toContain('violet-');
+    // Conqueror keystone preview renders its official Kalguur keystone game icon
+    expect(renderToStaticMarkup(view.field('keystone-preview'))).toContain('poe2-timeless-icons.jpg');
+
+    // Preset card visibly shows both the official game icon and localized stat effects right on the button
+    const presetHtml = renderToStaticMarkup(view.field('preset-kalguur_notable35'));
+    expect(presetHtml).toContain('自然精力');
+    expect(presetHtml).toContain('能量护盾');
+    expect(presetHtml).toContain('poe2-timeless-icons.jpg');
+
+    // Selecting the preset shows both official icon and full localized stat effects on the selected row too
+    await view.click('preset-kalguur_notable35');
+    const selectedView = render();
+    const selectedRowHtml = renderToStaticMarkup(selectedView.field('selected-mod-kalguur_notable35'));
+    expect(selectedRowHtml).toContain('自然精力');
+    expect(selectedRowHtml).toContain('能量护盾');
+    expect(selectedRowHtml).toContain('poe2-timeless-icons.jpg');
+
+    // Browse-all toggle shows all 37 Kalguur effects and lets the user pick another without closing
+    await selectedView.click('browse-all-mods-btn');
+    const browsing = render();
+    expect(browsing.byId('mod-option-kalguur_notable1')).toBeDefined();
+    await browsing.click('mod-option-kalguur_notable1');
+    const afterPick = render();
+    expect(afterPick.byId('selected-mod-kalguur_notable1')).toBeDefined();
+    expect(afterPick.byId('mod-option-kalguur_notable1')).toBeDefined();
+
+    // Advanced weights panel stays tucked away until expanded, then reveals weight/minCount/minScore
+    expect(afterPick.byId('min-score')).toBeUndefined();
+    await afterPick.click('advanced-toggle');
+    const advanced = render();
+    expect(advanced.byId('min-score')).toBeDefined();
+    expect(advanced.byId('weight-kalguur_notable35')).toBeDefined();
+    expect(advanced.byId('mincount-kalguur_notable35')).toBeDefined();
+  });
+
+  it('hydrates an equipped Undying Hate in effects mode without hijacking full-seed search, and opens exact mode on demand or explicit seed', async () => {
     const item = createPoe2TimelessJewelItem({
       jewelKey: 'undyingHate', seed: 12345, conqueror: 'Kurgal', desecratedOverrideNames: ['Spiritkeeper', 'Kingslayer'],
     });
     build = equipPoe2TimelessFinderItem(build, socketNodeId, item);
     const hydrated = await mounted();
+    expect(hydrated.field('mode-effects').props['aria-pressed']).toBe(true);
     expect(hydrated.field('jewel-select').props.value).toBe('undyingHate');
     expect(hydrated.field('conqueror-select').props.value).toBe('Kurgal');
-    expect(hydrated.field('exact-seed').props.value).toBe('12345');
     const overrides = listPoe2DesecratedOverrideOptions('en', tree.version);
     expect(hydrated.field('override-0').props.value).toBe(overrides.find(option => option.nameEn === 'Spiritkeeper')?.id);
     expect(hydrated.field('override-1').props.value).toBe(overrides.find(option => option.nameEn === 'Kingslayer')?.id);
 
+    // Searching in effects mode scans ALL seeds (exactSeed: undefined) instead of silently locking to #12345
+    searchWorker.mockResolvedValueOnce([match(9999)]);
+    await hydrated.click('preset-abyss_notable_7');
+    await render().click('search-btn');
+    expect(searchWorker.mock.calls[0]?.[1]).toMatchObject({
+      jewelKey: 'undyingHate',
+      conqueror: 'Kurgal',
+      exactSeed: undefined,
+    });
+
+    // Clicking "Inspect Equipped Seed" switches to exact mode with #12345 pre-filled
+    await render().click('inspect-equipped-btn');
+    const exactHydrated = render();
+    expect(exactHydrated.field('mode-exact').props['aria-pressed']).toBe(true);
+    expect(exactHydrated.field('exact-seed').props.value).toBe('12345');
+
+    // Explicit initialExactSeed (e.g. Workshop handoff) opens directly in exact mode
+    hooks.slots = [];
     props = { ...props, initialJewelKey: 'heroicTragedy', initialConqueror: 'Olroth', initialExactSeed: 4321 };
-    const explicit = render();
+    const explicit = await mounted();
+    expect(explicit.field('mode-exact').props['aria-pressed']).toBe(true);
     expect(explicit.field('jewel-select').props.value).toBe('heroicTragedy');
     expect(explicit.field('exact-seed').props.value).toBe('4321');
     expect(explicit.byId('override-trade-note')).toBeUndefined();
@@ -273,10 +347,15 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     expect(readSocketedJewel()).toMatchObject({ seed: 4321, conqueror: 'Olroth' });
   });
 
-  it('runs the search with chosen notables and a weighted preset and equips the result', async () => {
-    searchWorker.mockResolvedValue([match(1234)]);
+  it('runs the search with chosen notables and a weighted preset, renders matched summary pills, and equips the result', async () => {
+    const heroMatch: Poe2TimelessLiveMatch = {
+      ...match(1234),
+      matchedCounts: { kalguur_notable35: 3 },
+      totalMatchedNotables: 3,
+    };
+    searchWorker.mockResolvedValue([heroMatch]);
     const view = await mounted();
-    expect(view.html()).toContain('Add a target modifier or enter an exact seed');
+    expect(view.html()).toContain('Pick at least one desired notable effect below');
     await view.click('search-btn');
     expect(searchWorker).not.toHaveBeenCalled();
     await view.click('scope-all');
@@ -295,6 +374,8 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     }, 'en', expect.any(AbortSignal), 30_000);
     const result = render();
     expect(result.byId('result-1234')).toBeDefined();
+    expect(renderToStaticMarkup(result.field('matched-summary-1234'))).toContain('Natural Energies');
+    expect(renderToStaticMarkup(result.field('matched-summary-1234'))).toContain('×3');
     const html = result.html();
     for (const fragment of ['DPS +12.5%', 'EHP -3%', 'Life +40', 'Str +3', 'Dex -2', 'Int +4', 'View Notable Changes']) {
       expect(html).toContain(fragment);
@@ -370,10 +451,11 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     expect(readSocketedJewel()).toMatchObject({ seed: 4321, conqueror: 'Medved' });
   });
 
-  it('rejects invalid seeds and handles timeout, retry, cancellation, and unmount', async () => {
+  it('rejects invalid seeds in exact mode and handles timeout, retry, cancellation, and unmount', async () => {
     props.initialConqueror = 'Vorana';
     const view = await mounted();
-    view.change('exact-seed', '8001');
+    await view.click('mode-exact');
+    render().change('exact-seed', '8001');
     expect(render().field('apply-seed-btn').props.disabled).toBe(true);
     expect(render().html()).toContain('Enter a whole-number seed');
     render().change('exact-seed', '100');

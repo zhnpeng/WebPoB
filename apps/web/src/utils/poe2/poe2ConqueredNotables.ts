@@ -16,6 +16,7 @@ export interface Poe2TimelessPassive {
   statsZh?: string[];
   statsZhTw?: string[];
   aliases?: string[];
+  icon?: string;
 }
 
 // Projected from poe2-timeless-jewels.json (id, dn, dnZh, dnZhTw, sd, dnZhAliases).
@@ -100,7 +101,7 @@ const fallback: [string, string, string, string, string[], string[]?][] = [
   ["abyss_notable_30","Barbed Allegiance","带刺忠诚","帶刺忠誠",["+0.5% to Thorns Critical Hit Chance per 50 Tribute","2% increased Thorns damage per 10 Tribute"]],
 ];
 
-type PassiveRecord = { id: string; dn: string; dnZh?: string; dnZhTw?: string; dnZhAliases?: string[]; sd: string[] };
+type PassiveRecord = { id: string; dn: string; dnZh?: string; dnZhTw?: string; dnZhAliases?: string[]; sd: string[]; icon?: string };
 
 function notableJewelType(id?: string) {
   if (id?.startsWith('kalguur_notable')) return 'Heroic Tragedy';
@@ -125,6 +126,7 @@ function makeCatalog(dataset?: TimelessJewelDataset | null) {
     return addToIndex({
       id, en: row?.dn || en, zhCn: row?.dnZh || zhCn, zhTw: row?.dnZhTw || zhTw,
       stats: row?.sd?.length ? row.sd : stats, aliases,
+      ...(row?.icon ? { icon: row.icon } : {}),
     }, aliases);
   });
   const officialOverrides = new Map(
@@ -140,6 +142,7 @@ function makeCatalog(dataset?: TimelessJewelDataset | null) {
       stats: [...(row?.sd ?? option.stats)],
       statsZh: [...(row?.sdZh ?? option.statsZh)],
       statsZhTw: [...(row?.sdZhTw ?? option.statsZhTw)],
+      icon: row?.icon ?? 'AbyssIntNotable',
     }, [option.id, option.en, option.zhCn, option.zhTw]);
   });
   return {
@@ -248,12 +251,24 @@ const conquerorIds: Record<string, string> = {
   Tecrod: 'abyss_keystone_4', Ulaman: 'abyss_keystone_5',
 };
 
+const conquerorFallbackIcons: Record<string, string> = {
+  Vorana: 'KalguuranStrKeystone',
+  Medved: 'KalguuranDexKeystone',
+  Olroth: 'KalguuranIntKeystone',
+  Amanamu: 'AmanamusDefiance',
+  Kulemak: 'KulemaksSovereignty',
+  Kurgal: 'KurgasAmbition',
+  Tecrod: 'TecrodsBrutality',
+  Ulaman: 'UlamansVision',
+};
+
 interface KeystoneRecord {
   keystoneId: string;
   name: string;
   nameZh?: string;
   nameZhTw?: string;
   stats: string[];
+  icon?: string;
 }
 
 function buildKeystoneTable(official: KeystoneRecord[]) {
@@ -262,10 +277,12 @@ function buildKeystoneTable(official: KeystoneRecord[]) {
     const base = getCatalog().entries.find(p => p.id === id)!;
     const entry = official.find(row => row.keystoneId === id);
     const stats: string[] = entry?.stats ?? base.stats;
+    const icon = entry?.icon ?? base.icon ?? conquerorFallbackIcons[conqueror];
     return [`${jewel}:${conqueror}`.toLowerCase(), {
       nameEn: entry?.name ?? base.en, nameZh: entry?.nameZh ?? base.zhCn, nameZhTw: entry?.nameZhTw ?? base.zhTw,
       stats, statsZh: stats.map(s => localizePoe2TimelessStat(s, 'zh-CN')),
       statsZhTw: stats.map(s => localizePoe2TimelessStat(s, 'zh-TW')),
+      ...(icon ? { icon } : {}),
     }];
   }));
 }

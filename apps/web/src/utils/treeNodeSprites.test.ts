@@ -17,6 +17,7 @@ import {
   resolveNodeSpriteDrawPlan,
   resolvePoe2AttributeChoiceIconIds,
   resolveSocketedJewelArtKey,
+  resolveTimelessIconCssStyle,
   shouldRenderNodeSpritesAtZoom,
   type SpriteRect,
   type TreeNodeSpriteManifest,
@@ -585,5 +586,56 @@ describe('Official Passive Tree Node Sprite Manifests (PoE 1 & PoE 2)', () => {
     for (const reagentId of poe1Unique) {
       expect(resolveAnointOilArtKey(p1, reagentId), `missing PoE 1 oil icon for ${reagentId}`).not.toBeNull();
     }
+  });
+
+  it('ships all 15 official PoE 2 Timeless Jewel passive icons and resolves replaced node sprite draw plans & CSS styles', () => {
+    const p2 = readManifest('poe2');
+    const sheetPath = path.join(PUBLIC_DATA, p2.sheets.timelessIcons ?? '');
+    expect(p2.sheets.timelessIcons).toBe('sprites/poe2-timeless-icons.jpg');
+    expect(fs.existsSync(sheetPath)).toBe(true);
+    expect(Object.keys(p2.timelessActiveIcons ?? {})).toHaveLength(15);
+    expect(Object.keys(p2.timelessInactiveIcons ?? {})).toHaveLength(15);
+    expect(p2.timelessSheetSize?.w).toBeGreaterThan(100);
+
+    const expectedKeys = [
+      'KalguuranStrKeystone', 'KalguuranDexKeystone', 'KalguuranIntKeystone',
+      'KalguuranStrNotable', 'KalguuranDexNotable', 'KalguuranIntNotable',
+      'AmanamusDefiance', 'KulemaksSovereignty', 'KurgasAmbition', 'TecrodsBrutality', 'UlamansVision',
+      'AbyssStrNotable', 'AbyssDexNotable', 'AbyssIntNotable', 'AbyssJewelNode',
+    ];
+    for (const key of expectedKeys) {
+      expect(p2.timelessActiveIcons?.[key], `missing active timeless icon ${key}`).toBeDefined();
+      expect(p2.timelessInactiveIcons?.[key], `missing inactive timeless icon ${key}`).toBeDefined();
+      const css = resolveTimelessIconCssStyle(p2, key, 28);
+      expect(css?.backgroundImage).toContain('poe2-timeless-icons.jpg');
+      expect(css?.width).toBe(28);
+      expect(css?.height).toBe(28);
+    }
+
+    const image = { complete: true, naturalWidth: 510, naturalHeight: 312 } as HTMLImageElement;
+    vi.mocked(getCachedArtImage).mockReturnValue(image);
+    const sampleNotable = { id: 28267, kind: 'notable' as const };
+    // Replaced without timelessIconKey still returns null (backward compatible)
+    expect(resolveNodeSpriteDrawPlan({
+      manifest: p2, treeVersion: '1_0', node: sampleNotable, state: 'allocated', replaced: true,
+    })).toBeNull();
+    // Replaced WITH timelessIconKey renders official active/inactive Timeless icon + metallic frame
+    const activePlan = resolveNodeSpriteDrawPlan({
+      manifest: p2, treeVersion: '1_0', node: sampleNotable, state: 'allocated', replaced: true, timelessIconKey: 'AbyssStrNotable',
+    });
+    const inactivePlan = resolveNodeSpriteDrawPlan({
+      manifest: p2, treeVersion: '1_0', node: sampleNotable, state: 'unallocated', replaced: true, timelessIconKey: 'AbyssStrNotable',
+    });
+    expect(activePlan?.icon).toMatchObject({
+      sx: p2.timelessActiveIcons!.AbyssStrNotable!.x,
+      sy: p2.timelessActiveIcons!.AbyssStrNotable!.y,
+      sw: p2.timelessActiveIcons!.AbyssStrNotable!.w,
+      sh: p2.timelessActiveIcons!.AbyssStrNotable!.h,
+    });
+    expect(activePlan?.frame).toBeDefined();
+    expect(inactivePlan?.icon).toMatchObject({
+      sx: p2.timelessInactiveIcons!.AbyssStrNotable!.x,
+      sy: p2.timelessInactiveIcons!.AbyssStrNotable!.y,
+    });
   });
 });

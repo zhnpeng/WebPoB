@@ -26,6 +26,8 @@ import {
   getPoe2ActiveAllocatedNodeSet,
   listPoe2FinderSocketOptions,
   listPoe2TimelessRadiusNotables,
+  resolveInitialPoe2FinderMode,
+  summarizePoe2TimelessMatchedEffects,
 } from './poe2TimelessFinderHelpers';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -140,6 +142,37 @@ describe('PoE 2 Timeless Jewel Finder Helpers', () => {
       }),
     ).toEqual({ allowed: true, effectiveMinTotalWeight: 0, overriddenMinimum: 3 });
 
+    // Mode-aware guards: effects mode ignores remembered exactSeed; exact mode requires exactSeed
+    expect(resolveInitialPoe2FinderMode(undefined)).toBe('effects');
+    expect(resolveInitialPoe2FinderMode(123)).toBe('exact');
+    expect(
+      evaluatePoe2TimelessSearchGuard({
+        mode: 'effects',
+        jewelKey: 'heroicTragedy',
+        desired: [],
+        minimum: 0,
+        exactSeed: '12345',
+      }),
+    ).toEqual({ allowed: false, reason: 'missing_desired_mods' });
+    expect(
+      evaluatePoe2TimelessSearchGuard({
+        mode: 'exact',
+        jewelKey: 'heroicTragedy',
+        desired: [],
+        minimum: 0,
+        exactSeed: '',
+      }),
+    ).toEqual({ allowed: false, reason: 'missing_exact_seed' });
+    expect(
+      evaluatePoe2TimelessSearchGuard({
+        mode: 'exact',
+        jewelKey: 'heroicTragedy',
+        desired: [],
+        minimum: 5,
+        exactSeed: '1234',
+      }),
+    ).toEqual({ allowed: true, effectiveMinTotalWeight: 0, overriddenMinimum: 5 });
+
     const [ht, uh] = listPoe2TimelessFinderJewels('en', dataset);
     expect(canApplyExactPoe2TimelessSeed(ht, 'Vorana', '100')).toBe(true);
     expect(canApplyExactPoe2TimelessSeed(ht, 'any', '100')).toBe(false);
@@ -151,6 +184,17 @@ describe('PoE 2 Timeless Jewel Finder Helpers', () => {
     expect(filterPoe2TimelessMods(mods, '能量护盾').some(m => m.id === 'kalguur_notable35')).toBe(true);
     expect(filterPoe2TimelessMods(mods, '焦土').some(m => m.id === 'kalguur_notable1')).toBe(true);
     expect(filterPoe2TimelessMods(mods, 'scorched fire').some(m => m.id === 'kalguur_notable1')).toBe(true);
+
+    const summary = summarizePoe2TimelessMatchedEffects(
+      { matchedCounts: { kalguur_notable35: 3, kalguur_notable16: 1, kalguur_notable1: 0 } },
+      mods,
+      ['kalguur_notable35', 'kalguur_notable16'],
+    );
+    expect(summary.map(p => [p.passiveId, p.count, p.requested])).toEqual([
+      ['kalguur_notable35', 3, true],
+      ['kalguur_notable16', 1, true],
+    ]);
+    expect(summary[0]!.statLines.length).toBeGreaterThan(0);
   });
 
   it('equips found PoE 2 Timeless Jewels with path allocation, historic limit enforcement, and in-place ID reuse', () => {

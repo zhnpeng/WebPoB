@@ -33,6 +33,9 @@ export interface TreeNodeSpriteManifest {
   jewelArt?: Record<string, SpriteRect>;
   oilArt?: Record<string, SpriteRect>;
   oilSheetSize?: { w: number; h: number };
+  timelessActiveIcons?: Record<string, SpriteRect>;
+  timelessInactiveIcons?: Record<string, SpriteRect>;
+  timelessSheetSize?: { w: number; h: number };
 }
 
 export type NodeVisualState = 'allocated' | 'canAllocate' | 'unallocated';
@@ -186,7 +189,12 @@ function getCircularAtlas(
   }
   const seen = new Set<string>();
   ctx.fillStyle = '#0b0f19';
-  for (const icons of [manifest.activeIcons, manifest.inactiveIcons]) {
+  for (const icons of [
+    manifest.activeIcons,
+    manifest.inactiveIcons,
+    manifest.timelessActiveIcons ?? {},
+    manifest.timelessInactiveIcons ?? {},
+  ]) {
     for (const { s, x, y, w, h } of Object.values(icons)) {
       if (s !== sheetKey) continue;
       const key = `${x},${y},${w},${h}`;
@@ -360,17 +368,26 @@ export function resolveNodeSpriteDrawPlan(params: {
   node: Pick<PassiveNode, 'id' | 'kind' | 'ascendancyId' | 'isQuestReward' | 'variantEffects'>;
   selectedVariantEffectId?: string | number;
   state: NodeVisualState;
-  /** Replaced passives have effective art unavailable in the base-tree catalog. */
+  /** Replaced passives have effective art unavailable in the base-tree catalog unless `timelessIconKey` is provided. */
   replaced?: boolean;
+  /** Optional official Timeless passive icon key (e.g. `AbyssStrNotable`, `AmanamusDefiance`, `AbyssJewelNode`). */
+  timelessIconKey?: string;
   attributeChoice?: AttributeChoice;
   treeNodes?: AttributeNodes;
   masteryConnected?: boolean;
   socketedJewel?: Pick<Item, 'name' | 'baseName'> | null;
   onSheetReady?: () => void;
 }): NodeSpriteDrawPlan | null {
-  const { manifest, treeVersion, node, state, replaced = false, masteryConnected = false, socketedJewel, onSheetReady } = params;
+  const { manifest, treeVersion, node, state, replaced = false, timelessIconKey, masteryConnected = false, socketedJewel, onSheetReady } = params;
   // Node IDs can be reused; share sprites only across explicitly supported versions.
-  if (!manifest || !(manifest.treeVersion === treeVersion || manifest.supportedVersions?.includes(treeVersion)) || replaced || node.kind === 'start') return null;
+  if (
+    !manifest ||
+    !(manifest.treeVersion === treeVersion || manifest.supportedVersions?.includes(treeVersion)) ||
+    (replaced && !timelessIconKey) ||
+    node.kind === 'start'
+  ) {
+    return null;
+  }
 
   const revision = getArtImageCacheRevision();
   if (revision !== spriteImageRevision) {
@@ -389,7 +406,7 @@ export function resolveNodeSpriteDrawPlan(params: {
   if (node.kind !== 'jewel' && !isQuest) {
     plans = spritePlans.get(manifest);
     if (!plans) spritePlans.set(manifest, plans = new Map());
-    planKey = `${treeVersion}|${node.id}|${node.kind}|${node.ascendancyId ?? ''}|${state}|${attrOverrideIcon ?? params.attributeChoice ?? ''}|${masteryConnected ? 1 : 0}`;
+    planKey = `${treeVersion}|${node.id}|${node.kind}|${node.ascendancyId ?? ''}|${state}|${timelessIconKey ?? ''}|${attrOverrideIcon ?? params.attributeChoice ?? ''}|${masteryConnected ? 1 : 0}`;
     const cached = plans.get(planKey);
     if (cached) return cached;
   }
@@ -435,13 +452,21 @@ export function resolveNodeSpriteDrawPlan(params: {
   } else {
     overrideIcon = attrOverrideIcon;
   }
-  const iconId = overrideIcon ?? manifest.versionNodeIcons?.[treeVersion]?.[String(node.id)] ?? manifest.nodeIcons[String(node.id)];
-  const iconRect =
-    iconId !== undefined
-      ? state === 'allocated'
-        ? manifest.activeIcons[iconId] ?? manifest.inactiveIcons[iconId]
-        : manifest.inactiveIcons[iconId] ?? manifest.activeIcons[iconId]
-      : undefined;
+  let iconRect: SpriteRect | undefined;
+  if (timelessIconKey) {
+    iconRect =
+      state === 'allocated'
+        ? manifest.timelessActiveIcons?.[timelessIconKey] ?? manifest.timelessInactiveIcons?.[timelessIconKey]
+        : manifest.timelessInactiveIcons?.[timelessIconKey] ?? manifest.timelessActiveIcons?.[timelessIconKey];
+  } else {
+    const iconId = overrideIcon ?? manifest.versionNodeIcons?.[treeVersion]?.[String(node.id)] ?? manifest.nodeIcons[String(node.id)];
+    iconRect =
+      iconId !== undefined
+        ? state === 'allocated'
+          ? manifest.activeIcons[iconId] ?? manifest.inactiveIcons[iconId]
+          : manifest.inactiveIcons[iconId] ?? manifest.activeIcons[iconId]
+        : undefined;
+  }
   // Quest and mastery art already has its own alpha silhouette.
   const icon = resolveSlice(manifest, iconRect, onSheetReady, !isQuest);
 
@@ -500,6 +525,35 @@ export function resolveAnointOilCssStyle(
     backgroundImage: `url("${url}")`,
     backgroundPosition: `-${(rect.x * scaleX).toFixed(2)}px -${(rect.y * scaleY).toFixed(2)}px`,
     backgroundSize: `${(manifest.oilSheetSize.w * scaleX).toFixed(2)}px ${(manifest.oilSheetSize.h * scaleY).toFixed(2)}px`,
+    width: displayPx,
+    height: displayPx,
+  };
+}
+
+/**
+ * Computes crisp CSS sprite-sheet styles for rendering an official PoE 2 Timeless passive icon
+ * (Kalguur / Abyssal notable, keystone, or Tribute node) at `displayPx x displayPx`.
+ */
+export function resolveTimelessIconCssStyle(
+  manifest: TreeNodeSpriteManifest | null,
+  iconKey: string | undefined,
+  displayPx = 28,
+  inactive = false,
+): OilSpriteCssStyle | null {
+  if (!manifest?.timelessSheetSize || !iconKey) return null;
+  const rect = inactive
+    ? manifest.timelessInactiveIcons?.[iconKey] ?? manifest.timelessActiveIcons?.[iconKey]
+    : manifest.timelessActiveIcons?.[iconKey] ?? manifest.timelessInactiveIcons?.[iconKey];
+  if (!rect) return null;
+  const sheetRel = manifest.sheets[rect.s];
+  if (!sheetRel) return null;
+  const url = resolveVersionedDataUrl('/data', sheetRel, getDataManifest());
+  const scaleX = displayPx / rect.w;
+  const scaleY = displayPx / rect.h;
+  return {
+    backgroundImage: `url("${url}")`,
+    backgroundPosition: `-${(rect.x * scaleX).toFixed(2)}px -${(rect.y * scaleY).toFixed(2)}px`,
+    backgroundSize: `${(manifest.timelessSheetSize.w * scaleX).toFixed(2)}px ${(manifest.timelessSheetSize.h * scaleY).toFixed(2)}px`,
     width: displayPx,
     height: displayPx,
   };

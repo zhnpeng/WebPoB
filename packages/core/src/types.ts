@@ -377,6 +377,7 @@ export interface Poe2TimelessDesecratedOverride {
   sd: string[];
   sdZh: string[];
   sdZhTw: string[];
+  icon?: string;
 }
 
 export interface Poe2TimelessSocketMeta {

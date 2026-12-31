@@ -19,6 +19,7 @@ import {
   type Poe2TimelessFinderJewel,
   type Poe2TimelessFinderJewelId,
   type Poe2TimelessFinderSocket,
+  type Poe2TimelessSeedMatch,
 } from '@webpob/calc';
 import { parseItemText } from '@webpob/codec';
 import { getTimelessJewelData, getTreeForGame } from '@webpob/data';
@@ -51,9 +52,56 @@ export interface Poe2TimelessRadiusNotable {
   allocated: boolean;
 }
 
+export type Poe2TimelessFinderMode = 'effects' | 'exact';
+
 export type Poe2TimelessSearchGuardResult =
   | { allowed: true; effectiveMinTotalWeight: number; overriddenMinimum?: number }
-  | { allowed: false; reason: 'missing_desired_mods' | 'no_positive_weight_for_minimum' };
+  | { allowed: false; reason: 'missing_desired_mods' | 'no_positive_weight_for_minimum' | 'missing_exact_seed' };
+
+export interface Poe2TimelessMatchedSummaryPill {
+  passiveId: string;
+  displayName: string;
+  count: number;
+  statLines: string[];
+  icon?: string;
+  requested: boolean;
+}
+
+export function resolveInitialPoe2FinderMode(initialExactSeed?: number): Poe2TimelessFinderMode {
+  return initialExactSeed !== undefined ? 'exact' : 'effects';
+}
+
+export function summarizePoe2TimelessMatchedEffects(
+  match: Pick<Poe2TimelessSeedMatch, 'matchedCounts'>,
+  mods: readonly Poe2SearchableTimelessMod[],
+  requestedPassiveIds: readonly string[],
+): Poe2TimelessMatchedSummaryPill[] {
+  const modById = new Map(mods.map(mod => [mod.id, mod]));
+  const requestedSet = new Set(requestedPassiveIds);
+  const pills: Poe2TimelessMatchedSummaryPill[] = [];
+
+  for (const [passiveId, count] of Object.entries(match.matchedCounts)) {
+    if (!Number.isFinite(count) || count <= 0) continue;
+    if (requestedSet.size > 0 && !requestedSet.has(passiveId)) continue;
+    const mod = modById.get(passiveId);
+    if (!mod) continue;
+    pills.push({
+      passiveId,
+      displayName: mod.displayName,
+      count,
+      statLines: mod.statLines,
+      ...(mod.icon ? { icon: mod.icon } : {}),
+      requested: requestedSet.has(passiveId),
+    });
+  }
+
+  return pills.sort(
+    (a, b) =>
+      Number(b.requested) - Number(a.requested) ||
+      b.count - a.count ||
+      a.displayName.localeCompare(b.displayName),
+  );
+}
 
 export function getPoe2ActiveAllocatedNodeSet(build: Build): Set<number> {
   return new Set<number>([
@@ -177,6 +225,7 @@ export function listPoe2TimelessRadiusNotables(
 }
 
 export function evaluatePoe2TimelessSearchGuard(params: {
+  mode?: Poe2TimelessFinderMode;
   jewelKey: Poe2TimelessFinderJewelId;
   desired: ReadonlyArray<{ passiveId: string; weight: number; minCount: number }>;
   minimum: number;
@@ -185,7 +234,16 @@ export function evaluatePoe2TimelessSearchGuard(params: {
   requireDesecratedOverrideOnTarget?: boolean;
 }): Poe2TimelessSearchGuardResult {
   const safeMin = Number.isFinite(params.minimum) ? params.minimum : 0;
-  if (params.exactSeed.trim()) {
+  if (params.mode === 'exact') {
+    if (!params.exactSeed.trim()) {
+      return { allowed: false, reason: 'missing_exact_seed' };
+    }
+    if (!params.desired.length && safeMin > 0) {
+      return { allowed: true, effectiveMinTotalWeight: 0, overriddenMinimum: safeMin };
+    }
+    return { allowed: true, effectiveMinTotalWeight: safeMin };
+  }
+  if (params.mode !== 'effects' && params.exactSeed.trim()) {
     if (!params.desired.length && safeMin > 0) {
       return { allowed: true, effectiveMinTotalWeight: 0, overriddenMinimum: safeMin };
     }

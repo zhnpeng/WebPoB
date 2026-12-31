@@ -19,6 +19,8 @@ export interface TimelessNodeAnnotation {
   newNameEn?: string;
   newNameZh?: string;
   newNameZhTw?: string;
+  /** Optional official game sprite icon key for replaced PoE 2 Timeless passives. */
+  iconKey?: string;
   /** Canonical English stats added or replacing the node's original stats. */
   stats: string[];
   /** Optional pre-localized Simplified Chinese stats. */

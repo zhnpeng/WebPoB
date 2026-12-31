@@ -2856,6 +2856,9 @@ export function PassiveTreeCanvas() {
               replaced: build.game === 'poe2' && timelessAnn
                 ? timelessAnn.mode === 'replace'
                 : timelessAnn?.mode === 'replace' || Boolean(activeNodeOverrides?.[node.id]),
+              timelessIconKey: build.game === 'poe2' && timelessAnn?.mode === 'replace'
+                ? timelessAnn.iconKey
+                : undefined,
               node,
               attributeChoice: chosenAttr,
               selectedVariantEffectId: node.isQuestReward && isAllocatedNode ? build.tree.masteryEffects[node.id] : undefined,

@@ -113,6 +113,7 @@ export interface Poe2TimelessFinderConqueror {
   keystoneName: string;
   stats: string[];
   tradeStatId: string;
+  icon?: string;
 }
 
 export interface Poe2TimelessFinderJewel {
@@ -146,6 +147,7 @@ export interface Poe2SearchableTimelessMod {
   statLines: string[];
   weight: number;
   searchText: string;
+  icon?: string;
 }
 
 export interface Poe2DesecratedOverrideOption {
@@ -157,6 +159,7 @@ export interface Poe2DesecratedOverrideOption {
   displayName: string;
   statLines: string[];
   searchText: string;
+  icon?: string;
 }
 
 export interface Poe2TimelessDesiredMod {
@@ -194,6 +197,7 @@ export interface Poe2TimelessNotableChange {
   passiveId: string;
   replacementName: string;
   stats: string[];
+  icon?: string;
   source: 'conquered' | 'desecrated_override';
   overrideSlot?: 1 | 2;
   matchedPassiveId?: string;
@@ -208,6 +212,7 @@ export interface Poe2TimelessDesecratedOverrideHit {
   overrideId: string;
   overrideName: string;
   stats: string[];
+  icon?: string;
 }
 
 export interface Poe2TimelessSeedMatch {
@@ -247,6 +252,7 @@ interface LegionPassiveRow {
   dnZhTw?: string;
   dnZhAliases?: string[];
   sd: string[];
+  icon?: string;
 }
 
 interface ConquerorKeystoneRow {
@@ -256,6 +262,7 @@ interface ConquerorKeystoneRow {
   nameZh?: string;
   nameZhTw?: string;
   stats: string[];
+  icon?: string;
 }
 
 interface SocketSeedTable {
@@ -393,6 +400,7 @@ export function listPoe2TimelessFinderJewels(
         keystoneName,
         stats,
         tradeStatId: POE2_TIMELESS_TRADE_STAT_IDS[conquerorId]!,
+        ...(row?.icon ? { icon: row.icon } : {}),
       };
     });
     return {
@@ -519,6 +527,7 @@ export function listPoe2SearchableTimelessMods(
       statLines,
       weight: entry.weight,
       searchText: toSimplifiedZh(searchParts.join(' ')).toLowerCase(),
+      ...(row.icon ? { icon: row.icon } : {}),
     });
   }
   return mods;
@@ -562,6 +571,7 @@ export function listPoe2DesecratedOverrideOptions(
       displayName,
       statLines,
       searchText,
+      ...(ov.icon ? { icon: ov.icon } : {}),
     };
   });
 }
@@ -1460,6 +1470,7 @@ export function searchPoe2TimelessJewelSeeds(params: Poe2TimelessSeedSearchParam
           passiveId: ov.id,
           replacementName: loc.name,
           stats: loc.stats,
+          ...(ov.icon ? { icon: ov.icon } : {}),
           source: 'desecrated_override',
           overrideSlot: slot,
         });
@@ -1487,6 +1498,7 @@ export function searchPoe2TimelessJewelSeeds(params: Poe2TimelessSeedSearchParam
         passiveId: poolEntry.id,
         replacementName: loc.name,
         stats: loc.stats,
+        ...(passiveRow.icon ? { icon: passiveRow.icon } : {}),
         source: 'conquered',
         ...(isDesiredPoolIdx[pIdx] ? { matchedPassiveId: poolEntry.id } : {}),
       });
@@ -1517,6 +1529,7 @@ export function searchPoe2TimelessJewelSeeds(params: Poe2TimelessSeedSearchParam
           overrideId: ov.id,
           overrideName: loc.name,
           stats: loc.stats,
+          ...(ov.icon ? { icon: ov.icon } : {}),
         });
       };
       pushHit(1, row.ovIdx1);

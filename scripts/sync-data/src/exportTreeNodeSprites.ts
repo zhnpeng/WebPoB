@@ -39,6 +39,12 @@ interface TreeNodeSpriteManifest {
   oilArt?: Record<string, SpriteRect>;
   /** Natural pixel dimensions of the `oils` sprite sheet for crisp CSS background-size scaling. */
   oilSheetSize?: { w: number; h: number };
+  /** Official PoE 2 Timeless Jewel (Kalguur / Abyssal) active passive icons keyed by DDS basename. */
+  timelessActiveIcons?: Record<string, SpriteRect>;
+  /** Official PoE 2 Timeless Jewel (Kalguur / Abyssal) inactive passive icons keyed by DDS basename. */
+  timelessInactiveIcons?: Record<string, SpriteRect>;
+  /** Natural pixel dimensions of the `timelessIcons` sprite sheet for crisp CSS background-size scaling. */
+  timelessSheetSize?: { w: number; h: number };
 }
 
 interface RgbaImage {
@@ -1114,6 +1120,7 @@ export function exportPoe2(options?: {
 
     // 4. Decode and pack PoE 2 1_0 campaign quest reward icons, discs, and choice numbers before publishing any files.
     const questPacked = questPlan ? packPoe2QuestRewards(treeDir, treeJson, questPlan, tmpDir) : null;
+    const timelessPacked = packPoe2TimelessIcons(treeDir, treeJson);
 
     const manifestPath = path.join(outSpritesDir, 'poe2-tree-sprites.json');
     const { actBytes, inactBytes, framesBytes, poe2OilsBytes, questBytes } = publishStagedSpriteOutputs(
@@ -1162,6 +1169,9 @@ export function exportPoe2(options?: {
           questB = applyPoe2QuestRewards(manifest, questPlan, questPacked.packed, stagedQuest);
           moves.push({ stagedPath: stagedQuest, finalPath: path.join(outDataDir, manifest.sheets.questRewards!) });
         }
+        const stagedTimeless = path.join(stageDir, 'poe2-timeless-icons.jpg');
+        applyPoe2TimelessIcons(manifest, timelessPacked.names, timelessPacked.packed, stagedTimeless);
+        moves.push({ stagedPath: stagedTimeless, finalPath: path.join(outDataDir, manifest.sheets.timelessIcons!) });
         fs.writeFileSync(stagedManifest, JSON.stringify(manifest));
         // Always commit the manifest last so readers never see a manifest referencing missing sheets.
         moves.push({ stagedPath: stagedManifest, finalPath: manifestPath });
@@ -1184,6 +1194,112 @@ export function exportPoe2(options?: {
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+}
+
+const POE2_TIMELESS_ICON_SPECS: ReadonlyArray<{ sheet: string; cellSize: number; keys: readonly string[] }> = [
+  {
+    sheet: 'legion_128_128_BC1.dds.zst',
+    cellSize: 64,
+    keys: [
+      'Art/2DArt/SkillIcons/passives/KalguuranStrKeystone.dds',
+      'Art/2DArt/SkillIcons/passives/KalguuranDexKeystone.dds',
+      'Art/2DArt/SkillIcons/passives/KalguuranIntKeystone.dds',
+      'Art/2DArt/SkillIcons/passives/KalguuranStrNotable.dds',
+      'Art/2DArt/SkillIcons/passives/KalguuranDexNotable.dds',
+      'Art/2DArt/SkillIcons/passives/KalguuranIntNotable.dds',
+      'Art/2DArt/SkillIcons/passives/AmanamusDefiance.dds',
+      'Art/2DArt/SkillIcons/passives/KulemaksSovereignty.dds',
+      'Art/2DArt/SkillIcons/passives/KurgasAmbition.dds',
+      'Art/2DArt/SkillIcons/passives/TecrodsBrutality.dds',
+      'Art/2DArt/SkillIcons/passives/UlamansVision.dds',
+      'Art/2DArt/SkillIcons/passives/AbyssStrNotable.dds',
+      'Art/2DArt/SkillIcons/passives/AbyssDexNotable.dds',
+      'Art/2DArt/SkillIcons/passives/AbyssIntNotable.dds',
+    ],
+  },
+  {
+    sheet: 'legion_64_64_BC1.dds.zst',
+    cellSize: 44,
+    keys: [
+      'Art/2DArt/SkillIcons/passives/AbyssJewelNode.dds',
+    ],
+  },
+];
+
+function timelessIconBasename(rawPath: string): string {
+  return path.basename(rawPath).replace(/\.dds$/i, '');
+}
+
+function packPoe2TimelessIcons(treeDir: string, rawTree: RawPoe2Tree) {
+  const items: PackItem[] = [];
+  const names: string[] = [];
+  for (const spec of POE2_TIMELESS_ICON_SPECS) {
+    const filePath = path.join(treeDir, spec.sheet);
+    const coords = rawTree.ddsCoords[spec.sheet];
+    if (!fs.existsSync(filePath) || !coords) {
+      throw new Error(`Missing PoE 2 legion icon sheet ${spec.sheet}`);
+    }
+    const decoded = readBc1Sheet(filePath, coords);
+    for (const key of spec.keys) {
+      const img = decoded.get(key);
+      if (!img) throw new Error(`Missing PoE 2 timeless icon ${key} in ${spec.sheet}`);
+      const name = timelessIconBasename(key);
+      const act = resizeBilinear(img.rgba, img.width, img.height, spec.cellSize, spec.cellSize);
+      const inact = desaturateAndDim(act);
+      names.push(name);
+      items.push({ id: `act:${name}`, width: spec.cellSize, height: spec.cellSize, rgba: act });
+      items.push({ id: `inact:${name}`, width: spec.cellSize, height: spec.cellSize, rgba: inact });
+    }
+  }
+  return { names, packed: shelfPack(items, 'timelessIcons', 512, 2) };
+}
+
+function applyPoe2TimelessIcons(
+  manifest: TreeNodeSpriteManifest,
+  names: readonly string[],
+  packed: ReturnType<typeof shelfPack>,
+  stageSheetPath: string,
+): number {
+  const active: Record<string, SpriteRect> = {};
+  const inactive: Record<string, SpriteRect> = {};
+  for (const name of names) {
+    active[name] = packed.rects[`act:${name}`]!;
+    inactive[name] = packed.rects[`inact:${name}`]!;
+  }
+  manifest.sheets.timelessIcons = 'sprites/poe2-timeless-icons.jpg';
+  manifest.timelessActiveIcons = active;
+  manifest.timelessInactiveIcons = inactive;
+  manifest.timelessSheetSize = { w: packed.width, h: packed.height };
+  return encodeRgba(packed.rgba, packed.width, packed.height, stageSheetPath, 'jpg');
+}
+
+/** Augment the versioned catalog without regenerating the legacy BC1/JPEG sheets. */
+export function exportPoe2TimelessIcons(options?: { oracleRoot?: string; outDataDir?: string }): void {
+  const oracleRoot = options?.oracleRoot ? path.resolve(options.oracleRoot) : ORACLE_ROOT;
+  const outDataDir = options?.outDataDir ? path.resolve(options.outDataDir) : OUT_DATA;
+  const outSpritesDir = path.join(outDataDir, 'sprites');
+  const manifestPath = path.join(outSpritesDir, 'poe2-tree-sprites.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as TreeNodeSpriteManifest;
+  if (manifest.game !== 'poe2' || manifest.treeVersion !== '1_0') {
+    throw new Error('Timeless icon artwork requires the PoE 2 1_0 sprite catalog');
+  }
+  const treeDir = path.join(oracleRoot, '.cache/upstream-pob2/src/TreeData/1_0');
+  const rawTree = JSON.parse(fs.readFileSync(path.join(treeDir, 'tree.json'), 'utf8')) as RawPoe2Tree;
+  const { names, packed } = packPoe2TimelessIcons(treeDir, rawTree);
+  const bytes = publishStagedSpriteOutputs(outSpritesDir, (stageDir) => {
+    const stagedSheet = path.join(stageDir, 'poe2-timeless-icons.jpg');
+    const stagedManifest = path.join(stageDir, 'poe2-tree-sprites.json');
+    const sheetBytes = applyPoe2TimelessIcons(manifest, names, packed, stagedSheet);
+    fs.writeFileSync(stagedManifest, JSON.stringify(manifest));
+    return {
+      moves: [
+        { stagedPath: stagedSheet, finalPath: path.join(outDataDir, manifest.sheets.timelessIcons!) },
+        { stagedPath: stagedManifest, finalPath: manifestPath },
+      ],
+      result: sheetBytes,
+    };
+  });
+  console.log(`PoE 2 timeless icons: ${names.length} active + ${names.length} inactive sprites, ${packed.width}x${packed.height}, ${bytes} bytes`);
 }
 
 /** Augment the versioned catalog without regenerating the legacy BC1/JPEG sheets. */
@@ -1223,6 +1339,7 @@ export function exportPoe2QuestRewards(options?: { oracleRoot?: string; outDataD
 
 function main() {
   if (process.argv.includes('--poe2-quest-rewards')) return exportPoe2QuestRewards();
+  if (process.argv.includes('--poe2-timeless-icons')) return exportPoe2TimelessIcons();
   exportPoe1();
   exportPoe2();
 }
