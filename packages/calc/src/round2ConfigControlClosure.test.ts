@@ -154,11 +154,24 @@ describe('Combat configuration', () => {
     expect(calculateBuild(fixture('poe2', line, { multiplierLifeSpentRecently: 800 })).defence.lifeRegen - base).toBe(100);
   });
 
-  it('scales projectile hit DPS for each pierced enemy', () => {
-    const line = 'Projectiles deal 15% increased Damage with Hits for each Pierced Enemy';
-    const base = calculateBuild(fixture('poe2', line)).offence.hitDps;
-    expect(base).toBeGreaterThan(0);
-    expect(calculateBuild(fixture('poe2', line, { multiplierPiercedCount: 4 })).offence.hitDps / base).toBeCloseTo(1.6);
+  it('scales projectile hit DPS & crit chance for each pierce, honoring skillPierceCount and clamping to PierceCount', () => {
+    const line =
+      'Projectiles Pierce 2 additional Targets\n+100% Surpassing chance to Pierce a target\nProjectiles deal 15% increased Damage with Hits for each time they have Pierced\nProjectiles have 50% increased Critical Hit chance for each time they have Pierced';
+    const base = calculateBuild(fixture('poe2', line)).offence;
+    expect(base.hitDps).toBeGreaterThan(0);
+    // Max PierceCount = 2 + 100/100 = 3; skillPierceCount=4 clamps to 3 (+45% hit damage, +150% crit chance)
+    const pierced3 = calculateBuild(fixture('poe2', line, { skillPierceCount: 4 })).offence;
+    const expected3 = calculateBuild(
+      fixture('poe2', '45% increased Projectile Damage\n150% increased Projectile Critical Hit Chance'),
+    ).offence;
+    expect(pierced3.hitDps).toBeCloseTo(expected3.hitDps, 2);
+    expect(pierced3.critChance).toBeCloseTo(expected3.critChance, 2);
+    // Legacy multiplierPiercedCount alias remains supported when <= max PierceCount
+    const legacy2 = calculateBuild(fixture('poe2', line, { multiplierPiercedCount: 2 })).offence;
+    const expected2 = calculateBuild(
+      fixture('poe2', '30% increased Projectile Damage\n100% increased Projectile Critical Hit Chance'),
+    ).offence;
+    expect(legacy2.hitDps).toBeCloseTo(expected2.hitDps, 2);
   });
 
   it.each([
@@ -177,16 +190,32 @@ describe('Combat configuration', () => {
 });
 
 describe('Combat modifier flags', () => {
-  it('uses the lowest enemy elemental resistance for a parsed modifier', () => {
+  it('uses the lowest enemy elemental resistance inside Presence and disables Sacred Flame outside Presence', () => {
     const build = fixture('poe2');
     Object.assign(build.config, { enemyFireResist: 50, enemyColdResist: 10, enemyLightningResist: 30 });
     const base = calculateBuild(build);
-    build.config.customMods = 'Enemies in your Presence Resist Elemental Damage based on their Lowest Resistance';
-    const active = calculateBuild(build);
-    const fireResistance = (result: typeof active) => result.breakdowns.find(b => b.label === 'Fire Penetration & Enemy Res')?.note;
+    build.items.sceptre = {
+      id: 'sceptre',
+      name: 'Sacred Flame',
+      baseName: 'Shrine Sceptre',
+      slotType: 'Weapon 1',
+      rarity: 'UNIQUE',
+      quality: 0,
+      implicits: [],
+      explicits: ['Enemies in your Presence Resist Elemental Damage based on their Lowest Resistance'],
+    };
+    build.equipped['Weapon 1'] = 'sceptre';
+    const inPresence = calculateBuild(build);
+    const fireResistance = (result: typeof inPresence) =>
+      result.breakdowns.find(b => b.label === 'Fire Penetration & Enemy Res')?.note;
     expect(fireResistance(base)).toContain('Effective 50%');
-    expect(fireResistance(active)).toContain('Effective 10%');
-    expect(active.offence.hitDps / base.offence.hitDps).toBeCloseTo(0.9 / 0.5);
+    expect(fireResistance(inPresence)).toContain('Effective 10%');
+    expect(inPresence.offence.hitDps / base.offence.hitDps).toBeCloseTo(0.9 / 0.5);
+    // At distance 100 (> 40 PresenceRadius), Sacred Flame stops applying
+    build.config.rawInputs = { enemyDistance: 100 };
+    const outOfPresence = calculateBuild(build);
+    expect(fireResistance(outOfPresence)).toContain('Effective 50%');
+    expect(outOfPresence.offence.hitDps).toBeCloseTo(base.offence.hitDps, 2);
   });
 
   it('prevents lucky crits with the parsed Maligaro modifier in PoE 2', () => {

@@ -1599,6 +1599,30 @@ export function computeGroupOffence(
   skillDb.setMultiplier('ChainMax', chainMax);
   skillDb.setStat('ChainRemaining', chainRemaining);
   skillDb.setMultiplier('ChainRemaining', chainRemaining);
+  const isProjectileForPierce = (flags & ModFlag.Projectile) !== 0;
+  const maxPierceCount =
+    !isProjectileForPierce || skillDb.flag('CannotPierce', flags, kwFlags)
+      ? 0
+      : skillDb.flag('PierceAllTargets', flags, kwFlags) || groupEnemyDb.flag('AlwaysPierceSelf')
+        ? 100
+        : Math.max(
+            0,
+            skillDb.sum('BASE', 'PierceCount', flags, kwFlags) +
+              (build.game === 'poe2' ? skillDb.sum('BASE', 'PierceChance', flags, kwFlags) / 100 : 0),
+          );
+  const rawConfiguredPierce = Number(
+    build.config.rawInputs?.skillPierceCount ??
+      build.config.rawInputs?.multiplierPiercedCount ??
+      build.config.rawInputs?.multiplierEnemyPiercedCount ??
+      0,
+  );
+  const configuredPiercedCount =
+    Math.max(0, Number.isFinite(rawConfiguredPierce) ? rawConfiguredPierce : 0) +
+    skillDb.sum('BASE', 'PiercedCount', flags, kwFlags);
+  const effPiercedCount = Math.max(0, Math.min(maxPierceCount, configuredPiercedCount));
+  skillDb.setStat('PiercedCount', effPiercedCount);
+  skillDb.setMultiplier('PiercedCount', effPiercedCount);
+  skillDb.setCondition('StatThreshold:PiercedCount:1', effPiercedCount >= 1);
   if (build.game === 'poe2' && activeDef.id === 'poe2_arc' && skillDb.flag('GemlingQuality')) {
     skillDb.addMod({ name: 'Damage', type: 'MORE', value: Math.trunc(Math.max(0, activeQuality) * 0.15),
       flags: ModFlag.Projectile, keywordFlags: 0, source: 'Arc alternate quality',

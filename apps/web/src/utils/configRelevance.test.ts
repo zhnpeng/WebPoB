@@ -138,7 +138,7 @@ describe('Smart Config combat signals', () => {
   it('renders the four PoE 2 controls and writes bounded numbers and booleans', () => {
     const build = createEmptyBuild('poe2');
     build.config.rawInputs = {
-      multiplierLifeSpentRecently: 200, multiplierPiercedCount: 5, conditionEnemyPinned: true, conditionEnemyDazed: true,
+      multiplierLifeSpentRecently: 200, skillPierceCount: 5, conditionEnemyPinned: true, conditionEnemyDazed: true,
     };
     mockStore.build = build;
     mockStore.calc = calculateBuild(build);
@@ -158,11 +158,19 @@ describe('Smart Config combat signals', () => {
       expect(transform(build).config.rawInputs).toEqual({ ...build.config.rawInputs, [key]: expected });
     };
     checkEdit('life-spent-recently', 'multiplierLifeSpentRecently', { value: '100001' }, 100000);
-    checkEdit('pierced-count', 'multiplierPiercedCount', { value: '51' }, 50);
-    checkEdit('pierced-count', 'multiplierPiercedCount', { value: '7.9' }, 7);
+    checkEdit('pierced-count', 'skillPierceCount', { value: '51' }, 50);
+    checkEdit('pierced-count', 'skillPierceCount', { value: '7.9' }, 7);
     checkEdit('life-spent-recently', 'multiplierLifeSpentRecently', { value: '-1' }, 0);
     checkEdit('enemy-pinned', 'conditionEnemyPinned', { checked: false }, false);
     checkEdit('enemy-dazed', 'conditionEnemyDazed', { checked: false }, false);
+    const drillneckBuild = createEmptyBuild('poe2');
+    drillneckBuild.items.quiver = {
+      id: 'quiver', name: 'Drillneck', baseName: 'Penetrating Quiver', slotType: 'Weapon 2',
+      rarity: 'UNIQUE', quality: 0, implicits: ['+100% Surpassing chance to Pierce a target'],
+      explicits: ['Projectiles deal 64% increased Damage with Hits for each time they have Pierced'],
+    };
+    drillneckBuild.equipped['Weapon 2'] = 'quiver';
+    expect(analyzeConfigRelevance(drillneckBuild, null, { relevantOnly: true }).byId.multiplierPiercedCount?.visible).toBe(true);
     const poe1 = analyzeConfigRelevance({ ...build, game: 'poe1' }, null, { relevantOnly: false });
     for (const id of ['multiplierLifeSpentRecently', 'multiplierPiercedCount', 'enemyPinned', 'enemyDazed']) {
       expect(poe1.byId[id], id).toBeUndefined();

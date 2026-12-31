@@ -1755,6 +1755,7 @@ export function evaluateSpecialUniqueGearMechanics(
           flags: 0,
           keywordFlags: 0,
           source: src,
+          ...(game === 'poe2' ? { tags: [{ type: 'Condition' as const, var: 'EnemyInPresence' }] } : {}),
         });
         appliedSources.push(src);
         continue;

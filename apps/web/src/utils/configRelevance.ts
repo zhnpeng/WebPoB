@@ -1598,9 +1598,9 @@ export function analyzeConfigRelevance(
   pushControl({
     id: 'multiplierPiercedCount', section: 'buffsAndAilments', game: 'poe2',
     labelEn: '# of Pierced Enemies', labelZhCn: '投射物已穿透敌人数', labelZhTw: '投射物已穿透敵人數',
-    keywords: ['PiercedCount', 'pierce', 'pierced', '穿透', '穿透敌人', '穿透敵人'],
-    mechanicallyRelevant: /(?:for\s+each|per)\s+pierced\s+enemy|piercedcount|每穿透一[名个個]敌人|每穿透一[名個]敵人|穿透敌人数|穿透敵人數/i.test(sig.corpus),
-    isCustomized: Number(raw.multiplierPiercedCount ?? 0) > 0,
+    keywords: ['skillPierceCount', 'PiercedCount', 'pierce', 'pierced', 'drillneck', 'times pierced', '穿透', '穿透敌人', '穿透敵人', '穿透次数', '穿透次數', '穿心'],
+    mechanicallyRelevant: /(?:for\s+each|per)\s+(?:pierced\s+enemy|enemy\s+pierced|time\s+they(?:'ve|\s+have)\s+pierced)|piercedcount|\bpierce\s+(?:i|iii|1|3)\b|穿透后|穿透後|每穿透|每次穿透|穿透敌人数|穿透敵人數|穿透次数|穿透次數/i.test(sig.corpus),
+    isCustomized: Number(raw.skillPierceCount ?? raw.multiplierPiercedCount ?? raw.multiplierEnemyPiercedCount ?? 0) > 0,
   });
   pushControl({
     id: 'enemyPinned', section: 'buffsAndAilments', game: 'poe2',

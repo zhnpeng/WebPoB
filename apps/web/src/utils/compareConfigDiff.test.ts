@@ -10,6 +10,7 @@ describe("reference combat configuration audit", () => {
   ] as const)("localizes PoE 2 raw combat inputs in %s", (locale, prefix, labelIndex) => {
     const controls = [
       ["multiplierLifeSpentRecently", 200, ["近期消耗的生命", "Life spent recently", "近期消耗的生命"]],
+      ["skillPierceCount", 4, ["已穿透敌人数", "Pierced enemies", "已穿透敵人數"]],
       ["multiplierPiercedCount", 5, ["已穿透敌人数", "Pierced enemies", "已穿透敵人數"]],
       ["conditionEnemyPinned", true, ["敌人被定身", "Enemy pinned", "敵人被定身"]],
       ["conditionEnemyDazed", true, ["敌人处于恍惚", "Enemy dazed", "敵人處於恍惚"]],

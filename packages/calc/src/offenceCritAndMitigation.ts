@@ -606,8 +606,14 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
   let dominantPacketStatNames: string[] = ['Damage'];
   const enemyResistByType: Partial<Record<DamageType, number>> = {};
   // Actor routing strips the Enemy prefix from parsed modifiers on the enemy.
-  const enemyResistLowestElement = Boolean(uniqueGearResult?.enemyResistLowestElement ||
-    skillDb.flag('EnemyResistLowestElement') || groupEnemyDb.flag('ResistLowestElement', flags, kwFlags));
+  // In PoE 2, Sacred Flame ("Enemies in your Presence...") is gated by `Condition:EnemyInPresence` on `skillDb`,
+  // so `uniqueGearResult.enemyResistLowestElement` must also respect `EnemyInPresence`.
+  const enemyResistLowestElement = Boolean(
+    (uniqueGearResult?.enemyResistLowestElement &&
+      (build.game !== 'poe2' || Boolean(skillDb.getEvalContext().conditions.EnemyInPresence))) ||
+      skillDb.flag('EnemyResistLowestElement') ||
+      groupEnemyDb.flag('ResistLowestElement', flags, kwFlags),
+  );
   const effectiveEnemyResistByType: Partial<Record<DamageType, number>> = {};
   const resistModeByType: Partial<
     Record<DamageType, 'normal' | 'ignored' | 'crit_ignored' | 'inverted' | 'lowest' | 'highest'>

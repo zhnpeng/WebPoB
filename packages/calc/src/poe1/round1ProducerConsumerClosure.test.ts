@@ -80,6 +80,23 @@ describe('Round 1 calculation producer and consumer closure', () => {
     expect(equipped.offence.critChance).toBe(expected.offence.critChance);
     expect(withMods(build, 'Mana is increased by 50% of Overcapped Lightning Resistance').defence.mana)
       .toBe(withMods(fixture(), '20% increased maximum Mana').defence.mana);
+    // Foulborn Choir of the Storm: "Mana is increased by 1% per 4% Overcapped Lightning Resistance"
+    const foulborn100 = fixture();
+    foulborn100.config.customMods = '+235% to Lightning Resistance';
+    equip(foulborn100, 'Amulet', {
+      name: 'Foulborn Choir of the Storm', rarity: 'UNIQUE',
+      explicits: ['Mana is increased by 1% per 4% Overcapped Lightning Resistance'],
+    });
+    expect(calculateBuild(foulborn100).defence.mana)
+      .toBe(withMods(fixture(), '25% increased maximum Mana').defence.mana);
+    const foulborn11 = fixture();
+    foulborn11.config.customMods = '+146% to Lightning Resistance';
+    equip(foulborn11, 'Amulet', {
+      name: 'Foulborn Choir of the Storm', rarity: 'UNIQUE',
+      explicits: ['Mana is increased by 1% per 4% Overcapped Lightning Resistance'],
+    });
+    expect(calculateBuild(foulborn11).defence.mana)
+      .toBe(withMods(fixture(), '2% increased maximum Mana').defence.mana);
   });
 
   it('scales Energy Shield by effective capped Spell Block or whole 5% steps', () => {
@@ -187,11 +204,12 @@ describe('Round 1 calculation producer and consumer closure', () => {
     build.activeWeaponSet = 2;
     const plain = calculateBuild(build);
     expect(withMods(build, '+2 to maximum Mana per 5% Quality').defence.mana).toBe(plain.defence.mana + 8);
-    const pierced = 'Projectiles deal 10% increased Damage for each time they have pierced';
+    const pierced = 'Projectiles Pierce 4 additional Targets\nProjectiles deal 10% increased Damage for each time they have pierced';
     expect(withMods(build, pierced).offence.averageHit).toBe(plain.offence.averageHit);
-    build.config.rawInputs = { multiplierEnemyPiercedCount: 3 };
+    build.config.rawInputs = { skillPierceCount: 3 };
     expect(withMods(build, pierced).offence.averageHit).toBe(withMods(build, '30% increased Projectile Damage').offence.averageHit);
-    expect(withMods(build, pierced).offence.averageHit).toBeGreaterThan(plain.offence.averageHit);
+    build.config.rawInputs = { skillPierceCount: 9 };
+    expect(withMods(build, pierced).offence.averageHit).toBe(withMods(build, '40% increased Projectile Damage').offence.averageHit);
   });
 
   it.each(['Recoup Energy Shield instead of Life', 'Damage taken Recouped as Life is instead Recouped as Energy Shield',

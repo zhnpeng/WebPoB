@@ -118,6 +118,7 @@ const rawLabels = new Map<string, [string, string, string]>([
   ["conditionUsedManaFlaskInPast8Sec", ["过去 8 秒使用过魔力药剂", "Used Mana Flask in past 8s", "過去 8 秒使用過魔力藥劑"]],
   ["conditionLeechedRecently", ["近期进行过偷取", "Leeched recently", "近期曾進行偷取"]],
   ["multiplierLifeSpentRecently", ["近期消耗的生命", "Life spent recently", "近期消耗的生命"]],
+  ["skillPierceCount", ["已穿透敌人数", "Pierced enemies", "已穿透敵人數"]],
   ["multiplierPiercedCount", ["已穿透敌人数", "Pierced enemies", "已穿透敵人數"]],
   ["multiplierCombo", ["连击数", "Combo count", "連擊數"]],
   ["multiplierNearbyEnemies", ["周围敌人数量", "Nearby enemies", "附近敵人數量"]],

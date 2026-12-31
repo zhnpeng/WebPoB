@@ -1550,6 +1550,16 @@ export function buildToPobXml(build: Build): string {
         setNum('conditionStationary', cfg.rawInputs.multiplierStationarySeconds as number);
         continue;
       }
+      if (
+        (key === 'multiplierPiercedCount' || key === 'multiplierEnemyPiercedCount') &&
+        typeof value === 'number' &&
+        Number.isFinite(value)
+      ) {
+        if (cfg.rawInputs.skillPierceCount === undefined) {
+          setNum('skillPierceCount', value);
+        }
+        continue;
+      }
       if (poe2 && POE2_RAW_COUNT_INPUTS.has(key)) {
         const count = typeof value === 'number' || (typeof value === 'string' && value.trim()) ? Number(value) : NaN;
         if (count >= 0) setNum(key, count);

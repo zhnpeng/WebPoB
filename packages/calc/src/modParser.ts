@@ -540,6 +540,16 @@ const COMMON_PRE_RULES: ParserRule[] = [
     ],
   },
   {
+    pattern: /^(?:Maximum )?Mana is increased by (\d+)% per (\d+)% Overcapped Lightning Resistance$/i,
+    build: (m, src) => [
+      mkMod('ManaIncreasedByOvercappedLightningRes', 'FLAG', true, src),
+      {
+        ...mkMod('Mana', 'INC', Number(m[1]), src),
+        tags: [{ type: 'PerStat', stat: 'LightningResistOverCap', div: Math.max(1, Number(m[2])) }],
+      },
+    ],
+  },
+  {
     pattern: /^Maximum Mana is increased by Overcapped Lightning Resistance(?: \(%\))?(?:(?:,| and) (Critical Strike Chance is increased by Overcapped Lightning Resistance)(?: \(%\))?)?$/i,
     build: (m, src) => [
       mkMod('ManaIncreasedByOvercappedLightningRes', 'FLAG', true, src),

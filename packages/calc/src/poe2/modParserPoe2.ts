@@ -1104,9 +1104,11 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('ValourPerGloryConsumed', 'BASE', Number(m[1]) / Number(m[2]), src)] },
   { pattern: /^Gain Guard for (\d+) seconds equal to (\d+)% of Damage Blocked$/i,
     build: (m, src) => [mkMod('GuardFromDamageBlocked', 'BASE', Number(m[2]), src), mkMod('GuardOnBlockDuration', 'BASE', Number(m[1]), src)] },
-  { pattern: /^Projectiles deal (\d+)% increased Damage( with Hits)? for each (?:time they have pierced|Pierced Enemy)$/i,
+  { pattern: /^Projectiles deal (\d+)% increased Damage( with Hits)? for each (?:time they(?:'ve| have) pierced|Pierced Enemy|Enemy Pierced)$/i,
     build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Projectile, m[2] ? KeywordFlag.Hit : 0), tags: [{ type: 'PerStat', stat: 'PiercedCount', div: 1 }] }] },
-  { pattern: /^Projectiles have (\d+)% increased Critical Damage Bonus for each time they have pierced$/i,
+  { pattern: /^Projectiles have (\d+)% increased Critical (?:Hit|Strike) chance for each (?:time they(?:'ve| have) pierced|Pierced Enemy|Enemy Pierced)$/i,
+    build: (m, src) => [{ ...mkMod('CritChance', 'INC', Number(m[1]), src, ModFlag.Projectile), tags: [{ type: 'PerStat', stat: 'PiercedCount', div: 1 }] }] },
+  { pattern: /^Projectiles have (\d+)% increased Critical Damage Bonus for each (?:time they(?:'ve| have) pierced|Pierced Enemy|Enemy Pierced)$/i,
     build: (m, src) => [{ ...mkMod('CritDamageBonusInc', 'INC', Number(m[1]), src, ModFlag.Projectile), tags: [{ type: 'PerStat', stat: 'PiercedCount', div: 1 }] }] },
   { pattern: /^Non-Persistent Area Fire Skills are Detonators$/i,
     build: (_, src) => [mkMod('NonPersistentAreaFireSkillsAreDetonators', 'FLAG', true, src)] },
@@ -5663,8 +5665,13 @@ const rules: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('BlockChanceIsLucky', 'FLAG', true, src)],
   },
   {
-    pattern: /^(?:Enemies in your Presence Resist Elemental Damage based on their Lowest (?:Elemental )?Resistance|Enemy Elemental Resistances are equal to their lowest Elemental Resistance)$/i,
-    build: (_, src) => [mkMod('EnemyResistLowestElement', 'FLAG', true, src)],
+    pattern: /^(?:(Enemies in your Presence) Resist Elemental Damage based on their Lowest (?:Elemental )?Resistance|Enemy Elemental Resistances are equal to their lowest Elemental Resistance)$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('EnemyResistLowestElement', 'FLAG', true, src),
+        ...(m[1] ? { tags: [{ type: 'Condition' as const, var: 'EnemyInPresence' }] } : {}),
+      },
+    ],
   },
   {
     pattern: /^Allies in your Presence Regenerate (\d+(?:\.\d+)?)% of their Maximum Life per second$/i,

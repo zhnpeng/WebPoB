@@ -49,13 +49,37 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
     );
   });
 
-  it.each([
-    'Enemies in your Presence Resist Elemental Damage based on their Lowest Resistance',
-    'Enemy Elemental Resistances are equal to their lowest Elemental Resistance',
-  ])('parses %s using the Sacred Flame equipment flag', line => {
-    expect(parseModLine(line, 'Sacred Flame', { game: 'poe2' })).toEqual([
+  it('parses Sacred Flame and unconditional lowest-resistance lines with Presence gating', () => {
+    expect(
+      parseModLine(
+        'Enemies in your Presence Resist Elemental Damage based on their Lowest Resistance',
+        'Sacred Flame',
+        { game: 'poe2' },
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'EnemyResistLowestElement',
+        type: 'FLAG',
+        value: true,
+        tags: [{ type: 'Condition', var: 'EnemyInPresence' }],
+      }),
+    ]);
+    expect(
+      parseModLine(
+        'Enemy Elemental Resistances are equal to their lowest Elemental Resistance',
+        'Sacred Flame',
+        { game: 'poe2' },
+      ),
+    ).toEqual([
       expect.objectContaining({ name: 'EnemyResistLowestElement', type: 'FLAG', value: true }),
     ]);
+    expect(
+      parseModLine(
+        'Enemy Elemental Resistances are equal to their lowest Elemental Resistance',
+        'Sacred Flame',
+        { game: 'poe2' },
+      )[0]?.tags,
+    ).toBeUndefined();
   });
 
   describe('P0 PoE 2 Keystones', () => {

@@ -2011,8 +2011,19 @@ export function ConfigTab() {
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{controlLabel('multiplierPiercedCount')}</span>
                 <input type="number" min={0} max={50} step={1} data-testid="config-poe2-pierced-count"
-                  value={nonNegativeInteger(raw.multiplierPiercedCount ?? 0)}
-                  onChange={e => setRawNum('multiplierPiercedCount', Math.min(50, nonNegativeInteger(e.target.value)))}
+                  value={nonNegativeInteger(raw.skillPierceCount ?? raw.multiplierPiercedCount ?? raw.multiplierEnemyPiercedCount ?? 0)}
+                  onChange={e => {
+                    const next = Math.min(50, nonNegativeInteger(e.target.value));
+                    transformBuild(cur => {
+                      const nextRaw: NonNullable<BuildConfig['rawInputs']> = {
+                        ...cur.config.rawInputs,
+                        skillPierceCount: next,
+                      };
+                      delete nextRaw.multiplierPiercedCount;
+                      delete nextRaw.multiplierEnemyPiercedCount;
+                      return { ...cur, config: { ...cur.config, rawInputs: nextRaw } };
+                    });
+                  }}
                   className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
               </label>
             )}

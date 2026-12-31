@@ -619,8 +619,13 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   } = input;
   publishCombinedAttributes(db);
   db.setStat('ItemQuality', Math.max(0, activeWeapons.main?.quality ?? 0));
-  const piercedCount = Number(cfg.rawInputs?.multiplierPiercedCount ?? cfg.rawInputs?.multiplierEnemyPiercedCount ?? 0);
-  db.setStat('PiercedCount', Math.max(0, piercedCount || 0));
+  const piercedCount = Number(
+    cfg.rawInputs?.skillPierceCount ??
+      cfg.rawInputs?.multiplierPiercedCount ??
+      cfg.rawInputs?.multiplierEnemyPiercedCount ??
+      0,
+  );
+  db.setStat('PiercedCount', Math.max(0, Number.isFinite(piercedCount) ? piercedCount : 0));
   const configuredStats = db.getEvalContext().stats;
   db.setStat('Rampage', configCount(cfg, 'multiplierRampage') ?? configCount(cfg, 'multiplierRampageKills') ?? configuredStats.Rampage ?? 0);
   db.setStat('ManaSpentRecently', configCount(cfg, 'multiplierManaSpentRecently') ?? configuredStats.ManaSpentRecently ?? 0);
@@ -1287,6 +1292,15 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   const effEnemyDist = Number.isFinite(rawCfgEnemyDist) && rawCfgEnemyDist >= 0 ? rawCfgEnemyDist : 20;
   db.setStat('EnemyDistance', effEnemyDist);
   db.setMultiplier('enemyDistance', effEnemyDist);
+  if (build.game === 'poe2') {
+    const initPresenceRadius =
+      (40 + db.sum('BASE', 'PresenceRadius')) *
+      Math.max(0, 1 + db.sum('INC', 'PresenceRadius') / 100) *
+      db.more('PresenceRadius');
+    const initInPresence = initPresenceRadius >= effEnemyDist;
+    db.setCondition('EnemyInPresence', initInPresence);
+    auraEnemyDb.setCondition('EnemyInPresence', initInPresence);
+  }
   if (shieldLocalArmour > 0) db.setStat('ShieldArmour', shieldLocalArmour);
   if (shieldLocalEvasion > 0) db.setStat('ShieldEvasion', shieldLocalEvasion);
   const treatAsFrozen = build.game === 'poe2' && db.flag('TreatElectrocutedAsFrozen') &&
