@@ -400,10 +400,13 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       const spiritToLife = skillDb.sum('BASE', 'LifeReservePercentPerSpirit');
       if (!inactiveReason && spiritToLife > 0) {
         inactiveReason = 'converted_to_life';
-        const eff = Math.max(-100, skillDb.sum('INC', ['LifeReservationEfficiency', 'ReservationEfficiency'], flags));
+        // Conversion changes the resource, but retains skill-type efficiency
+        // (e.g. Efficient Inscriptions on a Blasphemy meta gem).
+        const lifeEfficiency = efficiencyNames.map(name => name === 'SpiritReservationEfficiency' ? 'LifeReservationEfficiency' : name);
+        const eff = Math.max(-100, skillDb.sum('INC', lifeEfficiency, flags, keywords) + altEfficiency);
         convertedLifePct = Math.round((baseFlat + basePercent) * spiritToLife * multiplier *
           (1 + skillDb.sum('INC', ['LifeReserved', 'Reserved'], flags) / 100) * skillDb.more(['LifeReserved', 'Reserved'], flags) /
-          (1 + eff / 100) / skillDb.more(['LifeReservationEfficiency', 'ReservationEfficiency'], flags) * 100) / 100;
+          (1 + eff / 100) / skillDb.more(lifeEfficiency, flags, keywords) * 100) / 100;
       }
       lifePercent += convertedLifePct;
       if (!inactiveReason && (multiplier === 0 || freeBase && baseFlat === 0 && basePercent === 0 || count <= freeCount)) inactiveReason = 'no_reservation';

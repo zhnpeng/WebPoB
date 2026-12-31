@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { importBuildFromCode } from '@webpob/codec';
 import { hydrateCompactTree, registerBaseItems, registerGemsData, registerTreeData } from '@webpob/data';
 import { deflateSync } from 'node:zlib';
+import { isSkillGroupValidForActiveWeaponSet } from './skillGroupEligibility.js';
 import { calculateBuild } from './engine.js';
 
 beforeAll(() => {
@@ -22,6 +23,19 @@ function buildFor(id: string) {
   return importBuildFromCode(deflateSync(fixture.xml).toString('base64url')).build;
 }
 
+// Pounce's secondary mark requires a Talisman. Keep the observer on the
+// same set so automatic weapon selection cannot swap away from the mark.
+function markBuild(id: string) {
+  const build = buildFor(id);
+  build.items.talisman = { id: 'talisman', name: 'Familial Talisman', baseName: 'Familial Talisman',
+    slotType: 'Weapon 1', rarity: 'NORMAL', quality: 0, implicits: [], explicits: [] };
+  build.equipped['Weapon 1'] = 'talisman';
+  // Perfect Strike in the original club benchmark cannot attack with a Talisman.
+  build.skills[0]!.weaponSets = [1];
+  build.skills[0]!.gems = [{ instanceId: 'observer', gemId: 'poe2_wolfshred', level: 20, quality: 0, enabled: true }];
+  return build;
+}
+
 describe('PoE 2 Warrior damage mechanics', () => {
   it('scales the equipped weapon’s added damage with maximum Mana', () => {
     const build = buildFor('weapon_mana_damage');
@@ -38,11 +52,22 @@ describe('PoE 2 Warrior damage mechanics', () => {
   });
 
   it('uses the available mark slot for the highest-priority Mark', () => {
-    const build = buildFor('mark_priority');
+    const build = markBuild('mark_priority');
     const marked = calculateBuild(build);
     expect(marked.offence.offenceSummary?.dominantEnemyDamageTakenPct ?? 0).toBe(0);
     build.skills[1]!.enabled = false;
     expect(calculateBuild(build).offence.offenceSummary?.dominantEnemyDamageTakenPct).toBe(18);
+  });
+
+  it('accepts a detached mark only while no competing source is equipped', () => {
+    const build = markBuild('mark_priority');
+    const mark = build.skills[1]!;
+    mark.gems[0]!.fromItem = true;
+    expect(isSkillGroupValidForActiveWeaponSet(build, mark)).toBe(true);
+    build.items.swap = { id: 'swap', name: 'Example', baseName: 'Wooden Club', slotType: 'Weapon 1 Swap',
+      rarity: 'NORMAL', quality: 0, implicits: ["Grants Skill: Level 20 Sniper's Mark"], explicits: [] };
+    build.equipped['Weapon 1 Swap'] = 'swap';
+    expect(isSkillGroupValidForActiveWeaponSet(build, mark)).toBe(false);
   });
 
   it('applies a supported limit-exempt Hex alongside a regular Hex', () => {
@@ -69,9 +94,11 @@ describe('PoE 2 Warrior damage mechanics', () => {
   });
 
   it('rounds Predator’s Mark effect before multiplying by the companion limit', () => {
-    const build = buildFor('predators_mark_companion');
+    const build = markBuild('predators_mark_companion');
     const companion = build.skills.find((group) => group.gems.some((gem) => gem.gemId === 'poe2_hyenacackle'))!;
     companion.gems[0]!.fromItem = true;
+    expect(isSkillGroupValidForActiveWeaponSet(build, companion)).toBe(true);
+    expect(isSkillGroupValidForActiveWeaponSet(build, { ...companion, source: 'Item:missing' })).toBe(false);
     expect(calculateBuild(build).offence.offenceSummary?.dominantEnemyDamageTakenPct).toBe(24);
     build.config.customMods = '20% increased Effect of your Marks';
     expect(calculateBuild(build).offence.offenceSummary?.dominantEnemyDamageTakenPct).toBe(32);

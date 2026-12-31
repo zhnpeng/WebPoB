@@ -9,10 +9,10 @@ import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
 import { POE2_GEM_LEVEL_REQS } from './poe2/bannerSupports.js';
 import { isShieldItemType, isVariantActiveForItem, isProsperoCoinSlot, POE2_EXTRA_RING_SLOT, hasPoe2ExtraRingSlotUnlock, getAllWeaponSetNodeIds, getWeaponSetNodeIds, isSlotActiveForWeaponSet, getWeaponSetForSlot, ALL_WEAPON_SETS } from '@webpob/core';
 import type { Build, EquipmentSlotId, GemDefinition, LocalizedText, SkillGroup, WeaponSetId } from '@webpob/core';
-import { getAscendancyStartNodeId, areNodeUnlockConstraintsMet, findPoe2ItemTriggeredSkill, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getBaseItemStats, getGemById, getGemsForGame, getTreeForGame, resolveGemFromPobRef, resolveCanonicalPassiveNodeId, resolvePassiveNodeForClass } from '@webpob/data';
+import { normalizeAscendancyTreeKey, getAscendancyStartNodeId, areNodeUnlockConstraintsMet, findPoe2ItemTriggeredSkill, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getBaseItemStats, getGemById, getGemsForGame, getTreeForGame, resolveGemFromPobRef, resolveCanonicalPassiveNodeId, resolvePassiveNodeForClass } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { isPoe2Pre1Tree } from '@webpob/data';
-import { resolveActiveTreeReachability } from './alternateClassStart.js';
+import { resolveActiveTreeReachability, resolveClassStartNodeIdByAlias } from './alternateClassStart.js';
 
 export type GrantedSkillSourceKind = 'item' | 'ascendancy' | 'passive';
 
@@ -175,8 +175,6 @@ export function isTreeOnlyGem(gem: GemDefinition | undefined): boolean {
     (gem.skillData?.fromTree || gem.gameId?.includes('/SkillGemAscendancy')));
 }
 
-// Keep detached manual previews when an incomplete save contains no source.
-// If it does contain the granting node, only the active grant may authorise it.
 export function hasAllocatedTreeSource(build: Build, gem: GemDefinition): boolean {
   const tree = getTreeForGame(build.game, build.tree.treeVersion);
   return [...build.tree.allocatedNodeIds, ...getAllWeaponSetNodeIds(build.tree)].some(rawId => {
@@ -186,6 +184,17 @@ export function hasAllocatedTreeSource(build: Build, gem: GemDefinition): boolea
     return [...stats, ...(node?.variantEffects?.flatMap(effect => effect.stats) ?? [])].some(line =>
       parseGrantedSkillLine(line)?.skillName.toLowerCase() === gem.name.en.toLowerCase());
   });
+}
+
+// A detached copy may stand in for one unambiguous grant during calculation.
+// It has no physical link, so discovery must still offer the grant to the editor.
+export function manualTreeAlias(build: Build, grant: GrantedSkillCandidate, grants: readonly GrantedSkillCandidate[]) {
+  const id = grant.gem?.id;
+  if (grant.sourceNodeId === undefined || grant.alreadyLinkedGroupId || !isTreeOnlyGem(grant.gem)) return;
+  if (grants.filter(other => other.gem?.id === id).length !== 1) return;
+  const aliases = build.skills.filter(group => !group.source?.trim() && !group.sourceItemId && !group.slot &&
+    group.gems.some(gem => !gem.fromItem && gem.gemId === id));
+  return aliases.length === 1 ? aliases[0] : undefined;
 }
 
 export function discoverGrantedSkills(
@@ -228,6 +237,14 @@ export function discoverGrantedSkills(
       const slotSet = getWeaponSetForSlot(slot);
       for (const set of slotSet === null ? ALL_WEAPON_SETS : [slotSet]) shieldSkillsDisabledSets.add(set);
     }
+  }
+
+  // A partial tree without a start graph can list a shared node again in
+  // a set. On full trees the weapon-set annotation takes precedence.
+  const classRoot = resolveClassStartNodeIdByAlias(tree, build.classId);
+  const shared = new Set(build.tree.allocatedNodeIds);
+  if (build.game === 'poe2' && classRoot !== undefined) {
+    for (const id of getAllWeaponSetNodeIds(build.tree)) shared.delete(id);
   }
 
   const findExistingGroupId = (
@@ -308,7 +325,7 @@ export function discoverGrantedSkills(
     if (build.game === 'poe2') {
       const slotSet = getWeaponSetForSlot(slot);
       if (slotSet !== null) weaponSets = [slotSet];
-      else if (sourceNodeId === undefined) weaponSets = [...ALL_WEAPON_SETS];
+      else if (sourceNodeId === undefined || shared.has(sourceNodeId)) weaponSets = [...ALL_WEAPON_SETS];
       else {
         weaponSets = ALL_WEAPON_SETS.filter(set => getWeaponSetNodeIds(build.tree, set).includes(sourceNodeId));
         if (!weaponSets.length) weaponSets = [...ALL_WEAPON_SETS];
@@ -436,8 +453,6 @@ export function discoverGrantedSkills(
   const wsNodes = includeInactive
     ? getAllWeaponSetNodeIds(build.tree)
     : getWeaponSetNodeIds(build.tree, build.activeWeaponSet);
-  const annotated = new Set(getAllWeaponSetNodeIds(build.tree));
-  const shared = build.tree.allocatedNodeIds.filter(id => build.game !== 'poe2' || !annotated.has(id));
   const activeNodeIds = new Set([...shared, ...wsNodes]);
   const unlockSet = resolvePassiveUnlockSet(tree, activeNodeIds, build.tree.masteryEffects, build.ascendancyId);
   // Legacy partial imports can contain only the granting node. Once a root
@@ -453,8 +468,11 @@ export function discoverGrantedSkills(
     const node = resolvePassiveNodeForClass(baseNode, build.game, build.classId, build.ascendancyId);
     const selectedVariant = build.game === 'poe2'
       ? getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[nodeId]) : undefined;
-    if (build.game === 'poe2' && ((node.ascendancyId && node.ascendancyId !== build.ascendancyId) ||
-        !areNodeUnlockConstraintsMet(node, unlockSet, build.ascendancyId))) continue;
+    if (build.game === 'poe2') {
+      if (!includeInactive && node.ascendancyId && (build.ascendancyId || classRoot !== undefined) &&
+          normalizeAscendancyTreeKey(node.ascendancyId) !== normalizeAscendancyTreeKey(build.ascendancyId)) continue;
+      if (!areNodeUnlockConstraintsMet(node, unlockSet, build.ascendancyId)) continue;
+    }
     const override = build.game === 'poe2' ? build.tree.nodeOverrides?.[nodeId] : undefined;
     if (build.game === 'poe2' && node.variantEffects?.length && !selectedVariant && !override?.stats) continue;
     const grantStats = selectedVariant?.stats ?? override?.stats ?? node.stats;
@@ -472,8 +490,10 @@ export function discoverGrantedSkills(
         const parsed = parseGrantedSkillLine(rawLine.replace(/<underline>\{([^}]+)\}/g, '$1'));
         if (!parsed) continue;
         if (build.game === 'poe2') {
-          const root = node.ascendancyId ? getAscendancyStartNodeId(tree, node.ascendancyId) : tree.classStartNodeIds[build.classId];
-          if ((node.variantEffects?.length || (root !== undefined && activeNodeIds.has(root))) && !canReach(nodeId)) continue;
+          const root = node.ascendancyId ? getAscendancyStartNodeId(tree, node.ascendancyId) : classRoot;
+          const rooted = root !== undefined && activeNodeIds.has(root);
+          const rootedVariant = node.variantEffects?.length && classRoot !== undefined && activeNodeIds.has(classRoot);
+          if ((rooted || rootedVariant) && !canReach(nodeId)) continue;
         }
         let skillNameLocalized: LocalizedText | undefined;
         if (selectedVariant?.name.en.trim().toLowerCase() === parsed.skillName.toLowerCase()) {
@@ -503,16 +523,6 @@ export function discoverGrantedSkills(
     }
   }
 
-  if (build.game === 'poe2') {
-    for (const grant of candidates) {
-      const id = grant.gem?.id;
-      if (grant.sourceNodeId === undefined || grant.alreadyLinkedGroupId || !isTreeOnlyGem(grant.gem)) continue;
-      if (candidates.filter(other => other.gem?.id === id).length !== 1) continue;
-      const aliases = build.skills.filter(group => !group.source?.trim() && !group.sourceItemId && !group.slot &&
-        group.gems.some(gem => !gem.fromItem && gem.gemId === id));
-      if (aliases.length === 1) grant.alreadyLinkedGroupId = aliases[0]!.id;
-    }
-  }
   return candidates;
 }
 
@@ -753,9 +763,13 @@ export function reconcileGrantedSkillGroups(build: Build): Build {
   }
   const activeByKey = new Map<string, GrantedSkillCandidate>();
   const activeByItemKey = new Map<string, GrantedSkillCandidate>();
+  const tree = build.game === 'poe2' ? getTreeForGame(build.game, build.tree.treeVersion) : undefined;
   let acidicAvailable = false;
   for (const grant of discoverGrantedSkills(build, { includeInactive: true })) {
     if (!grant.gem) continue;
+    // Keep links on inactive sets, but retire them on ascendancy change.
+    const asc = grant.sourceNodeId !== undefined && tree?.nodes[grant.sourceNodeId]?.ascendancyId;
+    if (asc && normalizeAscendancyTreeKey(asc) !== normalizeAscendancyTreeKey(build.ascendancyId)) continue;
     if (grant.sourceNodeId === brewNodeId && grant.gem.id === acidicGemId) acidicAvailable = true;
     activeByKey.set(`${grant.sourceTag}::${grant.gem.id}`, grant);
     if (grant.sourceItemId) {
@@ -854,6 +868,13 @@ export function reconcileGrantedSkillGroups(build: Build): Build {
   };
 }
 
+const virtualTreeGroup = Symbol('virtualTreeGroup');
+type VirtualTreeGroup = SkillGroup & { [virtualTreeGroup]: true };
+
+export function isVirtualTreeGroup(group: SkillGroup): boolean {
+  return virtualTreeGroup in group;
+}
+
 /**
  * Synthesizes virtual default-enabled `SkillGroup[]` for active passive-tree
  * `ExtraSkill` grants (e.g. `#50098 Waking Dream -> Into the Breach`, respecting
@@ -861,14 +882,17 @@ export function reconcileGrantedSkillGroups(build: Build): Build {
  */
 export function synthesizeUnmountedTreeSkillGroups(build: Build): SkillGroup[] {
   if (build.game !== 'poe2' || isPoe2Pre1Tree(build.tree.treeVersion)) return [];
-  const groups = new Map<string, SkillGroup>();
-  for (const grant of discoverGrantedSkills(build)) {
+  const groups = new Map<string, VirtualTreeGroup>();
+  const grants = discoverGrantedSkills(build);
+  for (const grant of grants) {
     const { sourceNodeId, gem } = grant;
     if (sourceNodeId === undefined || !gem || grant.alreadyLinkedGroupId !== undefined) continue;
+    if (manualTreeAlias(build, grant, grants)) continue;
     // Physical ownership survives translated names, slot aliases and repeated setup passes.
     const id = `tree_${sourceNodeId}_${gem.id}`;
     if (groups.has(id)) continue;
     groups.set(id, {
+      [virtualTreeGroup]: true,
       id, label: grant.skillNameRaw, enabled: true, source: grant.sourceTag, weaponSets: grant.weaponSets,
       gems: [{
         instanceId: id + '_primary', gemId: gem.id, level: grant.level, quality: 0, enabled: true,

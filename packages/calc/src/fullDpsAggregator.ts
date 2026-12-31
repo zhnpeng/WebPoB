@@ -12,7 +12,8 @@ import {
   type Item,
 } from '@webpob/core';
 import { getGemById } from '@webpob/data';
-import { isAllySummonGem, isSkillGroupValidForActiveWeaponSet } from './skillGroupEligibility.js';
+import { isVirtualTreeGroup } from './grantedSkills.js';
+import { isAllySummonGem, isSkillGroupValidForActiveWeaponSet, isTreeSkillGroup, manualTreeGem } from './skillGroupEligibility.js';
 import { computeAllActiveGemQualityBonuses } from './activeSkillResolver.js';
 import { round2 } from './actorRuntimeTypes.js';
 import { getActiveEquippedItems, mergeModDbInto } from './calcSharedHelpers.js';
@@ -258,7 +259,19 @@ export function aggregateFullDps(
   const selected = build.skills.find(g => g.id === build.mainSkillGroupId);
   const summon = selected?.gems.some(gem => gem.enabled &&
     isAllySummonGem(build.game, getGemById(build.game, gem.gemId), gem));
-  let mainGroup = selected && (build.game === 'poe1' || !summon || valid(selected)) ? selected : build.skills.find(valid);
+  // Setup-only grants supply passive effects and reservations. They cannot
+  // take over the preview when the selected skill is absent or suspended.
+  const fallback = (group: Build['skills'][number]) => !isVirtualTreeGroup(group) && valid(group);
+  const needsOwner = selected && build.game === 'poe2' && (summon || isTreeSkillGroup(selected));
+  let mainGroup = selected && (!needsOwner || valid(selected)) ? selected : undefined;
+  // Some imports select a manual alias and also carry its mounted tree
+  // group. Prefer that owner before trying an unrelated skill.
+  if (!mainGroup && selected && build.game === 'poe2') {
+    const alias = manualTreeGem(selected);
+    if (alias) mainGroup = build.skills.find(group => group.source && isTreeSkillGroup(group) &&
+      group.gems.some(gem => gem.enabled && gem.gemId === alias.gemId) && fallback(group));
+  }
+  mainGroup ??= build.skills.find(fallback);
 
   if (build.game === 'poe2') {
     chargePlagueBearer(build, baseBuses.playerDb, group => computeGroupOffence(
@@ -285,7 +298,7 @@ export function aggregateFullDps(
 
   if (mainResult.offence.skillType === 'None') {
     for (const candidateGrp of build.skills) {
-      if (candidateGrp === mainGroup || !valid(candidateGrp)) continue;
+      if (candidateGrp === mainGroup || !fallback(candidateGrp)) continue;
       const candidateRes = computeGroupOffence(
         build,
         baseBuses,

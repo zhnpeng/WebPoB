@@ -42,6 +42,14 @@ it('synthesizes Waking Dream once and preserves disabled and numeric-source link
   }
 });
 
+it('keeps an empty main selection while applying the virtual Waking Dream buff', () => {
+  const build = monk();
+  build.mainSkillGroupId = '';
+  expect(runCalcSetup(build).db.getEvalContext().multipliers.PurpleFlamesCount).toBe(10);
+  expect(calculateBuild(build).offence.skillType).toBe('None');
+  expect(build.skills).toEqual([]);
+});
+
 it('respects the active weapon set and ascendancy even for a duplicated shared allocation', () => {
   const build = monk();
   build.tree.weaponSet2NodeIds = [50098];

@@ -544,6 +544,12 @@ describe('poe.ninja Imported Build Regression Suite (PoE 1 & PoE 2 Functional + 
                 .toBe(calc.defence.spirit - calc.defence.spiritUnreserved);
             }
 
+            if (entry.id === 'poe2-oracle-spell-totem') {
+              // Imported LifeUnreserved includes Efficient Inscriptions on Blasphemy
+              // even when Atziri's Communion converts its reservation to life.
+              expect(calc.defence.lifeUnreserved).toBe(228);
+            }
+
             // Positive EHP & non-negative / positive DPS expectations
             if (entry.expected.expectPositiveEhp) {
               expect(

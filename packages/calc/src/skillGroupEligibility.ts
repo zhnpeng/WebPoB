@@ -1,4 +1,5 @@
 import {
+  getAllWeaponSetNodeIds,
   getWeaponSetForSlot,
   getWeaponSlotsForSet,
   hasPoe2ExtraRingSlotUnlock,
@@ -15,7 +16,7 @@ import {
   type PassiveNode,
   type SkillGroup,
 } from '@webpob/core';
-import { getGemById, getTreeForGame } from '@webpob/data';
+import { getAscendancyStartNodeId, getGemById, getTreeForGame } from '@webpob/data';
 import {
   allowsTwoHandedOffHand,
   canWieldTwoHandedMartialInOneHand,
@@ -24,7 +25,7 @@ import {
   hasCantUseHelmet,
   resolveItemWeaponHandedness,
 } from './calcSharedHelpers.js';
-import { discoverGrantedSkills, hasAllocatedTreeSource, isTreeOnlyGem, matchesEquippedItemSourceRef, type GrantedSkillCandidate } from './grantedSkills.js';
+import { discoverGrantedSkills, hasAllocatedTreeSource, isTreeOnlyGem, manualTreeAlias, matchesEquippedItemSourceRef, type GrantedSkillCandidate } from './grantedSkills.js';
 import type { ModDB } from './modDb.js';
 import { isPoe2MetaGemDefinition } from './multiPartAndMetaRuntime.js';
 import { isPoe2SpectreOrCompanionGemId } from './poe2/poe2SpectreOffence.js';
@@ -180,12 +181,40 @@ export function activeSkillGrants(build: Build, nodes?: readonly PassiveNode[], 
 const TREE_SOURCE = /^(?:Ascendancy|Tree|Node):/i;
 const ITEM_SOURCE = /^Item:/i;
 
+// A detached preview is only meaningful for incomplete imports. Once the
+// ascendancy is rooted, removing its granting node must suspend the alias.
+function requiresTreeSource(build: Build, gem: GemDefinition): boolean {
+  const tree = getTreeForGame(build.game, build.tree.treeVersion);
+  const root = getAscendancyStartNodeId(tree, build.ascendancyId);
+  return (root !== undefined && (build.tree.allocatedNodeIds.includes(root) || getAllWeaponSetNodeIds(build.tree).includes(root))) ||
+    hasAllocatedTreeSource(build, gem);
+}
+
+export function manualTreeGem(group: SkillGroup) {
+  if (group.source?.trim() || group.slot || group.sourceItemId) return;
+  return group.gems.find(gem => !gem.fromItem && isTreeOnlyGem(getGemById('poe2', gem.gemId)));
+}
+
+export function isTreeSkillGroup(group: SkillGroup): boolean {
+  return TREE_SOURCE.test(group.source ?? '') || Boolean(manualTreeGem(group));
+}
+
 export function findGrantedMetaGem(group: SkillGroup): GemInstance | undefined {
   return group.gems.find(gem => gem.enabled && gem.fromItem &&
     isPoe2MetaGemDefinition(getGemById('poe2', gem.gemId)));
 }
 
+// Older imports can mark a socketable companion or mark as fromItem
+// without retaining an owner. Explicit sources always require a live grant.
+function detachedCompanionOrMark(group: SkillGroup, gem: GemInstance) {
+  if (group.source?.trim() || group.slot || group.sourceItemId || !gem.fromItem || !gem.gemId.startsWith('poe2_')) return false;
+  const def = getGemById('poe2', gem.gemId);
+  return def && !def.skillData?.fromItem && !isTreeOnlyGem(def) &&
+    (def.skillTypes?.includes('CreatesCompanion') || def.tags.includes('mark'));
+}
+
 export function needsActiveGrant(group: SkillGroup, gem: GemInstance): boolean {
+  if (detachedCompanionOrMark(group, gem)) return false;
   return Boolean(gem.fromItem || (
     (TREE_SOURCE.test(group.source ?? '') || ITEM_SOURCE.test(group.source ?? '')) &&
     !findGrantedMetaGem(group)
@@ -205,7 +234,7 @@ export function findActiveGrant(
     if (grant.gem?.id !== gem.gemId && !(gem.skillIdAttr &&
       (grant.skillIdAttr === gem.skillIdAttr || grant.gem?.grantedEffectId === gem.skillIdAttr))) return false;
     if (!source && !group.slot && !group.sourceItemId && !gem.fromItem && isTreeOnlyGem(grant.gem)) {
-      return grant.sourceNodeId !== undefined && grant.alreadyLinkedGroupId === group.id;
+      return manualTreeAlias(build, grant, grants)?.id === group.id;
     }
     if (tree) {
       // discoverGrantedSkills also canonicalizes numeric and legacy node IDs.
@@ -234,13 +263,19 @@ export function isSkillGroupValidForActiveWeaponSet(
   if (build.game === 'poe2' && group.weaponSets?.length && !group.weaponSets.includes(build.activeWeaponSet)) {
     return false;
   }
+  const detached = build.game === 'poe2' && group.gems.find(gem => gem.enabled && detachedCompanionOrMark(group, gem));
+  if (detached) {
+    const owners = discoverGrantedSkills(build, { includeInactive: true }).filter(grant => grant.gem?.id === detached.gemId);
+    if (!owners.length) return true;
+    if (owners.length > 1 || owners[0]!.alreadyLinkedGroupId) return false;
+  }
   const metaGem = build.game === 'poe2' ? findGrantedMetaGem(group) : undefined;
   if (metaGem) {
     return Boolean(findActiveGrant(build, group, metaGem, grants ?? activeSkillGrants(build, allocatedNodes, db)));
   }
-  if (build.game === 'poe2' && !group.source && !group.slot && !group.sourceItemId) {
-    const alias = group.gems.find(gem => !gem.fromItem && isTreeOnlyGem(getGemById('poe2', gem.gemId)));
-    if (alias && hasAllocatedTreeSource(build, getGemById('poe2', alias.gemId)!)) {
+  if (build.game === 'poe2') {
+    const alias = manualTreeGem(group);
+    if (alias && requiresTreeSource(build, getGemById('poe2', alias.gemId)!)) {
       return alias.enabled && Boolean(findActiveGrant(build, group, alias, grants ?? activeSkillGrants(build, allocatedNodes, db)));
     }
   }

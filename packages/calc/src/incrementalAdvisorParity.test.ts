@@ -192,7 +192,7 @@ describe('Incremental advisors preserve full-calculation numerical identity', ()
     registerTreeData(tree);
     build.tree.treeVersion = tree.version;
     const baseline = engine.calculateBuild(build);
-    const spy = vi.spyOn(setupPipeline, 'runCalcSetup');
+    const spy = vi.spyOn(setupPipeline, 'prepareCalcSetup');
     let actual: ReturnType<typeof computeNodePowerBatch>;
     try {
       actual = computeNodePowerBatch(build, [101, 102, 103], baseline);
@@ -308,7 +308,7 @@ describe('Incremental advisors preserve full-calculation numerical identity', ()
     const snapshot = JSON.stringify(build);
     const ids = Array.from({ length: 59 }, (_, i) => 101 + i);
     const baseline = engine.calculateBuild(build);
-    const setupSpy = vi.spyOn(setupPipeline, 'runCalcSetup');
+    const setupSpy = vi.spyOn(setupPipeline, 'prepareCalcSetup');
     const t0 = performance.now();
     const expected = new Map(ids.map(id => [id, engine.computeNodePower(build, id, baseline)]));
     const naiveMs = performance.now() - t0;

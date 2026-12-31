@@ -50,6 +50,22 @@ describe.each(['Tree:57141', 'Ascendancy:Brew Concoction'])('Acidic Concoction f
     expect(calculateBuild(restored).offence.totalDps).toBe(originalDps);
   });
 
+  it.each([true, false])('suspends a set-specific grant and restores it (manual alias = %s)', manual => {
+    const build = imported(source);
+    if (manual) delete build.skills[0]!.source;
+    const saved = structuredClone(build.skills);
+    const original = calculateBuild(build).offence.totalDps;
+    expect(original).toBeGreaterThan(0);
+    build.tree.weaponSet2NodeIds = [57141];
+    expect(calculateBuild(build).offence.totalDps).toBe(0);
+    build.activeWeaponSet = 2;
+    expect(calculateBuild(build).offence.totalDps).toBe(original);
+    build.tree.weaponSet2NodeIds = [];
+    build.tree.allocatedNodeIds = build.tree.allocatedNodeIds.filter(id => id !== 57141);
+    expect(calculateBuild(build).offence.totalDps).toBe(0);
+    expect(build.skills).toEqual(saved);
+  });
+
   it('leaves manual groups, other grants and user-disabled gems alone', () => {
     const build = imported(source);
     const group = build.skills[0]!;

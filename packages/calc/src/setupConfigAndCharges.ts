@@ -747,6 +747,12 @@ function publishCharges(input: ChargeInput, final: boolean) {
     const min = db.flag(`Min${name}ChargesEqualMax`) ? max :
       Math.min(max, Math.max(0, Math.round(db.override(`Min${name}Charges`) ??
         db.sum('BASE', [`Min${name}Charges`, `${name}ChargesMin`]))));
+    // PoE 2's Config override replaces the number held, even above the
+    // natural maximum. Do not raise the maximum or bypass the minimum.
+    if (build.game === 'poe2' && cfg[`use${name}Charges`]) {
+      const override = cfg.rawInputs?.[`override${name}Charges`];
+      if (typeof override === 'number' && Number.isFinite(override)) held = Math.floor(override);
+    }
     const current = converted ? 0 : Math.max(min, held);
     const removable = Math.max(0, current - min);
     const ordinary = counted || db.flag(`CountAsMax${name}Charges`) ? max : current;
