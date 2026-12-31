@@ -2302,6 +2302,7 @@ const templates: StatTemplate[] = [
     '總共施加 {0} 把疾風刀刃後獲得沙埋',
   ],
   ['You are Blood-Soaked', '你处于浸血状态', '你被血浸'],
+  ['Totems you place grant Embankment Auras', '你放置的图腾提供壁垒光环', '你設置的圖騰賦予陣地光環'],
   [
     'Attacks that consume Blood-Soaked deal {0} to {1} Added Physical Damage per 10 Blood Loss on you',
     '你每有 10 点失血，消耗浸血的攻击附加 {0} 到 {1} 点物理伤害',

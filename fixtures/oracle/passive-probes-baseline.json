@@ -13,9 +13,9 @@
       "poe1-bases.json": "ba4783e4ab6fdb88ea023a0f657e5be48d037bcfab0389ee43a343532b5fc419"
     },
     "counts": {
-      "PASS": 226,
+      "PASS": 227,
       "NO_SIGNAL": 418,
-      "ZERO_MISMATCH": 17,
+      "ZERO_MISMATCH": 16,
       "DELTA_GAP": 38,
       "UPSTREAM_UNSUPPORTED": 16
     },
@@ -14630,13 +14630,13 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Fireball",
-        "status": "ZERO_MISMATCH",
+        "status": "PASS",
         "compared": 24,
         "controlGaps": 1,
         "changes": {
           "TotalDPS": [
             -1834.066667,
-            0
+            -1833.76
           ]
         }
       },

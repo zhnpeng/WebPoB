@@ -9245,7 +9245,7 @@ Implicits: 4
     <SkillSet id="1">
       <Skill enabled="true" mainActiveSkill="2" mainActiveSkillCalcs="2" set1="true" set2="true" label="Seismic Cry + Corrupting Cry">
         <Gem gemId="Metadata/Items/Gems/SkillGemSeismicCry" skillId="SeismicCryPlayer" nameSpec="Seismic Cry" variantId="SeismicCry" level="20" quality="0" enabled="true"/>
-        <Gem gemId="Metadata/Items/Gems/SupportGemCorruptingCry" skillId="SupportCorruptingCryPlayer" nameSpec="Corrupting Cry I" variantId="CorruptingCry" level="1" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemCorruptingCry" skillId="SupportCorruptingCryPlayer" nameSpec="Corrupting Cry I" variantId="CorruptingCry" level="1" quality="0" enabled="true" enableGlobal2="true"/>
       </Skill>
     </SkillSet>
   </Skills>

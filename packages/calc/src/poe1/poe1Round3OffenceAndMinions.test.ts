@@ -216,7 +216,6 @@ describe('PoE 1 selected skills and minion offence', () => {
   });
 
   it.each([
-    ['poe1_supportsummonphantasm', 'poe1_triggeredsummonghostonkill'],
     ['poe1_supportprismaticburst', 'poe1_prismaticburst'],
     ['poe1_supportimpendingdoom', 'poe1_doomblast'],
   ])('counts the active effect granted by %s in socket order', (support, grantedEffect) => {

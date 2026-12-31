@@ -328,7 +328,7 @@ const externalTags = {
       'EnemyInFrostGlobe', 'EnemySapped', 'EnemyStunned', 'Maimed', 'MeatShieldEnemyNearYou',
       'MistyReflection', 'RavenousCorpseConsumed', 'WardBrokenPast2Seconds',
       // Buff, debuff and conversion state without a dedicated runtime producer.
-      'AffectedByVaalSmite', 'InflictedAilmentRecently', 'PhantasmalMight',
+      'InflictedAilmentRecently',
       'RejuvenationTotemManaRegen', 'enemyMalignantMadness',
     ],
     Multiplier: [

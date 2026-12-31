@@ -64,7 +64,7 @@ describe('Compiled CSD + WeGame CN Stat Matcher & Passive Mods', () => {
 
     const extraWard = parseModLine('获得相当于生命上限 45% 的额外符文结界上限', 'Item', { game: 'poe2' });
     expect(extraWard).toHaveLength(1);
-    expect(extraWard[0]?.name).toBe('LifeAsExtraWard');
+    expect(extraWard[0]?.name).toBe('LifeGainAsWard');
     expect(extraWard[0]?.value).toBe(45);
 
     const skillSpeed = parseModLine('3% increased Skill Speed', 'Tree', { game: 'poe2' });
