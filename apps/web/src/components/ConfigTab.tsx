@@ -1998,6 +1998,24 @@ export function ConfigTab() {
                   className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
               </label>
             )}
+            {build.game === 'poe2' && isVisible('multiplierLifeSpentRecently') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{controlLabel('multiplierLifeSpentRecently')}</span>
+                <input type="number" min={0} max={100000} step={1} data-testid="config-poe2-life-spent-recently"
+                  value={nonNegativeInteger(raw.multiplierLifeSpentRecently ?? 0)}
+                  onChange={e => setRawNum('multiplierLifeSpentRecently', Math.min(100000, nonNegativeInteger(e.target.value)))}
+                  className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
+              </label>
+            )}
+            {build.game === 'poe2' && isVisible('multiplierPiercedCount') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{controlLabel('multiplierPiercedCount')}</span>
+                <input type="number" min={0} max={50} step={1} data-testid="config-poe2-pierced-count"
+                  value={nonNegativeInteger(raw.multiplierPiercedCount ?? 0)}
+                  onChange={e => setRawNum('multiplierPiercedCount', Math.min(50, nonNegativeInteger(e.target.value)))}
+                  className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
+              </label>
+            )}
             {build.game === 'poe2' && isVisible('decayInflictedPerSecond') && (
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{uiText(locale, '额外每秒施加腐朽', 'Additional Decay inflicted /s', '額外每秒施加腐朽')}</span>
@@ -2598,6 +2616,24 @@ export function ConfigTab() {
               </label>
             )}
 
+            {build.game === 'poe2' && isVisible('enemyPinned') && (
+              <label className="flex min-w-0 items-center gap-2 cursor-pointer">
+                <input type="checkbox" data-testid="config-poe2-enemy-pinned"
+                  checked={Boolean(raw.conditionEnemyPinned)}
+                  onChange={e => setRawBool('conditionEnemyPinned', e.target.checked)}
+                  className="accent-amber-500 shrink-0" />
+                <span className="min-w-0 break-words text-amber-200">{controlLabel('enemyPinned')}</span>
+              </label>
+            )}
+            {build.game === 'poe2' && isVisible('enemyDazed') && (
+              <label className="flex min-w-0 items-center gap-2 cursor-pointer">
+                <input type="checkbox" data-testid="config-poe2-enemy-dazed"
+                  checked={Boolean(raw.conditionEnemyDazed)}
+                  onChange={e => setRawBool('conditionEnemyDazed', e.target.checked)}
+                  className="accent-amber-500 shrink-0" />
+                <span className="min-w-0 break-words text-amber-200">{controlLabel('enemyDazed')}</span>
+              </label>
+            )}
             {build.game === 'poe2' && isVisible('enemyHeavyStunned') && (
               <label className="flex min-w-0 items-center gap-2 cursor-pointer">
                 <input
@@ -3081,7 +3117,7 @@ export function ConfigTab() {
 
       {/* Custom Modifiers (Supports EN & ZH!) */}
       {showCustomSection && (
-        <div className="pob-panel min-w-0 rounded-lg p-4 space-y-2">
+        <div className="pob-panel min-w-0 rounded-lg p-4 space-y-2" data-testid="config-custom-mods-section">
           <h3 className="text-xs font-bold text-amber-300">{t(locale, 'config.customMods')}</h3>
           <p className="text-[11px] text-zinc-400">{t(locale, 'config.customModsHint')}</p>
           <textarea

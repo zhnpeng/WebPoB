@@ -4,6 +4,35 @@ import { buildSafeReferenceConfigPatch, diffBuildConfigs, isValidConfigForCopy }
 
 describe("reference combat configuration audit", () => {
   it.each([
+    ["zh-CN", "导入参数", 0],
+    ["en", "Imported input", 1],
+    ["zh-TW", "匯入參數", 2],
+  ] as const)("localizes PoE 2 raw combat inputs in %s", (locale, prefix, labelIndex) => {
+    const controls = [
+      ["multiplierLifeSpentRecently", 200, ["近期消耗的生命", "Life spent recently", "近期消耗的生命"]],
+      ["multiplierPiercedCount", 5, ["已穿透敌人数", "Pierced enemies", "已穿透敵人數"]],
+      ["conditionEnemyPinned", true, ["敌人被定身", "Enemy pinned", "敵人被定身"]],
+      ["conditionEnemyDazed", true, ["敌人处于恍惚", "Enemy dazed", "敵人處於恍惚"]],
+      ["conditionEnemyElectrocuted", true, ["敌人触电麻痹", "Enemy electrocuted", "敵人觸電麻痺"]],
+      ["conditionEnemyHeavyStunned", true, ["敌人重度晕眩", "Enemy heavy stunned", "敵人重度暈眩"]],
+      ["multiplierCombo", 3, ["连击数", "Combo count", "連擊數"]],
+      ["conditionLeechedRecently", true, ["近期进行过偷取", "Leeched recently", "近期曾進行偷取"]],
+      ["conditionUsedLifeFlaskInPast8Sec", true, ["过去 8 秒使用过生命药剂", "Used Life Flask in past 8s", "過去 8 秒使用過生命藥劑"]],
+      ["conditionUsedManaFlaskInPast8Sec", true, ["过去 8 秒使用过魔力药剂", "Used Mana Flask in past 8s", "過去 8 秒使用過魔力藥劑"]],
+    ] as const;
+    const current = createDefaultConfig();
+    const reference = { ...current, rawInputs: Object.fromEntries(controls.map(([key, value]) => [key, value])) };
+    const rows = diffBuildConfigs(current, reference, "poe2", locale);
+    for (const [key, , labels] of controls) {
+      const id = "rawInputs." + key;
+      expect(rows.find(row => row.id === id), id).toMatchObject({
+        label: prefix + " · " + labels[labelIndex],
+        changed: true,
+      });
+    }
+  });
+
+  it.each([
     ["en", "Sand", "Blood", "Ready", "Soul of the Brine King", "Kill All", "Alira", "Kraityn", "Oak"],
     ["zh-CN", "沙砾", "鲜血", "备战", "惊海之王", "全杀", "阿莉亚", "克雷顿", "欧克"],
     ["zh-TW", "沙礫", "鮮血", "備戰", "驚海之王", "全殺", "阿莉亞", "克雷頓", "歐克"],

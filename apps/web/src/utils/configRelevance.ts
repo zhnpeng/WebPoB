@@ -19,6 +19,7 @@ import {
 } from '@webpob/data';
 import { collectAllocatedAnointNodes } from '@webpob/calc';
 import { t, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
+import { buildTimelessNodeAnnotations } from './timelessNodeTooltip';
 import { POE2_MARTYR_MIN_LEVEL } from './poe2/poe2PassivePoints';
 import { resolvePoe2RuneEffectForItem } from './poe2/poe2RuneEditor';
 import {
@@ -208,10 +209,14 @@ export function isPoe2EnemyArmourBrokenChecked(raw: Record<string, unknown> | un
 interface BuildMechanicsSignals {
   game: GameId;
   corpus: string;
+  corpusNodeIds: ReadonlySet<number>;
   isAttack: boolean;
   isSpell: boolean;
   isMelee: boolean;
   isProjectile: boolean;
+  hasAnyAttackSkill: boolean;
+  hasAnySpellSkill: boolean;
+  hasAnyProjectileSkill: boolean;
   isChannelling: boolean;
   hasTotem: boolean;
   hasMinionOrCompanion: boolean;
@@ -230,6 +235,7 @@ interface BuildMechanicsSignals {
   hasLowLifeSetup: boolean;
   hasFullManaCondition: boolean;
   dealsDamage: Record<DamageType, boolean>;
+  anySkillDealsDamage: Record<DamageType, boolean>;
   hasIgnite: boolean;
   hasBleed: boolean;
   hasPoison: boolean;
@@ -241,6 +247,7 @@ const STANDARD_CHAOS_PRESETS = new Set([0, 15, 25, 30]);
 function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMechanicsSignals {
   const game = build.game;
   const tree = getTreeForGame(game, build.tree.treeVersion);
+  const timelessAnnotations = buildTimelessNodeAnnotations(build, tree);
   const gemDefs = getGemsForGame(game);
   const gemById = new Map(gemDefs.map((g) => [g.id, g]));
   const gemByAlt = new Map(
@@ -274,10 +281,22 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
   let hasPainAttunement = false;
   for (const baseNode of allocatedNodes) {
     const node = resolvePassiveNodeForClass(baseNode, game, build.classId, build.ascendancyId);
+    const ann = timelessAnnotations.get(baseNode.id);
     if (activeNodeIds.has(node.id)) {
-      const enLower = node.name.en.trim().toLowerCase();
+      const enLower = (ann?.mode === 'replace' ? ann.newNameEn ?? '' : node.name.en).trim().toLowerCase();
       if (enLower === 'resolute technique') hasResoluteTechnique = true;
       if (enLower === 'pain attunement') hasPainAttunement = true;
+    }
+    if (ann?.mode === 'replace' || ann?.mode === 'add') {
+      corpusParts.push(
+        ann.newNameEn ?? '',
+        ann.newNameZh ?? '',
+        ann.newNameZhTw ?? '',
+        ...ann.stats,
+        ...(ann.statsZh ?? []),
+        ...(ann.statsZhTw ?? []),
+      );
+      if (ann.mode === 'replace') continue;
     }
     corpusParts.push(node.name.en, node.name.zh, node.name.zhTw ?? '');
     const override = build.tree.nodeOverrides?.[node.id];
@@ -342,16 +361,19 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
 
   for (const [sockIdStr, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
     const sockId = Number(sockIdStr);
-    if (!activeNodeIds.has(sockId) && sockId < 65536) continue;
+    if (!corpusNodeIds.has(sockId) && sockId < 65536) continue;
     const jewel = itemId ? build.items[itemId] : undefined;
     if (!jewel) continue;
-    corpusParts.push(jewel.name, jewel.nameZh ?? '', jewel.baseName, ...jewel.implicits, ...jewel.explicits);
+    corpusParts.push(jewel.name, jewel.nameZh ?? '', jewel.nameZhTw ?? '', jewel.baseName, ...jewel.implicits, ...jewel.explicits);
   }
 
   let isAttack = calc?.offence?.skillType === 'Attack';
   let isSpell = calc?.offence?.skillType === 'Spell';
   let isMelee = false;
   let isProjectile = false;
+  let hasAnyAttackSkill = false;
+  let hasAnySpellSkill = false;
+  let hasAnyProjectileSkill = false;
   let isChannelling = false;
   let hasTotem = false;
   let hasMinionOrCompanion = false;
@@ -370,6 +392,9 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
     Cold: (dmgByType?.Cold?.average ?? 0) > 0,
     Lightning: (dmgByType?.Lightning?.average ?? 0) > 0,
     Chaos: (dmgByType?.Chaos?.average ?? 0) > 0,
+  };
+  const anySkillDealsDamage: Record<DamageType, boolean> = {
+    Physical: false, Fire: false, Cold: false, Lightning: false, Chaos: false,
   };
 
   for (const grp of build.skills) {
@@ -423,16 +448,21 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
       ]);
       const nameLower = def.name.en.toLowerCase();
 
-      if (isMainGroup && def.category === 'active') {
-        if ((def.modFlags & ModFlag.Attack) !== 0 || tagsLower.has('attack')) isAttack = true;
-        if ((def.modFlags & ModFlag.Spell) !== 0 || tagsLower.has('spell')) isSpell = true;
-        if ((def.modFlags & ModFlag.Melee) !== 0 || tagsLower.has('melee')) isMelee = true;
-        if ((def.modFlags & ModFlag.Projectile) !== 0 || tagsLower.has('projectile')) isProjectile = true;
-        if (tagsLower.has('channelling') || tagsLower.has('channel')) isChannelling = true;
+      const projectile = (def.modFlags & ModFlag.Projectile) !== 0 || tagsLower.has('projectile');
+      if (def.category === 'active') {
+        const attack = (def.modFlags & ModFlag.Attack) !== 0 || tagsLower.has('attack');
+        const spell = (def.modFlags & ModFlag.Spell) !== 0 || tagsLower.has('spell');
+        hasAnyAttackSkill ||= attack;
+        hasAnySpellSkill ||= spell;
+        hasAnyProjectileSkill ||= projectile;
+        if (isMainGroup) {
+          isAttack ||= attack;
+          isSpell ||= spell;
+          isMelee ||= (def.modFlags & ModFlag.Melee) !== 0 || tagsLower.has('melee');
+          isChannelling ||= tagsLower.has('channelling') || tagsLower.has('channel');
+        }
       }
-      if ((def.modFlags & ModFlag.Projectile) !== 0 || tagsLower.has('projectile')) {
-        if (isMainGroup) isProjectile = true;
-      }
+      if (isMainGroup) isProjectile ||= projectile;
       if (
         (def.keywordFlags & KeywordFlag.Totem) !== 0 ||
         tagsLower.has('totem') ||
@@ -485,11 +515,11 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
         hasSigilOfPower = true;
       }
 
-      // Fallback damage type detection from main skill definition if calc hasn't settled yet
-      if (!dmgByType && isMainGroup) {
+      if (def.category === 'active' || (!dmgByType && isMainGroup)) {
         for (const dt of ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
           if (def.baseDamage?.[dt] || tagsLower.has(dt.toLowerCase())) {
-            dealsDamage[dt] = true;
+            if (def.category === 'active') anySkillDealsDamage[dt] = true;
+            if (!dmgByType && isMainGroup) dealsDamage[dt] = true;
           }
         }
       }
@@ -524,10 +554,14 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
   return {
     game,
     corpus,
+    corpusNodeIds,
     isAttack,
     isSpell,
     isMelee,
     isProjectile,
+    hasAnyAttackSkill,
+    hasAnySpellSkill,
+    hasAnyProjectileSkill,
     isChannelling,
     hasTotem,
     hasMinionOrCompanion,
@@ -547,6 +581,7 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
     hasFullManaCondition:
       hasFullManaCondition || /\bfull mana\b|above 90%.*mana|\bzenith\b|满魔力|滿魔力|天顶|極盛/.test(corpus),
     dealsDamage,
+    anySkillDealsDamage,
     hasIgnite: (calc?.offence?.igniteDps ?? 0) > 0 || /\bignite\b|\bburning\b|点燃|點燃|燃烧/.test(corpus),
     hasBleed: (calc?.offence?.bleedDps ?? 0) > 0 || /\bbleed|\bbleeding\b|流血/.test(corpus),
     hasPoison: (calc?.offence?.poisonDps ?? 0) > 0 || /\bpoison/i.test(corpus),
@@ -819,7 +854,8 @@ export function analyzeConfigRelevance(
     labelZhTw: '盛怒層數（每層 +1% 更多攻擊傷害）',
     keywords: ['rage', 'berserk', 'berserker', 'attack', '怒火', '盛怒'],
     mechanicallyRelevant:
-      sig.isAttack && /\brage\b|\bberserk\b|berserker|kaom's spirit|chainbreaker|warlord's mark|怒火|盛怒/.test(sig.corpus),
+      (sig.isAttack || sig.hasAnyAttackSkill) &&
+      /\brage\b|\bberserk\b|berserker|kaom's spirit|chainbreaker|warlord's mark|怒火|盛怒/.test(sig.corpus),
     isCustomized: (cfg.rage ?? 0) > 0,
   });
 
@@ -1348,7 +1384,7 @@ export function analyzeConfigRelevance(
     labelZhCn: '敌人被恐吓 (+10% 承受攻击伤害)',
     labelZhTw: '敵人被恐嚇 (+10% 承受攻擊傷害)',
     keywords: ['intimidate', 'attack', 'awakened melee', 'belt of the deceiver', '恐吓', '恐嚇'],
-    mechanicallyRelevant: sig.isAttack && /\bintimidat|champion|first to strike|恐吓|恐嚇/.test(sig.corpus),
+    mechanicallyRelevant: (sig.isAttack || sig.hasAnyAttackSkill) && /\bintimidat|champion|first to strike|恐吓|恐嚇/.test(sig.corpus),
     isCustomized: Boolean(cfg.enemyIntimidated),
   });
 
@@ -1359,7 +1395,7 @@ export function analyzeConfigRelevance(
     labelZhCn: '敌人被胆怯 (+10% 承受法术伤害)',
     labelZhTw: '敵人被膽怯 (+10% 承受法術傷害)',
     keywords: ['unnerve', 'spell', '胆怯', '膽怯'],
-    mechanicallyRelevant: sig.isSpell && /\bunnerv|胆怯|膽怯/.test(sig.corpus),
+    mechanicallyRelevant: (sig.isSpell || sig.hasAnySpellSkill) && /\bunnerv|胆怯|膽怯/.test(sig.corpus),
     isCustomized: Boolean(cfg.enemyUnnerved),
   });
 
@@ -1404,6 +1440,14 @@ export function analyzeConfigRelevance(
     });
   }
 
+  const exposureLines = build.game === 'poe2'
+    ? sig.corpus.split('\n').filter(line => /\bexposure\b|曝露|曝光|曝[曬晒]/.test(line))
+    : [];
+  const hasElementalExposure = build.game === 'poe2' && (
+    /\bfrost\s*bomb\b|\bprimal\s*strikes\b/.test(sig.corpus) ||
+    exposureLines.some(line => /\belemental\b|\ball elements\b|元素/.test(line))
+  );
+
   pushControl({
     id: 'enemyFireExposure',
     section: 'buffsAndAilments',
@@ -1412,8 +1456,8 @@ export function analyzeConfigRelevance(
     labelZhTw: build.game === 'poe2' ? '火焰曝露 (-20%)' : '火焰曝露 基礎 -10%（點出混沌天才昇華 -35%）',
     keywords: ['fire exposure', ...(build.game === 'poe1' ? ['elementalist', '元素使'] : []), 'wave of conviction', '火焰曝露', '火焰曝光'],
     mechanicallyRelevant:
-      sig.dealsDamage.Fire &&
-      (build.game === 'poe1' || /\bexposure\b|frost bomb|primal strikes|曝露|曝光/.test(sig.corpus)),
+      sig.dealsDamage.Fire || sig.anySkillDealsDamage.Fire || hasElementalExposure ||
+      exposureLines.some(line => /\bfire\b|火焰/.test(line)),
     isCustomized: Boolean(cfg.enemyFireExposure),
   });
 
@@ -1425,8 +1469,8 @@ export function analyzeConfigRelevance(
     labelZhTw: build.game === 'poe2' ? '冰冷曝露 (-20%)' : '冰冷曝露 基礎 -10%（點出混沌天才昇華 -35%）',
     keywords: ['cold exposure', ...(build.game === 'poe1' ? ['elementalist', '元素使'] : []), 'frost bomb', 'hydrosphere', '冰霜曝露', '冰冷曝露'],
     mechanicallyRelevant:
-      sig.dealsDamage.Cold &&
-      (build.game === 'poe1' || /\bexposure\b|frost bomb|primal strikes|曝露|曝光/.test(sig.corpus)),
+      sig.dealsDamage.Cold || sig.anySkillDealsDamage.Cold || hasElementalExposure ||
+      exposureLines.some(line => /\bcold\b|冰霜|冰冷/.test(line)),
     isCustomized: Boolean(cfg.enemyColdExposure),
   });
 
@@ -1438,8 +1482,8 @@ export function analyzeConfigRelevance(
     labelZhTw: build.game === 'poe2' ? '閃電曝露 (-20%)' : '閃電曝露 基礎 -10%（點出混沌天才昇華 -35%）',
     keywords: ['lightning exposure', ...(build.game === 'poe1' ? ['elementalist', '元素使'] : []), 'wave of conviction', 'hydrosphere', '闪电曝露', '閃電曝露'],
     mechanicallyRelevant:
-      sig.dealsDamage.Lightning &&
-      (build.game === 'poe1' || /\bexposure\b|frost bomb|primal strikes|曝露|曝光/.test(sig.corpus)),
+      sig.dealsDamage.Lightning || sig.anySkillDealsDamage.Lightning || hasElementalExposure ||
+      exposureLines.some(line => /\blightning\b|闪电|閃電/.test(line)),
     isCustomized: Boolean(cfg.enemyLightningExposure),
   });
 
@@ -1522,7 +1566,7 @@ export function analyzeConfigRelevance(
     id: 'Unbound', section: 'buffsAndAilments', game: 'poe2',
     labelEn: 'Are you Unbound? (Unbound Avatar)', labelZhCn: '不羁化身生效（无缚状态）', labelZhTw: '無縛化身生效（無縛狀態）',
     keywords: ['Invoker', 'and I Shall Rage', '祈求者', '祈靈者', '无缚化身', '不羈化身'],
-    mechanicallyRelevant: build.tree.allocatedNodeIds.includes(64031) ||
+    mechanicallyRelevant: sig.corpusNodeIds.has(64031) ||
       hasAscendancySkill('poe2_ascendancyunboundavatar', 'Unbound Avatar'),
     isCustomized: Boolean(raw.Unbound),
   });
@@ -1531,7 +1575,7 @@ export function analyzeConfigRelevance(
     labelEn: 'Poisons Converted (Acidic Concoction)', labelZhCn: '酸性灵药转化的中毒层数', labelZhTw: '酸性靈藥轉化的中毒層數',
     keywords: ['Pathfinder', 'Acidic Concoction', '追猎者', '追獵者', '酸蚀药剂', '酸性調合'],
     mechanicallyRelevant: hasAscendancySkill('poe2_ascendancypoisonousconcoction', 'Acidic Concoction') ||
-      (build.tree.allocatedNodeIds.includes(57141) && build.tree.masteryEffects[57141] === '58379'),
+      (sig.corpusNodeIds.has(57141) && build.tree.masteryEffects[57141] === '58379'),
     isCustomized: Number(raw.multiplierPoisonsConverted ?? 0) > 0,
   });
 
@@ -1540,9 +1584,37 @@ export function analyzeConfigRelevance(
     labelEn: '# of seconds stationary', labelZhCn: '榴弹停留秒数', labelZhTw: '擲彈停留秒數',
     keywords: ['adhesive', 'grenades', 'stationary', '榴弹', '擲彈', '胶粘榴弹', '黏性擲彈', '手雷', '手榴彈'],
     mechanicallyRelevant: build.skills.some(group => group.enabled &&
-      (!group.weaponSets?.length || group.weaponSets.includes(build.activeWeaponSet)) &&
       group.gems.some(gem => gem.enabled && gem.gemId === 'poe2_adhesivegrenadessupporttwo')),
     isCustomized: Number(cfg.adhesiveGrenadesStationary ?? raw.adhesiveGrenadesStationary ?? 0) > 0,
+  });
+
+  pushControl({
+    id: 'multiplierLifeSpentRecently', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: 'Life Spent Recently (past 4s)', labelZhCn: '近期消耗的生命（过去 4 秒）', labelZhTw: '近期消耗的生命（過去 4 秒）',
+    keywords: ['LifeSpentRecently', 'life spent', 'sacrifice of blood', 'tecrod', 'undying hate', '鲜血牺牲', '鮮血犧牲', '特克罗德', '泰克羅德', '消耗生命', '不朽之恨'],
+    mechanicallyRelevant: /life\s+spent\s+(?:recently|in\s+the\s+past\s+\d+\s+seconds?)|sacrifice\s+of\s+blood|tecrod|鲜血牺牲|鮮血犧牲|(?:近期|过去\s*\d+\s*秒|過去\s*\d+\s*秒)[^\n]*消耗[^\n]*生命/i.test(sig.corpus),
+    isCustomized: Number(raw.multiplierLifeSpentRecently ?? 0) > 0,
+  });
+  pushControl({
+    id: 'multiplierPiercedCount', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: '# of Pierced Enemies', labelZhCn: '投射物已穿透敌人数', labelZhTw: '投射物已穿透敵人數',
+    keywords: ['PiercedCount', 'pierce', 'pierced', '穿透', '穿透敌人', '穿透敵人'],
+    mechanicallyRelevant: /(?:for\s+each|per)\s+pierced\s+enemy|piercedcount|每穿透一[名个個]敌人|每穿透一[名個]敵人|穿透敌人数|穿透敵人數/i.test(sig.corpus),
+    isCustomized: Number(raw.multiplierPiercedCount ?? 0) > 0,
+  });
+  pushControl({
+    id: 'enemyPinned', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: 'Enemy Pinned', labelZhCn: '敌人处于定身状态', labelZhTw: '敵人處於定身狀態',
+    keywords: ['pin', 'pinned', 'bushwhack', 'tactician', 'immobilised', '定身', '钉身', '釘身'],
+    mechanicallyRelevant: /\bpinned\b|\bpin\b|bushwhack|定身|钉身|釘身/i.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionEnemyPinned),
+  });
+  pushControl({
+    id: 'enemyDazed', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: 'Enemy Dazed', labelZhCn: '敌人处于恍惚状态', labelZhTw: '敵人處於恍惚狀態',
+    keywords: ['daze', 'dazed', '恍惚', '目眩'],
+    mechanicallyRelevant: /\bdazed?\b|恍惚|目眩/i.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionEnemyDazed),
   });
 
   const hasDecay = calc?.offence.decayUptimeRatio !== undefined ||
@@ -2050,7 +2122,8 @@ export function analyzeConfigRelevance(
     labelZhTw: '投射物 / 敵人距離（零點射擊 / 遠距離射擊）',
     keywords: ['distance', 'point blank', 'far shot', 'longshot', 'close range', '距离', '距離', '零点射击', '零點射擊'],
     mechanicallyRelevant:
-      sig.isProjectile && /point blank|far shot|longshot|close range|projectile.*distance|零点射击|零點射擊|远距离射击/.test(sig.corpus),
+      (sig.isProjectile || sig.hasAnyProjectileSkill) &&
+      /point blank|far shot|longshot|close range|projectile.*distance|零点射击|零點射擊|远距离射击/.test(sig.corpus),
     isCustomized: raw.enemyDistance !== undefined && Number(raw.enemyDistance) !== 20,
   });
 
@@ -2072,7 +2145,7 @@ export function analyzeConfigRelevance(
     labelEn: 'Custom Modifiers (Supports EN & 中文)',
     labelZhCn: '自定义词缀（支持中英文）',
     labelZhTw: '自訂詞綴（支援繁中 / 簡中 / 英文）',
-    keywords: ['custom', 'modifier', 'affix', '自定义', '自訂', '词缀', '詞綴'],
+    keywords: ['custom', 'customMods', 'modifier', 'affix', '自定义', '自訂', '词缀', '詞綴', '自定义词条', '自訂詞條', '粘贴', '貼上'],
     mechanicallyRelevant: true,
     isCustomized: cfg.customMods.trim().length > 0,
   });

@@ -46,6 +46,130 @@ function findInputByTestId(node: ReactNode, testId: string): Record<string, unkn
     : findInputByTestId(node.props.children as ReactNode, testId);
 }
 
+describe('Smart Config combat signals', () => {
+  it('detects Sacrifice of Blood on an allocated keystone conquered by a raw-only Tecrod jewel', () => {
+    const tree = hydrateCompactTree(JSON.parse(readFileSync(new URL('../../public/data/poe2-tree-1_0.json', import.meta.url), 'utf8')));
+    const previousTree = getTreeForGame('poe2', tree.version);
+    registerTreeData({ ...tree, isOfficialFull: false });
+    try {
+      const build = createEmptyBuild('poe2');
+      build.tree.treeVersion = tree.version;
+      build.tree.allocatedNodeIds = [38615];
+      build.tree.socketedJewels = { 38615: 'timeless' };
+      build.tree.nodeOverrides = {};
+      build.items.timeless = {
+        id: 'timeless', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE', slotType: 'Any', quality: 0,
+        implicits: [], explicits: [],
+        rawText: [
+          'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Implicits: 0',
+          'Glorifying the defilement of 100 souls in tribute to Tecrod',
+          'Passives in radius are Conquered by the Abyssals',
+        ].join('\n'),
+      };
+      const analyze = () => analyzeConfigRelevance(build, null, { relevantOnly: true }).byId;
+      expect(analyze().multiplierLifeSpentRecently).toMatchObject({ relevant: false, visible: false });
+      build.tree.allocatedNodeIds.push(55048); // Pain Attunement
+      expect(analyze().multiplierLifeSpentRecently).toMatchObject({ relevant: true, visible: true, isCustomized: false });
+      expect(analyze().conditionLowLife).toMatchObject({ relevant: false });
+    } finally {
+      registerTreeData(previousTree);
+    }
+  });
+
+  it('uses Weapon Set 2 skills, jewels and passives while Weapon Set 1 is active', () => {
+    const build = createEmptyBuild('poe2');
+    build.activeWeaponSet = 1;
+    build.tree.weaponSet2NodeIds = [61419, 64031, 57141];
+    build.tree.masteryEffects[57141] = '58379';
+    build.tree.socketedJewels = { 61419: 'swap-jewel' };
+    build.items['swap-jewel'] = {
+      id: 'swap-jewel', name: 'Jewel', nameZhTw: '恍惚', baseName: 'Sapphire', rarity: 'RARE', slotType: 'Any', quality: 0,
+      implicits: [],
+      explicits: ['Gain Rage on Hit', 'Intimidate and Unnerve Enemies on Hit', 'Point Blank', 'Gain Rage for each Pierced Enemy', 'Pin Enemies on Hit'],
+    };
+    build.mainSkillGroupId = 'main';
+    const skillGroup = (id: string, gemIds: string[]): Build['skills'][number] => ({
+      id, label: '', enabled: true, weaponSets: [2],
+      gems: gemIds.map(gemId => ({ gemId, instanceId: gemId, level: 1, quality: 0, enabled: true })),
+    });
+    const swapAttack = skillGroup('swap-attack', ['poe2_ice_strike']);
+    const swapSpell = skillGroup('swap-spell', ['poe2_spark']);
+    const swapGrenade = skillGroup('swap-grenade', ['poe2_explosivegrenade', 'poe2_adhesivegrenadessupporttwo']);
+    build.skills = [swapAttack, swapSpell, swapGrenade];
+    const analyze = () => analyzeConfigRelevance(build, null, { relevantOnly: true }).byId;
+    const skillControls = ['rage', 'enemyIntimidated', 'enemyUnnerved', 'enemyDistance',
+      'enemyColdExposure', 'enemyLightningExposure', 'adhesiveGrenadesStationary'];
+    const jewelControls = ['multiplierPiercedCount', 'enemyPinned', 'enemyDazed'];
+    for (const id of [...skillControls, ...jewelControls, 'Unbound', 'multiplierPoisonsConverted']) {
+      expect(analyze()[id], id).toMatchObject({ relevant: true, visible: true });
+    }
+    swapAttack.gems[0]!.enabled = false;
+    expect(analyze().rage?.visible).toBe(false);
+    for (const group of build.skills) group.enabled = false;
+    for (const id of skillControls) expect(analyze()[id]?.visible, id).toBe(false);
+    for (const id of jewelControls) expect(analyze()[id]?.visible, id).toBe(true);
+    build.tree.weaponSet2NodeIds = [];
+    for (const id of jewelControls) expect(analyze()[id]?.visible, id).toBe(false);
+  });
+
+  it.each([
+    ['Inflict Fire Exposure on Hit\n20% increased Cold Damage', [true, false, false]],
+    ['使敌人受到冰霜曝光', [false, true, false]],
+    ['施加閃電曝曬', [false, false, true]],
+    ['Inflict Elemental Exposure', [true, true, true]],
+    ['Frost Bomb', [true, true, true]],
+    ['Primal Strikes', [true, true, true]],
+  ] as const)('detects the elements of %s without damage data', (mod, expected) => {
+    const build = createEmptyBuild('poe2');
+    build.skills = [];
+    build.config.customMods = mod;
+    const { byId } = analyzeConfigRelevance(build);
+    expect(['enemyFireExposure', 'enemyColdExposure', 'enemyLightningExposure'].map(id => byId[id]?.visible)).toEqual(expected);
+  });
+
+  it.each(['自定义词条', 'customMods', '自訂詞條', '粘贴', '貼上'])('finds Custom Modifiers via %s', searchQuery => {
+    for (const game of ['poe1', 'poe2'] as const) {
+      const relevance = analyzeConfigRelevance(createEmptyBuild(game), null, { searchQuery, relevantOnly: true });
+      expect(relevance.byId.customMods).toMatchObject({ matchesSearch: true, visible: true });
+      expect(relevance.sections.custom.visible).toBe(true);
+    }
+  });
+
+  it('renders the four PoE 2 controls and writes bounded numbers and booleans', () => {
+    const build = createEmptyBuild('poe2');
+    build.config.rawInputs = {
+      multiplierLifeSpentRecently: 200, multiplierPiercedCount: 5, conditionEnemyPinned: true, conditionEnemyDazed: true,
+    };
+    mockStore.build = build;
+    mockStore.calc = calculateBuild(build);
+    mockStore.locale = 'zh-TW';
+    let rendered: ReactNode;
+    function Probe() { rendered = ConfigTab(); return rendered; }
+    const html = renderToStaticMarkup(createElement(Probe));
+    for (const label of ['近期消耗的生命（過去 4 秒）', '投射物已穿透敵人數', '敵人處於定身狀態', '敵人處於恍惚狀態']) {
+      expect(html).toContain(label);
+    }
+    expect(findInputByTestId(rendered, 'config-custom-mods-section')).toBeDefined();
+    const checkEdit = (id: string, key: string, target: { checked?: boolean; value?: string }, expected: number | boolean) => {
+      const control = findInputByTestId(rendered, 'config-poe2-' + id);
+      expect(control).toBeDefined();
+      (control!.onChange as (event: unknown) => void)({ target });
+      const transform = mockStore.transformBuild.mock.lastCall![0] as (cur: Build) => Build;
+      expect(transform(build).config.rawInputs).toEqual({ ...build.config.rawInputs, [key]: expected });
+    };
+    checkEdit('life-spent-recently', 'multiplierLifeSpentRecently', { value: '100001' }, 100000);
+    checkEdit('pierced-count', 'multiplierPiercedCount', { value: '51' }, 50);
+    checkEdit('pierced-count', 'multiplierPiercedCount', { value: '7.9' }, 7);
+    checkEdit('life-spent-recently', 'multiplierLifeSpentRecently', { value: '-1' }, 0);
+    checkEdit('enemy-pinned', 'conditionEnemyPinned', { checked: false }, false);
+    checkEdit('enemy-dazed', 'conditionEnemyDazed', { checked: false }, false);
+    const poe1 = analyzeConfigRelevance({ ...build, game: 'poe1' }, null, { relevantOnly: false });
+    for (const id of ['multiplierLifeSpentRecently', 'multiplierPiercedCount', 'enemyPinned', 'enemyDazed']) {
+      expect(poe1.byId[id], id).toBeUndefined();
+    }
+  });
+});
+
 describe('PoE 2 rotation control relevance', () => {
   it.each(['Greentusk', '翠绿獠牙', '翠綠獠牙', '招架'])('surfaces Parried with %s gear', name => {
     const build = createEmptyBuild('poe2');
