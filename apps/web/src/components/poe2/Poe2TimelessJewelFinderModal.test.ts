@@ -8,7 +8,9 @@ import {
   createEmptyBuild, hydrateCompactTree, loadOfficialTimelessJewels, registerTimelessJewelData,
   registerTreeData, TimelessTimeoutError, type CompactTreePayload,
 } from '@webpob/data';
-import { createPoe2TimelessJewelItem, equipPoe2TimelessFinderItem, listPoe2FinderSocketOptions } from '../../utils/poe2/poe2TimelessFinderHelpers';
+import {
+  createPoe2TimelessJewelItem, detectEquippedPoe2TimelessJewel, equipPoe2TimelessFinderItem, listPoe2FinderSocketOptions,
+} from '../../utils/poe2/poe2TimelessFinderHelpers';
 import { loadTreeNodeSprites, type TreeNodeSpriteManifest } from '../../utils/treeNodeSprites';
 import type { Poe2TimelessLiveMatch } from '../../workers/calc.worker';
 import { searchPoe2TimelessJewelsInWorker } from '../../workers/calcWorkerClient';
@@ -33,10 +35,19 @@ vi.mock('react', async original => {
   return {
     ...await original<typeof import('react')>(),
     useId: () => `test-id-${hooks.cursor++}`,
-    useState<T>(initial: T) {
+    useState<T>(initial: T | (() => T)) {
       const index = hooks.cursor++;
-      if (!(index in hooks.slots)) hooks.slots[index] = initial;
-      return [hooks.slots[index], (update: T) => { hooks.slots[index] = update; }];
+      if (!(index in hooks.slots)) {
+        hooks.slots[index] = typeof initial === 'function' ? (initial as () => T)() : initial;
+      }
+      return [
+        hooks.slots[index],
+        (update: T | ((prev: T) => T)) => {
+          hooks.slots[index] = typeof update === 'function'
+            ? (update as (prev: T) => T)(hooks.slots[index] as T)
+            : update;
+        },
+      ];
     },
     useMemo: memo,
     useRef: (current: unknown) => memo(() => ({ current }), []),
@@ -304,6 +315,9 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     expect(advanced.byId('min-score')).toBeDefined();
     expect(advanced.byId('weight-kalguur_notable35')).toBeDefined();
     expect(advanced.byId('mincount-kalguur_notable35')).toBeDefined();
+    const advancedHtml = advanced.html();
+    expect(advancedHtml).toContain('最低总分（默认 0；要求总分 ≥ 该值）');
+    expect(advancedHtml).not.toContain('不限制最低分');
   });
 
   it('hydrates an equipped Undying Hate in effects mode without hijacking full-seed search, and opens exact mode on demand or explicit seed', async () => {
@@ -482,7 +496,7 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     expect(unmountedSignal?.aborted).toBe(true);
   });
 
-  it('closes the modifier dropdown on Escape before closing the dialog', async () => {
+  it('closes the modifier dropdown on Escape before closing the dialog, and closes immediately in exact mode after Browse All was open', async () => {
     const view = await mounted();
     view.change('mod-search', 'natural energies');
     expect(render().byId('mod-option-kalguur_notable35')).toBeDefined();
@@ -497,5 +511,86 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     expect(onClose).not.toHaveBeenCalled();
     escape();
     expect(onClose).toHaveBeenCalledOnce();
+
+    // Opening Browse All Effects and switching to exact mode must not swallow the first Escape press
+    onClose.mockClear();
+    render().change('mod-search', '');
+    await render().click('browse-all-mods-btn');
+    expect(render().byId('mod-option-kalguur_notable1')).toBeDefined();
+    await render().click('mode-exact');
+    expect(render().field('mode-exact').props['aria-pressed']).toBe(true);
+    escape();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('preserves desecrated overrides, resets cross-socket targets, and clears incompatible effects on Inspect Equipped Seed', async () => {
+    locale = 'zh-CN';
+    const otherSocketId = 31683;
+    const otherSocketNotable = dataset.poe2SolverByTree!['1_0']!.sockets[String(otherSocketId)]!.candidates[0]!;
+    const item = createPoe2TimelessJewelItem({
+      jewelKey: 'undyingHate', seed: 12345, conqueror: 'Kurgal', desecratedOverrideNames: ['Spiritkeeper', 'Kingslayer'],
+    });
+    build = equipPoe2TimelessFinderItem(build, socketNodeId, item);
+    const overrides = listPoe2DesecratedOverrideOptions('zh-CN', tree.version);
+    const spiritkeeperId = overrides.find(option => option.nameEn === 'Spiritkeeper')!.id;
+    const kingslayerId = overrides.find(option => option.nameEn === 'Kingslayer')!.id;
+
+    // Switch jewel to Heroic Tragedy, pick a Kalguur effect, switch to another socket and pick a foreign notable
+    const view = await mounted();
+    view.change('jewel-select', 'heroicTragedy');
+    await render().click('preset-kalguur_notable35');
+    expect(render().byId('selected-mod-kalguur_notable35')).toBeDefined();
+    render().change('socket-select', String(otherSocketId));
+    await render().click('node-filter-toggle');
+    await render().click('scope-all');
+    const foreignNotables = dataset.poe2SolverByTree!['1_0']!.sockets[String(otherSocketId)]!.candidates;
+    for (const id of foreignNotables) {
+      if (id !== otherSocketNotable) render().change(`node-checkbox-${id}`, false);
+    }
+
+    // Click Inspect Equipped Seed -> must restore Undying Hate, Kurgal, #344, #12345, AND both overrides
+    await render().click('inspect-equipped-btn');
+    const inspected = render();
+    expect(inspected.field('mode-exact').props['aria-pressed']).toBe(true);
+    expect(inspected.field('jewel-select').props.value).toBe('undyingHate');
+    expect(inspected.field('conqueror-select').props.value).toBe('Kurgal');
+    expect(inspected.field('socket-select').props.value).toBe(socketNodeId);
+    expect(inspected.field('exact-seed').props.value).toBe('12345');
+    expect(inspected.field('override-0').props.value).toBe(spiritkeeperId);
+    expect(inspected.field('override-1').props.value).toBe(kingslayerId);
+
+    // Search request uses socket #344 with reset scope (no stale #31683 node IDs) and both overrides
+    searchWorker.mockResolvedValueOnce([match(12345)]);
+    await inspected.click('search-btn');
+    expect(searchWorker).toHaveBeenCalledWith(build, expect.objectContaining({
+      jewelKey: 'undyingHate',
+      conqueror: 'Kurgal',
+      socketNodeId,
+      exactSeed: 12345,
+      selectedNodeIds: undefined,
+      desecratedOverrideNames: [spiritkeeperId, kingslayerId],
+    }), 'zh-CN', expect.any(AbortSignal), 30_000);
+
+    // Applying exact seed preserves both Spiritkeeper and Kingslayer on the equipped jewel
+    await render().click('apply-seed-btn');
+    const reEquippedId = build.tree.socketedJewels?.[socketNodeId]!;
+    const reEquippedRaw = build.items[reEquippedId]!.rawText ?? '';
+    expect(reEquippedRaw).toContain('Spiritkeeper');
+    expect(reEquippedRaw).toContain('Kingslayer');
+    expect(readSocketedJewel()).toMatchObject({
+      seed: 12345,
+      conqueror: 'Kurgal',
+    });
+    expect(detectEquippedPoe2TimelessJewel(build, listPoe2FinderSocketOptions(build, tree, locale), socketNodeId)).toMatchObject({
+      seed: 12345,
+      conqueror: 'Kurgal',
+      desecratedOverrideNames: ['Spiritkeeper', 'Kingslayer'],
+    });
+
+    // Returning to effects mode must not show stale incompatible Heroic Tragedy raw keys
+    await render().click('mode-effects');
+    const effectsView = render();
+    expect(effectsView.byId('selected-mod-kalguur_notable35')).toBeUndefined();
+    expect(effectsView.html()).not.toContain('kalguur_notable35');
   });
 });

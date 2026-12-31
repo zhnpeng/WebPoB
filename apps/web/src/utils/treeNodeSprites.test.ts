@@ -638,4 +638,61 @@ describe('Official Passive Tree Node Sprite Manifests (PoE 1 & PoE 2)', () => {
       sy: p2.timelessInactiveIcons!.AbyssStrNotable!.y,
     });
   });
+
+  it('routes PoE 2 Timeless Finder CSS sprite URLs through CDN -> same-origin fallback', async () => {
+    const p2 = readManifest('poe2');
+    const art = await vi.importActual<typeof import('./ascendancyArt')>('./ascendancyArt');
+    vi.mocked(getCachedArtImage).mockImplementation(art.getCachedArtImage);
+    const images: FakeImage[] = [];
+    class FakeImage {
+      src = '';
+      currentSrc = '';
+      complete = false;
+      naturalWidth = 510;
+      naturalHeight = 312;
+      onload!: () => void;
+      onerror!: () => void;
+      constructor() { images.push(this); }
+      finish() { this.complete = true; this.currentSrc = this.src; this.onload(); }
+    }
+    vi.stubGlobal('Image', FakeImage);
+    const previous = getDataManifest();
+    const manifest: DataManifest = JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA, 'manifest.json'), 'utf8'));
+    manifest.hashes = { ...manifest.hashes, 'sprites/poe2-timeless-icons.jpg': 'timeless1' };
+    try {
+      configureDataCdnBase('https://cdn.example.test');
+      registerDataManifest(manifest);
+      const onSheetReady = vi.fn();
+
+      // Static call without onSheetReady emits dual-layer CDN + same-origin fallback before load
+      const staticBefore = resolveTimelessIconCssStyle(p2, 'KalguuranIntKeystone', 36);
+      expect(staticBefore?.backgroundImage).toBe(
+        'url("https://cdn.example.test/data/sprites/poe2-timeless-icons.jpg?v=timeless1"), url("/data/sprites/poe2-timeless-icons.jpg?v=timeless1")',
+      );
+      expect(images).toHaveLength(1);
+      expect(images[0]!.src).toBe('https://cdn.example.test/data/sprites/poe2-timeless-icons.jpg?v=timeless1');
+
+      // Reactive call registers callback without double-fetching origin while CDN attempt is in-flight
+      const reactiveBefore = resolveTimelessIconCssStyle(p2, 'KalguuranIntKeystone', 36, false, onSheetReady);
+      expect(reactiveBefore?.backgroundImage).toBe(
+        'url("https://cdn.example.test/data/sprites/poe2-timeless-icons.jpg?v=timeless1")',
+      );
+
+      // CDN fails -> shared cache retries same-origin -> callback fires -> CSS resolves directly to same-origin URL
+      images[0]!.onerror();
+      expect(images[0]!.src).toBe('/data/sprites/poe2-timeless-icons.jpg?v=timeless1');
+      images[0]!.finish();
+      expect(onSheetReady).toHaveBeenCalledTimes(1);
+
+      const afterFallback = resolveTimelessIconCssStyle(p2, 'KalguuranIntKeystone', 36, false, onSheetReady);
+      expect(afterFallback?.backgroundImage).toBe(
+        'url("/data/sprites/poe2-timeless-icons.jpg?v=timeless1")',
+      );
+    } finally {
+      registerDataManifest(previous);
+      resetDataCdnState();
+      clearArtImageCache();
+      vi.unstubAllGlobals();
+    }
+  });
 });

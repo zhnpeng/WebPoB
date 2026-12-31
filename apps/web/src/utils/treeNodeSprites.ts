@@ -3,6 +3,7 @@ import {
   fetchVersionedDataJson,
   getDataManifest,
   loadDataManifest,
+  resolveSameOriginDataUrl,
   resolveVersionedDataUrl,
 } from '@webpob/data';
 import { getArtImageCacheRevision, getCachedArtImage } from './ascendancyArt';
@@ -120,25 +121,31 @@ export function loadTreeNodeSprites(
     return Promise.resolve(existing);
   }
   let task = manifestPromises.get(game);
-  if (!task) {
-    const file = `sprites/${game}-tree-sprites.json`;
-    task = loadDataManifest('/data')
-      .then((manifest) => fetchVersionedDataJson<TreeNodeSpriteManifest>('/data', file, manifest))
-      .then((data) => {
-        if (!data || data.schemaVersion !== 1 || !data.sheets || !data.frames) {
-          manifestCache.set(game, null);
-          return null;
-        }
-        manifestCache.set(game, data);
-        if (onSheetReady) warmManifestSheets(data, onSheetReady);
-        return data;
-      })
-      .catch(() => {
+  if (task) {
+    return onSheetReady
+      ? task.then((data) => {
+          if (data) warmManifestSheets(data, onSheetReady);
+          return data;
+        })
+      : task;
+  }
+  const file = `sprites/${game}-tree-sprites.json`;
+  task = loadDataManifest('/data')
+    .then((manifest) => fetchVersionedDataJson<TreeNodeSpriteManifest>('/data', file, manifest))
+    .then((data) => {
+      if (!data || data.schemaVersion !== 1 || !data.sheets || !data.frames) {
         manifestCache.set(game, null);
         return null;
-      });
-    manifestPromises.set(game, task);
-  }
+      }
+      manifestCache.set(game, data);
+      if (onSheetReady) warmManifestSheets(data, onSheetReady);
+      return data;
+    })
+    .catch(() => {
+      manifestCache.set(game, null);
+      return null;
+    });
+  manifestPromises.set(game, task);
   return task;
 }
 
@@ -532,13 +539,15 @@ export function resolveAnointOilCssStyle(
 
 /**
  * Computes crisp CSS sprite-sheet styles for rendering an official PoE 2 Timeless passive icon
- * (Kalguur / Abyssal notable, keystone, or Tribute node) at `displayPx x displayPx`.
+ * (Kalguur / Abyssal notable, keystone, or Tribute node) at `displayPx x displayPx`, honoring
+ * the shared CDN -> same-origin fallback image cache.
  */
 export function resolveTimelessIconCssStyle(
   manifest: TreeNodeSpriteManifest | null,
   iconKey: string | undefined,
   displayPx = 28,
   inactive = false,
+  onSheetReady?: () => void,
 ): OilSpriteCssStyle | null {
   if (!manifest?.timelessSheetSize || !iconKey) return null;
   const rect = inactive
@@ -547,11 +556,23 @@ export function resolveTimelessIconCssStyle(
   if (!rect) return null;
   const sheetRel = manifest.sheets[rect.s];
   if (!sheetRel) return null;
-  const url = resolveVersionedDataUrl('/data', sheetRel, getDataManifest());
+  const dataManifest = getDataManifest();
+  const rawUrl = `/data/${sheetRel}`;
+  const loaded = typeof Image !== 'undefined' ? getCachedArtImage(rawUrl, onSheetReady) : null;
+  const resolvedLoadedSrc = loaded?.currentSrc || loaded?.src;
+  const sameOriginUrl = resolveSameOriginDataUrl('/data', sheetRel, dataManifest);
+  const primaryUrl = resolveVersionedDataUrl('/data', sheetRel, dataManifest);
+  const backgroundImage = resolvedLoadedSrc
+    ? `url("${resolvedLoadedSrc}")`
+    : onSheetReady && typeof Image !== 'undefined'
+      ? `url("${primaryUrl}")`
+      : primaryUrl !== sameOriginUrl
+        ? `url("${primaryUrl}"), url("${sameOriginUrl}")`
+        : `url("${sameOriginUrl}")`;
   const scaleX = displayPx / rect.w;
   const scaleY = displayPx / rect.h;
   return {
-    backgroundImage: `url("${url}")`,
+    backgroundImage,
     backgroundPosition: `-${(rect.x * scaleX).toFixed(2)}px -${(rect.y * scaleY).toFixed(2)}px`,
     backgroundSize: `${(manifest.timelessSheetSize.w * scaleX).toFixed(2)}px ${(manifest.timelessSheetSize.h * scaleY).toFixed(2)}px`,
     width: displayPx,

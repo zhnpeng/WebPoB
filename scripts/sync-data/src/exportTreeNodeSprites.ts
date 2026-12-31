@@ -849,20 +849,45 @@ function applyPoe2QuestRewards(
 
 /**
  * Stages encoded sheets and manifest JSON inside a sibling temporary directory on the same
- * filesystem, then atomically renames every sheet and finally the manifest into place.
+ * filesystem, backs up any replaced targets via copy-on-write, and rolls back completed
+ * renames if any move fails.
  */
 export function publishStagedSpriteOutputs<T>(
   outSpritesDir: string,
   stage: (stageDir: string) => { moves: Array<{ stagedPath: string; finalPath: string }>; result: T },
+  options?: { renameSync?: typeof fs.renameSync },
 ): T {
+  const rename = options?.renameSync ?? fs.renameSync;
   fs.mkdirSync(outSpritesDir, { recursive: true });
   const stageDir = fs.mkdtempSync(path.join(outSpritesDir, '.stage-'));
+  const committed: Array<{ finalPath: string; backupPath: string | null }> = [];
   try {
     const { moves, result } = stage(stageDir);
-    for (const { stagedPath, finalPath } of moves) {
-      fs.renameSync(stagedPath, finalPath);
+    for (let index = 0; index < moves.length; index++) {
+      const { stagedPath, finalPath } = moves[index]!;
+      let backupPath: string | null = null;
+      if (fs.existsSync(finalPath)) {
+        backupPath = path.join(stageDir, `.backup-${index}-${path.basename(finalPath)}`);
+        fs.copyFileSync(finalPath, backupPath);
+      }
+      rename(stagedPath, finalPath);
+      committed.push({ finalPath, backupPath });
     }
     return result;
+  } catch (error) {
+    for (let index = committed.length - 1; index >= 0; index--) {
+      const entry = committed[index]!;
+      try {
+        if (entry.backupPath && fs.existsSync(entry.backupPath)) {
+          fs.renameSync(entry.backupPath, entry.finalPath);
+        } else {
+          fs.rmSync(entry.finalPath, { force: true });
+        }
+      } catch {
+        // Best-effort rollback of earlier moves so the original failure is preserved.
+      }
+    }
+    throw error;
   } finally {
     fs.rmSync(stageDir, { recursive: true, force: true });
   }

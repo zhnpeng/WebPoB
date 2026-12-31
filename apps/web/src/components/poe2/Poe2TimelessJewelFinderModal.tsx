@@ -84,13 +84,15 @@ function TimelessPassiveIcon({
   iconKey,
   size = 28,
   highlight = false,
+  onSheetReady,
 }: {
   sprites: TreeNodeSpriteManifest | null;
   iconKey?: string;
   size?: number;
   highlight?: boolean;
+  onSheetReady?: () => void;
 }) {
-  const style = resolveTimelessIconCssStyle(sprites, iconKey, size);
+  const style = resolveTimelessIconCssStyle(sprites, iconKey, size, false, onSheetReady);
   if (!style) return null;
   return (
     <span
@@ -125,6 +127,11 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   const modInputRef = useRef<HTMLInputElement>(null);
   const [dataset, setDataset] = useState<TimelessJewelDataset | null>(null);
   const [sprites, setSprites] = useState<TreeNodeSpriteManifest | null>(() => getLoadedTreeNodeSprites('poe2'));
+  const [, setSpriteTick] = useState(0);
+  const mountedRef = useRef(true);
+  const notifySpriteReadyRef = useRef(() => {
+    if (mountedRef.current) setSpriteTick(tick => tick + 1);
+  });
   const [loadError, setLoadError] = useState(false);
   const [selection, setSelection] = useState<FinderSelection | null>(null);
   const [desired, setDesired] = useState<DesiredMod[]>([]);
@@ -145,6 +152,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   const [clipboardResult, setClipboardResult] = useState<{ json: string; copied: boolean } | null>(null);
 
   useEffect(() => {
+    mountedRef.current = true;
     let active = true;
     void loadOfficialTimelessJewels('poe2', '/data').then(data => {
       if (active) {
@@ -152,13 +160,14 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
         setLoadError(!data);
       }
     }).catch(() => { if (active) setLoadError(true); });
-    void loadTreeNodeSprites('poe2').then(manifest => {
+    void loadTreeNodeSprites('poe2', notifySpriteReadyRef.current).then(manifest => {
       if (active && manifest) setSprites(manifest);
     }).catch(() => undefined);
     const previousFocus = document.activeElement;
     closeRef.current?.focus();
     return () => {
       active = false;
+      mountedRef.current = false;
       searchRef.current?.abort();
       if (previousFocus && previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
     };
@@ -203,19 +212,25 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     [sockets, props.socketNodeId, detected?.socketNodeId]);
   const jewelKey = selection?.jewelKey ?? props.initialJewelKey ?? detected?.jewelKey ?? 'heroicTragedy';
   const jewel = jewels.find(entry => entry.id === jewelKey);
-  const overrideOptions = useMemo(() => tree && supported && jewelKey === 'undyingHate'
-    ? listPoe2DesecratedOverrideOptions(locale, tree.version, dataset) : [], [tree, supported, jewelKey, locale, dataset]);
+  const allDesecratedOverrideOptions = useMemo(() => tree && supported
+    ? listPoe2DesecratedOverrideOptions(locale, tree.version, dataset) : [], [tree, supported, locale, dataset]);
+  const overrideOptions = jewelKey === 'undyingHate' ? allDesecratedOverrideOptions : [];
   const requestedConqueror = selection?.conqueror ?? props.initialConqueror ?? detected?.conqueror ?? 'any';
   const conquerorInfo = jewel?.conquerors.find(entry => entry.id.toLowerCase() === requestedConqueror.toLowerCase());
   const conqueror = conquerorInfo?.id ?? 'any';
-  const initialOverrideIds = useMemo(() => {
-    const ids = (props.initialDesecratedOverrides ?? detected?.desecratedOverrideNames ?? []).flatMap(name => {
-      const option = overrideOptions.find(entry => [entry.id, entry.nameEn, entry.nameZh, entry.nameZhTw]
+  const resolveOverrideIds = (names: readonly string[] | undefined): [string, string] => {
+    const ids = (names ?? []).flatMap(name => {
+      const option = allDesecratedOverrideOptions.find(entry => [entry.id, entry.nameEn, entry.nameZh, entry.nameZhTw]
         .some(value => optionKey(value) === optionKey(name)));
       return option ? [option.id] : [];
     });
-    return [...new Set(ids)];
-  }, [props.initialDesecratedOverrides, detected, overrideOptions]);
+    const unique = [...new Set(ids)];
+    return [unique[0] ?? '', unique[1] ?? ''];
+  };
+  const initialOverrideIds = useMemo(
+    () => resolveOverrideIds(props.initialDesecratedOverrides ?? detected?.desecratedOverrideNames),
+    [props.initialDesecratedOverrides, detected, allDesecratedOverrideOptions],
+  );
   const editor: FinderSelection = selection ?? {
     mode: resolveInitialPoe2FinderMode(props.initialExactSeed),
     jewelKey,
@@ -224,7 +239,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     scope: initialSocket?.scope ?? 'allocated',
     selectedNodes: null,
     exactSeed: String(props.initialExactSeed ?? detected?.seed ?? ''),
-    overrides: [initialOverrideIds[0] ?? '', initialOverrideIds[1] ?? ''],
+    overrides: initialOverrideIds,
     requireOverride: false,
   };
   const mode = editor.mode;
@@ -241,7 +256,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   const modById = useMemo(() => new Map(mods.map(mod => [mod.id, mod])), [mods]);
   const presets = useMemo(() => tree && supported ? getPopularPoe2TimelessModPresets(jewelKey, locale, tree.version, dataset) : [],
     [tree, supported, jewelKey, locale, dataset]);
-  const showModList = modOpen || browseAllMods;
+  const showModList = mode === 'effects' && (modOpen || browseAllMods);
   const filteredMods = showModList ? filterPoe2TimelessMods(mods, query) : [];
   const overrideIds = jewelKey === 'undyingHate' ? editor.overrides.filter(Boolean) : [];
   const requireOverride = editor.requireOverride && overrideIds.length > 0;
@@ -294,8 +309,38 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   }
 
   function updateSelection(patch: Partial<FinderSelection>) {
+    if (patch.mode && patch.mode !== editor.mode) {
+      setModOpen(false);
+      setBrowseAllMods(false);
+    }
     setSelection({ ...editor, ...patch });
     resetResults();
+  }
+
+  function inspectEquippedJewel() {
+    if (!detected) return;
+    const nextSocketChoice = choosePoe2TimelessFinderSocket(sockets, detected.socketNodeId);
+    const socketChanged = detected.socketNodeId !== editor.socket;
+    const jewelChanged = detected.jewelKey !== editor.jewelKey;
+    const restoredOverrides: [string, string] =
+      detected.jewelKey === 'undyingHate' ? resolveOverrideIds(detected.desecratedOverrideNames) : ['', ''];
+    if (jewelChanged) {
+      setDesired([]);
+      setMinimum(0);
+      setQuery('');
+    }
+    setModOpen(false);
+    setBrowseAllMods(false);
+    updateSelection({
+      mode: 'exact',
+      jewelKey: detected.jewelKey,
+      conqueror: detected.conqueror,
+      socket: detected.socketNodeId,
+      ...(socketChanged ? { scope: nextSocketChoice?.scope ?? 'allocated', selectedNodes: null } : {}),
+      exactSeed: String(detected.seed),
+      overrides: restoredOverrides,
+      requireOverride: false,
+    });
   }
 
   function updateDesired(next: DesiredMod[]) {
@@ -557,13 +602,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
             )}
           </span>
           <button type="button" className={`${button} px-2 py-1 text-xs`} data-testid="poe2-timeless-inspect-equipped-btn"
-            onClick={() => updateSelection({
-              mode: 'exact',
-              jewelKey: detected.jewelKey,
-              conqueror: detected.conqueror,
-              socket: detected.socketNodeId,
-              exactSeed: String(detected.seed),
-            })}>
+            onClick={inspectEquippedJewel}>
             {text('查看当前种子效果', 'Inspect Equipped Seed', '查看目前種子效果')}
           </button>
         </div>}
@@ -595,6 +634,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
               <select className={control} data-testid="poe2-timeless-jewel-select" value={jewelKey} onChange={event => {
                 updateSelection({ jewelKey: event.target.value as Poe2TimelessFinderJewelId, conqueror: 'any', exactSeed: '', overrides: ['', ''], requireOverride: false });
                 setDesired([]);
+                setMinimum(0);
                 setQuery('');
                 setModOpen(false);
                 setBrowseAllMods(false);
@@ -621,7 +661,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
             </label>
           </div>
           {conquerorInfo && <div className="flex min-w-0 items-start gap-2.5 rounded-[var(--radius)] border border-[var(--hair)] bg-[var(--glaze)] px-3 py-2 text-sm" data-testid="poe2-timeless-keystone-preview">
-            <TimelessPassiveIcon sprites={sprites} iconKey={conquerorInfo.icon} size={36} highlight />
+            <TimelessPassiveIcon sprites={sprites} iconKey={conquerorInfo.icon} size={36} highlight onSheetReady={notifySpriteReadyRef.current} />
             <div className="min-w-0 flex-1">
               <p className="font-semibold text-[var(--lit)]">{conquerorInfo.keystoneName}</p>
               {conquerorInfo.stats.map((line, index) => <p key={index} className="text-xs leading-relaxed text-[var(--ink)]/90">{line}</p>)}
@@ -700,7 +740,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                   </option>)}
                 </select>
                 {selectedOverride && <span className="mt-1 flex items-start gap-2 rounded-[var(--small)] border border-[var(--line)] bg-[var(--paper)]/70 p-1.5 text-xs text-[var(--ink)]/90">
-                  <TimelessPassiveIcon sprites={sprites} iconKey={selectedOverride.icon} size={24} />
+                  <TimelessPassiveIcon sprites={sprites} iconKey={selectedOverride.icon} size={24} onSheetReady={notifySpriteReadyRef.current} />
                   <span className="min-w-0 flex-1 space-y-0.5">
                     {selectedOverride.statLines.map((line, i) => <span className="block leading-snug" key={i}>{line}</span>)}
                   </span>
@@ -747,7 +787,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                   data-testid={`poe2-timeless-preset-${mod.id}`}
                   onClick={() => toggleMod(mod.id)}
                   className="flex min-w-0 items-start gap-2.5 rounded-[var(--radius)] border border-[var(--line)] bg-[var(--field)] p-2.5 text-left transition hover:border-[var(--hair)] hover:bg-[var(--high)] aria-pressed:border-[var(--accent)] aria-pressed:bg-[var(--fade)]">
-                  <TimelessPassiveIcon sprites={sprites} iconKey={mod.icon} size={32} highlight={selected} />
+                  <TimelessPassiveIcon sprites={sprites} iconKey={mod.icon} size={32} highlight={selected} onSheetReady={notifySpriteReadyRef.current} />
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex w-full min-w-0 items-center justify-between gap-2">
                       <span className={`text-sm font-semibold ${selected ? 'text-[var(--lit)]' : 'text-[var(--ink)]'}`}>{mod.displayName}</span>
@@ -806,7 +846,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                       closeModOptions();
                     }
                   }}>
-                  <TimelessPassiveIcon sprites={sprites} iconKey={mod.icon} size={28} highlight={selected} />
+                  <TimelessPassiveIcon sprites={sprites} iconKey={mod.icon} size={28} highlight={selected} onSheetReady={notifySpriteReadyRef.current} />
                   <span className="min-w-0 flex-1">
                     <span className="flex w-full items-center justify-between gap-2 font-medium text-[var(--lit)]">
                       <span>{mod.displayName}</span>
@@ -837,7 +877,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                 return <div key={mod.passiveId} data-testid={`poe2-timeless-selected-mod-${mod.passiveId}`}
                   className="flex min-w-0 flex-col gap-2 rounded-[var(--radius)] border border-[var(--line)] bg-[var(--plate)] p-2.5 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                    <TimelessPassiveIcon sprites={sprites} iconKey={modInfo?.icon} size={30} highlight />
+                    <TimelessPassiveIcon sprites={sprites} iconKey={modInfo?.icon} size={30} highlight onSheetReady={notifySpriteReadyRef.current} />
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <p className="text-sm font-semibold text-[var(--lit)]">{modInfo?.displayName ?? mod.passiveId}</p>
                       {modInfo?.statLines.map((line, i) => <p key={i} className="text-xs leading-snug text-[var(--muted)]">{line}</p>)}
@@ -881,7 +921,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
               {advancedOpen ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
             </button>
             {advancedOpen && <div className="grid min-w-0 gap-3 rounded-[var(--radius)] border border-[var(--line)] bg-[var(--paper)]/70 p-2.5 sm:grid-cols-2">
-              <label className="min-w-0 space-y-1 text-xs text-[var(--ink)]">{text('最低总分（默认 0，不限制最低分）', 'Min Total Score (default 0)', '最低總分（預設 0，不限制最低分）')}
+              <label className="min-w-0 space-y-1 text-xs text-[var(--ink)]">{text('最低总分（默认 0；要求总分 ≥ 该值）', 'Min Total Score (default 0; requires score ≥ value)', '最低總分（預設 0；要求總分 ≥ 該值）')}
                 <input type="number" min={0} step="any" className={control} data-testid="poe2-timeless-min-score"
                   value={minimum} onChange={event => {
                     setMinimum(Math.max(0, event.target.valueAsNumber || 0));

@@ -193,6 +193,80 @@ describe('exportPoe2 & exportPoe2QuestRewards fail-fast validation and atomic pu
     expect(fs.readdirSync(spritesDir).filter((name) => name.startsWith('.stage-'))).toEqual([]);
   });
 
+  it('rolls back replaced and newly created sheets when a later manifest rename fails', () => {
+    const { spritesDir, manifestPath, originalManifestText } = makeFixture({});
+    const existingSheet = path.join(spritesDir, 'poe2-timeless-icons.jpg');
+    fs.writeFileSync(existingSheet, 'old-timeless-jpeg');
+
+    // Case 1: Replacing an existing sheet succeeds, then manifest rename fails with EACCES
+    expect(() =>
+      publishStagedSpriteOutputs(
+        spritesDir,
+        (stageDir) => {
+          const stagedSheet = path.join(stageDir, 'poe2-timeless-icons.jpg');
+          const stagedManifest = path.join(stageDir, 'poe2-tree-sprites.json');
+          fs.writeFileSync(stagedSheet, 'new-timeless-jpeg');
+          fs.writeFileSync(stagedManifest, '{"updated":true}');
+          return {
+            moves: [
+              { stagedPath: stagedSheet, finalPath: existingSheet },
+              { stagedPath: stagedManifest, finalPath: manifestPath },
+            ],
+            result: null,
+          };
+        },
+        {
+          renameSync: (from, to) => {
+            if (String(to) === manifestPath) {
+              const err = new Error('EACCES: permission denied') as NodeJS.ErrnoException;
+              err.code = 'EACCES';
+              throw err;
+            }
+            fs.renameSync(from, to);
+          },
+        },
+      ),
+    ).toThrow(/EACCES/);
+    expect(fs.readFileSync(existingSheet, 'utf8')).toBe('old-timeless-jpeg');
+    expect(fs.readFileSync(manifestPath, 'utf8')).toBe(originalManifestText);
+    expect(fs.readdirSync(spritesDir).filter((name) => name.startsWith('.stage-'))).toEqual([]);
+
+    // Case 2: Publishing a brand-new sheet succeeds, then manifest rename fails with EACCES
+    const brandNewSheet = path.join(spritesDir, 'poe2-brand-new.jpg');
+    expect(fs.existsSync(brandNewSheet)).toBe(false);
+    expect(() =>
+      publishStagedSpriteOutputs(
+        spritesDir,
+        (stageDir) => {
+          const stagedSheet = path.join(stageDir, 'poe2-brand-new.jpg');
+          const stagedManifest = path.join(stageDir, 'poe2-tree-sprites.json');
+          fs.writeFileSync(stagedSheet, 'brand-new-jpeg');
+          fs.writeFileSync(stagedManifest, '{"updated":true}');
+          return {
+            moves: [
+              { stagedPath: stagedSheet, finalPath: brandNewSheet },
+              { stagedPath: stagedManifest, finalPath: manifestPath },
+            ],
+            result: null,
+          };
+        },
+        {
+          renameSync: (from, to) => {
+            if (String(to) === manifestPath) {
+              const err = new Error('EACCES: permission denied') as NodeJS.ErrnoException;
+              err.code = 'EACCES';
+              throw err;
+            }
+            fs.renameSync(from, to);
+          },
+        },
+      ),
+    ).toThrow(/EACCES/);
+    expect(fs.existsSync(brandNewSheet)).toBe(false);
+    expect(fs.readFileSync(manifestPath, 'utf8')).toBe(originalManifestText);
+    expect(fs.readdirSync(spritesDir).filter((name) => name.startsWith('.stage-'))).toEqual([]);
+  });
+
   it('keeps default exportPoe2 targeting 1_0 with atomic quest rewards inclusion', () => {
     const src = fs.readFileSync(new URL('./exportTreeNodeSprites.ts', import.meta.url), 'utf8');
     expect(src).toMatch(/export function exportPoe2[\s\S]*?const treeVersion = '1_0';/);
