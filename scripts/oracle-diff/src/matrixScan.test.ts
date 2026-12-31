@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { xmlToBuild } from '../../../packages/codec/src/index.js';
-import { baselineProbe, buildProbeXml, classify, compareBaseline, evaluate, parseOptions, selectWeapon, type Effect } from './matrixScan.js';
+import { baselineProbe, buildProbeXml, classify, compareBaseline, evaluate, parseOptions, selectWeapon, type Effect, type MatrixReport } from './matrixScan.js';
 
 const sword = { name: 'Gladius', type: 'One Handed Sword', oneHand: true, damage: 80, level: 60 };
 const axe = { name: 'Tomahawk', type: 'One Handed Axe', oneHand: true, damage: 79, level: 60 };
@@ -64,6 +64,7 @@ describe('matrix XML', () => {
       expect(xml).toContain(`skillId="${skill.skillId}"`);
       expect(xml).toContain('variantId="Fireball"');
       expect(xml).toContain(`treeVersion="${game === 'poe2' ? '1_0' : '3_30'}"`);
+      if (game === 'poe2') expect(xml).toContain('nodes="54447,9654,14354,17386,34570,46213,48343,49123,49308,55625"');
       expect(xml).toContain(wand.name);
     }
   });
@@ -190,6 +191,8 @@ describe('matrix CLI', () => {
   it('accepts pnpm argument forwarding and rejects malformed flags', () => {
     expect(parseOptions(['--', '--game', 'poe2', '--mode', 'supports', '--limit', '2', '--concurrency', '1']))
       .toEqual({ game: 'poe2', mode: 'supports', limit: 2, concurrency: 1 });
+    expect(parseOptions(['--allow-revision-drift', '--game', 'poe1', '--baseline', 'pinned.json']))
+      .toMatchObject({ allowRevisionDrift: true, game: 'poe1', baseline: 'pinned.json' });
     expect(() => parseOptions(['--limit', '0'])).toThrow('positive integer');
     expect(() => parseOptions(['--out', '--game'])).toThrow('requires a path');
     expect(() => parseOptions(['--typo'])).toThrow('Unknown option');
@@ -210,28 +213,34 @@ describe('matrix baseline ratchet', () => {
     ...classify({ TotalDPS: 100, Speed: 1 }, { TotalDPS: dps, Speed: speed }, ['TotalDPS', 'Speed']),
   });
 
+  const report = (probes: MatrixReport['probes']): MatrixReport => ({
+    version: 2, treeVersions: { poe1: '3_30', poe2: '1_0' }, capabilities: [], revisions: { poe1: 'abc' }, probes,
+  });
+
   it('accepts the pinned result, lower errors, and fixed gaps', () => {
     const before = score(115);
-    expect(compareBaseline([before], [before])).toEqual([]);
-    expect(compareBaseline([before], [score(108)])).toEqual([]);
-    expect(compareBaseline([before], [score(100)])).toEqual([]);
+    expect(compareBaseline(report([before]), report([before]))).toEqual([]);
+    expect(compareBaseline(report([score(108)]), report([before]))).toEqual([]);
+    expect(compareBaseline(report([score(100)]), report([before]))).toEqual([]);
   });
 
   it('rejects relative worsening, absolute worsening, and new gaps', () => {
-    expect(compareBaseline([score(115)], [score(115.25)])).toEqual(['probe TotalDPS: deviation increased']);
-    expect(compareBaseline([score(175)], [score(175.6)])).toEqual(['probe TotalDPS: deviation increased']);
-    expect(compareBaseline([score(115)], [score(115, 1.05)])).toEqual(['probe Speed: new SPEED_GAP']);
-    expect(compareBaseline([], [score(115)])).toEqual(['probe: new DPS_GAP']);
+    expect(compareBaseline(report([score(115.25)]), report([score(115)]))).toContain('probe TotalDPS: deviation increased');
+    expect(compareBaseline(report([score(175.6)]), report([score(175)]))).toEqual([
+      'probe: maxRelErrPct widened from 75 to 75.6', 'probe TotalDPS: deviation increased',
+    ]);
+    expect(compareBaseline(report([score(115, 1.05)]), report([score(115)]))).toEqual(['probe Speed: new SPEED_GAP']);
+    expect(compareBaseline(report([score(115)]), report([]))).toEqual(['probe: new GAP']);
   });
 
   it('rejects new skips, errors and missing probes', () => {
     const before = score(100);
     const skip = baselineProbe({ ...probe, status: 'ORACLE_SKIPPED' });
     const error = baselineProbe({ ...probe, status: 'ERROR' });
-    expect(compareBaseline([before], [skip])).toEqual(['probe: new ORACLE_SKIPPED']);
-    expect(compareBaseline([skip], [error])).toEqual(['probe: new ERROR']);
-    expect(compareBaseline([before], [])).toEqual(['probe: baseline probe disappeared']);
-    expect(compareBaseline([skip], [before])).toEqual([]);
+    expect(compareBaseline(report([skip]), report([before]))).toEqual(['probe: new SKIP']);
+    expect(compareBaseline(report([error]), report([skip]))).toEqual(['probe: new ERROR']);
+    expect(compareBaseline(report([]), report([before]))).toEqual(['probe: baseline probe disappeared']);
+    expect(compareBaseline(report([before]), report([skip]))).toEqual([]);
   });
 
   it('rejects non-finite metric values in baseline comparisons', () => {
@@ -243,7 +252,7 @@ describe('matrix baseline ratchet', () => {
         TotalDPS: { absolute: Number.NaN, relative: Number.NaN, gap: null, comparison: 'direct' as const },
       },
     };
-    expect(compareBaseline([before], [corruptedNext])).toEqual(['probe TotalDPS: non-finite metric value']);
+    expect(compareBaseline(report([corruptedNext]), report([before]))).toEqual(['probe TotalDPS: non-finite metric value']);
 
     const corruptedExtra = {
       ...before,
@@ -252,6 +261,6 @@ describe('matrix baseline ratchet', () => {
         CritChance: { absolute: Number.POSITIVE_INFINITY, relative: null, gap: null, comparison: 'direct' as const },
       },
     };
-    expect(compareBaseline([before], [corruptedExtra])).toEqual(['probe CritChance: non-finite metric value']);
+    expect(compareBaseline(report([corruptedExtra]), report([before]))).toEqual(['probe CritChance: non-finite metric value']);
   });
 });

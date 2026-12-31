@@ -1,10 +1,10 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { relative } from 'node:path';
+import { relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { beforeAll, expect, it } from 'vitest';
 import type { CompiledGemMod, GemDefinition, Mod, ModTag } from '@webpob/core';
-import { getGemsForGame, registerGemsData, setRegisteredGems, type CompactGemsPayload } from '@webpob/data';
+import { getGemsForGame, getRuleset, registerGemsData, setRegisteredGems, type CompactGemsPayload } from '@webpob/data';
 import { applyModTagEval, evaluateModTags, SUPPORTED_MOD_TAG_TYPES, type ModEvalContext } from './modTagEval.js';
 
 const sourceRoot = fileURLToPath(new URL('./', import.meta.url));
@@ -36,7 +36,12 @@ function constrainedSetNames(value: ts.Identifier, checker: ts.TypeChecker): str
   const declaration = checker.getSymbolAtLocation(value)?.valueDeclaration;
   if (!declaration || !ts.isVariableDeclaration(declaration)) return [];
   const loop = declaration.parent.parent;
-  if (!ts.isForOfStatement(loop) || !ts.isIdentifier(loop.expression)) return [];
+  if (!ts.isForOfStatement(loop)) return [];
+  if (ts.isArrayLiteralExpression(loop.expression)) {
+    const elements = [...loop.expression.elements];
+    return elements.every(ts.isStringLiteralLike) ? elements.map(element => element.text) : [];
+  }
+  if (!ts.isIdentifier(loop.expression)) return [];
   const iterable = checker.getSymbolAtLocation(loop.expression);
   if (!iterable) return [];
   const names: string[] = [];
@@ -104,11 +109,16 @@ function discoverCalcProducers() {
   };
   const program = ts.createProgram(sources, options, ts.createCompilerHost(options, true));
   const checker = program.getTypeChecker();
-  const stats = new Set<string>();
-  const produced = new Set<string>();
-  const consumers = new Map<string, string[]>();
+  const scope = () => ({
+    stats: new Set<string>(), produced: new Set<string>(), conditions: new Set<string>(),
+    multipliers: new Set<string>(), consumers: new Map<string, string[]>(),
+  });
+  const shared = scope();
+  const poe1Producers = scope();
+  const poe2Producers = scope();
+  const socketPrefixes = new Set<string>();
   const skillStageSuffixes = { ordinary: new Set<string>(), lowercaseOf: new Set<string>() };
-  const collectNames = (expression: ts.Expression, into = produced) => {
+  const collectNames = (expression: ts.Expression, into: Set<string>) => {
     for (const name of producerNames(expression, checker)) into.add(name);
   };
   const collectRecord = (expression: ts.Expression, into: Set<string>) => {
@@ -125,12 +135,15 @@ function discoverCalcProducers() {
 
   for (const fileName of sources) {
     const source = program.getSourceFile(fileName)!;
-    const visit = (node: ts.Node, inMultiplierResolver = false) => {
-      if (ts.isFunctionDeclaration(node) && node.name?.text === 'resolveMultiplierValue') inMultiplierResolver = true;
+    const domain = relative(sourceRoot, fileName).split(sep)[0];
+    const { stats, produced, conditions, multipliers, consumers } =
+      domain === 'poe1' ? poe1Producers : domain === 'poe2' ? poe2Producers : shared;
+    const visit = (node: ts.Node, resolver?: string) => {
+      if (ts.isFunctionDeclaration(node)) resolver = node.name?.text;
       if (ts.isObjectLiteralExpression(node)) {
         const type = property(node, 'type');
         const name = property(node, 'name');
-        if (name && type && producerNames(type, checker).some(value => modTypes.has(value))) collectNames(name);
+        if (name && type && producerNames(type, checker).some(value => modTypes.has(value))) collectNames(name, produced);
         const stat = property(node, 'stat');
         if (type && stat && ts.isStringLiteralLike(type) && statTags.has(type.text) && ts.isStringLiteralLike(stat)) {
           const line = source.getLineAndCharacterOfPosition(stat.getStart(source)).line + 1;
@@ -138,11 +151,20 @@ function discoverCalcProducers() {
           consumers.set(stat.text, [...(consumers.get(stat.text) ?? []), location]);
         }
       }
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'mkMod' &&
+          node.arguments[0] && node.arguments[1] && producerNames(node.arguments[1], checker).some(type => modTypes.has(type))) {
+        collectNames(node.arguments[0], produced);
+      }
       if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.arguments[0]) {
         const argument = unwrap(node.arguments[0]);
+        if (node.expression.name.text === 'setCondition') collectNames(argument, conditions);
         if (node.expression.name.text === 'setStat') collectNames(argument, stats);
         if (node.expression.name.text === 'setMultiplier') {
-          collectNames(argument);
+          collectNames(argument, multipliers);
+          // setupConfigAndCharges iterates socketColorBySlot, keyed by equipment slot.
+          if (fileName === sourceRoot + 'setupConfigAndCharges.ts' && ts.isTemplateExpression(argument) &&
+              argument.templateSpans.length === 1 && argument.templateSpans[0]?.expression.getText() === 'slotKey' &&
+              !argument.templateSpans[0].literal.text) socketPrefixes.add(argument.head.text);
           // Offence setup constructs stage names from each skill that declares a stage cap.
           if (fileName === sourceRoot + 'calcOffence.ts' && ts.isTemplateExpression(argument) &&
               argument.head.text === '' && argument.templateSpans.length === 1) {
@@ -154,50 +176,63 @@ function discoverCalcProducers() {
           }
         }
         if (node.expression.name.text === 'setEvalContext' && ts.isObjectLiteralExpression(argument)) {
+          const conditionRecord = property(argument, 'conditions');
+          if (conditionRecord) collectRecord(conditionRecord, conditions);
           const statRecord = property(argument, 'stats');
           const multiplierRecord = property(argument, 'multipliers');
           if (statRecord) collectRecord(statRecord, stats);
-          if (multiplierRecord) collectRecord(multiplierRecord, produced);
+          if (multiplierRecord) collectRecord(multiplierRecord, multipliers);
         }
       }
       if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) &&
           node.name.text === 'STAT_ALIASES' && node.initializer) {
         collectRecord(node.initializer, produced);
       }
-      if (inMultiplierResolver && ts.isBinaryExpression(node) &&
-          node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
-          ts.isIdentifier(node.left) && node.left.text === 'varName') {
-        collectNames(node.right);
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+          ts.isIdentifier(node.left)) {
+        if (resolver === 'resolveMultiplierValue' && node.left.text === 'varName') collectNames(node.right, multipliers);
+        if (resolver === 'evalSingleConditionVar' && node.left.text === 'varExpr') collectNames(node.right, conditions);
       }
       if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
         const target = node.left;
         if (ts.isPropertyAccessExpression(target) && target.name.text === 'stats') collectRecord(node.right, stats);
         if (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) {
           const record = target.expression;
-          if (ts.isPropertyAccessExpression(record) && ['stats', 'multipliers'].includes(record.name.text)) {
-            const into = record.name.text === 'stats' ? stats : produced;
+          if (ts.isPropertyAccessExpression(record) && ['stats', 'multipliers', 'conditions'].includes(record.name.text)) {
+            const into = record.name.text === 'stats' ? stats : record.name.text === 'conditions' ? conditions : multipliers;
             if (ts.isPropertyAccessExpression(target)) into.add(target.name.text);
             else collectNames(target.argumentExpression, into);
           }
         }
       }
-      ts.forEachChild(node, child => visit(child, inMultiplierResolver));
+      ts.forEachChild(node, child => visit(child, resolver));
     };
     visit(source);
   }
 
-  for (const stat of stats) produced.add(stat);
-  for (const name of produced) {
-    if (name.startsWith('Multiplier:')) produced.add(name.slice('Multiplier:'.length));
+  for (const game of [poe1Producers, poe2Producers]) {
+    for (const stat of shared.stats) game.stats.add(stat);
+    for (const name of shared.produced) game.produced.add(name);
+    for (const name of shared.conditions) game.conditions.add(name);
+    for (const name of shared.multipliers) game.multipliers.add(name);
+    for (const stat of game.stats) game.produced.add(stat);
+    for (const name of game.produced) {
+      if (name.startsWith('Multiplier:')) game.multipliers.add(name.slice('Multiplier:'.length));
+      if (name.startsWith('Condition:')) game.conditions.add(name.slice('Condition:'.length));
+    }
+    for (const name of game.multipliers) game.produced.add(name);
+    for (const [name, locations] of shared.consumers) {
+      game.consumers.set(name, [...locations, ...game.consumers.get(name) ?? []]);
+    }
   }
-  return { stats, produced, consumers, skillStageSuffixes };
+  return { poe1: poe1Producers, poe2: poe2Producers, skillStageSuffixes, socketPrefixes };
 }
 
 let calcProducers: ReturnType<typeof discoverCalcProducers>;
 beforeAll(() => { calcProducers = discoverCalcProducers(); });
 
-it('provides an EvalContext stat for every static calculation tag', () => {
-  const { consumers, stats } = calcProducers;
+it.each(['poe1', 'poe2'] as const)('provides an EvalContext stat for every static %s calculation tag', game => {
+  const { consumers, stats } = calcProducers[game];
   const missing = [...consumers].filter(([stat]) => !stats.has(stat))
     .map(([stat, locations]) => stat + ' at ' + locations.join(', ')).sort();
   expect(missing).toEqual([]);
@@ -219,6 +254,8 @@ function* catalogMods(gem: GemDefinition): Generator<readonly [string, CompiledG
 
 function tagVariables(tag: ModTag): ReadonlyArray<string | undefined> {
   switch (tag.type) {
+    case 'Condition': return [tag.var, ...tag.varList ?? []].flatMap(name => name.split('|'));
+    case 'Multiplier': return [tag.var, tag.limitVar];
     case 'MultiplierThreshold': return [tag.var, ...tag.varList ?? [], tag.thresholdVar];
     case 'StatThreshold': return [tag.stat, ...tag.statList ?? [], tag.thresholdVar];
     case 'PerStat': return [tag.stat, ...tag.statList ?? [], tag.divVar, tag.limitVar];
@@ -230,6 +267,15 @@ function tagVariables(tag: ModTag): ReadonlyArray<string | undefined> {
 function taggedMod(tag: ModTag, value = 1): Mod {
   return { name: 'Damage', type: 'BASE', value, tags: [tag], source: 'Test', flags: 0, keywordFlags: 0 };
 }
+
+it('isolates domain writers while sharing common ones', () => {
+  const { poe1, poe2 } = calcProducers;
+  expect(poe2.conditions.has('DodgeRolledRecently')).toBe(true);
+  expect(poe1.conditions.has('DodgeRolledRecently')).toBe(false);
+  expect(poe1.multipliers.has('GoreblossomBloom')).toBe(true);
+  expect(poe2.multipliers.has('GoreblossomBloom')).toBe(false);
+  expect([poe1, poe2].every(scope => scope.conditions.has('UsingShield'))).toBe(true);
+});
 
 it('evaluates canonical threshold lists, dynamic bounds and actor scopes', () => {
   const ctx: ModEvalContext = {
@@ -269,35 +315,101 @@ it('keeps continuous PercentStat values and floors each consumed flask charge co
   expect(applyModTagEval(1, evaluateModTags(taggedMod(flask), ctx))).toBe(24);
 });
 
+// Only exact tag-type/name pairs are exempt. Imported ConfigOptions can feed the
+// generic raw-input setters in calcSetup, but a broad string cannot prove a writer.
+// Pin those inputs and missing upstream mechanics to the catalog that uses them.
+const externalTags = {
+  poe1: {
+    version: '3_30',
+    Condition: [
+      // Upstream combat, enemy and skill configuration.
+      'AnimatingLingeringBlades', 'BlockedRecently', 'BloodSacramentReservationEHP', 'ChangedStanceRecently',
+      'ChannellingCyclone', 'CombatRushActive', 'ConsumedCorpseRecently', 'Disgorged', 'Effective',
+      'EnemyBleeding', 'EnemyInFrostGlobe', 'EnemySapped', 'EnemyStunned', 'Maimed', 'MeatShieldEnemyNearYou',
+      'MistyReflection', 'RavenousCorpseConsumed', 'WardBrokenPast2Seconds', 'alwaysFinalRepeat',
+      ...['ChaosResistance', 'PhysAsFire', 'PhysAsLightning', 'RegenLife', 'RegenMana', 'SelfCurseEffect']
+        .map(effect => 'DivineSentinel' + effect),
+      ...['Cold', 'Fire', 'Lightning'].map(element => `WaveOfConviction${element}ExposureActive`),
+      // Buff, debuff and conversion state without a dedicated runtime producer.
+      'AffectedByVaalSmite', 'ExsanguinateDebuffIsFireDamage', 'InflictedAilmentRecently', 'PhantasmalMight',
+      'ReapDebuffIsFireDamage', 'RejuvenationTotemManaRegen', 'enemyMalignantMadness',
+    ],
+    Multiplier: [
+      // Item-granted skills and ancestor tattoo counters.
+      'CinderflameStacks', 'CrabBarrier', 'LunarProtection', 'LunarResistance', 'NearbyBleedingEnemies',
+      'RaisedSpider', 'SpectralWolfCount', 'SpiderWebApplyStack', 'SunscaldStack', 'WeepingBlackStacks',
+      ...['Arohongui', 'Hinekora', 'Kitava', 'Ngamahu', 'Ramako', 'Rongokurai', 'Tasalio', 'Tawhoa',
+        'Tukohama', 'Valako'].map(tribe => tribe + 'Tattoo'),
+      // Configured counters and upstream-only skill limits and duration calculations.
+      '100msFrostBombDuration', 'AdditionalMeleeRange', 'AllocatedKeystone', 'CorpseConsumedRecently',
+      'CritRecently', 'IntensityLimit', 'MomentumStacksRemoved', 'NearbyEnemies', 'NearbyNonGolemMinion',
+      'OtherworldlyPressure', 'OverloadedIntensity', 'PerforateSpikeOverlap', 'PlacedDuration',
+      'RageSacrificed', 'RuptureStack', 'SteelWardCount', 'VoltaxicWaitingStages',
+    ],
+  },
+  poe2: {
+    version: '1_0',
+    Condition: [
+      // External combat history, target state and skill choices from ConfigOptions.
+      'AilmentConsumed', 'Bleeding', 'BlockedRecently', 'Effective', 'EnemyBleeding', 'EnemyCrushed',
+      'EnemyHigherLifePercent', 'EnemyIsolated', 'FrozenEnemyRecently', 'HitMeleeRecently', 'HitProjectileRecently',
+      'KilledShockedLast3Seconds', 'UsedLifeFlaskInPast8Sec', 'UsedManaFlaskInPast8Sec', 'UsedTravelSkillRecently',
+      ...['Cold', 'Fire', 'Lightning'].flatMap(element => ['EyeOfWinter' + element, 'WhirlwindBuff' + element]),
+      // Projectile return and ancestral totem state still lack dedicated writers.
+      'ReturningProjectile', 'StrategicEmbankments',
+    ],
+    Multiplier: [
+      // Skill caps, item-granted locust stacks and configured elemental rotation.
+      'DemonFlameMaximum', 'LocustStacks', 'StoicismCap',
+      ...['Cold', 'Fire', 'Lightning'].map(element => `ElementalConflux${element}Effect`),
+    ],
+  },
+};
+
 it.each(['poe1', 'poe2'] as const)('provides canonical tags and variable producers for the hydrated %s gem catalog', game => {
   const previous = getGemsForGame(game);
   const path = new URL(`../../../apps/web/public/data/${game}-gems.json`, import.meta.url);
   const payload: CompactGemsPayload = JSON.parse(readFileSync(path, 'utf8'));
   try {
     registerGemsData(game, payload);
-    const produced = new Set(calcProducers.produced);
+    const produced = new Set(calcProducers[game].produced);
+    const conditions = new Set(calcProducers[game].conditions);
+    const multipliers = new Set(calcProducers[game].multipliers);
+    for (const prefix of calcProducers.socketPrefixes) {
+      for (const slot of getRuleset(game).equipmentSlots) multipliers.add(prefix + slot);
+    }
     const mods = getGemsForGame(game).flatMap(gem => {
       const compactName = gem.name.en.replace(/\s+/g, '');
       const compiled = Array.from(catalogMods(gem));
       const stageCap = `Multiplier:${compactName}MaxStages`.toLowerCase();
       if (compiled.some(([, mod]) => mod.type === 'BASE' && mod.name.toLowerCase() === stageCap)) {
-        for (const suffix of calcProducers.skillStageSuffixes.ordinary) produced.add(compactName + suffix);
-        for (const suffix of calcProducers.skillStageSuffixes.lowercaseOf) produced.add(compactName.replace(/Of/g, 'of') + suffix);
+        for (const suffix of calcProducers.skillStageSuffixes.ordinary) multipliers.add(compactName + suffix);
+        for (const suffix of calcProducers.skillStageSuffixes.lowercaseOf) multipliers.add(compactName.replace(/Of/g, 'of') + suffix);
       }
       return compiled.map(([location, mod]) => ({ location: `${gem.id} ${location} ${mod.name}`, mod }));
     });
     expect(mods.length).toBeGreaterThan(0);
     for (const { mod } of mods) {
+      if (mod.type === 'FLAG' && mod.name.startsWith('Condition:')) conditions.add(mod.name.slice('Condition:'.length));
       if (typeof mod.value !== 'number') continue;
-      produced.add(mod.name.replace(/^Multiplier:/, ''));
+      if (mod.name.startsWith('Multiplier:')) multipliers.add(mod.name.slice('Multiplier:'.length));
+      else produced.add(mod.name);
     }
+    for (const name of multipliers) produced.add(name);
     const legacy = new Set<string>();
     const unsupported = new Set<string>();
     const missing = new Map<string, string>();
-    let tagsChecked = 0;
+    const manifest = JSON.parse(readFileSync(new URL('manifest.json', path), 'utf8'));
+    const external = externalTags[game];
+    expect(external.version).toBe(manifest.games[game].latestTreeVersion);
+    const allowed = new Set([
+      ...external.Condition.map(name => 'Condition:' + name),
+      ...external.Multiplier.map(name => 'Multiplier:' + name),
+    ]);
+    const checked = new Set<string>();
     for (const { location, mod } of mods) {
       for (const tag of mod.tags ?? []) {
-        tagsChecked++;
+        checked.add(tag.type);
         if (!SUPPORTED_MOD_TAG_TYPES.has(tag.type)) unsupported.add(`${location}: ${tag.type}`);
         if (tag.type === 'Condition') {
           for (const variable of [tag.var, ...tag.varList ?? []]) {
@@ -307,14 +419,22 @@ it.each(['poe1', 'poe2'] as const)('provides canonical tags and variable produce
           }
         }
         for (const name of tagVariables(tag)) {
-          if (name !== undefined && !produced.has(name) && !missing.has(name)) missing.set(name, location);
+          const writers = tag.type === 'Condition' ? conditions :
+            tag.type === 'Multiplier' && name === tag.var ? multipliers : produced;
+          if (name !== undefined && !writers.has(name)) {
+            const key = `${tag.type}:${name}`;
+            if (!missing.has(key)) missing.set(key, location);
+          }
         }
       }
     }
-    expect(tagsChecked).toBeGreaterThan(0);
+    expect(checked).toContain('Multiplier');
+    expect(checked).toContain('Condition');
     expect([...legacy].sort(), 'legacy condition encodings').toEqual([]);
     expect([...unsupported].sort(), 'unsupported tag types').toEqual([]);
-    expect([...missing].sort().map(([name, location]) => `${name} at ${location}`), 'tag variables without a producer').toEqual([]);
+    expect([...allowed].filter(key => !missing.has(key)), 'stale external tag exceptions').toEqual([]);
+    const orphans = [...missing].filter(([key]) => !allowed.has(key)).sort();
+    expect(orphans.map(([name, location]) => `${name} at ${location}`), 'tag variables without a producer').toEqual([]);
   } finally {
     setRegisteredGems(game, previous);
   }
