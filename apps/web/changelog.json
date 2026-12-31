@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.96",
+    "date": "2026-12-31",
+    "notes": {
+      "zh-CN": [
+        "升级 PoE 1 与 PoE 2「装备」面板及子插槽内永恒珠宝的「市集搜索」直查精准度：选中已镶嵌或暂存的永恒珠宝点击「市集搜索」时，现已自动附带该珠宝的精确种子编号与征服者筛选条件（PoE 1「好战的信仰」同步附带全部奉献词缀过滤，并覆盖全部 11 种经典军团、卡古兰与深渊永恒珠宝及传统征服者），一键直达国服与国际服官方市集同款种子商品。",
+        "优化「PoE 2 特殊珠宝工坊」的市集直查与官方译名一致性：工坊内「市集直查此种子」旁新增「国服／国际服」市集快捷切换按钮，方便跨服玩家随时切换查询目标；同时将工坊与征服核心天赋总览中的深渊及卡古兰征服者名称（「梅德韦德」「欧罗什」「阿曼娜姆」「古加尔」）及史实数量限制提示（「仅限: 1 史实」）统一对齐游戏内官方简繁中文本地化。"
+      ],
+      "zh-TW": [
+        "升級 PoE 1 與 PoE 2「裝備」面板及子插槽內永恆珠寶的「市集搜尋」直查精準度：選中已鑲嵌或暫存的永恆珠寶點擊「市集搜尋」時，現已自動附帶該珠寶的精確種子編號與征服者篩選條件（PoE 1「好戰的信仰」同步附帶全部奉獻詞綴過濾，並涵蓋全部 11 種經典軍團、卡古爾與深淵永恆珠寶及傳統征服者），一鍵直達簡中服與國際服官方市集同款種子商品。",
+        "最佳化「PoE 2 特殊珠寶工坊」的市集直查與官方譯名一致性：工坊內「市集直查此種子」旁新增「國服／國際服」市集快速切換按鈕，方便跨服玩家隨時切換查詢目標；同時將工坊與征服核心天賦總覽中的深淵及卡古爾征服者名稱（「梅德韋德」「歐羅什」「阿姆納姆」「古加爾」）及史實數量限制提示（「僅限: 1 史實」）統一對齊遊戲內官方繁簡中文本地化。"
+      ],
+      "en": [
+        "Upgraded PoE 1 and PoE 2 Timeless Jewel “Trade” direct searches in the Items tab and sub-socket inspector: clicking Trade on any equipped or stashed Timeless Jewel now automatically includes its exact seed number and conqueror filter (plus Militant Faith Devotion modifier filters and all 11 Classic Legion, Kalguur, and Abyssal Eye Timeless Jewels as well as legacy conquerors in PoE 1) on both International and CN official Trade sites.",
+        "Added an inline CN / International Trade2 realm switcher next to “Search This Seed on Trade” inside the PoE 2 Jewel Workshop, and aligned Workshop and Conquered Notable overview conqueror names and “Limited to: 1 Historic” preview wording with official Simplified and Traditional Chinese client localization."
+      ]
+    }
+  },
+  {
     "version": "0.9.95",
     "date": "2026-12-31",
     "notes": {
