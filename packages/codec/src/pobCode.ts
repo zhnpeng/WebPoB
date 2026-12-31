@@ -1423,7 +1423,7 @@ export function buildToPobXml(build: Build): string {
   const exportChargeInput = (charge: 'Power' | 'Frenzy' | 'Endurance', typedVal: number) => {
     const plainKey = `${charge.toLowerCase()}Charges`;
     const overrideKey = `override${charge}Charges`;
-    const imported = getImportedChargeOverride(cfg.rawInputs, charge);
+    const imported = getImportedChargeOverride(cfg, charge);
     const raw = Number(cfg.rawInputs?.[overrideKey]);
     if (poe2) {
       const val =
@@ -3437,17 +3437,17 @@ export function xmlToBuild(xml: string): Build {
     if (key === 'usePowerCharges' && attrs.boolean) config.usePowerCharges = attrs.boolean === 'true';
     if ((key === 'powerCharges' || key === 'overridePowerCharges') && attrs.number !== undefined) {
       config.powerCharges = Number(attrs.number);
-      if (key === 'overridePowerCharges') recordImportedChargeOverride(rawInputs, 'Power', config.powerCharges);
+      if (key === 'overridePowerCharges') recordImportedChargeOverride(config, 'Power', config.powerCharges);
     }
     if (key === 'useFrenzyCharges' && attrs.boolean) config.useFrenzyCharges = attrs.boolean === 'true';
     if ((key === 'frenzyCharges' || key === 'overrideFrenzyCharges') && attrs.number !== undefined) {
       config.frenzyCharges = Number(attrs.number);
-      if (key === 'overrideFrenzyCharges') recordImportedChargeOverride(rawInputs, 'Frenzy', config.frenzyCharges);
+      if (key === 'overrideFrenzyCharges') recordImportedChargeOverride(config, 'Frenzy', config.frenzyCharges);
     }
     if (key === 'useEnduranceCharges' && attrs.boolean) config.useEnduranceCharges = attrs.boolean === 'true';
     if ((key === 'enduranceCharges' || key === 'overrideEnduranceCharges') && attrs.number !== undefined) {
       config.enduranceCharges = Number(attrs.number);
-      if (key === 'overrideEnduranceCharges') recordImportedChargeOverride(rawInputs, 'Endurance', config.enduranceCharges);
+      if (key === 'overrideEnduranceCharges') recordImportedChargeOverride(config, 'Endurance', config.enduranceCharges);
     }
     if ((key === 'onslaught' || key === 'buffOnslaught') && attrs.boolean) config.onslaught = attrs.boolean === 'true';
     if (game === 'poe2' && key === 'adhesiveGrenadesStationary' && attrs.number !== undefined) {

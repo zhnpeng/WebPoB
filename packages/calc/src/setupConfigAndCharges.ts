@@ -707,7 +707,7 @@ function publishCharges(input: ChargeInput, final: boolean) {
         ? Math.max(0, Number(raw))
         : undefined;
     if (parsedRaw === undefined) return undefined;
-    const imported = getImportedChargeOverride(cfg.rawInputs, charge);
+    const imported = getImportedChargeOverride(cfg, charge);
     if (imported !== undefined && parsedRaw === imported && Number.isFinite(value) && value !== imported) {
       return Math.max(0, value);
     }

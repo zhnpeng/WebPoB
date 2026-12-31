@@ -18,7 +18,7 @@ export interface ConfigDiffRow {
   inflationWarning?: boolean;
 }
 
-type Field = Exclude<keyof BuildConfig, "rawInputs">;
+type Field = Exclude<keyof BuildConfig, "rawInputs" | "importedChargeOverrides">;
 type Descriptor = [ConfigDiffRow["category"], string, string, string, GameId?];
 
 // Keep this exhaustive so new typed configuration options require a comparison label.
@@ -250,7 +250,10 @@ export function isValidConfigForCopy(config: unknown): config is BuildConfig {
     if (Object.hasOwn(configOptions, key)) return typeof value === "string" && option(key, value)?.[0] === value;
     return numericOptions.has(key) || typeof required[key] === "number"
       ? Number.isFinite(value) : typeof value === "boolean";
-  }) && (config.rawInputs === undefined || record(config.rawInputs));
+  }) && (config.rawInputs === undefined || record(config.rawInputs)) &&
+    (config.importedChargeOverrides === undefined || (record(config.importedChargeOverrides) &&
+      Object.entries(config.importedChargeOverrides).every(([k, v]) =>
+        (k === "Power" || k === "Frenzy" || k === "Endurance") && (v === undefined || Number.isFinite(v)))));
 }
 
 export function buildSafeReferenceConfigPatch(
@@ -268,6 +271,11 @@ export function buildSafeReferenceConfigPatch(
   }
   if (currentConfig.rawInputs || referenceConfig.rawInputs) {
     patch.rawInputs = safeRawInputs(referenceConfig.rawInputs, game);
+  }
+  if (currentConfig.importedChargeOverrides || referenceConfig.importedChargeOverrides) {
+    patch.importedChargeOverrides = referenceConfig.importedChargeOverrides
+      ? { ...referenceConfig.importedChargeOverrides }
+      : undefined;
   }
   const source = { game: context?.referenceGame ?? game, treeVersion: context?.referenceTreeVersion };
   const target = { game, treeVersion: context?.currentTreeVersion };

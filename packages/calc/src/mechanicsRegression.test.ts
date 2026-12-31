@@ -14427,7 +14427,16 @@ Implicits: 0
     const edited3: Build = { ...imported, config: { ...imported.config, frenzyCharges: 3 } };
     const dps3 = calculateBuild(edited3).offence.totalDps;
     expect(dps4).toBeGreaterThan(dps3);
-    expect(dps3).toBeCloseTo(calculateBuild(xmlToBuild(buildToPobXml(edited3))).offence.totalDps, 2);
+    for (const candidate of [
+      structuredClone(edited3),
+      JSON.parse(JSON.stringify(edited3)) as Build,
+      (() => { const c = structuredClone(imported); return { ...c, config: { ...c.config, frenzyCharges: 3 } }; })(),
+      (() => { const c = JSON.parse(JSON.stringify(imported)) as Build; return { ...c, config: { ...c.config, frenzyCharges: 3 } }; })(),
+      xmlToBuild(buildToPobXml(structuredClone(edited3))),
+      xmlToBuild(buildToPobXml(JSON.parse(JSON.stringify(edited3)) as Build)),
+    ]) {
+      expect(calculateBuild(candidate).offence.totalDps).toBeCloseTo(dps3, 2);
+    }
 
     const combatOff: Build = {
       ...imported,
@@ -14435,11 +14444,25 @@ Implicits: 0
     };
     expect(calculateBuild(combatOff).offence.totalDps).toBeCloseTo(dps3, 2);
 
-    // PoE 1 desktop XML `overridePowerCharges` also round-trips losslessly and honors direct typed edits
+    // PoE 1 desktop XML `overridePowerCharges` also round-trips losslessly and honors direct typed edits across cloning & JSON
     const poe1Discharge = xmlToBuild(snapshots.find(s => s.id === 'poe1_r6_discharge_one_power_charge_intrinsic')!.xml);
     expect(poe1Discharge.config.powerCharges).toBe(1);
     expect(calculateBuild(poe1Discharge).offence.totalDps).toBeCloseTo(756.45, 1);
     expect(calculateBuild(xmlToBuild(buildToPobXml(poe1Discharge))).offence.totalDps).toBeCloseTo(756.45, 1);
-    expect(calculateBuild({ ...poe1Discharge, config: { ...poe1Discharge.config, powerCharges: 0 } }).offence.totalDps).toBe(0);
+    const poe1DirectZero: Build = { ...poe1Discharge, config: { ...poe1Discharge.config, powerCharges: 0 } };
+    const poe1AfterJson: Build = (() => {
+      const c = JSON.parse(JSON.stringify(poe1Discharge)) as Build;
+      return { ...c, config: { ...c.config, powerCharges: 0 } };
+    })();
+    for (const candidate of [
+      poe1DirectZero,
+      structuredClone(poe1DirectZero),
+      JSON.parse(JSON.stringify(poe1DirectZero)) as Build,
+      poe1AfterJson,
+      xmlToBuild(buildToPobXml(structuredClone(poe1DirectZero))),
+      xmlToBuild(buildToPobXml(poe1AfterJson)),
+    ]) {
+      expect(calculateBuild(candidate).offence.totalDps).toBe(0);
+    }
   });
 });

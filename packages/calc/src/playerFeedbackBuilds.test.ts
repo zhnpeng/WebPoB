@@ -377,8 +377,28 @@ describe('Community Real-Player Full-Build End-to-End Regression Suite', () => {
         ...build,
         config: { ...build.config, frenzyCharges: 3 },
       };
-      const roundTripped = xmlToBuild(buildToPobXml(editedDirect));
-      for (const candidate of [editedViaPatch, editedDirect, roundTripped]) {
+      const clonedBeforeDirect = structuredClone(build);
+      const editedAfterStructuredClone: Build = {
+        ...clonedBeforeDirect,
+        config: { ...clonedBeforeDirect.config, frenzyCharges: 3 },
+      };
+      const jsonBeforeDirect = JSON.parse(JSON.stringify(build)) as Build;
+      const editedAfterJson: Build = {
+        ...jsonBeforeDirect,
+        config: { ...jsonBeforeDirect.config, frenzyCharges: 3 },
+      };
+      for (const candidate of [
+        editedViaPatch,
+        editedDirect,
+        structuredClone(editedDirect),
+        JSON.parse(JSON.stringify(editedDirect)) as Build,
+        editedAfterStructuredClone,
+        editedAfterJson,
+        xmlToBuild(buildToPobXml(editedDirect)),
+        xmlToBuild(buildToPobXml(structuredClone(editedDirect))),
+        xmlToBuild(buildToPobXml(JSON.parse(JSON.stringify(editedDirect)) as Build)),
+        xmlToBuild(buildToPobXml(editedAfterJson)),
+      ]) {
         const ctx = runCalcSetup(candidate).db.getEvalContext();
         expect(ctx.stats.FrenzyChargesMax).toBe(3);
         expect(ctx.stats.FrenzyCharges).toBe(3);

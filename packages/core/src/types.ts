@@ -808,6 +808,8 @@ export interface BuildConfig {
   frenzyCharges: number;
   useEnduranceCharges: boolean;
   enduranceCharges: number;
+  /** Serializable baseline of imported `override{Power,Frenzy,Endurance}Charges` values so direct typed charge edits survive `structuredClone` and JSON persistence ahead of XML export. */
+  importedChargeOverrides?: Partial<Record<'Power' | 'Frenzy' | 'Endurance', number>>;
   onslaught: boolean;
   enemyShocked: boolean;
   shockValue: number;

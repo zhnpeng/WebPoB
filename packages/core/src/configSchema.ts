@@ -339,64 +339,75 @@ const CHARGE_TYPED_FIELDS = {
   Endurance: 'enduranceCharges',
 } as const;
 
-const importedChargeOverrides = new WeakMap<object, Partial<Record<CoreChargeType, number>>>();
-
 /**
- * Records the charge count imported from PoB XML onto `rawInputs` so direct mutations to
- * `config.powerCharges` / `frenzyCharges` / `enduranceCharges` take precedence over stale
- * `rawInputs.override*Charges` without adding extra enumerable keys to `BuildConfig` or `rawInputs`.
+ * Records the charge count imported from PoB XML onto `BuildConfig.importedChargeOverrides` so
+ * direct mutations to `config.{power,frenzy,endurance}Charges` survive `structuredClone`, Web Worker
+ * `postMessage`, and `JSON.stringify`/`JSON.parse` without polluting `rawInputs`.
  */
 export function recordImportedChargeOverride(
-  rawInputs: Record<string, unknown> | undefined,
+  config: Pick<BuildConfig, 'importedChargeOverrides'> | undefined,
   charge: CoreChargeType,
   value: number,
 ): void {
-  if (!rawInputs || !Number.isFinite(value)) return;
-  const existing = importedChargeOverrides.get(rawInputs);
-  if (existing) {
-    existing[charge] = value;
-  } else {
-    importedChargeOverrides.set(rawInputs, { [charge]: value });
-  }
+  if (!config || !Number.isFinite(value)) return;
+  config.importedChargeOverrides = {
+    ...config.importedChargeOverrides,
+    [charge]: value,
+  };
 }
 
 export function getImportedChargeOverride(
-  rawInputs: Record<string, unknown> | undefined,
+  config: Pick<BuildConfig, 'importedChargeOverrides'> | undefined,
   charge: CoreChargeType,
 ): number | undefined {
-  return rawInputs ? importedChargeOverrides.get(rawInputs)?.[charge] : undefined;
+  const val = config?.importedChargeOverrides?.[charge];
+  return typeof val === 'number' && Number.isFinite(val) ? val : undefined;
 }
 
 /**
- * Synchronizes `rawInputs.override*Charges` / `*Charges` when a UI or store patch edits
- * `powerCharges`, `frenzyCharges`, or `enduranceCharges`, while leaving unrelated `rawInputs`
- * untouched when no prior raw charge override key exists.
+ * Synchronizes `rawInputs.override*Charges` / `*Charges` (and `importedChargeOverrides`) when a UI
+ * or store patch edits `powerCharges`, `frenzyCharges`, or `enduranceCharges`, while leaving
+ * unrelated `rawInputs` untouched when no prior raw charge override key exists.
  */
 export function syncChargeOverridesInConfigPatch(
   curConfig: BuildConfig,
   patch: Partial<BuildConfig>,
 ): Partial<BuildConfig> {
   const baseRaw = patch.rawInputs ?? curConfig.rawInputs;
-  if (!baseRaw) return patch;
+  const baseImported = patch.importedChargeOverrides ?? curConfig.importedChargeOverrides;
+  if (!baseRaw && !baseImported) return patch;
   let nextRaw: Record<string, string | number | boolean> | undefined;
+  let nextImported: Partial<Record<CoreChargeType, number>> | undefined;
   for (const charge of ['Power', 'Frenzy', 'Endurance'] as const) {
     const typedKey = CHARGE_TYPED_FIELDS[charge];
     const nextVal = patch[typedKey];
     if (typeof nextVal !== 'number' || !Number.isFinite(nextVal)) continue;
     const overrideKey = `override${charge}Charges`;
-    const callerProvidedOverride = patch.rawInputs !== undefined && Object.hasOwn(patch.rawInputs, overrideKey);
-    const callerProvidedPlain = patch.rawInputs !== undefined && Object.hasOwn(patch.rawInputs, typedKey);
-    if (!callerProvidedOverride && Object.hasOwn(baseRaw, overrideKey) && baseRaw[overrideKey] !== nextVal) {
-      nextRaw ??= { ...baseRaw };
-      nextRaw[overrideKey] = nextVal;
+    if (baseRaw) {
+      const callerProvidedOverride = patch.rawInputs !== undefined && Object.hasOwn(patch.rawInputs, overrideKey);
+      const callerProvidedPlain = patch.rawInputs !== undefined && Object.hasOwn(patch.rawInputs, typedKey);
+      if (!callerProvidedOverride && Object.hasOwn(baseRaw, overrideKey) && baseRaw[overrideKey] !== nextVal) {
+        nextRaw ??= { ...baseRaw };
+        nextRaw[overrideKey] = nextVal;
+      }
+      if (!callerProvidedPlain && Object.hasOwn(baseRaw, typedKey) && baseRaw[typedKey] !== nextVal) {
+        nextRaw ??= { ...baseRaw };
+        nextRaw[typedKey] = nextVal;
+      }
     }
-    if (!callerProvidedPlain && Object.hasOwn(baseRaw, typedKey) && baseRaw[typedKey] !== nextVal) {
-      nextRaw ??= { ...baseRaw };
-      nextRaw[typedKey] = nextVal;
-    }
-    if (nextRaw && Object.hasOwn(nextRaw, overrideKey)) {
-      recordImportedChargeOverride(nextRaw, charge, Number(nextRaw[overrideKey]));
+    const effectiveRaw = nextRaw ?? baseRaw;
+    if (effectiveRaw && Object.hasOwn(effectiveRaw, overrideKey)) {
+      const syncedOverride = Number(effectiveRaw[overrideKey]);
+      if (Number.isFinite(syncedOverride) && baseImported?.[charge] !== syncedOverride) {
+        nextImported ??= { ...baseImported };
+        nextImported[charge] = syncedOverride;
+      }
     }
   }
-  return nextRaw ? { ...patch, rawInputs: nextRaw } : patch;
+  if (!nextRaw && !nextImported) return patch;
+  return {
+    ...patch,
+    ...(nextRaw ? { rawInputs: nextRaw } : {}),
+    ...(nextImported ? { importedChargeOverrides: nextImported } : {}),
+  };
 }
