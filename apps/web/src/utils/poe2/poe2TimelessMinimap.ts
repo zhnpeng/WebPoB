@@ -141,11 +141,16 @@ export function buildPoe2TimelessMinimapModel({
         projected.iconKey = conquerorInfo?.icon;
         projected.source = 'keystone';
       }
-    } else if (kind === 'small' && match && jewelKey === 'undyingHate' && !isAttributeTravelSmall(node)) {
-      projected.iconKey = 'AbyssJewelNode';
+    } else if (kind === 'small' && match && jewelKey === 'undyingHate') {
       projected.source = 'tribute';
-      projected.replacementName = uiText(locale, '贡品', 'Tribute', '貢品');
-      projected.replacementStats = [uiText(locale, '+5 贡品', '+5 to Tribute', '+5 貢品')];
+      if (isAttributeTravelSmall(node)) {
+        projected.replacementName = `${projected.originalName} (${uiText(locale, '+3 贡品', '+3 Tribute', '+3 貢品')})`;
+        projected.replacementStats = [...projected.originalStats, uiText(locale, '+3 贡品', '+3 to Tribute', '+3 貢品')];
+      } else {
+        projected.iconKey = 'AbyssJewelNode';
+        projected.replacementName = uiText(locale, '贡品', 'Tribute', '貢品');
+        projected.replacementStats = [uiText(locale, '+5 贡品', '+5 to Tribute', '+5 貢品')];
+      }
     }
     nodes.push(projected);
   }

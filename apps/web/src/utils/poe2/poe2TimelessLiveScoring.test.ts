@@ -13,7 +13,11 @@ import {
   registerTreeData,
   type CompactTreePayload,
 } from '@webpob/data';
-import { getPoe2ActiveAllocatedNodeSet } from './poe2TimelessFinderHelpers';
+import {
+  createPoe2TimelessJewelItem,
+  equipPoe2TimelessFinderItem,
+  getPoe2ActiveAllocatedNodeSet,
+} from './poe2TimelessFinderHelpers';
 import {
   runPoe2TimelessLiveSearch,
   scorePoe2TimelessModImpacts,
@@ -106,5 +110,78 @@ describe('PoE 2 Timeless Jewel live scoring', () => {
     expect(live).toHaveLength(20);
     expect(new Set(live.map(match => match.seed)).size).toBe(20);
     expect(live[0]?.impact).toMatchObject({ dpsDelta: 0, dpsDeltaPct: 0 });
+  });
+
+  it('plans unallocated selected notables for both mixed-radius and explicit custom targets', () => {
+    const build = makeBuild();
+    // Allocate a single notable (#34617) inside socket #344 alongside 13 unallocated notables in radius.
+    const allocOnly = runPoe2TimelessLiveSearch({
+      build: { ...build, tree: { ...build.tree, allocatedNodeIds: [tree.classStartNodeIds[build.classId]!, 34617] } },
+      options: { jewelKey: 'heroicTragedy', conqueror: 'Vorana', socketNodeId: 344, scope: 'allocated', exactSeed: 100, desiredMods: [] },
+      tree, dataset,
+    });
+    const mixedAll = runPoe2TimelessLiveSearch({
+      build: { ...build, tree: { ...build.tree, allocatedNodeIds: [tree.classStartNodeIds[build.classId]!, 34617] } },
+      options: { jewelKey: 'heroicTragedy', conqueror: 'Vorana', socketNodeId: 344, scope: 'all_in_radius', exactSeed: 100, desiredMods: [] },
+      tree, dataset,
+    });
+    expect(mixedAll[0]?.notableChanges.length).toBeGreaterThan(allocOnly[0]?.notableChanges.length ?? 0);
+    expect(mixedAll[0]?.impact?.ehpDeltaPct).not.toBe(allocOnly[0]?.impact?.ehpDeltaPct);
+
+    // Explicit unallocated target #58016 yields identical live impact regardless of nominal scope.
+    const customInAll = runPoe2TimelessLiveSearch({
+      build,
+      options: { jewelKey: 'heroicTragedy', conqueror: 'Vorana', socketNodeId: 344, scope: 'all_in_radius', selectedNodeIds: [58016], exactSeed: 100, desiredMods: [] },
+      tree, dataset,
+    });
+    const customInAllocated = runPoe2TimelessLiveSearch({
+      build,
+      options: { jewelKey: 'heroicTragedy', conqueror: 'Vorana', socketNodeId: 344, scope: 'allocated', selectedNodeIds: [58016], exactSeed: 100, desiredMods: [] },
+      tree, dataset,
+    });
+    expect(customInAllocated[0]?.impact?.ehpDeltaPct).toBeCloseTo(customInAll[0]!.impact!.ehpDeltaPct, 5);
+    expect(customInAllocated[0]!.impact!.ehpDeltaPct).toBeGreaterThan(0);
+  });
+
+  it('resolves and records a concrete conqueror & keystone when Any Conqueror hits an allocated keystone in radius', () => {
+    const build = makeBuild();
+    build.classId = 'Sorceress';
+    build.tree.allocatedNodeIds = [tree.classStartNodeIds.Sorceress!];
+    // Allocate socket #344 and Wildsurge Incantation keystone #49363 inside socket #344's Very Large radius.
+    const withKeystone = runPoe2TimelessLiveSearch({
+      build: { ...build, tree: { ...build.tree, allocatedNodeIds: [tree.classStartNodeIds.Sorceress!, 344, 49363] } },
+      options: { jewelKey: 'heroicTragedy', conqueror: 'any', socketNodeId: 344, scope: 'all_in_radius', selectedNodeIds: [58016], exactSeed: 100, desiredMods: [] },
+      tree, dataset,
+    });
+    const first = withKeystone[0]!;
+    expect(first.simulatedConqueror).toBeDefined();
+    expect(first.keystoneReplaces?.[0]?.targetKeystoneNodeId).toBe(49363);
+
+    // Explicitly simulating that resolved conqueror produces the exact same impact.
+    const explicit = runPoe2TimelessLiveSearch({
+      build: { ...build, tree: { ...build.tree, allocatedNodeIds: [tree.classStartNodeIds.Sorceress!, 344, 49363] } },
+      options: { jewelKey: 'heroicTragedy', conqueror: first.simulatedConqueror, socketNodeId: 344, scope: 'all_in_radius', selectedNodeIds: [58016], exactSeed: 100, desiredMods: [] },
+      tree, dataset,
+    });
+    expect(first.impact?.ehpDeltaPct).toBeCloseTo(explicit[0]!.impact!.ehpDeltaPct, 5);
+    expect(first.impact?.lifeDelta).toBe(explicit[0]!.impact!.lifeDelta);
+  });
+
+  it('does not double-count Tribute when Undying Hate is already equipped in the target socket', () => {
+    const base = makeBuild();
+    base.classId = 'Sorceress';
+    base.tree.allocatedNodeIds = [tree.classStartNodeIds.Sorceress!];
+    const item = createPoe2TimelessJewelItem({ jewelKey: 'undyingHate', seed: 712, conqueror: 'Kurgal', dataset });
+    // Equip Undying Hate in socket #344 (which allocates a path with small passives inside radius).
+    const equipped = equipPoe2TimelessFinderItem(base, 344, item, dataset, tree);
+    const impacts = scorePoe2TimelessModImpacts({ build: equipped, jewelKey: 'undyingHate', socketNodeId: 344, tree, dataset });
+    const { rawStatsEn } = listPoe2TimelessModRawStats('undyingHate', tree.version, dataset)
+      .find(entry => entry.id === 'abyss_notable_25')!;
+    const before = calculateBuild(equipped);
+    const after = calculateBuild({
+      ...equipped,
+      config: { ...equipped.config, customMods: [equipped.config.customMods, ...rawStatsEn].filter(Boolean).join('\n') },
+    });
+    expect(impacts.abyss_notable_25!.ehpDelta).toBeCloseTo(after.defence.effectiveHitPool - before.defence.effectiveHitPool, 5);
   });
 });

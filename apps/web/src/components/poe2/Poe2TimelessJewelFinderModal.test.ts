@@ -686,4 +686,56 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     const spiritId = listPoe2DesecratedOverrideOptions('zh-CN', tree.version).find(o => o.nameEn === 'Spiritkeeper')?.id;
     expect(pasted.field('override-0').props.value).toBe(spiritId);
   });
+
+  it('aborts in-flight searches on jewel switch, aligns simulated conqueror with Trade2/Equip, and restores focus on Escape from Paste', async () => {
+    locale = 'en';
+    const view = await mounted();
+
+    // P1-1: Start an Undying Hate exact seed 12345 search, then switch to Heroic Tragedy before it resolves.
+    view.change('jewel-select', 'undyingHate');
+    await render().click('mode-exact');
+    render().change('exact-seed', '12345');
+    let resolveStale!: (rows: Poe2TimelessLiveMatch[]) => void;
+    searchWorker.mockReturnValueOnce(new Promise(resolve => { resolveStale = resolve; }));
+    const pendingSearch = render().click('search-btn');
+    const staleSignal = searchWorker.mock.calls[0]?.[3];
+    expect(staleSignal?.aborted).toBe(false);
+
+    render().change('jewel-select', 'heroicTragedy');
+    expect(staleSignal?.aborted).toBe(true);
+    resolveStale([match(12345)]);
+    await pendingSearch;
+    expect(() => render()).not.toThrow();
+    expect(render().byId('result-12345')).toBeUndefined();
+
+    // P1-3: When Any Conqueror search returns a resolved simulatedConqueror (Medved), Trade2 & Equip use Medved only.
+    render().change('exact-seed', '100');
+    searchWorker.mockResolvedValueOnce([{ ...match(100), simulatedConqueror: 'Medved' }]);
+    await render().click('search-btn');
+    const resolved = render();
+    expect(renderToStaticMarkup(resolved.field('sim-conqueror-100'))).toContain('Medved');
+    const single = queryFrom(resolved.field('trade-single-100'));
+    expect(single.query.stats[0].filters).toEqual([
+      { id: 'explicit.stat_3418580811|22', value: { min: 100, max: 100 }, disabled: false },
+    ]);
+    const batch = queryFrom(resolved.field('trade-batch-btn'));
+    expect(batch.query.stats[0].filters).toEqual([
+      { id: 'explicit.stat_3418580811|22', value: { min: 100, max: 100 }, disabled: false },
+    ]);
+    await resolved.click('equip-100');
+    expect(readSocketedJewel()).toMatchObject({ seed: 100, conqueror: 'Medved' });
+
+    // P2-3: Closing Paste panel via Escape restores focus to the paste toggle inside the dialog.
+    await render().click('paste-toggle');
+    const pasteToggle = render().field('paste-toggle');
+    const focusSpy = vi.fn();
+    (pasteToggle.props.ref as { current: { focus: () => void } | null }).current = { focus: focusSpy };
+    const dialog = elements(render().node).find(element => element.props.role === 'dialog')!;
+    (dialog.props.onKeyDown as (event: { key: string; stopPropagation: () => void }) => void)(
+      { key: 'Escape', stopPropagation: vi.fn() },
+    );
+    expect(render().byId('paste-panel')).toBeUndefined();
+    expect(focusSpy).toHaveBeenCalledOnce();
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });

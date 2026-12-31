@@ -180,4 +180,35 @@ describe('PoE 2 Timeless Radius Minimap', () => {
     for (const label of labels) expect(preview).toContain(label);
     expect(preview).not.toContain('violet-');
   });
+
+  it('renders official AbyssJewelNode sprite and inspectable Tribute details for Undying Hate small passives', () => {
+    const withSmalls: Poe2TimelessMinimapModel = {
+      ...model,
+      nodes: [
+        ...model.nodes,
+        {
+          nodeId: 32964, kind: 'small', x: 120, y: 120, xPct: 37.5, yPct: 37.5,
+          allocated: true, selected: false, originalName: 'Small Passive', originalStats: ['8% increased Armour'],
+          iconKey: 'AbyssJewelNode', source: 'tribute', replacementName: 'Tribute', replacementStats: ['+5 to Tribute'],
+        },
+        {
+          nodeId: 46628, kind: 'small', x: 140, y: 120, xPct: 43.75, yPct: 37.5,
+          allocated: true, selected: false, originalName: 'Attribute', originalStats: ['+5 to any Attribute'],
+          source: 'tribute', replacementName: 'Attribute (+3 Tribute)', replacementStats: ['+5 to any Attribute', '+3 to Tribute'],
+        },
+      ],
+    };
+    const input = props({ model: withSmalls, activeMatch });
+    const view = render(input);
+    const smallNode = view.find('minimap-node-32964');
+    expect(renderToStaticMarkup(smallNode)).toContain('poe2-timeless-icons.jpg');
+    smallNode.props.onClick!();
+    expect(renderToStaticMarkup(render(input).find('minimap-detail'))).toContain('+5 to Tribute');
+
+    const attrNode = view.find('minimap-node-46628');
+    attrNode.props.onClick!();
+    const attrDetail = renderToStaticMarkup(render(input).find('minimap-detail'));
+    expect(attrDetail).toContain('+3 to Tribute');
+    expect(attrDetail).toContain('+5 to any Attribute');
+  });
 });

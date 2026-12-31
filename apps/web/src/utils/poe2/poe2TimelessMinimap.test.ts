@@ -113,12 +113,14 @@ describe('PoE 2 Timeless radius model', () => {
       matched: true, source: 'desecrated_override', overrideSlot: 1, selected: false,
       replacementName: hit.overrideName, replacementStats: hit.stats, iconKey: hit.icon,
     });
-    expect(preview.nodes.find(node => node.source === 'tribute')).toMatchObject({
+    expect(preview.nodes.find(node => node.source === 'tribute' && node.iconKey === 'AbyssJewelNode')).toMatchObject({
       kind: 'small', iconKey: 'AbyssJewelNode', replacementName: tribute, replacementStats: [stat],
     });
     const attributes = preview.nodes.filter(node => node.kind === 'small' && tree.nodes[node.nodeId]!.name.en === 'Attribute');
     expect(attributes.length).toBeGreaterThan(0);
-    expect(attributes.every(node => node.source === undefined)).toBe(true);
+    expect(attributes.every(node => node.source === 'tribute' && node.iconKey === undefined)).toBe(true);
+    const attrTributeLine = locale === 'zh-TW' ? '+3 貢品' : locale === 'zh-CN' ? '+3 贡品' : '+3 to Tribute';
+    expect(attributes.every(node => node.replacementStats?.includes(attrTributeLine))).toBe(true);
     expect(JSON.stringify(preview.nodes)).not.toMatch(/\[[^\]]+\|[^\]]+\]/);
   });
 

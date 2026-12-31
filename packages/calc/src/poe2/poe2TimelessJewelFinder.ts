@@ -435,7 +435,7 @@ function sqDist(a: PassiveNode, b: PassiveNode): number {
   return (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 }
 
-export function estimatePoe2SocketTribute(
+export function countAllocatedPoe2SocketTribute(
   tree: PassiveTreeData,
   socketNodeId: number,
   allocatedNodeIds: ReadonlySet<number> | readonly number[],
@@ -452,7 +452,17 @@ export function estimatePoe2SocketTribute(
       (node.stats.length === 1 && /^\+5 to (?:Strength|Dexterity|Intelligence|any Attribute)$/i.test(cleanMarkup(node.stats[0]!)));
     tribute += isAttributeTravel ? 3 : 5;
   }
-  return tribute || 40;
+  return tribute;
+}
+
+export function estimatePoe2SocketTribute(
+  tree: PassiveTreeData,
+  socketNodeId: number,
+  allocatedNodeIds: ReadonlySet<number> | readonly number[],
+): number {
+  const socket = tree.nodes[socketNodeId];
+  if (tree.game !== 'poe2' || socket?.kind !== 'jewel' || socket.ascendancyId) return 0;
+  return countAllocatedPoe2SocketTribute(tree, socketNodeId, allocatedNodeIds) || 40;
 }
 
 export function listPoe2TimelessJewelSockets(

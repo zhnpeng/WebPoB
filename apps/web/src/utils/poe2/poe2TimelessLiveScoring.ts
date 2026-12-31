@@ -1,8 +1,12 @@
 import {
   calculateBuild,
+  countAllocatedPoe2SocketTribute,
   estimatePoe2SocketTribute,
+  filterActiveHistoricJewels,
+  getJewelRadiusPx,
   listPoe2TimelessFinderJewels,
   listPoe2TimelessModRawStats,
+  parseTimelessJewel,
   resolveActiveTreeReachability,
   searchPoe2TimelessJewelSeeds,
   type Poe2TimelessDesiredMod,
@@ -12,6 +16,7 @@ import {
 } from '@webpob/calc';
 import type { Build, CalcOutput, Locale, PassiveTreeData, TimelessJewelDataset } from '@webpob/core';
 import { findShortestPathToNode } from '@webpob/data';
+import { localizeText } from '@webpob/i18n';
 import { allocateJewelSocketInBuild, normalizeActiveBuildSets } from '../itemBuildTransition';
 import {
   createPoe2TimelessJewelItem,
@@ -48,6 +53,8 @@ export type Poe2TimelessSearchOptions = Omit<
 
 export interface Poe2TimelessLiveMatch extends Poe2TimelessSeedMatch {
   impact?: Poe2TimelessLiveImpact;
+  /** Set when `conqueror === 'any'` had to resolve a concrete conqueror because an allocated keystone sits in radius. */
+  simulatedConqueror?: string;
 }
 
 function withCustomMods(build: Build, lines: string): Build {
@@ -71,6 +78,40 @@ function measureImpact(output: CalcOutput, baseline: CalcOutput, minDenominator:
   };
 }
 
+function findActiveEquippedUndyingHateSockets(build: Build, allocated: ReadonlySet<number>): number[] {
+  const socketed = build.tree.socketedJewels;
+  if (!socketed) return [];
+  const entries = Object.entries(socketed)
+    .map(([id, itemId]) => ({ nodeId: Number(id), jewel: build.items[itemId] }))
+    .filter((entry): entry is { nodeId: number; jewel: NonNullable<typeof entry.jewel> } =>
+      Number.isFinite(entry.nodeId) && allocated.has(entry.nodeId) && Boolean(entry.jewel));
+  const active = filterActiveHistoricJewels(
+    entries,
+    'poe2',
+    Boolean(build.config?.rawInputs?.ignoreJewelLimits),
+  );
+  return active
+    .filter(({ jewel }) => parseTimelessJewel(jewel, 'poe2')?.jewelType === 'Undying Hate')
+    .map(({ nodeId }) => nodeId);
+}
+
+function getAllocatedKeystonesInRadius(
+  tree: PassiveTreeData,
+  socketNodeId: number,
+  allocated: ReadonlySet<number>,
+) {
+  const socket = tree.nodes[socketNodeId];
+  if (!socket) return [];
+  const radiusSq = getJewelRadiusPx('Very Large', 'poe2', tree.version) ** 2;
+  return Object.values(tree.nodes).filter(node =>
+    node.kind === 'keystone' &&
+    !node.ascendancyId &&
+    !node.isQuestReward &&
+    allocated.has(node.id) &&
+    ((node.x - socket.x) ** 2 + (node.y - socket.y) ** 2) <= radiusSq,
+  );
+}
+
 export function scorePoe2TimelessModImpacts(params: {
   build: Build;
   jewelKey: Poe2TimelessFinderJewelId;
@@ -79,10 +120,20 @@ export function scorePoe2TimelessModImpacts(params: {
   dataset?: TimelessJewelDataset | null;
 }): Record<string, Poe2TimelessModImpact> {
   const { build, jewelKey, socketNodeId, tree, dataset } = params;
-  const tribute = jewelKey === 'undyingHate'
-    ? estimatePoe2SocketTribute(tree, socketNodeId, getPoe2ActiveAllocatedNodeSet(build))
-    : 0;
-  const baseBuild = tribute > 0 ? withCustomMods(build, `+${tribute} to Tribute`) : build;
+  const allocated = getPoe2ActiveAllocatedNodeSet(build);
+  let tributeToInject = 0;
+  if (jewelKey === 'undyingHate') {
+    const activeUndyingSockets = findActiveEquippedUndyingHateSockets(build, allocated);
+    if (!activeUndyingSockets.includes(socketNodeId)) {
+      const targetTribute = estimatePoe2SocketTribute(tree, socketNodeId, allocated);
+      const existingTribute = activeUndyingSockets.reduce(
+        (sum, id) => sum + countAllocatedPoe2SocketTribute(tree, id, allocated),
+        0,
+      );
+      tributeToInject = Math.max(0, targetTribute - existingTribute);
+    }
+  }
+  const baseBuild = tributeToInject > 0 ? withCustomMods(build, `+${tributeToInject} to Tribute`) : build;
   const baseline = calculateBuild(baseBuild);
   return Object.fromEntries(listPoe2TimelessModRawStats(jewelKey, tree.version, dataset).map(entry => {
     const output = calculateBuild(withCustomMods(baseBuild, entry.rawStatsEn.join('\n')));
@@ -172,29 +223,28 @@ export function runPoe2TimelessLiveSearch(params: {
 
   const targetIds = [...new Set(items[0]!.notableChanges.map(change => change.nodeId))];
   const targets = targetIds.length ? targetIds : [...(options.selectedNodeIds ?? [])];
-  const evalBaseBuild = options.scope === 'all_in_radius' && targets.length && !targets.some(id => allocated.has(id))
+  const evalBaseBuild = targets.some(id => !allocated.has(id))
     ? planNotableAllocations(build, tree, options.socketNodeId, targets)
     : build;
+  const evalAllocated = getPoe2ActiveAllocatedNodeSet(evalBaseBuild);
   const baseline = calculateBuild(evalBaseBuild);
   const jewel = listPoe2TimelessFinderJewels('en', dataset).find(entry => entry.id === options.jewelKey);
-  const conqueror = options.conqueror && options.conqueror !== 'any' ? options.conqueror : jewel?.conquerors[0]?.id;
-  if (!conqueror) throw new Error('Unknown PoE 2 Timeless Jewel');
+  if (!jewel?.conquerors.length) throw new Error('Unknown PoE 2 Timeless Jewel');
 
-  const startMs = performance.now();
-  const maxLive = rankBy === 'score' ? 20 : 30;
-  for (const [index, match] of items.slice(0, maxLive).entries()) {
-    if (index >= 5 && performance.now() - startMs >= (params.budgetMs ?? 3500)) break;
+  const isAnyConqueror = !options.conqueror || options.conqueror === 'any';
+  const allocatedKeystones = getAllocatedKeystonesInRadius(tree, options.socketNodeId, evalAllocated);
+  const resolveConquerorImpact = (seed: number, conqId: string): Poe2TimelessLiveImpact => {
     const item = createPoe2TimelessJewelItem({
       jewelKey: options.jewelKey,
-      seed: match.seed,
-      conqueror,
+      seed,
+      conqueror: conqId,
       desecratedOverrideNames: options.desecratedOverrideNames,
-      id: `poe2-timeless-preview-${match.seed}`,
+      id: `poe2-timeless-preview-${seed}`,
       dataset,
     });
     const preview = equipPoe2TimelessFinderItem(evalBaseBuild, options.socketNodeId, item, dataset, tree);
     const output = calculateBuild(preview);
-    match.impact = {
+    return {
       ...measureImpact(output, baseline, 1),
       strDexIntDelta: {
         str: finiteOrZero(output.defence.str - baseline.defence.str),
@@ -202,6 +252,70 @@ export function runPoe2TimelessLiveSearch(params: {
         int: finiteOrZero(output.defence.int - baseline.defence.int),
       },
     };
+  };
+
+  let conqueror = isAnyConqueror ? jewel.conquerors[0]!.id : options.conqueror!;
+  let resolvedAnyConqueror: string | undefined;
+  let firstSeedCachedImpact: Poe2TimelessLiveImpact | undefined;
+
+  if (isAnyConqueror && allocatedKeystones.length > 0) {
+    const probeSeed = items[0]!.seed;
+    let best: { id: string; impact: Poe2TimelessLiveImpact } | null = null;
+    for (const candidate of jewel.conquerors) {
+      const impact = resolveConquerorImpact(probeSeed, candidate.id);
+      const isBetter = !best || (
+        rankBy === 'dps'
+          ? impact.dpsDeltaPct > best.impact.dpsDeltaPct || (impact.dpsDeltaPct === best.impact.dpsDeltaPct && impact.ehpDeltaPct > best.impact.ehpDeltaPct)
+          : rankBy === 'ehp'
+            ? impact.ehpDeltaPct > best.impact.ehpDeltaPct || (impact.ehpDeltaPct === best.impact.ehpDeltaPct && impact.dpsDeltaPct > best.impact.dpsDeltaPct)
+            : (impact.dpsDeltaPct + impact.ehpDeltaPct) > (best.impact.dpsDeltaPct + best.impact.ehpDeltaPct)
+      );
+      if (isBetter) best = { id: candidate.id, impact };
+    }
+    if (best) {
+      conqueror = best.id;
+      resolvedAnyConqueror = best.id;
+      firstSeedCachedImpact = best.impact;
+    }
+  }
+
+  let resolvedKeystoneReplaces: Poe2TimelessSeedMatch['keystoneReplaces'];
+  if (resolvedAnyConqueror && allocatedKeystones.length > 0) {
+    const localizedJewel = listPoe2TimelessFinderJewels(locale ?? 'en', dataset).find(entry => entry.id === options.jewelKey);
+    const localizedConq = localizedJewel?.conquerors.find(c => c.id === resolvedAnyConqueror);
+    if (localizedConq) {
+      resolvedKeystoneReplaces = allocatedKeystones.map(ks => ({
+        targetKeystoneNodeId: ks.id,
+        targetKeystoneName: localizeText(ks.name, locale ?? 'en'),
+        newKeystoneName: localizedConq.keystoneName,
+        stats: localizedConq.stats,
+      }));
+    }
+  }
+
+  const startMs = performance.now();
+  const maxLive = rankBy === 'score' ? 20 : 30;
+  for (const [index, match] of items.slice(0, maxLive).entries()) {
+    if (index >= 5 && performance.now() - startMs >= (params.budgetMs ?? 3500)) break;
+    match.impact = index === 0 && firstSeedCachedImpact
+      ? firstSeedCachedImpact
+      : resolveConquerorImpact(match.seed, conqueror);
+    if (resolvedAnyConqueror) {
+      match.simulatedConqueror = resolvedAnyConqueror;
+      if (resolvedKeystoneReplaces?.length) {
+        match.keystoneReplace = resolvedKeystoneReplaces[0];
+        match.keystoneReplaces = resolvedKeystoneReplaces;
+      }
+    }
+  }
+  if (resolvedAnyConqueror) {
+    for (const match of items.slice(maxLive)) {
+      match.simulatedConqueror = resolvedAnyConqueror;
+      if (resolvedKeystoneReplaces?.length) {
+        match.keystoneReplace = resolvedKeystoneReplaces[0];
+        match.keystoneReplaces = resolvedKeystoneReplaces;
+      }
+    }
   }
 
   if (rankBy !== 'score') {

@@ -193,19 +193,42 @@ export function Poe2TimelessRadiusMinimap(props: Poe2TimelessRadiusMinimapProps)
             <line key={`${edge.fromId}:${edge.toId}`} x1={edge.x1} y1={edge.y1} x2={edge.x2} y2={edge.y2}
               stroke={edge.allocated ? '#c8a660' : 'rgba(148,163,184,0.28)'} strokeWidth={edge.allocated ? 1.25 : 0.75} />
           ))}
-          {model.nodes.filter(node => node.kind === 'small').map(node => {
-            const tribute = activeMatch && node.source === 'tribute';
-            return (
-              <circle key={node.nodeId} cx={node.x} cy={node.y} r={node.allocated ? 2.75 : 1.75}
-                fill={tribute ? 'var(--color-teal-300)' : node.allocated ? 'var(--gold)' : 'var(--muted)'}
-                opacity={node.allocated ? 0.95 : 0.55} />
-            );
-          })}
+          {model.nodes.filter(node => node.kind === 'small' && !(activeMatch && node.source === 'tribute')).map(node => (
+            <circle key={node.nodeId} cx={node.x} cy={node.y} r={node.allocated ? 2.75 : 1.75}
+              fill={node.allocated ? 'var(--gold)' : 'var(--muted)'}
+              opacity={node.allocated ? 0.95 : 0.55} />
+          ))}
           <g transform={`translate(${model.centerX} ${model.centerY})`}>
             <circle r={8.5} fill="var(--field)" stroke="var(--gold)" />
             <path d="M 0 -5 L 5 0 L 0 5 L -5 0 Z" fill="var(--accent)" />
           </g>
         </svg>
+        {activeMatch && model.nodes.filter(node => node.kind === 'small' && node.source === 'tribute').map(node => {
+          const name = node.replacementName ? `${node.originalName} → ${node.replacementName}` : node.originalName;
+          const iconStyle = node.iconKey
+            ? resolveTimelessIconCssStyle(sprites, node.iconKey, 12, !node.allocated, onSheetReady)
+            : null;
+          const inspect = () => setInspection({ context, nodeId: node.nodeId });
+          return (
+            <button
+              key={node.nodeId}
+              type="button"
+              data-testid={`poe2-timeless-minimap-node-${node.nodeId}`}
+              aria-label={name}
+              style={{ left: `${node.xPct}%`, top: `${node.yPct}%` }}
+              className={`absolute grid -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border bg-[var(--paper)] hover:z-20 hover:border-[var(--lit)] focus-visible:z-20 focus-visible:outline focus-visible:outline-[var(--lit)] ${
+                iconStyle ? 'size-[14px]' : 'size-[10px]'
+              } ${node.allocated ? 'border-[var(--gold)]' : 'border-[var(--hair)]/80'}`}
+              onMouseEnter={inspect}
+              onFocus={inspect}
+              onClick={inspect}
+            >
+              {iconStyle ? <span aria-hidden="true" style={iconStyle} className="rounded-full bg-no-repeat" /> : (
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-teal-300" />
+              )}
+            </button>
+          );
+        })}
         {model.nodes.filter(node => node.kind === 'notable' || node.kind === 'keystone').map(node => {
           const isKeystone = node.kind === 'keystone';
           const togglesSelection = !activeMatch && !isKeystone;
@@ -224,7 +247,7 @@ export function Poe2TimelessRadiusMinimap(props: Poe2TimelessRadiusMinimapProps)
               aria-label={name}
               aria-pressed={activeMatch ? undefined : node.selected}
               style={{ left: `${node.xPct}%`, top: `${node.yPct}%` }}
-              className={`absolute grid -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border bg-[var(--paper)] hover:z-10 hover:border-[var(--lit)] focus-visible:z-10 focus-visible:outline focus-visible:outline-[var(--lit)] ${isKeystone ? 'size-7' : 'size-[22px]'} ${border}`}
+              className={`absolute z-10 grid -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border bg-[var(--paper)] hover:z-20 hover:border-[var(--lit)] focus-visible:z-20 focus-visible:outline focus-visible:outline-[var(--lit)] ${isKeystone ? 'size-7' : 'size-[22px]'} ${border}`}
               onMouseEnter={inspect}
               onFocus={inspect}
               onClick={() => {

@@ -187,6 +187,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   const searchRef = useRef<AbortController | null>(null);
   const modSearchRef = useRef<HTMLDivElement>(null);
   const modInputRef = useRef<HTMLInputElement>(null);
+  const pasteToggleRef = useRef<HTMLButtonElement>(null);
   const [dataset, setDataset] = useState<TimelessJewelDataset | null>(null);
   const [sprites, setSprites] = useState<TreeNodeSpriteManifest | null>(() => getLoadedTreeNodeSprites('poe2'));
   const [, setSpriteTick] = useState(0);
@@ -428,6 +429,11 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     () => jewel ? pickedSeeds.filter(seed => seed >= jewel.minSeed && seed <= jewel.maxSeed) : [],
     [pickedSeeds, jewel],
   );
+  const activeConquerorInfo = useMemo(() => {
+    if (conquerorInfo) return conquerorInfo;
+    const simId = activeMatch?.simulatedConqueror;
+    return simId ? jewel?.conquerors.find(entry => entry.id.toLowerCase() === simId.toLowerCase()) : undefined;
+  }, [conquerorInfo, activeMatch?.simulatedConqueror, jewel]);
   const minimapModel = useMemo(() => {
     if (!tree || socket === undefined || !supported) return null;
     return buildPoe2TimelessMinimapModel({
@@ -438,12 +444,15 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
       jewelKey,
       locale,
       match: activeMatch,
-      conquerorInfo,
+      conquerorInfo: activeConquerorInfo,
       dataset,
     });
-  }, [tree, socket, supported, allocated, targetNodeSet, jewelKey, locale, activeMatch, conquerorInfo, dataset]);
+  }, [tree, socket, supported, allocated, targetNodeSet, jewelKey, locale, activeMatch, activeConquerorInfo, dataset]);
 
   function resetResults() {
+    searchRef.current?.abort();
+    searchRef.current = null;
+    setBusy(false);
     setRows(null);
     setLastSearchMode(null);
     setActiveSeed(null);
@@ -573,12 +582,17 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     setBrowseAllMods(false);
   }
 
+  function closePastePanel() {
+    setPasteOpen(false);
+    setPasteError(false);
+    pasteToggleRef.current?.focus();
+  }
+
   function handleDialogKey(event: KeyboardEvent<HTMLElement>) {
     if (event.key === 'Escape') {
       event.stopPropagation();
       if (pasteOpen) {
-        setPasteOpen(false);
-        setPasteError(false);
+        closePastePanel();
       } else if (showModList) {
         closeModOptions();
       } else {
@@ -652,27 +666,38 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     }
   }
 
-  function equip(seed: number) {
-    if (!ready || !equipConqueror || socket === undefined) return;
+  function resolveMatchConqueror(seed: number, explicitConqueror?: string) {
+    const matchConqId = explicitConqueror ?? rows?.find(entry => entry.seed === seed)?.simulatedConqueror;
+    if (matchConqId) {
+      const found = jewel?.conquerors.find(entry => entry.id.toLowerCase() === matchConqId.toLowerCase());
+      if (found) return found;
+    }
+    return equipConqueror;
+  }
+
+  function equip(seed: number, explicitConqueror?: string) {
+    const targetConqueror = resolveMatchConqueror(seed, explicitConqueror);
+    if (!ready || !targetConqueror || socket === undefined) return;
     setError(null);
     try {
       const item = createPoe2TimelessJewelItem({
-        jewelKey, seed, conqueror: equipConqueror.id, desecratedOverrideNames: overrideIds, dataset,
+        jewelKey, seed, conqueror: targetConqueror.id, desecratedOverrideNames: overrideIds, dataset,
       });
       transformBuild(current => equipPoe2TimelessFinderItem(current, socket, item, dataset));
-      setEquipped({ seed, conqueror: equipConqueror.name });
+      setEquipped({ seed, conqueror: targetConqueror.name });
     } catch {
       setError('equip');
     }
   }
 
   async function copySeedItemText(seed: number) {
-    if (!equipConqueror) return;
+    const targetConqueror = resolveMatchConqueror(seed);
+    if (!targetConqueror) return;
     try {
       const rawText = buildPoe2TimelessJewelItemText({
         jewelKey,
         seed,
-        conqueror: equipConqueror.id,
+        conqueror: targetConqueror.id,
         desecratedOverrideNames: overrideIds,
         dataset,
       });
@@ -701,13 +726,6 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     setClipboardResult(null);
   }
 
-  const tradeOptions = {
-    jewelKey,
-    conqueror,
-    realm: tradeRealm,
-    league: tradeLeague,
-    status: tradeStatus,
-  };
   const effectiveTradeScope: TradeScope =
     tradeScope === 'picked' && validPickedSeeds.length > 0
       ? 'picked'
@@ -715,17 +733,46 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
         ? 'active'
         : 'results';
   const tradeTargetSeeds = useMemo(() => {
-    if (effectiveTradeScope === 'picked') return validPickedSeeds;
-    if (effectiveTradeScope === 'active' && activeMatch) return [activeMatch.seed];
-    if (rows?.length) return rows.map(entry => entry.seed);
-    if (mode === 'exact' && validExactSeed) return [Number(editor.exactSeed.trim())];
-    return [];
-  }, [effectiveTradeScope, validPickedSeeds, activeMatch, rows, mode, validExactSeed, editor.exactSeed]);
+    const rawSeeds = effectiveTradeScope === 'picked'
+      ? validPickedSeeds
+      : effectiveTradeScope === 'active' && activeMatch
+        ? [activeMatch.seed]
+        : rows?.length
+          ? rows.map(entry => entry.seed)
+          : mode === 'exact' && validExactSeed
+            ? [Number(editor.exactSeed.trim())]
+            : [];
+    return jewel ? rawSeeds.filter(seed => seed >= jewel.minSeed && seed <= jewel.maxSeed) : [];
+  }, [effectiveTradeScope, validPickedSeeds, activeMatch, rows, mode, validExactSeed, editor.exactSeed, jewel]);
+  const batchTradeConqueror = useMemo(() => {
+    if (conqueror !== 'any') return conqueror;
+    if (effectiveTradeScope === 'active' && activeMatch?.simulatedConqueror) {
+      return activeMatch.simulatedConqueror;
+    }
+    if (rows?.length && tradeTargetSeeds.length) {
+      const targetSet = new Set(tradeTargetSeeds);
+      const simConqs = new Set(
+        rows
+          .filter(entry => targetSet.has(entry.seed) && entry.simulatedConqueror)
+          .map(entry => entry.simulatedConqueror!),
+      );
+      if (simConqs.size === 1) return [...simConqs][0]!;
+    }
+    return conqueror;
+  }, [conqueror, effectiveTradeScope, activeMatch, rows, tradeTargetSeeds]);
+  const tradeOptions = {
+    jewelKey,
+    conqueror: batchTradeConqueror,
+    realm: tradeRealm,
+    league: tradeLeague,
+    status: tradeStatus,
+  };
+  const batchTradeConquerorInfo = jewel?.conquerors.find(entry => entry.id.toLowerCase() === batchTradeConqueror.toLowerCase());
 
   const tradeBatchResult = useMemo(() => {
     if (!jewel || !tradeTargetSeeds.length) return { batches: [], totalSeeds: 0 };
     return buildPoe2TimelessTradeBatches({ ...tradeOptions, seeds: tradeTargetSeeds });
-  }, [jewel, tradeTargetSeeds, jewelKey, conqueror, tradeRealm, tradeLeague, tradeStatus]);
+  }, [jewel, tradeTargetSeeds, jewelKey, batchTradeConqueror, tradeRealm, tradeLeague, tradeStatus]);
   const safeBatchIndex = Math.min(tradeBatchIndex, Math.max(0, tradeBatchResult.batches.length - 1));
   const activeTradeBatch = tradeBatchResult.batches[safeBatchIndex] ?? null;
   const hasMultipleBatches = tradeBatchResult.batches.length > 1;
@@ -842,9 +889,9 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                   `共 ${tradeBatchResult.totalSeeds} 顆種子，已拆分為 ${tradeBatchResult.batches.length} 批查詢。`,
                 )
               : text(
-                `将查询 ${activeTradeBatch.seeds.length} 颗种子（${conqueror === 'any' ? '任意征服者' : conquerorInfo?.name ?? conqueror}）`,
-                `Ready to query ${activeTradeBatch.seeds.length} seed(s) (${conqueror === 'any' ? 'Any conqueror' : conquerorInfo?.name ?? conqueror})`,
-                `將查詢 ${activeTradeBatch.seeds.length} 顆種子（${conqueror === 'any' ? '任意征服者' : conquerorInfo?.name ?? conqueror}）`,
+                `将查询 ${activeTradeBatch.seeds.length} 颗种子（${batchTradeConqueror === 'any' ? '任意征服者' : batchTradeConquerorInfo?.name ?? batchTradeConqueror}）`,
+                `Ready to query ${activeTradeBatch.seeds.length} seed(s) (${batchTradeConqueror === 'any' ? 'Any conqueror' : batchTradeConquerorInfo?.name ?? batchTradeConqueror})`,
+                `將查詢 ${activeTradeBatch.seeds.length} 顆種子（${batchTradeConqueror === 'any' ? '任意征服者' : batchTradeConquerorInfo?.name ?? batchTradeConqueror}）`,
               )}
         </div>
         {activeTradeBatch && (
@@ -1029,6 +1076,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                 </select>
               </label>
               <button
+                ref={pasteToggleRef}
                 type="button"
                 data-testid="poe2-timeless-paste-toggle"
                 aria-expanded={pasteOpen}
@@ -1064,7 +1112,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                     disabled={!pasteText.trim()} onClick={applyPastedJewel}>
                     {text('解析并填入种子', 'Parse & Load Seed', '解析並填入種子')}
                   </button>
-                  <button type="button" className={`${button} text-xs`} onClick={() => { setPasteOpen(false); setPasteError(false); }}>
+                  <button type="button" className={`${button} text-xs`} onClick={closePastePanel}>
                     {text('收起', 'Close', '收起')}
                   </button>
                 </div>
@@ -1604,9 +1652,19 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                             ? text(`种子 #${rows[0]!.seed} 转化详情`, `Seed #${rows[0]!.seed} Conversion Preview`, `種子 #${rows[0]!.seed} 轉化詳情`)
                             : text(`搜索结果（共 ${rows.length} 颗 · 点击任意行同步右侧大圈预览）`, `Search Results (${rows.length} · click a seed to preview on minimap)`, `搜尋結果（共 ${rows.length} 顆 · 點擊任意列同步右側大圈預覽）`)}
                         </h3>
-                        {conqueror === 'any' && equipConqueror && (
+                        {conqueror === 'any' && (activeConquerorInfo ?? equipConqueror) && (
                           <p className="text-xs text-[var(--muted)]">
-                            {text(`选择任意征服者时，镶嵌和构筑预览使用${equipConqueror.name}。`, `Equip and build previews use ${equipConqueror.name} when Any Conqueror is selected.`, `選擇任意征服者時，鑲嵌和構築預覽使用${equipConqueror.name}。`)}
+                            {activeMatch?.simulatedConqueror
+                              ? text(
+                                `范围内存在已分配基石天赋：已自动优选征服者「${activeConquerorInfo?.name ?? activeMatch.simulatedConqueror}」进行收益计算、装备与市集匹配。`,
+                                `Allocated keystone in radius: auto-selected conqueror ${activeConquerorInfo?.name ?? activeMatch.simulatedConqueror} for live impact, equip, and Trade2 filters.`,
+                                `範圍內存在已配置基石天賦：已自動優選征服者「${activeConquerorInfo?.name ?? activeMatch.simulatedConqueror}」進行收益計算、裝備與市集比對。`,
+                              )
+                              : text(
+                                `选择任意征服者时，镶嵌和构筑预览使用${equipConqueror?.name ?? ''}。`,
+                                `Equip and build previews use ${equipConqueror?.name ?? ''} when Any Conqueror is selected.`,
+                                `選擇任意征服者時，鑲嵌和構築預覽使用${equipConqueror?.name ?? ''}。`,
+                              )}
                           </p>
                         )}
                       </div>
@@ -1650,7 +1708,11 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                         </thead>
                         <tbody className="block min-w-0 divide-y divide-[var(--line)] sm:table-row-group" role="rowgroup">
                           {rows.map(match => {
-                            const singleTrade = buildPoe2TimelessTradeQueryJson({ ...tradeOptions, seeds: [match.seed] });
+                            const matchConqueror = match.simulatedConqueror ?? conqueror;
+                            const matchConquerorInfo = match.simulatedConqueror
+                              ? jewel?.conquerors.find(entry => entry.id.toLowerCase() === match.simulatedConqueror!.toLowerCase())
+                              : undefined;
+                            const singleTrade = buildPoe2TimelessTradeQueryJson({ ...tradeOptions, conqueror: matchConqueror, seeds: [match.seed] });
                             const summaryPills = summarizePoe2TimelessMatchedEffects(
                               match,
                               mods,
@@ -1676,6 +1738,11 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                                     onClick={() => setActiveSeed(match.seed)}>
                                     #{match.seed}
                                   </button>
+                                  {matchConquerorInfo && (
+                                    <p className="text-xs font-medium text-[var(--accent)]" data-testid={`poe2-timeless-sim-conqueror-${match.seed}`}>
+                                      {matchConquerorInfo.name}
+                                    </p>
+                                  )}
                                   {lastSearchMode === 'effects' && <>
                                     <p className="text-xs text-[var(--ink)]">{text('分数', 'Score', '分數')} {match.totalScore.toLocaleString(locale)}</p>
                                     <p className="text-xs text-[var(--muted)]">{text('命中', 'Matches', '命中')} {match.totalMatchedNotables}</p>
@@ -1767,7 +1834,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                                     </a>
                                     <button type="button" className={`${button} px-2 py-1 text-xs`} disabled={!ready}
                                       data-testid={`poe2-timeless-equip-${match.seed}`}
-                                      onClick={event => { event?.stopPropagation?.(); equip(match.seed); }}>
+                                      onClick={event => { event?.stopPropagation?.(); equip(match.seed, match.simulatedConqueror); }}>
                                       {equipLabel}
                                     </button>
                                   </div>
