@@ -531,15 +531,18 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
     skillDb.setCondition('UsePowerCharges', true);
     skillDb.setMultiplier('PowerCharge', activePowerCharges);
     skillDb.setStat('PowerCharges', activePowerCharges);
-    // Upstream PoB 2 CalcPerform.lua:939-941: RemovablePowerCharges += ExtraConsumablePowerCharges (e.g. One with the Storm)
+    // Preserve setupConfigAndCharges' settled RemovablePowerCharge (e.g. 0 under Ralakesh with no held charges).
+    // Upstream PoB 2 CalcPerform.lua:1175-1177 adds ExtraConsumablePowerCharges only when removablePowerCharges > 0.
+    const baseRemovablePower = skillDb.getEvalContext().multipliers.RemovablePowerCharge ??
+      Math.max(0, activePowerCharges - skillDb.sum('BASE', ['MinPowerCharges', 'PowerChargesMin']));
     const extraConsumablePower =
-      build.game === 'poe2'
+      build.game === 'poe2' && baseRemovablePower > 0
         ? Math.max(
             0,
             skillDb.sum('BASE', 'Multiplier:ExtraConsumablePowerCharges', flags, kwFlags),
           )
         : 0;
-    skillDb.setMultiplier('RemovablePowerCharge', activePowerCharges + extraConsumablePower);
+    skillDb.setMultiplier('RemovablePowerCharge', baseRemovablePower + extraConsumablePower);
     if (build.game === 'poe2') {
       const hasChargeRegulation = build.skills.some(
         (g) =>

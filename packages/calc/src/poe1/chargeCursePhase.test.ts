@@ -1,5 +1,7 @@
 import { beforeAll, expect, it } from 'vitest';
+import { xmlToBuild } from '@webpob/codec';
 import { createEmptyBuild } from '@webpob/data';
+import { calculateBuild } from '../engine.js';
 import { runCalcSetup } from '../calcSetup.js';
 import { registerOracleData } from '../oracleTestFixtures.js';
 
@@ -96,3 +98,51 @@ it.each([['Power', 'Absorption'], ['Frenzy', 'Affliction'], ['Endurance', 'Bruta
     expect(runCalcSetup(build).db.getEvalContext().stats).toMatchObject({
       [alt + 'ChargesMin']: 3, [alt + 'ChargesMax']: 3, [alt + 'Charges']: 3, [name + 'Charges']: 0 });
   });
+
+it('keeps PoE 1 Discharge at zero damage under Ralakesh with no removable charges and separates intrinsic charge base damage from 600% / 210% added effectiveness', () => {
+  const build = createEmptyBuild('poe1');
+  build.classId = 'Duelist';
+  build.level = 92;
+  build.tree.treeVersion = '3_30';
+  build.tree.allocatedNodeIds = [50986];
+  build.config = xmlToBuild('<PathOfBuilding><Build level="92"/><Tree><Spec treeVersion="3_30"/></Tree><Config><ConfigSet id="1"/></Config></PathOfBuilding>').config;
+  build.skills = [{
+    id: 'discharge', label: 'Discharge', enabled: true, slot: 'Body Armour',
+    gems: [{ gemId: 'poe1_discharge', instanceId: 'd1', enabled: true, level: 20, quality: 0 }],
+  }];
+  build.mainSkillGroupId = 'discharge';
+  build.items.boots = {
+    id: 'boots', rarity: 'UNIQUE', name: "Ralakesh's Impatience", baseName: 'Riveted Boots',
+    slotType: 'Boots', quality: 20, implicits: [],
+    explicits: [
+      'Count as having maximum number of Endurance Charges',
+      'Count as having maximum number of Frenzy Charges',
+      'Count as having maximum number of Power Charges',
+    ],
+  };
+  build.equipped.Boots = 'boots';
+
+  const zeroOut = calculateBuild(build).offence;
+  expect(zeroOut.averageHit).toBe(0);
+  expect(zeroOut.hitDps).toBe(0);
+  expect(zeroOut.totalDps).toBe(0);
+
+  delete build.equipped.Boots;
+  build.config.usePowerCharges = true;
+  build.config.rawInputs = { overridePowerCharges: 1 };
+  const onePower = calculateBuild(build).offence;
+  expect(onePower.averageHit).toBeCloseTo(773.85, 1);
+  expect(onePower.hitDps).toBeCloseTo(756.45, 1);
+
+  build.config.enemyFireResist = 0;
+  build.config.customMods = 'Adds 100 to 100 Fire Damage to Spells';
+  const withAdded = calculateBuild(build).offence;
+  expect(withAdded.damageByType.Fire.min).toBe(600);
+  expect(withAdded.damageByType.Fire.max).toBe(600);
+  expect(withAdded.damageByType.Lightning).toEqual(onePower.damageByType.Lightning);
+
+  build.skills[0]!.gems[0]!.gemId = 'poe1_dischargealtx';
+  const miseryWithAdded = calculateBuild(build).offence;
+  expect(miseryWithAdded.damageByType.Fire.min).toBe(210);
+  expect(miseryWithAdded.damageByType.Fire.max).toBe(210);
+});

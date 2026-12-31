@@ -1713,17 +1713,18 @@ export function computeGroupOffence(
   if (effFrenzyCharges > 0) {
     skillDb.setMultiplier('FrenzyCharge', effFrenzyCharges);
     skillDb.setStat('FrenzyCharges', effFrenzyCharges);
-    if (build.game !== 'poe2' || skillDb.getEvalContext().multipliers.RemovableFrenzyCharge === undefined) {
-      skillDb.setMultiplier('RemovableFrenzyCharge', effFrenzyCharges);
+    if (skillDb.getEvalContext().multipliers.RemovableFrenzyCharge === undefined) {
+      skillDb.setMultiplier('RemovableFrenzyCharge',
+        Math.max(0, effFrenzyCharges - skillDb.sum('BASE', ['MinFrenzyCharges', 'FrenzyChargesMin'])));
     }
   }
   const effEnduranceCharges = skillDb.getEvalContext().multipliers.EnduranceCharge ?? (build.config.useEnduranceCharges ? build.config.enduranceCharges : 0);
   if (effEnduranceCharges > 0) {
     skillDb.setMultiplier('EnduranceCharge', effEnduranceCharges);
     skillDb.setStat('EnduranceCharges', effEnduranceCharges);
-    if (build.game === 'poe1' || skillDb.getEvalContext().multipliers.RemovableEnduranceCharge === undefined) {
+    if (skillDb.getEvalContext().multipliers.RemovableEnduranceCharge === undefined) {
       skillDb.setMultiplier('RemovableEnduranceCharge',
-        Math.max(0, effEnduranceCharges - skillDb.sum('BASE', 'MinEnduranceCharges')));
+        Math.max(0, effEnduranceCharges - skillDb.sum('BASE', ['MinEnduranceCharges', 'EnduranceChargesMin'])));
     }
   }
   if (build.game === 'poe2') {

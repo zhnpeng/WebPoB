@@ -13757,4 +13757,79 @@ Gain 1 Rage on Hit
 </PathOfBuilding2>`;
 }
 
-ORACLE_BENCHMARKS.push(...LOCALIZED_ORACLE_BENCHMARKS);
+ORACLE_BENCHMARKS.push(
+  ...LOCALIZED_ORACLE_BENCHMARKS,
+  {
+    id: 'poe1_r6_discharge_ralakesh_zero_removable',
+    title: "PoE 1 (R6) — Discharge + Ralakesh's Impatience with 0 removable charges deals 0 DPS",
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="92" targetVersion="3_0" bandit="None" className="Duelist" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec title="Ralakesh" treeVersion="3_30" classId="4" ascendClassId="0" nodes="50986"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Discharge">
+        <Gem gemId="Metadata/Items/Gems/SkillGemDischarge" skillId="Discharge" nameSpec="Discharge" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Ralakesh's Impatience
+Riveted Boots
+Quality: 20
+Implicits: 0
++20% to Cold Resistance
++20% to Chaos Resistance
+30% increased Movement Speed
+Corrupted Blood cannot be inflicted on you
+Count as having maximum number of Endurance Charges
+Count as having maximum number of Frenzy Charges
+Count as having maximum number of Power Charges
+    </Item>
+    <ItemSet id="1"><Slot name="Boots" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_r6_discharge_one_power_charge_intrinsic',
+    title: 'PoE 1 (R6) — Discharge with 1 removable Power Charge uses unscaled intrinsic charge base damage (756.45 DPS)',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="92" targetVersion="3_0" bandit="None" className="Duelist" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec title="Discharge" treeVersion="3_30" classId="4" ascendClassId="0" nodes="50986"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Discharge">
+        <Gem gemId="Metadata/Items/Gems/SkillGemDischarge" skillId="Discharge" nameSpec="Discharge" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="usePowerCharges" boolean="true"/><Input name="overridePowerCharges" number="1"/></ConfigSet></Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_r6_discharge_one_power_charge_plus_600pct_added_fire',
+    title: 'PoE 1 (R6) — Discharge with 1 removable Power Charge + external flat Added Spell Fire Damage scaled at 600%',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="92" targetVersion="3_0" bandit="None" className="Duelist" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec title="Discharge" treeVersion="3_30" classId="4" ascendClassId="0" nodes="50986"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Discharge">
+        <Gem gemId="Metadata/Items/Gems/SkillGemDischarge" skillId="Discharge" nameSpec="Discharge" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="usePowerCharges" boolean="true"/><Input name="overridePowerCharges" number="1"/><Input name="customMods" string="Adds 100 to 100 Fire Damage to Spells"/></ConfigSet></Config>
+</PathOfBuilding>`,
+  },
+);

@@ -88,7 +88,7 @@ describe('versioned Oracle matrix', () => {
     }));
     // PASS, GAP, MINOR_GAP, ZERO_MISMATCH, SKIP, ERROR
     expect(counts).toEqual([
-      ['poe1', 'skills', 529, 84, 1, 33, 178, 1],
+      ['poe1', 'skills', 530, 83, 1, 33, 178, 1],
       ['poe1', 'supports', 267, 28, 0, 8, 1, 2],
       ['poe1', 'uniques', 1195, 80, 0, 24, 0, 5],
       ['poe1', 'mechanics', 14, 0, 0, 0, 0, 0],

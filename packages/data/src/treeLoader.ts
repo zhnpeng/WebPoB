@@ -1898,9 +1898,21 @@ function synthesizeGemDefinition(
         ? { ...mod, flags: ModFlag.Hit } : mod)
       : mods;
   const tagContext = { game, gemId: entry.id };
-  const rawCompiledMods = patchPoe1HitScope(hydrateCompiledMods(tagContext, entry.cmods))?.map(mod =>
-    game === 'poe1' && entry.id === 'poe1_manainfusedstaff' && /^Lightning(?:Min|Max)$/.test(mod.name)
-      ? { ...mod, name: `SkillBase${mod.name}` } : mod);
+  const isPoe1IntrinsicBaseDamageSpell = game === 'poe1' && (
+    entry.id === 'poe1_manainfusedstaff' ||
+    entry.id === 'poe1_discharge' ||
+    entry.id === 'poe1_dischargealtx' ||
+    entry.id === 'poe1_icestorm' ||
+    entry.id === 'poe1_wardshatter'
+  );
+  const remapIntrinsicSpellBaseDamage = (mods: CompiledGemMod[] | undefined) =>
+    isPoe1IntrinsicBaseDamageSpell
+      ? mods?.map(mod => /^(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max)$/.test(mod.name)
+        ? { ...mod, name: `SkillBase${mod.name}` } : mod)
+      : mods;
+  const rawCompiledMods = remapIntrinsicSpellBaseDamage(
+    patchPoe1HitScope(hydrateCompiledMods(tagContext, entry.cmods)),
+  );
   const extraSkillMods = UPSTREAM_MISSING_SKILL_COMPILED_MODS[game][entry.id];
   const compiledMods = (() => {
     if (!extraSkillMods || extraSkillMods.length === 0) return rawCompiledMods;
@@ -1972,9 +1984,10 @@ function synthesizeGemDefinition(
       if (cost !== undefined) stats.skillData = { ...stats.skillData, supportCostMultiplier: 1 + cost / 100 };
     }
   }
-  if (levelScaling && game === 'poe1' && entry.id === 'poe1_manainfusedstaff') {
-    for (const level of Object.values(levelScaling)) level.compiledMods = level.compiledMods?.map(mod =>
-      /^Lightning(?:Min|Max)$/.test(mod.name) ? { ...mod, name: `SkillBase${mod.name}` } : mod);
+  if (levelScaling && isPoe1IntrinsicBaseDamageSpell) {
+    for (const level of Object.values(levelScaling)) {
+      level.compiledMods = remapIntrinsicSpellBaseDamage(level.compiledMods);
+    }
   }
   const parts = hydrateSkillParts(tagContext, entry.parts);
 
