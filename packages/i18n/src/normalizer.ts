@@ -1122,7 +1122,9 @@ function canonicalCraftCounts(english: string): string {
     .replace(/^Grenade Skills have \+(\d+) Cooldown Uses?$/i, (_, count: string) =>
       `Grenade Skills have +${count} Cooldown Use${Number(count) === 1 ? '' : 's'}`)
     .replace(/^Inherent Rage Loss starts (\d+) seconds? later$/i, (_, count: string) =>
-      `Inherent Rage Loss starts ${count} second${Number(count) === 1 ? '' : 's'} later`);
+      `Inherent Rage Loss starts ${count} second${Number(count) === 1 ? '' : 's'} later`)
+    .replace(/^Has \+(\d+) Charm Slots?$/i, (_, count: string) =>
+      `Has +${count} Charm Slot${Number(count) === 1 ? '' : 's'}`);
 }
 
 function canonicalClientEnglish(english: string): string {
@@ -3052,8 +3054,40 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     toEn: (_, v) => `${v}% increased Accuracy Rating`,
   },
   {
-    zhPattern: /^魔力(?:再生率|回复速度)(?:提高|增加)\s*(\d+)%$/,
-    toEn: (_, v) => `${v}% increased Mana Regeneration Rate`,
+    zhPattern: /^魔力(?:再生率|再生速度|回复速度)(提高|增加|降低|减少)\s*(\d+(?:\.\d+)?)%$/,
+    toEn: (_, dir, v) => `${v}% ${dir === '提高' || dir === '增加' ? 'increased' : 'reduced'} Mana Regeneration Rate`,
+  },
+  {
+    zhPattern: /^生命(?:再生率|再生速度|回复率)(提高|增加|降低|减少)\s*(\d+(?:\.\d+)?)%$/,
+    toEn: (_, dir, v) => `${v}% ${dir === '提高' || dir === '增加' ? 'increased' : 'reduced'} Life Regeneration rate`,
+  },
+  {
+    zhPattern: /^你(?:产生|制造)的?奉献地面的?效果(?:提高|增加)\s*(\d+(?:\.\d+)?)%$/,
+    toEn: (_, v) => `${v}% increased Effect of Consecrated Ground you create`,
+  },
+  {
+    zhPattern: /^\+(\d+(?:\.\d+)?)%\s*中毒(?:的)?持续伤害加成$/,
+    toEn: (_, v) => `+${v}% to Damage over Time Multiplier for Poison`,
+  },
+  {
+    zhPattern: /^法术技能的?持续伤害加成\s*\+(\d+(?:\.\d+)?)%$/,
+    toEn: (_, v) => `+${v}% to Damage Over Time Multiplier with Spell Skills`,
+  },
+  {
+    zhPattern: /^攻击造成的物理伤害(?:提高|增加)\s*(\d+(?:\.\d+)?)%$/,
+    toEn: (_, v) => `${v}% increased Attack Physical Damage`,
+  },
+  {
+    zhPattern: /^物理伤害在使用双手近战武器时(?:提高|增加)\s*(\d+(?:\.\d+)?)%$/,
+    toEn: (_, v) => `${v}% increased Physical Damage with Two Handed Melee Weapons`,
+  },
+  {
+    zhPattern: /^双持武器时[，,]?\s*攻击技能的伤害(?:提高|增加)\s*(\d+(?:\.\d+)?)%$/,
+    toEn: (_, v) => `Attack Skills deal ${v}% increased Damage while Dual Wielding`,
+  },
+  {
+    zhPattern: /^(攻击|法术)范围伤害(?:提高|增加)\s*(\d+(?:\.\d+)?)%$/,
+    toEn: (_, kind, v) => `${v}% increased ${kind === '攻击' ? 'Attack' : 'Spell'} Area Damage`,
   },
   {
     zhPattern: /^(?:法术伤害压制率\s*\+?(\d+)%|\+(\d+)%\s*法术伤害压制率)$/,
@@ -3978,8 +4012,8 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     toEn: (_, v) => `Companion Skills have ${v}% increased Reservation Efficiency`,
   },
   {
-    zhPattern: /^药剂的生命回复(?:提高|增加)\s*(\d+)%$/,
-    toEn: (_, v) => `${v}% increased Life Recovery from Flasks`,
+    zhPattern: /^药剂(?:回复的(生命|魔力)|的(生命|魔力)回复)(?:提高|增加)\s*(\d+(?:\.\d+)?)%$/,
+    toEn: (_, lead, tail, v) => `${v}% increased ${(lead || tail) === '生命' ? 'Life' : 'Mana'} Recovery from Flasks`,
   },
   {
     zhPattern: /^获得的(?:咒|护)符充能(?:提高|增加)\s*(\d+)%$/,
@@ -3994,12 +4028,8 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     toEn: (_, v) => `Gain additional Ailment Threshold equal to ${v}% of maximum Energy Shield`,
   },
   {
-    zhPattern: /^最大能量护盾的\s*(\d+)%\s*加入你的晕眩阈值$/,
-    toEn: (_, v) => `Add ${v}% of maximum Energy Shield to your Stun Threshold`,
-  },
-  {
-    zhPattern: /^最大能量护盾的\s*(\d+)%\s*加入你的异常状态阈值$/,
-    toEn: (_, v) => `Add ${v}% of maximum Energy Shield to your Ailment Threshold`,
+    zhPattern: /^将?(?:最大能量护盾|能量护盾上限)的\s*(\d+(?:\.\d+)?)%\s*(?:加入|加至|附加至)(?:你的)?(晕眩|异常状态)(?:阈值|门槛)$/,
+    toEn: (_, v, kind) => `Add ${v}% of maximum Energy Shield to your ${kind === '晕眩' ? 'Stun' : 'Ailment'} Threshold`,
   },
 ];
 
@@ -6596,7 +6626,10 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
       if (!match) continue;
       const english = formatClientTemplate(stat.en, compiled, match);
       if (stat !== craftStat && !catalogEnglish.has(stat.en)) return wrapBonded(canonicalClientEnglish(english));
-      return wrapBonded(english
+      return wrapBonded(canonicalCraftCounts(english)
+        .replace(/^Upgrades Radius to Very Large$/, 'Upgrades radius to Very Large')
+        .replace(/^([\d.]+|\([\d.]+-[\d.]+\))% Chance to gain a charge when you kill an enemy$/, '$1% chance to gain a Charge when you Kill an Enemy')
+        .replace(/^Loads 1 additional bolts$/, 'Loads an additional bolt')
         .replace(/^Gain Arcane Surge after Channelling for 1 seconds$/, 'Gain Arcane Surge after Channelling for 1 second')
         .replace(/^Fires 1 additional Projectiles$/, 'Fires 1 additional Projectile')
         .replace(/^(Chains \+1|Repeats 1 additional) times$/, '$1 time'));
