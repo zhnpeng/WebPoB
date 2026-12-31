@@ -13832,4 +13832,58 @@ Count as having maximum number of Power Charges
   <Config activeConfigSet="1"><ConfigSet id="1"><Input name="usePowerCharges" boolean="true"/><Input name="overridePowerCharges" number="1"/><Input name="customMods" string="Adds 100 to 100 Fire Damage to Spells"/></ConfigSet></Config>
 </PathOfBuilding>`,
   },
+  {
+    id: 'poe2_r6_spiral_volley_frenzy_override_4_in_combat',
+    title: 'PoE 2 1.0 (R6) — Spiral Volley with overrideFrenzyCharges=4 in Combat uses 4 removable Frenzy Charges while maximum stays 3',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemSpiralVolley" skillId="SpiralVolleyPlayer" nameSpec="Spiral Volley" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Composite Bow
+Physical Damage: 31-49
+Critical Strike Chance: 5%
+Attacks per Second: 1.2
+Implicits: 0
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="useFrenzyCharges" boolean="true"/><Input name="overrideFrenzyCharges" number="4"/></ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_r6_spiral_volley_frenzy_override_3_in_combat',
+    title: 'PoE 2 1.0 (R6) — Spiral Volley with overrideFrenzyCharges=3 uses 3 removable Frenzy Charges',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemSpiralVolley" skillId="SpiralVolleyPlayer" nameSpec="Spiral Volley" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Composite Bow
+Physical Damage: 31-49
+Critical Strike Chance: 5%
+Attacks per Second: 1.2
+Implicits: 0
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="useFrenzyCharges" boolean="true"/><Input name="overrideFrenzyCharges" number="3"/></ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
 );

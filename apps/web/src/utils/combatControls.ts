@@ -1,4 +1,4 @@
-import { getWeaponSetRomanLabel, getWeaponSetForSlot, isSlotActiveForWeaponSet } from '@webpob/core';
+import { getWeaponSetRomanLabel, getWeaponSetForSlot, isSlotActiveForWeaponSet, syncChargeOverridesInConfigPatch } from '@webpob/core';
 import type { Build, CalcOutput, GemDefinition, GemInstance, Locale, SkillGroup, SkillPartDefinition, SpiritReservationEntry, WeaponSetId } from '@webpob/core';
 import { getGemsForGame } from '@webpob/data';
 import { canSupportActiveSkill } from '@webpob/calc';
@@ -484,7 +484,11 @@ export function applyRawConfigInput(build: Build, key: string, value: boolean | 
 }
 
 function withPowerCharges(build: Build): Build {
-  return { ...build, config: { ...build.config, usePowerCharges: true, powerCharges: Math.max(1, build.config.powerCharges || 3) } };
+  const patch = syncChargeOverridesInConfigPatch(build.config, {
+    usePowerCharges: true,
+    powerCharges: Math.max(1, build.config.powerCharges || 3),
+  });
+  return { ...build, config: { ...build.config, ...patch } };
 }
 
 export function applyGemSkillPart(build: Build, groupId: string, instanceId: string, partIndex: number): Build {

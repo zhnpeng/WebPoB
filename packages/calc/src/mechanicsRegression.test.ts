@@ -14397,4 +14397,42 @@ describe('Compiled gem conditions and counters', () => {
       expect(db.more('Damage')).toBeCloseTo(combat ? 1 + 0.02 * Math.min(50, stacks) : 1);
     }
   });
+
+  it('synchronizes edited PoE 2 Frenzy Charge overrides with imported XML overrides and gates overrides on Combat', () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemSpiralVolley" skillId="SpiralVolleyPlayer" nameSpec="Spiral Volley" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Composite Bow
+Physical Damage: 31-49
+Critical Strike Chance: 5%
+Attacks per Second: 1.2
+Implicits: 0
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="useFrenzyCharges" boolean="true"/><Input name="overrideFrenzyCharges" number="4"/></ConfigSet></Config>
+</PathOfBuilding2>`;
+    const imported = xmlToBuild(xml);
+    const dps4 = calculateBuild(imported).offence.totalDps;
+
+    const edited3: Build = { ...imported, config: { ...imported.config, frenzyCharges: 3 } };
+    const dps3 = calculateBuild(edited3).offence.totalDps;
+    expect(dps4).toBeGreaterThan(dps3);
+    expect(dps3).toBeCloseTo(calculateBuild(xmlToBuild(buildToPobXml(edited3))).offence.totalDps, 2);
+
+    const combatOff: Build = {
+      ...imported,
+      config: { ...imported.config, rawInputs: { ...imported.config.rawInputs, conditionCombat: false } },
+    };
+    expect(calculateBuild(combatOff).offence.totalDps).toBeCloseTo(dps3, 2);
+  });
 });

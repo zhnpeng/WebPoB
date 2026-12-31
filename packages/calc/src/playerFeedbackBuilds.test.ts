@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { Build, CharacterClassDef, GameId, Poe2RunesDataset } from '@webpob/core';
+import { syncChargeOverridesInConfigPatch, type Build, type CharacterClassDef, type GameId, type Poe2RunesDataset } from '@webpob/core';
 import {
   hydrateCompactTree,
   registerBaseItems,
@@ -33,7 +33,7 @@ import {
   type PassiveStructuredModsPayload,
   type Poe2SpectresPayload,
 } from '@webpob/data';
-import { importBuildFromCode } from '@webpob/codec';
+import { buildToPobXml, importBuildFromCode, xmlToBuild } from '@webpob/codec';
 import { registerOfficialItemTemplates, type OfficialItemTemplateTuple } from '@webpob/i18n';
 import { runCalcSetup } from './calcSetup.js';
 import { calculateBuild } from './engine.js';
@@ -359,13 +359,45 @@ describe('Community Real-Player Full-Build End-to-End Regression Suite', () => {
   describe('Spotlight community regression assertions', () => {
     const byId = new Map(corpus.builds.map(b => [b.id, b]));
 
-    it('keeps the explicit Spiral Volley Frenzy override separate from the maximum', () => {
+    it('keeps the explicit Spiral Volley Frenzy override separate from the maximum, synchronizes UI edits, and gates on Combat', () => {
       const entry = byId.get('community-poe2-infiltrator-spiral-volley-ci')!;
       const { build } = importBuildFromCode(entry.pobCode);
       const context = runCalcSetup(build).db.getEvalContext();
       expect(context.stats.FrenzyChargesMax).toBe(3);
       expect(context.stats.FrenzyCharges).toBe(4);
       expect(context.multipliers.RemovableFrenzyCharge).toBe(4);
+      expect(calculateBuild(build).offence.totalDps).toBeCloseTo(663739.91, 1);
+
+      // Editing frenzyCharges from 4 -> 3 via store helper or direct BuildConfig spread immediately updates DPS without requiring XML round-trip
+      const editedViaPatch: Build = {
+        ...build,
+        config: { ...build.config, ...syncChargeOverridesInConfigPatch(build.config, { frenzyCharges: 3 }) },
+      };
+      const editedDirect: Build = {
+        ...build,
+        config: { ...build.config, frenzyCharges: 3 },
+      };
+      const roundTripped = xmlToBuild(buildToPobXml(editedDirect));
+      for (const candidate of [editedViaPatch, editedDirect, roundTripped]) {
+        const ctx = runCalcSetup(candidate).db.getEvalContext();
+        expect(ctx.stats.FrenzyChargesMax).toBe(3);
+        expect(ctx.stats.FrenzyCharges).toBe(3);
+        expect(ctx.multipliers.RemovableFrenzyCharge).toBe(3);
+        expect(calculateBuild(candidate).offence.totalDps).toBeCloseTo(546415.96, 1);
+      }
+
+      // Disabling Combat gates overrideFrenzyCharges (ConfigOptions.lua:775 / CalcPerform.lua:1179), falling back to maxFrenzy = 3
+      const outOfCombat: Build = {
+        ...build,
+        config: { ...build.config, rawInputs: { ...build.config.rawInputs, conditionCombat: false } },
+      };
+      for (const candidate of [outOfCombat, xmlToBuild(buildToPobXml(outOfCombat))]) {
+        const ctx = runCalcSetup(candidate).db.getEvalContext();
+        expect(ctx.stats.FrenzyChargesMax).toBe(3);
+        expect(ctx.stats.FrenzyCharges).toBe(3);
+        expect(ctx.multipliers.RemovableFrenzyCharge).toBe(3);
+        expect(calculateBuild(candidate).offence.totalDps).toBeCloseTo(546415.96, 1);
+      }
     });
 
     it('locks PoE 1 Chieftain physical max hit and Raise Spiders FullDPS', () => {

@@ -11,6 +11,7 @@ import {
   FESTERING_WOUNDS_CONFIG_SPEC,
   POE1_BLOOD_CHARGES_CONFIG_SPEC,
   getBaseWeaponSlotName,
+  getImportedChargeOverride,
   isSlotActiveForWeaponSet,
   isOffHandWeaponSlot,
   isMainHandWeaponSlot,
@@ -693,9 +694,31 @@ function publishCharges(input: ChargeInput, final: boolean) {
   const hasBadgeOfBrotherhood = (build.game === 'poe1' && db.flag('BadgeOfTheBrotherhood')) || nonFlaskEquippedForUniques.some(
     (e) => e.item.name.trim().toLowerCase() === 'badge of the brotherhood',
   );
+  const combat = db.getEvalContext().conditions.Combat !== false && cfg.rawInputs?.conditionCombat !== false;
+  const typedChargeValues = {
+    Power: cfg.powerCharges,
+    Frenzy: cfg.frenzyCharges,
+    Endurance: cfg.enduranceCharges,
+  } as const;
+  const rawChargeOverride = (charge: 'Power' | 'Frenzy' | 'Endurance', value: number): number | undefined => {
+    const raw = cfg.rawInputs?.[`override${charge}Charges`];
+    const parsedRaw =
+      (typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '')) && Number.isFinite(Number(raw))
+        ? Math.max(0, Number(raw))
+        : undefined;
+    if (parsedRaw === undefined) return undefined;
+    const imported = getImportedChargeOverride(cfg.rawInputs, charge);
+    if (imported !== undefined && parsedRaw === imported && Number.isFinite(value) && value !== imported) {
+      return Math.max(0, value);
+    }
+    return parsedRaw;
+  };
   const configuredChargeCount = (charge: 'Power' | 'Frenzy' | 'Endurance', value: number): number | undefined => {
-    const override = Number(cfg.rawInputs?.[`override${charge}Charges`]);
-    return Number.isFinite(override) ? Math.max(0, override) : value !== 3 ? value : undefined;
+    const override = rawChargeOverride(charge, value);
+    if (override !== undefined) {
+      return combat ? override : undefined;
+    }
+    return combat && value !== 3 ? value : undefined;
   };
   const baseMaxRage = 30;
   const lifeIncToRagePct = build.game === 'poe1' ? db.sum('BASE', 'LifeIncAppliesToMaximumRagePct') : 0;
@@ -747,11 +770,11 @@ function publishCharges(input: ChargeInput, final: boolean) {
     const min = db.flag(`Min${name}ChargesEqualMax`) ? max :
       Math.min(max, Math.max(0, Math.round(db.override(`Min${name}Charges`) ??
         db.sum('BASE', [`Min${name}Charges`, `${name}ChargesMin`]))));
-    // PoE 2's Config override replaces the number held, even above the
-    // natural maximum. Do not raise the maximum or bypass the minimum.
-    if (build.game === 'poe2' && cfg[`use${name}Charges`]) {
-      const override = cfg.rawInputs?.[`override${name}Charges`];
-      if (typeof override === 'number' && Number.isFinite(override)) held = Math.floor(override);
+    // PoE 2's Config override replaces the number held in Combat (ConfigOptions.lua:768-782,
+    // CalcPerform.lua:1164-1192), even above the natural maximum. Do not raise the maximum or bypass the minimum.
+    if (build.game === 'poe2' && combat && cfg[`use${name}Charges`]) {
+      const override = rawChargeOverride(name, typedChargeValues[name]);
+      if (override !== undefined) held = Math.floor(override);
     }
     const current = converted ? 0 : Math.max(min, held);
     const removable = Math.max(0, current - min);

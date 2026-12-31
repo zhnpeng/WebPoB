@@ -330,3 +330,73 @@ export function getConfigNumericFieldsForContext(context: ConfigFieldContext) {
 export function getOwnedRawConfigKeys(context: ConfigFieldContext): ReadonlySet<string> {
   return new Set(CONFIG_NUMERIC_FIELDS.filter(spec => spec.game === context.game).flatMap(spec => spec.rawAliases));
 }
+
+export type CoreChargeType = 'Power' | 'Frenzy' | 'Endurance';
+
+const CHARGE_TYPED_FIELDS = {
+  Power: 'powerCharges',
+  Frenzy: 'frenzyCharges',
+  Endurance: 'enduranceCharges',
+} as const;
+
+const importedChargeOverrides = new WeakMap<object, Partial<Record<CoreChargeType, number>>>();
+
+/**
+ * Records the charge count imported from PoB XML onto `rawInputs` so direct mutations to
+ * `config.powerCharges` / `frenzyCharges` / `enduranceCharges` take precedence over stale
+ * `rawInputs.override*Charges` without adding extra enumerable keys to `BuildConfig` or `rawInputs`.
+ */
+export function recordImportedChargeOverride(
+  rawInputs: Record<string, unknown> | undefined,
+  charge: CoreChargeType,
+  value: number,
+): void {
+  if (!rawInputs || !Number.isFinite(value)) return;
+  const existing = importedChargeOverrides.get(rawInputs);
+  if (existing) {
+    existing[charge] = value;
+  } else {
+    importedChargeOverrides.set(rawInputs, { [charge]: value });
+  }
+}
+
+export function getImportedChargeOverride(
+  rawInputs: Record<string, unknown> | undefined,
+  charge: CoreChargeType,
+): number | undefined {
+  return rawInputs ? importedChargeOverrides.get(rawInputs)?.[charge] : undefined;
+}
+
+/**
+ * Synchronizes `rawInputs.override*Charges` / `*Charges` when a UI or store patch edits
+ * `powerCharges`, `frenzyCharges`, or `enduranceCharges`, while leaving unrelated `rawInputs`
+ * untouched when no prior raw charge override key exists.
+ */
+export function syncChargeOverridesInConfigPatch(
+  curConfig: BuildConfig,
+  patch: Partial<BuildConfig>,
+): Partial<BuildConfig> {
+  const baseRaw = patch.rawInputs ?? curConfig.rawInputs;
+  if (!baseRaw) return patch;
+  let nextRaw: Record<string, string | number | boolean> | undefined;
+  for (const charge of ['Power', 'Frenzy', 'Endurance'] as const) {
+    const typedKey = CHARGE_TYPED_FIELDS[charge];
+    const nextVal = patch[typedKey];
+    if (typeof nextVal !== 'number' || !Number.isFinite(nextVal)) continue;
+    const overrideKey = `override${charge}Charges`;
+    const callerProvidedOverride = patch.rawInputs !== undefined && Object.hasOwn(patch.rawInputs, overrideKey);
+    const callerProvidedPlain = patch.rawInputs !== undefined && Object.hasOwn(patch.rawInputs, typedKey);
+    if (!callerProvidedOverride && Object.hasOwn(baseRaw, overrideKey) && baseRaw[overrideKey] !== nextVal) {
+      nextRaw ??= { ...baseRaw };
+      nextRaw[overrideKey] = nextVal;
+    }
+    if (!callerProvidedPlain && Object.hasOwn(baseRaw, typedKey) && baseRaw[typedKey] !== nextVal) {
+      nextRaw ??= { ...baseRaw };
+      nextRaw[typedKey] = nextVal;
+    }
+    if (nextRaw && Object.hasOwn(nextRaw, overrideKey)) {
+      recordImportedChargeOverride(nextRaw, charge, Number(nextRaw[overrideKey]));
+    }
+  }
+  return nextRaw ? { ...patch, rawInputs: nextRaw } : patch;
+}

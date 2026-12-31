@@ -28,6 +28,7 @@ import {
 import {
   getConfigNumericFieldsForContext,
   getOwnedRawConfigKeys,
+  recordImportedChargeOverride,
   KeywordFlag,
   ModFlag,
   POE1_NESTED_EXPANSION_SOCKET_IDS,
@@ -3407,11 +3408,20 @@ export function xmlToBuild(xml: string): Build {
       }
     }
     if (key === 'usePowerCharges' && attrs.boolean) config.usePowerCharges = attrs.boolean === 'true';
-    if ((key === 'powerCharges' || (game === 'poe2' && key === 'overridePowerCharges')) && attrs.number !== undefined) config.powerCharges = Number(attrs.number);
+    if ((key === 'powerCharges' || (game === 'poe2' && key === 'overridePowerCharges')) && attrs.number !== undefined) {
+      config.powerCharges = Number(attrs.number);
+      if (key === 'overridePowerCharges') recordImportedChargeOverride(rawInputs, 'Power', config.powerCharges);
+    }
     if (key === 'useFrenzyCharges' && attrs.boolean) config.useFrenzyCharges = attrs.boolean === 'true';
-    if ((key === 'frenzyCharges' || (game === 'poe2' && key === 'overrideFrenzyCharges')) && attrs.number !== undefined) config.frenzyCharges = Number(attrs.number);
+    if ((key === 'frenzyCharges' || (game === 'poe2' && key === 'overrideFrenzyCharges')) && attrs.number !== undefined) {
+      config.frenzyCharges = Number(attrs.number);
+      if (key === 'overrideFrenzyCharges') recordImportedChargeOverride(rawInputs, 'Frenzy', config.frenzyCharges);
+    }
     if (key === 'useEnduranceCharges' && attrs.boolean) config.useEnduranceCharges = attrs.boolean === 'true';
-    if ((key === 'enduranceCharges' || (game === 'poe2' && key === 'overrideEnduranceCharges')) && attrs.number !== undefined) config.enduranceCharges = Number(attrs.number);
+    if ((key === 'enduranceCharges' || (game === 'poe2' && key === 'overrideEnduranceCharges')) && attrs.number !== undefined) {
+      config.enduranceCharges = Number(attrs.number);
+      if (key === 'overrideEnduranceCharges') recordImportedChargeOverride(rawInputs, 'Endurance', config.enduranceCharges);
+    }
     if ((key === 'onslaught' || key === 'buffOnslaught') && attrs.boolean) config.onslaught = attrs.boolean === 'true';
     if (game === 'poe2' && key === 'adhesiveGrenadesStationary' && attrs.number !== undefined) {
       const stationary = Number(attrs.number);

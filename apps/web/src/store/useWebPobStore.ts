@@ -14,6 +14,7 @@ import {
   reconcileBuildBossPresetConfig,
   reconcileSpecAllocationOrder,
   sliceUtf16Safe,
+  syncChargeOverridesInConfigPatch,
 } from '@webpob/core';
 import {
   buildPoe2StarterCandidates,
@@ -3562,7 +3563,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
     updateConfig: (patch) => {
       const cur = get().build;
-      commitBuild({ ...cur, config: { ...cur.config, ...patch } });
+      const syncedPatch = syncChargeOverridesInConfigPatch(cur.config, patch);
+      commitBuild({ ...cur, config: { ...cur.config, ...syncedPatch } });
     },
   };
 });
