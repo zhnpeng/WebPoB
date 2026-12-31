@@ -12,6 +12,7 @@ import {
   extractActiveItemLines,
   extractPoe2DesecratedOverrideNames,
   getPoe2TimelessTreeSolverData,
+  listPoe2TimelessFinderJewels,
   listPoe2TimelessJewelSockets,
   parseTimelessJewel,
   poe2TimelessJewelKeyFromType,
@@ -23,7 +24,7 @@ import {
 } from '@webpob/calc';
 import { parseItemText } from '@webpob/codec';
 import { getTimelessJewelData, getTreeForGame } from '@webpob/data';
-import { localizeText, toSimplifiedZh, uiText } from '@webpob/i18n';
+import { localizeText, matchClientKeyValueHeader, toSimplifiedZh, uiText } from '@webpob/i18n';
 import {
   allocateAndSocketJewelInBuild,
   computeJewelSocketPointCost,
@@ -38,12 +39,15 @@ export interface Poe2TimelessFinderSocketOption extends Poe2TimelessFinderSocket
   nearestLandmarkName?: string;
 }
 
-export interface DetectedEquippedPoe2TimelessJewel {
-  socketNodeId: number;
+export interface ParsedPoe2TimelessJewelPaste {
   jewelKey: Poe2TimelessFinderJewelId;
   conqueror: string;
   seed: number;
   desecratedOverrideNames: string[];
+}
+
+export interface DetectedEquippedPoe2TimelessJewel extends ParsedPoe2TimelessJewelPaste {
+  socketNodeId: number;
 }
 
 export interface Poe2TimelessRadiusNotable {
@@ -52,7 +56,7 @@ export interface Poe2TimelessRadiusNotable {
   allocated: boolean;
 }
 
-export type Poe2TimelessFinderMode = 'effects' | 'exact';
+export type Poe2TimelessFinderMode = 'best_dps' | 'best_ehp' | 'effects' | 'exact';
 
 export type Poe2TimelessSearchGuardResult =
   | { allowed: true; effectiveMinTotalWeight: number; overriddenMinimum?: number }
@@ -69,6 +73,36 @@ export interface Poe2TimelessMatchedSummaryPill {
 
 export function resolveInitialPoe2FinderMode(initialExactSeed?: number): Poe2TimelessFinderMode {
   return initialExactSeed !== undefined ? 'exact' : 'effects';
+}
+
+export function parsePoe2TimelessJewelPaste(
+  rawText: string,
+  dataset?: TimelessJewelDataset | null,
+): ParsedPoe2TimelessJewelPaste | null {
+  const item = parseItemText(rawText, 'poe2-timeless-paste', 'poe2');
+  if (!item || item.rarity !== 'UNIQUE') return null;
+  const parsed = parseTimelessJewel(item, 'poe2');
+  if (!parsed) return null;
+  const jewelKey = poe2TimelessJewelKeyFromType(parsed.jewelType);
+  if (!jewelKey) return null;
+  // Heroic Tragedy shares seed lines with PoE 1. Its PoE 2 clipboard radius is Very Large.
+  if (jewelKey === 'heroicTragedy' && rawText.split(/\r?\n/).some(line => {
+    const header = matchClientKeyValueHeader(line);
+    return header?.key === 'radius' && /^(?:Large|大型?|大範圍|大范围)$/i.test(header.value.trim());
+  })) return null;
+
+  const data = dataset === undefined ? getTimelessJewelData('poe2') : dataset;
+  const jewel = listPoe2TimelessFinderJewels('en', data ?? {}).find(entry => entry.id === jewelKey);
+  if (!jewel || parsed.seed < jewel.minSeed || parsed.seed > jewel.maxSeed) return null;
+  const conqueror = jewel.conquerors.find(entry => entry.id === parsed.conqueror);
+  if (!conqueror) return null;
+
+  return {
+    jewelKey,
+    conqueror: conqueror.id,
+    seed: parsed.seed,
+    desecratedOverrideNames: jewelKey === 'undyingHate' ? extractPoe2DesecratedOverrideNames(item) : [],
+  };
 }
 
 export function summarizePoe2TimelessMatchedEffects(
@@ -233,6 +267,9 @@ export function evaluatePoe2TimelessSearchGuard(params: {
   desecratedOverrideNames?: readonly string[];
   requireDesecratedOverrideOnTarget?: boolean;
 }): Poe2TimelessSearchGuardResult {
+  if (params.mode === 'best_dps' || params.mode === 'best_ehp') {
+    return { allowed: true, effectiveMinTotalWeight: -Infinity };
+  }
   const safeMin = Number.isFinite(params.minimum) ? params.minimum : 0;
   if (params.mode === 'exact') {
     if (!params.exactSeed.trim()) {
@@ -367,11 +404,12 @@ export function equipPoe2TimelessFinderItem(
   socketNodeId: number,
   item: Item,
   dataset?: TimelessJewelDataset | null,
+  treeOverride?: PassiveTreeData,
 ): Build {
   if (build.game !== 'poe2') {
     throw new RangeError('PoE 2 Timeless Jewel equip requires a PoE 2 build');
   }
-  const tree = getTreeForGame('poe2', build.tree.treeVersion);
+  const tree = treeOverride ?? getTreeForGame('poe2', build.tree.treeVersion);
   const socket = tree.nodes[socketNodeId];
   if (!socket || socket.kind !== 'jewel' || socket.ascendancyId || !canSocketPoe2JewelInNode(socketNodeId, item, tree)) {
     throw new RangeError('Invalid PoE 2 Timeless Jewel socket');

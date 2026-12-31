@@ -53,8 +53,6 @@ import {
   listTimelessFinderJewels,
   searchTimelessJewelSeeds,
   buildTimelessJewelItemText,
-  listPoe2TimelessFinderJewels,
-  searchPoe2TimelessJewelSeeds,
   parseTimelessJewel,
   filterActiveHistoricJewels,
   resolveActiveTreeNodes,
@@ -64,15 +62,15 @@ import {
   type TimelessFinderJewelId,
   type TimelessSeedSearchParams,
   type TimelessSeedMatch,
-  type Poe2TimelessSeedSearchParams,
-  type Poe2TimelessSeedMatch,
 } from '@webpob/calc';
 import { equipTimelessFinderItem } from '../utils/poe1/timelessFinderGuards';
 import {
-  createPoe2TimelessJewelItem,
-  equipPoe2TimelessFinderItem,
-  getPoe2ActiveAllocatedNodeSet,
-} from '../utils/poe2/poe2TimelessFinderHelpers';
+  runPoe2TimelessLiveSearch,
+  scorePoe2TimelessModImpacts,
+  type Poe2TimelessLiveMatch,
+  type Poe2TimelessModImpact,
+  type Poe2TimelessSearchOptions,
+} from '../utils/poe2/poe2TimelessLiveScoring';
 import { parseItemText } from '@webpob/codec';
 import { loadOfficialItemTemplates, type OfficialItemTemplateTuple } from '@webpob/i18n';
 import { resolveWorkerContext, type WorkerCoreEvidence, type WorkerDataEvidence } from './calcContext';
@@ -87,13 +85,7 @@ export type TimelessSearchOptions = Omit<TimelessSeedSearchParams, 'tree' | 'all
 export interface TimelessLiveMatch extends TimelessSeedMatch {
   impact?: { dpsDeltaPct: number; ehpDeltaPct: number; lifeDelta: number; strDexIntDelta: { str: number; dex: number; int: number } };
 }
-export type Poe2TimelessSearchOptions = Omit<
-  Poe2TimelessSeedSearchParams,
-  'tree' | 'allocatedNodeIds' | 'locale' | 'dataset'
->;
-export interface Poe2TimelessLiveMatch extends Poe2TimelessSeedMatch {
-  impact?: { dpsDeltaPct: number; ehpDeltaPct: number; lifeDelta: number; strDexIntDelta: { str: number; dex: number; int: number } };
-}
+export type { Poe2TimelessLiveMatch, Poe2TimelessSearchOptions } from '../utils/poe2/poe2TimelessLiveScoring';
 
 export interface NodePowerHeatItem {
   nodeId: number;
@@ -109,6 +101,13 @@ export type CalcWorkerRequest =
   | { type: 'WARM'; requestId: number; game: GameId; treeVersion?: string; locale?: Locale }
   | { type: 'SEARCH_TIMELESS_JEWEL'; requestId: number; build: Build; options: TimelessSearchOptions; locale?: Locale }
   | { type: 'SEARCH_POE2_TIMELESS_JEWEL'; requestId: number; build: Build; options: Poe2TimelessSearchOptions; locale?: Locale }
+  | {
+      type: 'SCORE_POE2_TIMELESS_MODS';
+      requestId: number;
+      build: Build;
+      options: Pick<Poe2TimelessSearchOptions, 'jewelKey' | 'socketNodeId'>;
+      locale?: Locale;
+    }
   | {
       type: 'CALC_BUILD';
       requestId: number;
@@ -171,6 +170,7 @@ export type CalcWorkerResponse =
   | { type: 'WARM_RESULT'; requestId: number }
   | { type: 'SEARCH_TIMELESS_JEWEL_RESULT'; requestId: number; items: TimelessLiveMatch[] }
   | { type: 'SEARCH_POE2_TIMELESS_JEWEL_RESULT'; requestId: number; items: Poe2TimelessLiveMatch[] }
+  | { type: 'SCORE_POE2_TIMELESS_MODS_RESULT'; requestId: number; modImpacts: Record<string, Poe2TimelessModImpact> }
   | {
       type: 'CALC_BUILD_RESULT';
       requestId: number;
@@ -518,47 +518,21 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
       self.postMessage({ type: 'SEARCH_TIMELESS_JEWEL_RESULT', requestId: msg.requestId, items } satisfies CalcWorkerResponse);
       return;
     }
-    if (msg.type === 'SEARCH_POE2_TIMELESS_JEWEL') {
+    if (msg.type === 'SEARCH_POE2_TIMELESS_JEWEL' || msg.type === 'SCORE_POE2_TIMELESS_MODS') {
       if (msg.build.game !== 'poe2') throw new Error('PoE 2 Timeless Jewel search requires PoE 2');
-      await ensureWorkerData('poe2', msg.build.tree.treeVersion, msg.locale);
       await timelessAsset('poe2', () => loadOfficialTimelessJewels('poe2', '/data'));
-      const jewel = listPoe2TimelessFinderJewels(msg.locale ?? 'en').find(entry => entry.id === msg.options.jewelKey);
-      if (!jewel) throw new Error('Unknown PoE 2 Timeless Jewel');
-      const treeData = getTreeForGame('poe2', msg.build.tree.treeVersion);
-      const allocatedNodes = getPoe2ActiveAllocatedNodeSet(msg.build);
-      const items: Poe2TimelessLiveMatch[] = searchPoe2TimelessJewelSeeds({
-        ...msg.options,
-        tree: treeData,
-        allocatedNodeIds: allocatedNodes,
-        locale: msg.locale,
-      });
-      const baseline = calculateBuild(msg.build);
-      const previewConqueror =
-        msg.options.conqueror && msg.options.conqueror !== 'any'
-          ? msg.options.conqueror
-          : jewel.conquerors[0]!.id;
-      for (const match of items.slice(0, 5)) {
-        const item = createPoe2TimelessJewelItem({
-          jewelKey: msg.options.jewelKey,
-          seed: match.seed,
-          conqueror: previewConqueror,
-          desecratedOverrideNames: msg.options.desecratedOverrideNames,
-          id: `poe2-timeless-preview-${match.seed}`,
+      const tree = loadedBuild!.tree;
+      if (msg.type === 'SCORE_POE2_TIMELESS_MODS') {
+        const modImpacts = scorePoe2TimelessModImpacts({ build: msg.build, tree, ...msg.options });
+        self.postMessage({
+          type: 'SCORE_POE2_TIMELESS_MODS_RESULT', requestId: msg.requestId, modImpacts,
+        } satisfies CalcWorkerResponse);
+      } else {
+        const items = runPoe2TimelessLiveSearch({
+          build: msg.build, options: msg.options, tree, locale: msg.locale,
         });
-        const preview = equipPoe2TimelessFinderItem(msg.build, msg.options.socketNodeId, item);
-        const output = calculateBuild(preview);
-        match.impact = {
-          dpsDeltaPct: ((output.offence.totalDps - baseline.offence.totalDps) / Math.max(1, baseline.offence.totalDps)) * 100,
-          ehpDeltaPct: ((output.defence.effectiveHitPool - baseline.defence.effectiveHitPool) / Math.max(1, baseline.defence.effectiveHitPool)) * 100,
-          lifeDelta: output.defence.life - baseline.defence.life,
-          strDexIntDelta: {
-            str: output.defence.str - baseline.defence.str,
-            dex: output.defence.dex - baseline.defence.dex,
-            int: output.defence.int - baseline.defence.int,
-          },
-        };
+        self.postMessage({ type: 'SEARCH_POE2_TIMELESS_JEWEL_RESULT', requestId: msg.requestId, items } satisfies CalcWorkerResponse);
       }
-      self.postMessage({ type: 'SEARCH_POE2_TIMELESS_JEWEL_RESULT', requestId: msg.requestId, items } satisfies CalcWorkerResponse);
       return;
     }
     if (msg.type === 'CALC_BUILD') {

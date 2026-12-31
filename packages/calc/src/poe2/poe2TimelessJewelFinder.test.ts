@@ -1,19 +1,23 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { PassiveTreeData, TimelessJewelDataset } from '@webpob/core';
+import type { PassiveNode, PassiveTreeData, TimelessJewelDataset } from '@webpob/core';
 import { parseItemText } from '@webpob/codec';
 import { getTreeForGame } from '@webpob/data';
 import { registerOracleData } from '../oracleTestFixtures.js';
+import { getJewelRadiusPx } from '../jewelAndTreeSetup.js';
 import { isHistoricTimelessJewel, parseTimelessJewel } from '../timelessTreeRuntime.js';
 import {
   buildPoe2TimelessJewelItemText,
+  buildPoe2TimelessTradeBatches,
   buildPoe2TimelessTradeQueryJson,
+  estimatePoe2SocketTribute,
   getPopularPoe2TimelessModPresets,
   hasPoe2TimelessSolverSupport,
   listPoe2DesecratedOverrideOptions,
   listPoe2SearchableTimelessMods,
   listPoe2TimelessFinderJewels,
   listPoe2TimelessJewelSockets,
+  listPoe2TimelessModRawStats,
   POE2_TENCENT_TRADE_URL_MAX_LEN,
   POE2_TIMELESS_TRADE_STAT_IDS,
   searchPoe2TimelessJewelSeeds,
@@ -32,6 +36,67 @@ beforeAll(() => {
 });
 
 describe('PoE 2 Timeless Jewel Finder Engine & Trade2 Contract', () => {
+  it.each(['intl', 'tencent'] as const)('paginates %s Trade2 queries without losing any seeds', realm => {
+    const seeds = Array.from({ length: 83 }, (_, index) => 10000 + index);
+    const { batches, totalSeeds } = buildPoe2TimelessTradeBatches({
+      jewelKey: 'undyingHate', seeds: [...seeds, seeds[5]!, seeds[0]!], realm, league: 'standard',
+    });
+    expect(totalSeeds).toBe(seeds.length);
+    expect(batches.length).toBeGreaterThan(1);
+    expect(batches.flatMap(batch => batch.seeds)).toEqual(seeds);
+    for (const [index, batch] of batches.entries()) {
+      expect(batch).toMatchObject({ index, total: batches.length });
+      expect(batch.tradeUrl).toBe(`${batch.tradeBaseUrl}?q=${encodeURIComponent(batch.queryJson)}`);
+      const filters: { value: { min: number; max: number } }[] = JSON.parse(batch.queryJson).query.stats[0].filters;
+      expect(filters).toHaveLength(batch.seeds.length * 5);
+      expect(filters.length).toBeLessThanOrEqual(180);
+      expect([...new Set(filters.map(filter => filter.value.min))]).toEqual(batch.seeds);
+      if (realm === 'tencent') expect(batch.tradeUrl.length).toBeLessThanOrEqual(POE2_TENCENT_TRADE_URL_MAX_LEN);
+    }
+  });
+
+  it('handles empty Trade2 batches and validates seeds even beyond the first batch', () => {
+    expect(buildPoe2TimelessTradeBatches({ jewelKey: 'heroicTragedy', seeds: [] })).toEqual({ batches: [], totalSeeds: 0 });
+    expect(() => buildPoe2TimelessTradeBatches({
+      jewelKey: 'heroicTragedy', seeds: [...Array.from({ length: 181 }, (_, index) => index + 100), 8001],
+    })).toThrow(RangeError);
+  });
+
+  it('estimates Tribute from allocated regular and attribute smalls inside the radius', () => {
+    const small: PassiveNode = { id: 2, kind: 'small', x: 0, y: 0, name: { en: 'Life', zh: '生命' }, stats: [], adjacent: [] };
+    const radius = getJewelRadiusPx('Very Large', 'poe2', '1_0');
+    const tree: PassiveTreeData = { ...poe2Tree, nodes: {
+      1: { ...small, id: 1, kind: 'jewel' },
+      2: { ...small, x: radius },
+      3: { ...small, id: 3, name: { en: 'Attribute', zh: '属性' } },
+      4: { ...small, id: 4, stats: ['+5 to [Strength]'] },
+      5: { ...small, id: 5, ascendancyId: 'Ritualist' },
+      6: { ...small, id: 6, isQuestReward: true },
+      7: { ...small, id: 7, x: radius + 1 },
+      8: { ...small, id: 8, kind: 'notable' },
+      9: { ...small, id: 9, name: { en: 'All Attributes', zh: '全属性' }, stats: ['+5 to all Attributes'] },
+    } };
+    expect(estimatePoe2SocketTribute(tree, 1, [2, 2, 3, 4, 5, 6, 7, 8, 9])).toBe(16);
+    expect(estimatePoe2SocketTribute(tree, 1, new Set([5, 7]))).toBe(40);
+    expect(estimatePoe2SocketTribute(tree, 2, [2])).toBe(0);
+    expect(estimatePoe2SocketTribute(tree, 0, [2])).toBe(0);
+  });
+
+  it('returns every pool ID and strips markup from raw English stat lines', () => {
+    const legionPassives = dataset.legionPassives as Record<string, { id: string; dn: string; sd: string[] }>;
+    const key = Object.keys(legionPassives).find(key => legionPassives[key]?.id === 'kalguur_notable35')!;
+    const withMarkup = { ...dataset, legionPassives: { ...legionPassives, [key]: {
+      ...legionPassives[key], sd: ['40% increased maximum [EnergyShield|Energy Shield]', '+10% to [Lightning Resistance]'],
+    } } };
+    const heroic = listPoe2TimelessModRawStats('heroicTragedy', '0_5', withMarkup);
+    expect(heroic).toHaveLength(37);
+    expect(heroic.find(entry => entry.id === 'kalguur_notable35')).toEqual({
+      id: 'kalguur_notable35', nameEn: 'Natural Energies',
+      rawStatsEn: ['40% increased maximum Energy Shield', '+10% to Lightning Resistance'],
+    });
+    expect(listPoe2TimelessModRawStats('undyingHate', undefined, dataset)).toHaveLength(29);
+  });
+
   it('lists both PoE 2 Timeless Jewels with official trilingual conquerors, keystones, stats and Trade2 stat IDs', () => {
     for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
       const jewels = listPoe2TimelessFinderJewels(locale, dataset);
