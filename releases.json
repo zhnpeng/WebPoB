@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.98",
+      "tag": "v0.9.98",
+      "commit": "07eae256",
+      "deploymentId": "58c130bd-2550-4914-ad10-cfae4e87b756",
+      "previewUrl": "https://58c130bd.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Calibrated PoE 1 and PoE 2 active/support gem and conditional stage calculations, completed Simplified and Traditional Chinese Calcs breakdown source localization, and unified bilingual in-game item clipboard paste, share-code round-trips, and cross-realm Trade search normalization.",
+      "status": "active",
+      "deployedAt": "2026-12-31T08:32:04.107Z"
+    },
+    {
       "version": "0.9.97",
       "tag": "v0.9.97",
       "commit": "4266cba6",
@@ -11,7 +22,7 @@
       "previewUrl": "https://6989f0df.webpob.pages.dev",
       "branch": "main",
       "notes": "Close dual-game modifier scaling and unique calculation gaps, wire PoE 2 Smart Config combat controls and alternate weapon-set / Timeless conquest detection, and add 250+ official zh-CN and zh-TW item modifier templates",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-31T05:35:57.985Z"
     },
     {
@@ -1686,5 +1697,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-31T05:35:57.985Z"
+  "updatedAt": "2026-12-31T08:32:04.107Z"
 }
