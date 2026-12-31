@@ -275,6 +275,12 @@ function configCount(cfg: BuildConfig, key: string) {
   return Number.isFinite(number) ? Math.max(0, number) : undefined;
 }
 
+export function publishCombinedAttributes(db: ModDB): void {
+  const { Str: str = 0, Dex: dex = 0, Int: int = 0 } = db.getEvalContext().stats;
+  db.setStat('TotalAttributes', str + dex + int);
+  db.setStat('LowestStrInt', Math.min(str, int));
+}
+
 /** Prime explicit combat state before aura and buff evaluation; typed controls override imported inputs. */
 export function primeCombatStancesAndResources(cfg: BuildConfig, db: ModDB, enemyDb: ModDB): void {
   // The PoE 2 item flag must scale curses before the aura pass snapshots them.
@@ -611,6 +617,13 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     shieldLocalEs, beltCharmSlots, charmEval, corruptedEquippedCount,
     tree, uniqueGearResult,
   } = input;
+  publishCombinedAttributes(db);
+  db.setStat('ItemQuality', Math.max(0, activeWeapons.main?.quality ?? 0));
+  const piercedCount = Number(cfg.rawInputs?.multiplierPiercedCount ?? cfg.rawInputs?.multiplierEnemyPiercedCount ?? 0);
+  db.setStat('PiercedCount', Math.max(0, piercedCount || 0));
+  const configuredStats = db.getEvalContext().stats;
+  db.setStat('Rampage', configCount(cfg, 'multiplierRampage') ?? configCount(cfg, 'multiplierRampageKills') ?? configuredStats.Rampage ?? 0);
+  db.setStat('ManaSpentRecently', configCount(cfg, 'multiplierManaSpentRecently') ?? configuredStats.ManaSpentRecently ?? 0);
   if (build.game === 'poe2') {
     applySelfCurses(db);
     const unbound = Boolean(cfg.rawInputs?.Unbound) && (
@@ -1545,6 +1558,9 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   db.setStat('EnergyShieldOnWeapon 2', shieldLocalEs + focusLocalEs);
   applyMountainsTeachings(build, db);
   primeEquipmentRequirements(input);
+  const armourOnEquippedArmour = bodyLocalArmour + helmetLocalArmour + glovesLocalArmour + bootsLocalArmour + shieldLocalArmour;
+  db.setStat('ArmourOnEquippedArmour', armourOnEquippedArmour);
+  db.setStat('ArmourOnAllArmourItems', armourOnEquippedArmour);
   db.setStat(
     'EvasionOnAllArmourItems',
     bodyLocalEvasion + helmetLocalEvasion + glovesLocalEvasion + bootsLocalEvasion + shieldLocalEvasion,
@@ -1812,8 +1828,8 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     extraMaxFrenzy: extraMaxFrenzyVal,
     baseMaxEndurance: 3,
     extraMaxEndurance: extraMaxEnduranceVal,
-    masterfulForm: hasMasterfulForm,
-    badgeOfTheBrotherhood: hasBadgeOfBrotherhood,
+    masterfulForm: hasMasterfulForm || db.flag('MaxEnduranceEqualsMaxFrenzy'),
+    badgeOfTheBrotherhood: hasBadgeOfBrotherhood || db.flag('MaxFrenzyEqualsMaxPower'),
     usePowerCharges: cfg.usePowerCharges,
     countAsMaxPower: uniqueGearResult.ralakeshCharges.power || db.flag('CountAsMaxPowerCharges'),
     explicitPowerCharges: attackChargeOverride('Power', cfg.powerCharges),

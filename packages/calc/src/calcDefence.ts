@@ -25,7 +25,7 @@ import {
 } from '@webpob/core';
 import { getGameRuntimeConstants, getGemById } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
-import { applyPlayerStress, elementalAvoidStats, hasSpellArcaneSurgeOnHit, SHOCK_AVOID_STATS } from './setupConfigAndCharges.js';
+import { applyPlayerStress, elementalAvoidStats, hasSpellArcaneSurgeOnHit, publishCombinedAttributes, SHOCK_AVOID_STATS } from './setupConfigAndCharges.js';
 import type { ModDB } from './modDb.js';
 import { resolveGemBonuses } from './gemBonus.js';
 import { countPoe2EquipmentAugments } from './localItem.js';
@@ -350,6 +350,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   }
 
   const { str, dex, int } = evaluateAttributesTwoPass(db);
+  publishCombinedAttributes(db);
   const strStat = { ...db.calcStat('Str'), total: str };
   const dexStat = { ...db.calcStat('Dex'), total: dex };
   const intStat = { ...db.calcStat('Int'), total: int };
@@ -816,6 +817,15 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     db.setStat('ColdResistOverCap', pColdOver);
     db.setStat('LightningResistOverCap', pLightOver);
     db.setStat('ChaosResistOverCap', pChaosOver);
+    if (pLightOver > 0 && db.flag('ManaIncreasedByOvercappedLightningRes')) {
+      const hasScalingManaMod = db.entriesByPrefix('Mana').some(([name, mods]) =>
+        name === 'Mana' && mods.some(mod => mod.type === 'INC' && mod.tags?.some(tag =>
+          tag.type === 'PerStat' && (tag.stat === 'LightningResistOverCap' || tag.stat === 'OvercappedLightningResist'))));
+      if (!hasScalingManaMod) {
+        db.addMod({ name: 'Mana', type: 'INC', value: pLightOver, flags: 0, keywordFlags: 0,
+          source: 'Overcapped Lightning Resistance' });
+      }
+    }
   }
 
   // Evaluate Life & Mana FIRST and expose them in ModEvalContext BEFORE ES / Spirit / Armour / Evasion
@@ -967,7 +977,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   db.setStat('LifeReserved', lifeReservedForStats);
   db.setStat('LifeUnreserved', lifeUnreserved);
   // Hoist autoLowLife BEFORE ES/Armour/Evasion so LowLife defence modifiers (e.g. Arcane Intensity / Wondertrap / Pain Attunement) apply!
-  const lowLifeThresholdPct = db.override('LowLifeThreshold') ?? (build.game === 'poe2' ? 35 : 50);
+  const lowLifeThresholdPct = db.override('LowLifeThreshold') ?? db.override('LowLifePercentage') ??
+    (ruleset.game === 'poe2' ? 35 : 50);
   const autoLowLife =
     life > 1 && totalLifeReservedFlat > 0 && lifeUnreserved <= life * (lowLifeThresholdPct / 100);
   if (autoLowLife && !cfg.conditionLowLife) {
@@ -1303,6 +1314,94 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       });
     }
   }
+  const isPoe1 = build.game === 'poe1';
+  const resolveBlock = () => {
+    const versatileCombatant = keystonePoolResult.versatileCombatant || (isPoe1 && db.flag('VersatileCombatant'));
+    if (isPoe1 && versatileCombatant) applyPoe1VersatileCombatantCaps(db, build.tree.treeVersion);
+    const blockMaxOverride = db.override('BlockChanceMax');
+    const maxAttackBlock =
+      blockMaxOverride != null
+        ? Math.min(90, Math.max(0, Math.round(blockMaxOverride)))
+        : Math.min(90, Math.max(0, ruleset.maxBlockChance + Math.round(db.sum('BASE', 'BlockChanceMax'))));
+    const spellBlockMaxOverride = db.override('SpellBlockChanceMax') ?? (build.game === 'poe2' ? blockMaxOverride : undefined);
+    const maxSpellBlock =
+      spellBlockMaxOverride != null
+        ? Math.min(90, Math.max(0, Math.round(spellBlockMaxOverride)))
+        : Math.min(90, Math.max(0, ruleset.maxBlockChance + Math.round(db.sum('BASE', 'SpellBlockChanceMax') +
+            (build.game === 'poe2' ? db.sum('BASE', 'BlockChanceMax') : 0))));
+    const shieldBlockOverride = usingShield
+      ? db.override(build.game === 'poe2' ? 'ShieldBlockChanceOverride' : 'ShieldBlockOverride')
+      : null;
+    if (shieldBlockOverride != null && shieldBlockOverride > 0) {
+      const curShieldBlock = db
+        .calcStat('BlockChance')
+        .sources.filter((s) => s.type === 'BASE' && /weapon 2/i.test(s.source))
+        .reduce((acc, s) => acc + (typeof s.value === 'number' ? s.value : 0), 0);
+      const deltaBlock = shieldBlockOverride - curShieldBlock;
+      if (deltaBlock !== 0) {
+        db.addMod({
+          name: 'BlockChance',
+          type: 'BASE',
+          value: deltaBlock,
+          flags: 0,
+          keywordFlags: 0,
+          source: build.game === 'poe2' ? 'Shield Block Override' : 'Determined Survivor (Shield Block Override)',
+        });
+      }
+    }
+    const cannotBlockAttacks = db.flag('CannotBlockAttacks');
+    const cannotBlockSpells = db.flag('CannotBlockSpells');
+    // evaluateAttributesTwoPass has published the final Str, Dex and Int for PerStat mods.
+    const poe1AttackBlock = () => cannotBlockAttacks ? 0
+      : Math.round(db.sum('BASE', 'BlockChance') * (1 + db.sum('INC', 'BlockChance') / 100) * db.more('BlockChance'));
+    const poe1SpellBlock = (attackBlock: number) => {
+      if (cannotBlockSpells) return 0;
+      const overcap = Math.max(0, attackBlock - maxAttackBlock);
+      const bonus = versatileCombatant ? overcap * (db.max('VersatileCombatantRatio') || 2) : 0;
+      const base = db.sum('BASE', 'SpellBlockChance') - keystonePoolResult.versatileCombatantSpellBlockBonus + bonus;
+      const inc = db.sum('INC', ['BlockChance', 'SpellBlockChance']);
+      // Glancing Blows already adds the same MORE modifier to both stats.
+      const more = keystonePoolResult.glancingBlows ? db.more('SpellBlockChance') : db.more(['BlockChance', 'SpellBlockChance']);
+      return Math.round(base * (1 + inc / 100) * more);
+    };
+    const rawAttackBlock = isPoe1 ? poe1AttackBlock() : cannotBlockAttacks ? 0 : db.calcStat('BlockChance').total;
+    const blockChance = cannotBlockAttacks
+      ? 0
+      : clamp(isPoe1 ? rawAttackBlock : Math.floor(rawAttackBlock + 1e-6), 0, maxAttackBlock);
+    db.setStat('BlockChance', blockChance);
+    let rawSpellBlock = isPoe1 ? poe1SpellBlock(rawAttackBlock) : cannotBlockSpells ? 0
+      : db.sum('BASE', 'SpellBlockChance') * (1 + db.sum('INC', 'BlockChance') / 100) * db.more('BlockChance');
+    if (!isPoe1 && !cannotBlockSpells && versatileCombatant) {
+      const finalOvercap = Math.max(0, Math.floor(rawAttackBlock + 1e-6) - maxAttackBlock);
+      const deltaBonus = finalOvercap * 2 - keystonePoolResult.versatileCombatantSpellBlockBonus;
+      if (deltaBonus !== 0) {
+        rawSpellBlock += deltaBonus;
+      }
+    }
+    const spellBlockChance = cannotBlockSpells
+      ? 0
+      : Math.min(maxSpellBlock, Math.max(0, build.game === 'poe2' ? blockChance + rawSpellBlock : Math.round(rawSpellBlock)));
+    db.setStat('SpellBlockChance', spellBlockChance);
+    return { versatileCombatant, maxAttackBlock, maxSpellBlock, cannotBlockAttacks, cannotBlockSpells,
+      poe1AttackBlock, poe1SpellBlock, rawAttackBlock, rawSpellBlock, blockChance, spellBlockChance };
+  };
+
+  // Energy Shield conversions need capped spell block before the pool is calculated.
+  const esFromSpellBlock = db.flag('EnergyShieldIncreasedBySpellBlock');
+  const esTaggedBySpellBlock = db.entriesByPrefix('EnergyShield').some(([name, mods]) =>
+    name === 'EnergyShield' && mods.some(mod => mod.tags?.some(tag =>
+      'stat' in tag && tag.stat === 'SpellBlockChance')));
+  const blockForEs = esFromSpellBlock || esTaggedBySpellBlock ? resolveBlock() : undefined;
+  if (esFromSpellBlock && blockForEs) {
+    const priorConversion = db.calcStat('EnergyShield').sources.reduce((total, mod) =>
+      mod.type === 'INC' && mod.source === 'Ascendancy: Vile Bastion' ? total + Number(mod.value) : total, 0);
+    const delta = blockForEs.spellBlockChance - priorConversion;
+    if (delta !== 0) {
+      db.addMod({ name: 'EnergyShield', type: 'INC', value: delta, flags: 0, keywordFlags: 0,
+        source: 'Spell Block Chance as Energy Shield' });
+    }
+  }
+
   const esEval = db.calcStat('EnergyShield');
   const wardEval = db.calcStat('Ward');
   const spiritEval = db.calcStat('Spirit');
@@ -1547,6 +1646,16 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     evasion = 0;
   }
   db.setStat('EnergyShield', energyShield);
+  const explicitMissingEs = cfg.rawInputs?.multiplierMissingEnergyShield;
+  const { NoEnergyShield, ZeroEnergyShield, LowEnergyShield } = db.getEvalContext().conditions;
+  const missingEnergyShield = typeof explicitMissingEs === 'number' && Number.isFinite(explicitMissingEs) && explicitMissingEs >= 0
+    ? explicitMissingEs
+    : NoEnergyShield || ZeroEnergyShield || cfg.rawInputs?.conditionNoEnergyShield || cfg.rawInputs?.conditionZeroEnergyShield
+      ? energyShield
+      : LowEnergyShield || cfg.rawInputs?.conditionLowEnergyShield
+        ? Math.round(energyShield * (1 - lowLifeThresholdPct / 100))
+        : 0;
+  db.setStat('MissingEnergyShield', missingEnergyShield);
   db.setStat('Armour', armour);
   db.setStat('Evasion', evasion);
   db.setStat('ShieldArmour', shieldLocalArmour);
@@ -1555,7 +1664,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   db.setStat('ArmourOnWeapon 2', shieldLocalArmour);
   db.setStat('EvasionOnWeapon 2', shieldLocalEvasion);
   db.setStat('EnergyShieldOnWeapon 2', shieldLocalEs);
-  db.setStat('LowestOfArmourAndEvasion', Math.min(armour, evasion));
+  const lowestArmourEvasion = Math.min(armour, evasion);
+  db.setStat('LowestOfArmourAndEvasion', lowestArmourEvasion);
+  db.setStat('LowestArmourEvasion', lowestArmourEvasion);
+  db.setStat('Spirit', spirit);
   const accuracyTotal = Math.round(db.calcStat('Accuracy').total);
   db.setStat('Accuracy', accuracyTotal);
 
@@ -1701,7 +1813,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const maxDr = clamp(db.override('DamageReductionMax') ?? 90, 0, 100);
   const flatPdr = db.sum('BASE', 'PhysDamageReduction');
   const physDamageReduction = Math.min(maxDr, Math.round((armourMit + clamp(flatPdr, 0, maxDr)) * 10) / 10);
-  const dotCannotBypassEs = db.flag('DotCannotBypassES');
+  const dotBypassesEnergyShield = db.flag('DotBypassesEnergyShield');
+  const dotCannotBypassEs = !dotBypassesEnergyShield && db.flag('DotCannotBypassES');
 
   const enemyAccuracyOverride = auraEnemyDb.override('Accuracy');
   const accuracyEnemyLevel = build.game === 'poe1'
@@ -1758,73 +1871,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   if (build.game === 'poe2') db.setStat('DeflectChance', deflectChance);
   const deflectEffect = clamp(40 + db.sum('BASE', ['DeflectEffect', 'DeflectDamagePrevented']), 0, 100);
 
-  const isPoe1 = build.game === 'poe1';
-  const versatileCombatant = keystonePoolResult.versatileCombatant || (isPoe1 && db.flag('VersatileCombatant'));
-  if (isPoe1 && versatileCombatant) applyPoe1VersatileCombatantCaps(db, build.tree.treeVersion);
-  const blockMaxOverride = db.override('BlockChanceMax');
-  const maxAttackBlock =
-    blockMaxOverride != null
-      ? Math.min(90, Math.max(0, Math.round(blockMaxOverride)))
-      : Math.min(90, Math.max(0, ruleset.maxBlockChance + Math.round(db.sum('BASE', 'BlockChanceMax'))));
-  const spellBlockMaxOverride = db.override('SpellBlockChanceMax') ?? (build.game === 'poe2' ? blockMaxOverride : undefined);
-  const maxSpellBlock =
-    spellBlockMaxOverride != null
-      ? Math.min(90, Math.max(0, Math.round(spellBlockMaxOverride)))
-      : Math.min(90, Math.max(0, ruleset.maxBlockChance + Math.round(db.sum('BASE', 'SpellBlockChanceMax') +
-          (build.game === 'poe2' ? db.sum('BASE', 'BlockChanceMax') : 0))));
-  const shieldBlockOverride = usingShield
-    ? db.override(build.game === 'poe2' ? 'ShieldBlockChanceOverride' : 'ShieldBlockOverride')
-    : null;
-  if (shieldBlockOverride != null && shieldBlockOverride > 0) {
-    const curShieldBlock = db
-      .calcStat('BlockChance')
-      .sources.filter((s) => s.type === 'BASE' && /weapon 2/i.test(s.source))
-      .reduce((acc, s) => acc + (typeof s.value === 'number' ? s.value : 0), 0);
-    const deltaBlock = shieldBlockOverride - curShieldBlock;
-    if (deltaBlock !== 0) {
-      db.addMod({
-        name: 'BlockChance',
-        type: 'BASE',
-        value: deltaBlock,
-        flags: 0,
-        keywordFlags: 0,
-        source: build.game === 'poe2' ? 'Shield Block Override' : 'Determined Survivor (Shield Block Override)',
-      });
-    }
-  }
-  const cannotBlockAttacks = db.flag('CannotBlockAttacks');
-  const cannotBlockSpells = db.flag('CannotBlockSpells');
-  // evaluateAttributesTwoPass has published the final Str, Dex and Int for PerStat mods.
-  const poe1AttackBlock = () => cannotBlockAttacks ? 0
-    : Math.round(db.sum('BASE', 'BlockChance') * (1 + db.sum('INC', 'BlockChance') / 100) * db.more('BlockChance'));
-  const poe1SpellBlock = (attackBlock: number) => {
-    if (cannotBlockSpells) return 0;
-    const overcap = Math.max(0, attackBlock - maxAttackBlock);
-    const bonus = versatileCombatant ? overcap * (db.max('VersatileCombatantRatio') || 2) : 0;
-    const base = db.sum('BASE', 'SpellBlockChance') - keystonePoolResult.versatileCombatantSpellBlockBonus + bonus;
-    const inc = db.sum('INC', ['BlockChance', 'SpellBlockChance']);
-    // Glancing Blows already adds the same MORE modifier to both stats.
-    const more = keystonePoolResult.glancingBlows ? db.more('SpellBlockChance') : db.more(['BlockChance', 'SpellBlockChance']);
-    return Math.round(base * (1 + inc / 100) * more);
-  };
-  let rawAttackBlock = isPoe1 ? poe1AttackBlock() : cannotBlockAttacks ? 0 : db.calcStat('BlockChance').total;
-  const blockChance = cannotBlockAttacks
-    ? 0
-    : clamp(isPoe1 ? rawAttackBlock : Math.floor(rawAttackBlock + 1e-6), 0, maxAttackBlock);
-  db.setStat('BlockChance', blockChance);
-  let rawSpellBlock = isPoe1 ? poe1SpellBlock(rawAttackBlock) : cannotBlockSpells ? 0
-    : db.sum('BASE', 'SpellBlockChance') * (1 + db.sum('INC', 'BlockChance') / 100) * db.more('BlockChance');
-  if (!isPoe1 && !cannotBlockSpells && versatileCombatant) {
-    const finalOvercap = Math.max(0, Math.floor(rawAttackBlock + 1e-6) - maxAttackBlock);
-    const deltaBonus = finalOvercap * 2 - keystonePoolResult.versatileCombatantSpellBlockBonus;
-    if (deltaBonus !== 0) {
-      rawSpellBlock += deltaBonus;
-    }
-  }
-  const spellBlockChance = cannotBlockSpells
-    ? 0
-    : Math.min(maxSpellBlock, Math.max(0, build.game === 'poe2' ? blockChance + rawSpellBlock : Math.round(rawSpellBlock)));
-  db.setStat('SpellBlockChance', spellBlockChance);
+  const block = blockForEs ?? resolveBlock();
+  const { versatileCombatant, maxAttackBlock, maxSpellBlock, cannotBlockAttacks, cannotBlockSpells,
+    poe1AttackBlock, poe1SpellBlock, blockChance, spellBlockChance } = block;
+  let { rawAttackBlock, rawSpellBlock } = block;
   const convertsSuppression = isPoe1 && db.flag(['Acrobatics', 'ConvertSpellSuppressionToSpellDodge']);
   const baseSuppressionChance = db.sum('BASE', 'SpellSuppressionChance');
   const spellSuppressionChance = ruleset.supportsSpellSuppression && !convertsSuppression
@@ -2136,7 +2186,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
 
   // Automatic LowLife (<= 50% PoE 1 / <= 35% PoE 2) & FullLife derived from unreserved Life
   const isCiFinal = keystonePoolResult.chaosInoculation || db.flag('ChaosInoculation');
-  const lowLifeFrac = build.game === 'poe2' ? 0.35 : 0.5;
+  const lowLifeFrac = lowLifeThresholdPct / 100;
   const derivedLowLife = !ciLife && (
     Boolean(cfg.conditionLowLife) ||
     db.flag('Condition:LowLife') ||
@@ -2692,7 +2742,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       esRecoveryCap = Math.min(esRecoveryCap, defence.energyShield * 0.5);
     }
   }
-  const lowLifePool = defence.life * (isPoe1 ? lowLifeThresholdPct / 100 : 0.5);
+  const lowLifePool = defence.life * lowLifeFrac;
   let lifePool = cfg.conditionLowLife ? Math.min(defence.lifeUnreserved, lowLifePool) : defence.lifeUnreserved;
   if (isPoe1) {
     if (db.flag('DamageInsteadReservesLife')) {
@@ -2711,11 +2761,14 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     db.setStat('LifeLossLostPerSecondPct', delayedLifeLossPct / 4);
   }
   const recoupAmount = db.more('RecoupRecoveryAmount') * (1 + db.sum('INC', 'RecoupRecoveryAmount') / 100);
-  const lifeRecoup = db.sum('BASE', ['LifeRecoup', 'DamageRecoupedAsLife']);
-  const manaRecoup = db.sum('BASE', ['ManaRecoup', 'DamageRecoupedAsMana']) + (db.flag('AddLifeRecoupToManaRecoup') ? lifeRecoup : 0);
+  const baseLifeRecoup = db.sum('BASE', ['LifeRecoup', 'DamageRecoupedAsLife']);
+  const recoupEsInsteadOfLife = db.flag('RecoupESInsteadOfLife');
+  const lifeRecoup = recoupEsInsteadOfLife ? 0 : baseLifeRecoup;
+  const manaRecoup = db.sum('BASE', ['ManaRecoup', 'DamageRecoupedAsMana']) + (db.flag('AddLifeRecoupToManaRecoup') ? baseLifeRecoup : 0);
   defence.lifeRecoupPct = lifeRecoup;
   defence.manaRecoupPct = manaRecoup;
-  defence.esRecoupPct = db.sum('BASE', ['EnergyShieldRecoup', 'DamageRecoupedAsEnergyShield']);
+  defence.esRecoupPct = db.sum('BASE', ['EnergyShieldRecoup', 'DamageRecoupedAsEnergyShield']) +
+    (recoupEsInsteadOfLife ? baseLifeRecoup : 0);
   const recoupSpeed = Math.max(0.01, 1 + db.sum('INC', 'RecoupSpeed') / 100);
   const resolveRecoupSec = (resource: '' | 'Life' | 'Mana' | 'EnergyShield' = '') => {
     const hasOverride = (sec: 3 | 4) => db.flag(resource
@@ -3432,7 +3485,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ];
     const dotMult = i === 4 && chaosImmune ? 0 : Math.max(0, 1 - layer.rawRes / 100) *
       (1 - layer.baseTypeDr / 100) * Math.max(0, 1 + db.sum('INC', dotNames) / 100) * db.more(dotNames);
-    const dotBypass = dotCannotBypassEs ? 0 : baseEsBypass[i]!;
+    const dotBypass = dotBypassesEnergyShield ? 1 : dotCannotBypassEs ? 0 : baseEsBypass[i]!;
     const dotEsMult = !isPoe1 && i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
     const dotPoolSurvives = (amount: number) => {
       const typeMomPct = dotMomPctByType[i]!;

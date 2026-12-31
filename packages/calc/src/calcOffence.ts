@@ -1874,18 +1874,40 @@ export function computeGroupOffence(
     }
   }
 
-  if (build.game === 'poe1' && build.config.enemyShocked) {
+  if (build.game === 'poe1') {
+    const manaToShockPct = skillDb.sum('BASE', 'ManaIncAppliesToShockEffectPct');
+    if (manaToShockPct > 0) {
+      // Upstream applies signed Mana increases and reductions to EnemyShockEffect.
+      const convertedInc = Math.floor(skillDb.sum('INC', 'Mana') * (manaToShockPct / 100));
+      skillDb.addMod({ name: 'EnemyShockEffect', type: 'INC', value: convertedInc, flags: 0, keywordFlags: 0,
+        source: 'Lightning Mastery: Maximum Mana applies to Shock Effect' });
+    }
     const shockCap = 50 + Math.max(0, skillDb.sum('BASE', ['ShockMax', 'MaximumShock', 'ShockMaxEffect']));
     const currentShock = skillDb.getEvalContext().multipliers.EnemyShockEffect ?? 0;
-    const configuredShock = build.config.shockValue;
-    const skillShock = Math.min(shockCap, Math.max(currentShock, configuredShock));
-    if (skillShock > currentShock) {
-      groupEnemyDb.addMod({ name: 'DamageTaken', type: 'INC', value: skillShock - currentShock,
-        flags: 0, keywordFlags: 0, source: 'Skill maximum shock effect' });
+    const configuredShock = build.config.enemyShocked ? build.config.shockValue : 0;
+    const minimumShock = skillDb.sum('BASE', 'ShockMinimum');
+    const shockOverride = skillDb.sum('BASE', 'ShockOverride');
+    const shockStacks = Math.max(1, Number(build.config.rawInputs?.ShockStacks ?? 1));
+    const recalculatesMinimum = manaToShockPct > 0 && minimumShock > 0;
+    let skillShock = build.config.enemyShocked ? Math.min(shockCap, Math.max(currentShock, configuredShock)) : currentShock;
+    if (recalculatesMinimum) {
+      const shockStats = ['ShockEffect', 'EnemyShockEffect', 'NonDamagingAilmentEffect'];
+      const shockEffect = Math.max(0, 1 + skillDb.sum('INC', shockStats) / 100) * skillDb.more(shockStats);
+      const scaledMinimum = Math.floor(minimumShock * shockEffect + 1e-9);
+      skillShock = Math.min(shockStacks > 1 ? 100 : shockCap,
+        Math.max(configuredShock, shockOverride, scaledMinimum) * shockStacks);
+    }
+    if (skillShock > currentShock || (recalculatesMinimum && skillShock < currentShock)) {
+      if (build.config.enemyShocked || shockOverride > 0) {
+        groupEnemyDb.addMod({ name: 'DamageTaken', type: 'INC', value: skillShock - currentShock,
+          flags: 0, keywordFlags: 0, source: recalculatesMinimum ? 'Lightning Mastery: Shock Effect' : 'Skill maximum shock effect' });
+      }
+      groupEnemyDb.setMultiplier('ShockEffect', skillShock);
       skillDb.setMultiplier('EnemyShockEffect', skillShock);
       skillDb.setMultiplier('ShockEffect', skillShock / 5);
     }
   }
+  skillDb.setStat('EnemyShockEffect', skillDb.getEvalContext().multipliers.EnemyShockEffect ?? 0);
 
   if (build.game === 'poe1') {
     for (const slot of ['Weapon 1', 'Weapon 2'] as const) {
@@ -2359,6 +2381,7 @@ export function computeGroupOffence(
   let corruptedBlood: number | undefined;
   let storedUses: number | undefined;
   if (build.game === 'poe2') {
+    skillDb.setStat('EnemyShockEffect', skillDb.getEvalContext().multipliers.EnemyShockEffect ?? 0);
     if (!skillDb.flag('HasNoCost', flags, kwFlags)) {
       const manaShare = skillDb.sum('BASE', 'WardCostAsPercentOfManaCost', flags, kwFlags);
       const lifeShare = skillDb.sum('BASE', 'WardCostAsPercentOfLifeCost', flags, kwFlags);
@@ -2366,6 +2389,7 @@ export function computeGroupOffence(
         Math.round(resolvedManaCost * manaShare / 100) + Math.round(resolvedLifeCost * lifeShare / 100);
       if (wardCost > 0) skillDb.setStat('WardCost', wardCost);
     }
+    skillDb.setStat('RunicWardCost', wardCost);
     // Stored cooldown uses increase the initial burst, not the sustained rate.
     if (activeSkillData?.storedUses !== undefined || activeDef.cooldown || activeSkillData?.cooldown) {
       storedUses = Math.max(0, Number(activeSkillData?.storedUses ?? 1) +

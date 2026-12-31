@@ -56,6 +56,7 @@ import {
 import { countPoe2EquipmentAugments, resolveItemEffectiveStats } from './localItem.js';
 import { ModDB, evaluateAttributesTwoPass } from './modDb.js';
 import { parseModLines } from './modParser.js';
+import { publishCombinedAttributes } from './setupConfigAndCharges.js';
 import { resolvePoe2HighestLifeFlaskRecovery } from './poe2/poe2GuardAndFlasks.js';
 import { getActivePoe2ItemAffixes } from './poe2/poe2Sync2854Affinity.js';
 import { evaluatePoe2UnbakedSocketedRunes } from './timelessAndTattooRuntime.js';
@@ -133,6 +134,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     poe2RunesDataset, initialMainGroup, activeTreeNodes, tree,
     classDef,
   } = input;
+  db.setStat('Level', build.level);
   const equippedItems = getActiveEquippedItems(build);
   if (build.game === 'poe2') {
     const equipped = build.equipped as Record<string, string | undefined>;
@@ -1383,6 +1385,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   });
 
   evaluateAttributesTwoPass(db);
+  publishCombinedAttributes(db);
 
   // Custom modifiers can affect flask and tincture activation and effect.
   const customModLines = normalizeApostrophes(cfg.customMods)

@@ -777,7 +777,7 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?(?:point of )?Strength or Intelligence,\s*whichever is lower$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?(?:(?:point of )?Strength or Intelligence,\s*whichever is lower|of (?:the )?lowest of Strength and Intelligence)$/i,
     apply: (m) => ({
       tags: [{ type: 'PerStat', stat: 'LowestStrInt', div: Number(m[1] ?? 1) }],
     }),

@@ -2889,6 +2889,20 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (_, src) => [mkMod('ChaosDamageDoesNotBypassES', 'FLAG', true, src)],
   },
   {
+    pattern: /^Damage over Time cannot bypass your Energy Shield$/i,
+    build: (_, src) => [mkMod('DotCannotBypassES', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Damage over Time bypasses your Energy Shield$/i,
+    build: (_, src) => [mkMod('DotBypassesEnergyShield', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^You are considered on Low Life while at (\d+)% of maximum Life or below instead$/i,
+    build: (m, src, opts) => [
+      mkMod(opts?.game === 'poe1' ? 'LowLifeThreshold' : 'LowLifePercentage', 'OVERRIDE', Number(m[1]), src),
+    ],
+  },
+  {
     pattern: /^(\d+)% of Non-Chaos Damage taken bypasses Energy Shield$/i,
     build: (m, src) => [mkMod('NonChaosDamageBypassesES', 'BASE', Number(m[1]), src)],
   },
@@ -3496,7 +3510,10 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^(\d+)% increased Attack Damage per (\d+) of the lowest of Armour and Evasion Rating$/i,
-    build: (_, src) => [mkMod('PerseveranceAttackDamage', 'FLAG', true, src)],
+    build: (m, src) => [{
+      ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Attack),
+      tags: [{ type: 'PerStat', stat: 'LowestOfArmourAndEvasion', div: Number(m[2]) }],
+    }],
   },
   {
     pattern: /^(\d+)% increased Duration of Shrine Effects on you$/i,
@@ -4378,7 +4395,7 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (_, src) => [mkMod('ProjectilesCannotContinue', 'FLAG', true, src)],
   },
   {
-    pattern: /^Recoup Energy Shield instead of Life$/i,
+    pattern: /^(?:Recoup Energy Shield instead of Life|Damage taken Recouped as Life is instead Recouped as Energy Shield|Life Recoup instead Recoups Energy Shield)$/i,
     build: (_, src) => [mkMod('RecoupESInsteadOfLife', 'FLAG', true, src)],
   },
   {

@@ -530,13 +530,20 @@ const COMMON_PRE_RULES: ParserRule[] = [
     ],
   },
   {
-    pattern: /^Mana is increased by (\d+)% of Overcapped Lightning Resistance$/i,
+    pattern: /^(?:Maximum )?Mana is increased by (\d+)% of Overcapped Lightning Resistance$/i,
     build: (m, src) => [
       mkMod('ManaIncreasedByOvercappedLightningRes', 'FLAG', true, src),
       {
         ...mkMod('Mana', 'INC', Number(m[1]) / 100, src),
         tags: [{ type: 'PerStat', stat: 'LightningResistOverCap', div: 1 }],
       },
+    ],
+  },
+  {
+    pattern: /^Maximum Mana is increased by Overcapped Lightning Resistance(?: \(%\))?(?:(?:,| and) (Critical Strike Chance is increased by Overcapped Lightning Resistance)(?: \(%\))?)?$/i,
+    build: (m, src) => [
+      mkMod('ManaIncreasedByOvercappedLightningRes', 'FLAG', true, src),
+      ...(m[1] ? [mkMod('CritIncPerOvercappedLightRes', 'FLAG', true, src)] : []),
     ],
   },
   {
@@ -581,6 +588,13 @@ const COMMON_PRE_RULES: ParserRule[] = [
   {
     pattern: /^Maximum Energy Shield is increased by Chance to Block Spell Damage$/i,
     build: (_, src) => [mkMod('EnergyShieldIncreasedBySpellBlock', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% increased Maximum Energy Shield per (\d+)% Chance to Block Spell Damage$/i,
+    build: (m, src) => [{
+      ...mkMod('EnergyShield', 'INC', Number(m[1]), src),
+      tags: [{ type: 'PerStat', stat: 'SpellBlockChance', div: Number(m[2]) }],
+    }],
   },
   {
     pattern: /^(?:Your )?Critical (?:Strike|Hit) Chance is Lucky$/i,
@@ -846,7 +860,7 @@ const COMMON_PRE_RULES: ParserRule[] = [
     ],
   },
   {
-    pattern: /^Critical Strike Chance is increased by (Overcapped|Uncapped) Lightning Resistance$/i,
+    pattern: /^Critical Strike Chance is increased by (Overcapped|Uncapped) Lightning Resistance(?: \(%\))?$/i,
     build: (m, src) => [
       mkMod(
         m[1]!.toLowerCase() === 'overcapped'
