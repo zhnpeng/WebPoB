@@ -169,6 +169,26 @@ const reapBloodCharges: OracleBenchmarkCase = {
 </PathOfBuilding>`,
 };
 
+const reapWithVaalReapBuff: OracleBenchmarkCase = {
+  id: 'poe1_reap_vaal_reap_nine_blood_charges',
+  title: 'PoE 1 3.30 — Reap with separate Vaal Reap primary buff (+4 maximum Blood Charges -> 9 charges)',
+  game: 'poe1',
+  xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1">
+      <Gem gemId="Metadata/Items/Gems/SkillGemReap" skillId="Reap" nameSpec="Reap" enabled="true" level="20" quality="0"/>
+    </Skill>
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1">
+      <Gem gemId="Metadata/Items/Gems/SkillGemVaalReap" skillId="VaalReap" nameSpec="Vaal Reap" enabled="true" enableGlobal1="true" enableGlobal2="false" level="20" quality="0"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding>`,
+};
+
 const vaalCleaveBuff: OracleBenchmarkCase = {
   id: 'poe1_vaal_cleave_buff',
   title: 'PoE 1 3.30 — Cleave with Vaal Cleave against an enemy on Low Life',
@@ -228,6 +248,7 @@ function normalizedModifierGolden(
 
 export const ORACLE_BENCHMARKS: OracleBenchmarkCase[] = [
   reapBloodCharges,
+  reapWithVaalReapBuff,
   vaalCleaveBuff,
   {
     id: 'poe1_round2_badge_overcapped_lightning_mana',
