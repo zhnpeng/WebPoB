@@ -1,3 +1,7 @@
+## v0.9.97 - 2026-12-31
+
+- Close dual-game modifier scaling and unique calculation gaps, wire PoE 2 Smart Config combat controls and alternate weapon-set / Timeless conquest detection, and add 250+ official zh-CN and zh-TW item modifier templates
+
 ## v0.9.96 - 2026-12-31
 
 - Exact Timeless Jewel seed, conqueror, and Militant Faith Devotion market searches across Items & sub-sockets, inline CN/Intl Trade2 switcher in PoE 2 Jewel Workshop, and official CN/TW conqueror & Historic label parity
