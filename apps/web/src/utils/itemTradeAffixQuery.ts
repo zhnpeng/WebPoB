@@ -1,8 +1,13 @@
 import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
-import type { GameId, Item, Locale } from '@webpob/core';
+import type { GameId, Item, ItemModLine, Locale } from '@webpob/core';
 import { getBaseItemStats, resolveBaseItemName } from '@webpob/data';
 import { normalizePoe2MinionLife, recoverItemModSourceTagQueues } from '@webpob/codec';
-import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
+import {
+  inspectModProvenanceTags,
+  isClientItemHeaderOrMetaLine,
+  normalizeStatLineToEn,
+  normalizeStatLineToPoe2En,
+} from '@webpob/i18n';
 import {
   getDefaultTradeStatus,
   resolveLocalizedBaseName,
@@ -833,27 +838,22 @@ export function computePresetMinValue(
   return roundUpToTwoDecimals(rawValue);
 }
 
-const AFFIX_ORIGIN_TAGS: ReadonlyArray<readonly [AffixOrigin, readonly string[]]> = [
-  ['enchant', ['enchant', '附魔']],
-  ['desecrated', ['desecrated', '亵渎', '褻瀆', '亵瀆', '褻渎', '渎灵', '瀆靈']],
-  ['fractured', ['fractured', '分裂', '破溃', '破潰']],
-  ['crafted', ['crafted', '工艺', '工藝']],
-  ['implicit', ['implicit', '基底', '固有', '固定']],
-];
-const RUNE_TAGS = ['rune', 'scourge', '符文', '镶嵌物', '鑲嵌物'];
-const AFFIX_METADATA_TAGS = new Set([
-  ...AFFIX_ORIGIN_TAGS.flatMap(([, tags]) => tags), ...RUNE_TAGS, 'augmented', '增幅',
-]);
+function affixOrigin(tags: {
+  isEnchant?: boolean;
+  isDesecrated?: boolean;
+  isFractured?: boolean;
+  isCrafted?: boolean;
+  isImplicit?: boolean;
+}): AffixOrigin | undefined {
+  return tags.isEnchant ? 'enchant' : tags.isDesecrated ? 'desecrated' : tags.isFractured ? 'fractured' :
+    tags.isCrafted ? 'crafted' : tags.isImplicit ? 'implicit' : undefined;
+}
 
-function stripAffixMetadataTags(raw: string) {
-  const tags = new Set<string>();
-  const cleaned = raw.replace(/\{([^}]*)\}|[（(]([^()（）]*)[）)]/g, (text, brace: string | undefined, parens: string | undefined) => {
-    const tag = (brace ?? parens ?? '').trim().toLowerCase();
-    if (AFFIX_METADATA_TAGS.has(tag)) tags.add(tag);
-    return brace !== undefined || AFFIX_METADATA_TAGS.has(tag) ? '' : text;
-  }).replace(/\s+/g, ' ').trim();
-  const origin = AFFIX_ORIGIN_TAGS.find(([, names]) => names.some(name => tags.has(name)))?.[0];
-  return { cleaned, origin, isRune: RUNE_TAGS.some(name => tags.has(name)) };
+function stripAffixMetadataTags(raw: string, game: GameId): { cleaned: string; origin?: AffixOrigin; isRune: boolean } {
+  const tags = inspectModProvenanceTags(raw, game);
+  const cleaned = tags.strippedLine.replace(/\{[^}]*\}/g, '')
+    .replace(/[（(]\s*augmented\s*[）)]/gi, '').replace(/\s+/g, ' ').trim();
+  return { cleaned, origin: affixOrigin(tags), isRune: tags.isRune };
 }
 
 const POE2_JEWEL_EXACT_BASE_RE =
@@ -960,12 +960,27 @@ export function extractItemTradeAffixes(
   const results: ExtractedTradeAffix[] = [];
   const scope = classifyItemScope(item, game, slotOverride);
   let seq = 0;
+  const canonicalTradeLine = (line: string): string => {
+    const normalized = normalizeStatLineToEn(line, game);
+    return (game === 'poe2' ? normalizeStatLineToPoe2En(normalized, { item: true }) : normalized).trim();
+  };
+  const lineKey = (canonical: string): string => {
+    const key = game === 'poe2' ? normalizePoe2MinionLife(canonical, 'export') : canonical;
+    return key.toLowerCase().replace(/\s+/g, ' ');
+  };
+  const structuredQueues = new Map<string, ItemModLine[]>();
+  for (const mod of item.modLines ?? []) {
+    const key = lineKey(canonicalTradeLine(mod.line));
+    const queue = structuredQueues.get(key) ?? [];
+    queue.push(mod);
+    structuredQueues.set(key, queue);
+  }
   const recoveredQueues = recoverItemModSourceTagQueues(item, game);
   const originQueues = new Map<string, (AffixOrigin | undefined)[]>();
   for (const [key, tagStrings] of recoveredQueues.entries()) {
     originQueues.set(
       key,
-      tagStrings.map(tagStr => tagStr ? stripAffixMetadataTags(tagStr).origin : undefined),
+      tagStrings.map(tagStr => tagStr ? stripAffixMetadataTags(tagStr, game).origin : undefined),
     );
   }
 
@@ -984,19 +999,24 @@ export function extractItemTradeAffixes(
   const processLines = (lines: readonly string[], defaultOrigin: AffixOrigin) => {
     for (const raw of lines) {
       for (const part of raw.split(/\r?\n/)) {
-        const { cleaned, origin: taggedOrigin, isRune } = stripAffixMetadataTags(part);
-        if (!cleaned || isRune) continue;
-        if (/^(?:Corrupted|Mirrored|Unidentified|Split|Synthesised Item|已污染|已汙染|已复制|已複製|未鉴定|未鑑定)$/i.test(cleaned)) {
-          continue;
-        }
-        const normalized = normalizeStatLineToEn(cleaned, game);
-        const canonicalEn = (game === 'poe2' ? normalizeStatLineToPoe2En(normalized, { item: true }) : normalized).trim();
-        const key = game === 'poe2' ? normalizePoe2MinionLife(canonicalEn, 'export') : canonicalEn;
-        const queue = originQueues.get(key.toLowerCase().replace(/\s+/g, ' '));
+        const { cleaned, origin: taggedOrigin, isRune } = stripAffixMetadataTags(part, game);
+        if (isClientItemHeaderOrMetaLine(cleaned)) continue;
+        const canonicalEn = canonicalTradeLine(cleaned);
+        const key = lineKey(canonicalEn);
+        const structured = structuredQueues.get(key)?.shift();
+        // Raw-text recovery skips runes, so an equal rune roll cannot take the next affix's origin.
+        if (isRune || (!taggedOrigin && structured?.bucket === 'rune')) continue;
+        const structuredOrigin = structured && affixOrigin({
+          isEnchant: structured.bucket === 'enchant',
+          isDesecrated: structured.desecrated,
+          isFractured: structured.fractured,
+          isCrafted: structured.crafted,
+          isImplicit: structured.bucket === 'implicit',
+        });
         // Consume tagged occurrences too, so duplicate lines keep their source order.
-        const recoveredOrigin = queue?.shift();
+        const recoveredOrigin = originQueues.get(key)?.shift();
         const anoint = game === 'poe2' ? matchPoe2AllocatesNotable(canonicalEn) : null;
-        const origin: AffixOrigin = anoint ? 'enchant' : taggedOrigin ?? recoveredOrigin ?? defaultOrigin;
+        const origin: AffixOrigin = anoint ? 'enchant' : taggedOrigin ?? recoveredOrigin ?? structuredOrigin ?? defaultOrigin;
         const specialPoe2Origin = game === 'poe2' && (origin === 'desecrated' || origin === 'fractured');
         if (specialPoe2Origin && addCatalogMatch(canonicalEn, origin, cleaned)) continue;
 

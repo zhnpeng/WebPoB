@@ -12,7 +12,19 @@ import {
 } from './poe2/exportMetadata.js';
 import { activePoe2Allocations, exportablePoe2Overrides } from './poe2/timelessConquest.js';
 import { deflate, Inflate } from 'pako';
-import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
+import {
+  CLIENT_ALT_VARIANT_SUFFIXES,
+  clientAltVariantSlot,
+  inspectModProvenanceTags,
+  isClientAdvancedModHeaderLine,
+  isClientItemHeaderOrMetaLine,
+  isStructuredClientItemHeader,
+  matchClientKeyValueHeader,
+  normalizeStatLineToEn,
+  normalizeStatLineToPoe2En,
+  parseClientRarity,
+  toSimplifiedZh,
+} from '@webpob/i18n';
 import {
   KeywordFlag,
   ModFlag,
@@ -68,17 +80,7 @@ import {
 } from '@webpob/data';
 import { itemGrantIdOverrides, parseItemGrantIds, poe2ItemEffect } from './poe2/itemSkillEffects.js';
 import { resolvePoe2EquipmentSkillId } from './characterImporter.js';
-import {
-  ADVANCED_MOD_HEADER_LINE,
-  canonicalItemModSource,
-  formatItemToPobText,
-  isItemHeaderOrMetaLine,
-  isStructuredItemHeader,
-  ITEM_MOD_SOURCE_TAG_RE,
-  normalizePoe2MinionLife,
-  parseItemText,
-  type ParseItemOptions,
-} from './itemParser.js';
+import { formatItemToPobText, normalizePoe2MinionLife, parseItemText, type ParseItemOptions } from './itemParser.js';
 import {
   escapeXml,
   extractActiveConfigSetXml,
@@ -101,11 +103,6 @@ import {
   unescapeXml,
 } from './pobXmlHelpers.js';
 
-const HAS_SOURCE_TAG_RE = new RegExp(ITEM_MOD_SOURCE_TAG_RE.source, 'i');
-const LEGACY_SCOURGE_SOURCE_TAG_RE = /\{scourge\}|[（(]\s*scourge\s*[）)]/i;
-const DESKTOP_POB_ITEM_SPEC_OR_FLAG_LINE_RE =
-  /^(?:(?:Base Type Id|Unique ID|League|Variant|Version|Base Variant|Selected |Has Alt Variant|Has Variants|Allow Duplicate Variants|Quality|Catalyst|CatalystQuality|Sockets|Rune|Charm Slots|LevelReq|ItemLevel|Item Level|Level|Requires|Class|Radius|Limited to|Talisman Tier|Armour|Evasion|Evasion Rating|Energy Shield|Ward|Runic Ward|Chance to Block|Block|Block chance|Physical Damage|Elemental Damage|Fire Damage|Cold Damage|Lightning Damage|Chaos Damage|Critical |Attacks per Second|Weapon Range|Reload Time|Spirit|Implicits|Implicit|Prefixes|Suffixes|Prefix|Suffix|Crafted|Unreleased|Upgrade|Source|Note|Cluster Jewel)\s*:|(?:Corrupted|Twice Corrupted|Mirrored|Unidentified|Split|Sanctified|Desecrated Prefix|Desecrated Suffix|Fractured Item|Synthesised Item|-{4,})$)/i;
-
 /**
  * Computes Desktop Path of Building's exact `ItemClass.name` (`Item.lua:568-592, 1132-1165, 1491-1493`)
  * from the serialized `<Item>` text so `<Skill source="Item:<id>:<name>">` matches `item.modSource`.
@@ -115,56 +112,35 @@ function resolveDesktopItemTitleFromPobText(item: Item, itemText: string): strin
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
-  const startIdx = rawLines[0]?.startsWith('Item Class:') ? 1 : 0;
-  const rarityMatch = rawLines[startIdx]?.match(/^Rarity:\s*(\S+)/i);
-  const rarity = (rarityMatch?.[1] ?? item.rarity ?? 'NORMAL').toUpperCase();
-  const titleIdx = rarityMatch ? startIdx + 1 : startIdx;
+  const startIdx = matchClientKeyValueHeader(rawLines[0] ?? '')?.key === 'itemClass' ? 1 : 0;
+  const header = matchClientKeyValueHeader(rawLines[startIdx] ?? '');
+  const hasRarity = header?.key === 'rarity';
+  const rarity = (hasRarity ? parseClientRarity(header.value) : undefined) ?? item.rarity ?? 'NORMAL';
+  const titleIdx = hasRarity ? startIdx + 1 : startIdx;
   const titleLine = rawLines[titleIdx] ?? (item.name || item.baseName || '?');
   if (rarity === 'NORMAL' || rarity === 'MAGIC') {
     return titleLine.replace(/ \(.+\)/, '');
   }
   const baseLine = rawLines[titleIdx + 1];
-  if (baseLine && !DESKTOP_POB_ITEM_SPEC_OR_FLAG_LINE_RE.test(baseLine) && !baseLine.startsWith('{ ')) {
+  if (baseLine && !isClientItemHeaderOrMetaLine(baseLine) && !baseLine.startsWith('{ ')) {
     return `${titleLine}, ${baseLine.replace(/ \(.+\)/, '')}`;
   }
   return titleLine;
 }
-const ALT_VARIANT_SUFFIXES = ['', ' Two', ' Three', ' Four', ' Five'];
-const ALT_VARIANT_PATTERN = /^Selected Alt Variant\s*(Two|Three|Four|Five|[2-5])?\s*[:：]\s*(\d+)$/i;
-
 function getItemAltVariants(text: string, attrs: Record<string, string> = {}): number[] {
   const slots: number[] = [];
   for (const line of text.split(/\r?\n/)) {
-    const match = line.trim().match(ALT_VARIANT_PATTERN);
-    if (!match) continue;
-    const label = match[1]?.toLowerCase() ?? '';
-    const index = Number(label) ? Number(label) - 1 : ALT_VARIANT_SUFFIXES.findIndex(s => s.trim().toLowerCase() === label);
-    if (Number(match[2]) > 0) slots[index] = Number(match[2]);
+    const header = matchClientKeyValueHeader(line);
+    if (header?.key === 'selectedAltVariant' && /^\d+$/.test(header.value) && Number(header.value) > 0) {
+      slots[clientAltVariantSlot(header.rawKey)] = Number(header.value);
+    }
   }
   // An explicit XML selection overrides the corresponding raw header only.
-  ALT_VARIANT_SUFFIXES.forEach((_, i) => {
+  CLIENT_ALT_VARIANT_SUFFIXES.forEach((_, i) => {
     const value = Number(attrs['variantAlt' + (i ? i + 1 : '')]);
     if (Number.isSafeInteger(value) && value > 0) slots[i] = value;
   });
   return slots;
-}
-
-function extractCanonicalModSourceTags(line: string): string {
-  const tags = new Set<string>();
-  for (const [, inline, localized, markId, markSide] of line.matchAll(ITEM_MOD_SOURCE_TAG_RE)) {
-    // Only the tag names and side are case-insensitive. Mark IDs index the crafting catalog.
-    if (markId) {
-      tags.add('{forgemark:' + markId + '}');
-      continue;
-    }
-    if (markSide) {
-      tags.add('{forgemarkside:' + markSide.toUpperCase() + '}');
-      continue;
-    }
-    const canonical = canonicalItemModSource(inline ?? localized ?? '');
-    if (canonical) tags.add(`{${canonical}}`);
-  }
-  return [...tags].join('');
 }
 
 function matchPassiveVariantEffectFromOverride(
@@ -178,7 +154,7 @@ function matchPassiveVariantEffectFromOverride(
 }
 
 function itemSourceTagKey(line: string, game: GameId): string {
-  const cleaned = interpolateModRanges(line.replace(ITEM_MOD_SOURCE_TAG_RE, '')).trim();
+  const cleaned = interpolateModRanges(inspectModProvenanceTags(line, game).strippedLine).trim();
   const normalized = normalizeStatLineToEn(cleaned, game);
   const key = game === 'poe2'
     ? normalizePoe2MinionLife(normalizeStatLineToPoe2En(normalized, { item: true }), 'export')
@@ -194,16 +170,18 @@ function itemSourceTagKey(line: string, game: GameId): string {
  */
 export function recoverItemModSourceTagQueues(item: Item, game: GameId): Map<string, string[]> {
   const sources = new Map<string, string[]>();
-  if (!item.rawText || !extractCanonicalModSourceTags(item.rawText).replace('{rune}', '')) return sources;
-  const keyFor = (line: string) => itemSourceTagKey(line, game);
+  if (!item.rawText) return sources;
   const rawLines = item.rawText.split(/\r?\n/);
+  const provenance = rawLines.map(line => inspectModProvenanceTags(line, game));
+  if (!provenance.some(tags => tags.hasNonRuneSourceTag && !tags.isRune)) return sources;
+  const keyFor = (line: string) => itemSourceTagKey(line, game);
   const options = { variant: item.variant ?? item.selectedVariant, variantAlts: item.variantAlts };
-  const hasStructuredHeader = rawLines.some(l => isStructuredItemHeader(toSimplifiedZh(l.trim())));
+  const hasStructuredHeader = rawLines.some(isStructuredClientItemHeader);
   const parsed = hasStructuredHeader ? parseItemText(item.rawText, item.id, game, options) : null;
   const parsedKeys = parsed ? [...parsed.implicits, ...parsed.explicits].map(keyFor) : [];
   const useParserProbe = Boolean(parsed && parsedKeys.length > 0);
   const nameHeaderEnd = (() => {
-    const impIdx = rawLines.findIndex((l) => /^Implicits:/i.test(l.trim()));
+    const impIdx = rawLines.findIndex(line => matchClientKeyValueHeader(line)?.key === 'implicits');
     if (impIdx >= 0) return impIdx;
     const sepIdx = rawLines.findIndex((l) => /^-{4,}$/.test(l.trim()));
     if (sepIdx >= 0) return sepIdx;
@@ -211,14 +189,10 @@ export function recoverItemModSourceTagQueues(item: Item, game: GameId): Map<str
   })();
 
   for (const [index, line] of rawLines.entries()) {
-    const trimmed = line.trim();
-    const simplified = toSimplifiedZh(trimmed);
-    if (!trimmed || index <= nameHeaderEnd || isItemHeaderOrMetaLine(simplified)) continue;
-    if (ADVANCED_MOD_HEADER_LINE.test(simplified)) {
-      continue;
-    }
-    const tags = extractCanonicalModSourceTags(line);
-    if (tags.includes('{rune}') || LEGACY_SCOURGE_SOURCE_TAG_RE.test(trimmed)) continue;
+    if (index <= nameHeaderEnd || isClientItemHeaderOrMetaLine(line) || isClientAdvancedModHeaderLine(line)) continue;
+    const source = provenance[index]!;
+    if (source.isRune) continue;
+    const tags = source.canonicalSourceTagString;
     if (useParserProbe) {
       // Disable in place to preserve ModRange indexes and implicit boundaries.
       // Reusing the parser also honors variants, disabled lines, catalysts, ranges, and corruption scalars.
@@ -266,16 +240,17 @@ function formatItemWithSourceTags(item: Item, game: GameId): string {
   if (sources.size === 0) return itemText;
   const keyFor = (line: string) => itemSourceTagKey(line, game);
   return itemText.split(/\r?\n/).map((line) => {
+    const emitted = inspectModProvenanceTags(line, game);
+    if (emitted.isRune) return line;
     // Consume even untagged occurrences so equal rolls keep their own sources.
     const tags = sources.get(keyFor(line))?.shift() ?? '';
-    if (!tags || !HAS_SOURCE_TAG_RE.test(line)) return tags + line;
-    // Older structured modifiers can already carry flags such as {fractured}
-    // while their Forgemark fields exist only in rawText. Prefer each emitted field.
+    if (!tags) return line;
+    if (!emitted.hasNonRuneSourceTag) return tags + line;
+    // An older structured modifier can already carry flags while its Forgemark fields live in rawText.
+    const recovered = inspectModProvenanceTags(tags, game);
     let missing = '';
-    for (const [tag, , , markId, markSide] of tags.matchAll(ITEM_MOD_SOURCE_TAG_RE)) {
-      if (markId && !/\{forgemark:/i.test(line)) missing += tag;
-      if (markSide && !/\{forgemarkside:/i.test(line)) missing += tag;
-    }
+    if (recovered.forgemarkId && !emitted.forgemarkId) missing += '{forgemark:' + recovered.forgemarkId + '}';
+    if (recovered.forgemarkSide && !emitted.forgemarkSide) missing += '{forgemarkside:' + recovered.forgemarkSide + '}';
     return missing + line;
   }).join('\n');
 }
@@ -763,10 +738,10 @@ export function buildToPobXml(build: Build): string {
     const selections = item.variantAlts ?? getItemAltVariants(item.rawText ?? '');
     const headers: string[] = [];
     let altAttrs = '';
-    selections.slice(0, ALT_VARIANT_SUFFIXES.length).forEach((value, i) => {
+    selections.slice(0, CLIENT_ALT_VARIANT_SUFFIXES.length).forEach((value, i) => {
       if (!Number.isSafeInteger(value) || value <= 0) return;
       altAttrs += ' variantAlt' + (i ? i + 1 : '') + '="' + value + '"';
-      headers.push('Selected Alt Variant' + ALT_VARIANT_SUFFIXES[i] + ': ' + value);
+      headers.push('Selected Alt Variant' + CLIENT_ALT_VARIANT_SUFFIXES[i] + ': ' + value);
     });
     if (item.league) headers.push('League: ' + item.league.replace(/[\r\n]+/g, ' '));
     const itemText = formatItemWithSourceTags(item, build.game);
@@ -774,7 +749,10 @@ export function buildToPobXml(build: Build): string {
     desktopItemTitleById.set(item.id, desktopTitle);
     desktopModSourceById.set(item.id, `Item:${numId}:${desktopTitle}`);
     const body = escapeXml(headers.length ? itemText
-      .split('\n').filter(line => !ALT_VARIANT_PATTERN.test(line) && !/^League:/i.test(line)).join('\n')
+      .split('\n').filter(line => {
+        const header = matchClientKeyValueHeader(line);
+        return header?.key !== 'league' && header?.key !== 'selectedAltVariant';
+      }).join('\n')
       .replace(/^Implicits:/m, () => headers.join('\n') + '\nImplicits:') : itemText);
     const grantIds = build.game === 'poe2' && itemGrantIdOverrides(item.grantedSkills);
     const grantAttr = grantIds ? ` webpobGrantIds="${escapeXml(grantIds)}"` : '';
@@ -2160,12 +2138,11 @@ export function xmlToBuild(xml: string): Build {
         : undefined;
     // Accept numeric suffixes as well as PoB's "Two" through "Five".
     const normalizedBody = body.replace(/^(Selected Alt Variant)\s*([2-5])(?=\s*[:：])/gim,
-      (_, prefix, n) => prefix + ALT_VARIANT_SUFFIXES[Number(n) - 1]);
+      (_, prefix, n) => prefix + CLIENT_ALT_VARIANT_SUFFIXES[Number(n) - 1]);
     const parsed = parseItemText(normalizedBody, itemId, game, itemOptions);
     if (parsed) {
       if (variantAlts.length) parsed.variantAlts = variantAlts;
-      const league = attrs.league ?? body.match(/^League\s*[:：]\s*([^\r\n]+)/im)?.[1]?.trim();
-      if (league) parsed.league = league;
+      if (attrs.league) parsed.league = attrs.league;
       items[itemId] = parsed;
       numIdToItemId.set(numId, itemId);
     }

@@ -1,6 +1,7 @@
 import type { LocalizedText, Locale } from '@webpob/core';
 import { toTraditionalZh } from './traditional.js';
 
+export * from './clientItemFormat.js';
 export * from './messages.js';
 export * from './normalizer.js';
 export { POE2_TIMELESS_DESECRATED_OVERRIDES } from './poe2/statTemplates.js';
