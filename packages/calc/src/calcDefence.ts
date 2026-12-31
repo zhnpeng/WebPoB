@@ -1,3 +1,8 @@
+import { advanceTo, applyHit, hitTypes, initialHitState, lifeHitPool, recoupTotal, resources as recoupResources,
+  type RecoupRule, type Resource } from './resourceHitKernel.js';
+import { compilePoe1HitRules } from './poe1/resourceHitPoe1.js';
+import { compilePoe2HitRules } from './poe2/resourceHitPoe2.js';
+import { resolveActiveFlaskSlots } from './equipmentAndFlasks.js';
 import { companionPool } from './poe2/poe2Sync2779Mechanics.js';
 import { evaluateAttributesTwoPass } from './modDb.js';
 import { normalizeEnemyStat } from './actorBusRuntime.js';
@@ -955,6 +960,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const manaResEff = Math.max(-90, db.sum('INC', 'ManaReservationEfficiency') + genericResEff);
   const lifeResEff = Math.max(-90, db.sum('INC', 'LifeReservationEfficiency') + genericResEff);
   let totalLifeReservedFlat = 0;
+  let uncancellableLifePct = db.sum('BASE', 'ExtraLifeReserved');
   const ciLife = build.game === 'poe2' && life === 1 && db.flag('ChaosInoculation');
   if (ciLife) db.setCondition('LowLife', false);
   if (life > 1 || ciLife) {
@@ -972,6 +978,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           res.reservationIncPct ?? 0,
         );
         totalLifeReservedPct += effectivePct;
+        if (build.game === 'poe1' && db.flag('DamageInsteadReservesLife') &&
+            getGemById('poe1', res.gemId)?.compiledMods?.some(mod => mod.name === 'HasUncancellableReservation' && mod.value)) {
+          uncancellableLifePct += effectivePct;
+        }
       }
       if (res.baseFlat > 0) {
         const { effectiveFlat } = computeReservationAmounts(
@@ -1006,19 +1016,37 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       totalLifeReservedBaseFlat +
       (totalLifeReservedPct > 0 ? Math.ceil(life * (totalLifeReservedPct / 100) - 1e-9) : 0);
   }
+  const cancellableLifePct = clamp(db.override('LifeCancellableReservation') ?? 100 - uncancellableLifePct, 0, 100);
+  db.setStat('LifeCancellableReservation', cancellableLifePct);
   const lifeUnreserved = Math.max(0, life - totalLifeReservedFlat);
   const lifeReservedForStats = Math.min(life, totalLifeReservedFlat);
   db.setStat('LifeReserved', lifeReservedForStats);
   db.setStat('LifeUnreserved', lifeUnreserved);
-  // Hoist autoLowLife BEFORE ES/Armour/Evasion so LowLife defence modifiers (e.g. Arcane Intensity / Wondertrap / Pain Attunement) apply!
+  // Publish reservation conditions before evaluating defences and recovery.
   const lowLifeThresholdPct = db.override('LowLifeThreshold') ?? db.override('LowLifePercentage') ??
     (ruleset.game === 'poe2' ? 35 : 50);
-  const autoLowLife =
-    life > 1 && totalLifeReservedFlat > 0 && lifeUnreserved <= life * (lowLifeThresholdPct / 100);
-  if (autoLowLife && !cfg.conditionLowLife) {
-    db.setCondition('LowLife', true);
-    db.setCondition('FullLife', false);
-    if (build.game === 'poe1' && db.flag('PainAttunement')) {
+  const isCiFinal = keystonePoolResult.chaosInoculation || db.flag('ChaosInoculation');
+  const lowLifeFrac = lowLifeThresholdPct / 100;
+  const derivedLowLife = !ciLife && (
+    Boolean(cfg.conditionLowLife) ||
+    db.flag('Condition:LowLife') ||
+    (!isCiFinal && life > 0 && lifeUnreserved <= life * lowLifeFrac + 1e-6));
+  const derivedFullLife =
+    Boolean(cfg.conditionFullLife) ||
+    Boolean(cfg.rawInputs?.conditionFullLife) ||
+    db.flag('Condition:FullLife') ||
+    isCiFinal;
+  db.setCondition('LowLife', derivedLowLife);
+  db.setCondition('FullLife', derivedFullLife);
+  if (build.game === 'poe2') {
+    // Explicit eight-second trigger state survives recovery. Otherwise use PoB's recent-hit approximation.
+    const recentHit = db.getEvalContext().conditions.BeenHitRecently ?? cfg.rawInputs?.conditionBeenHitRecently;
+    const triggered = cfg.rawInputs?.conditionHitByEnemyOnLowLifeInPast8Seconds ?? (derivedLowLife && recentHit);
+    db.setCondition('HitByEnemyOnLowLifeInPast8Seconds', !ciLife && Boolean(triggered));
+  }
+  if (derivedLowLife && !cfg.conditionLowLife) {
+    if (build.game === 'poe1' && db.flag('PainAttunement') &&
+        !db.calcStat('Damage', ModFlag.Spell).sources.some(mod => mod.type === 'MORE' && fromMechanic(mod, 'Pain Attunement'))) {
       db.addMod({
         name: 'Damage',
         type: 'MORE',
@@ -1089,6 +1117,16 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       totalManaReservedBaseFlat +
       (totalManaReservedPctExact > 0 ? Math.ceil(mana * (totalManaReservedPctExact / 100) - 1e-9) : 0);
   }
+  const manaUnreserved = Math.max(0, mana - totalManaReservedFlat);
+  db.setStat('ManaUnreserved', manaUnreserved);
+  const derivedLowMana =
+    Boolean(cfg.rawInputs?.conditionLowMana) || db.flag('Condition:LowMana') ||
+    (mana > 0 && manaUnreserved <= mana * lowLifeFrac + 1e-6);
+  const derivedFullMana =
+    Boolean(cfg.rawInputs?.conditionFullMana) ||
+    db.flag('Condition:FullMana');
+  db.setCondition('LowMana', derivedLowMana);
+  db.setCondition('FullMana', derivedFullMana);
   const hasRadiantFaith =
     build.game === 'poe1' &&
     allAllocatedNodeDefs.some((n) => n.name.en.trim().toLowerCase() === 'radiant faith');
@@ -1330,7 +1368,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     }
   }
   const isPoe1 = build.game === 'poe1';
-  const resolveBlock = () => {
+  const resolveBlock = (refresh = false) => {
     const versatileCombatant = keystonePoolResult.versatileCombatant || (isPoe1 && db.flag('VersatileCombatant'));
     if (isPoe1 && versatileCombatant) applyPoe1VersatileCombatantCaps(db, build.tree.treeVersion);
     const blockMaxOverride = db.override('BlockChanceMax');
@@ -1348,7 +1386,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const shieldBlockOverride = usingShield
       ? db.override(build.game === 'poe2' ? 'ShieldBlockChanceOverride' : 'ShieldBlockOverride')
       : null;
-    if (shieldBlockOverride != null && shieldBlockOverride > 0) {
+    if (!refresh && shieldBlockOverride != null && shieldBlockOverride > 0) {
       const curShieldBlock = db
         .calcStat('BlockChance')
         .sources.filter((s) => s.type === 'BASE' && equipmentSlot(s) === getWeaponSlotsForSet(build.activeWeaponSet).off)
@@ -1380,15 +1418,16 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       const more = keystonePoolResult.glancingBlows ? db.more('SpellBlockChance') : db.more(['BlockChance', 'SpellBlockChance']);
       return Math.round(base * (1 + inc / 100) * more);
     };
-    const rawAttackBlock = isPoe1 ? poe1AttackBlock() : cannotBlockAttacks ? 0 : db.calcStat('BlockChance').total;
+    const rawAttackBlock = isPoe1 ? poe1AttackBlock() : cannotBlockAttacks ? 0 : Math.round(db.calcStat('BlockChance').total);
     const blockChance = cannotBlockAttacks
       ? 0
-      : clamp(isPoe1 ? rawAttackBlock : Math.floor(rawAttackBlock + 1e-6), 0, maxAttackBlock);
+      : clamp(rawAttackBlock, 0, maxAttackBlock);
     db.setStat('BlockChance', blockChance);
+    db.setStat('BlockChanceOverCap', Math.max(0, rawAttackBlock - maxAttackBlock));
     let rawSpellBlock = isPoe1 ? poe1SpellBlock(rawAttackBlock) : cannotBlockSpells ? 0
       : db.sum('BASE', 'SpellBlockChance') * (1 + db.sum('INC', 'BlockChance') / 100) * db.more('BlockChance');
     if (!isPoe1 && !cannotBlockSpells && versatileCombatant) {
-      const finalOvercap = Math.max(0, Math.floor(rawAttackBlock + 1e-6) - maxAttackBlock);
+      const finalOvercap = Math.max(0, rawAttackBlock - maxAttackBlock);
       const deltaBonus = finalOvercap * 2 - keystonePoolResult.versatileCombatantSpellBlockBonus;
       if (deltaBonus !== 0) {
         rawSpellBlock += deltaBonus;
@@ -1691,8 +1730,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     mana > 0
       ? Math.round((totalManaReservedFlat / mana) * 1000) / 10
       : 0;
-  const manaUnreserved = Math.max(0, mana - totalManaReservedFlat);
-  db.setStat('ManaUnreserved', manaUnreserved);
   const spiritReservation = build.game === 'poe2' ? evaluateSpiritReservations(build, db, spirit) : undefined;
   if (build.game === 'poe2') {
     const activeAugments = countPoe2EquipmentAugments(
@@ -2205,26 +2242,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     maxEleHitTaken: 0,
   };
 
-  // Automatic LowLife (<= 50% PoE 1 / <= 35% PoE 2) & FullLife derived from unreserved Life
-  const isCiFinal = keystonePoolResult.chaosInoculation || db.flag('ChaosInoculation');
-  const lowLifeFrac = lowLifeThresholdPct / 100;
-  const derivedLowLife = !ciLife && (
-    Boolean(cfg.conditionLowLife) ||
-    db.flag('Condition:LowLife') ||
-    (!isCiFinal && defence.life > 0 && defence.lifeUnreserved <= defence.life * lowLifeFrac + 1e-6));
-  const derivedFullLife =
-    Boolean(cfg.conditionFullLife) ||
-    Boolean(cfg.rawInputs?.conditionFullLife) ||
-    db.flag('Condition:FullLife') ||
-    isCiFinal;
-  db.setCondition('LowLife', derivedLowLife);
-  db.setCondition('FullLife', derivedFullLife);
-  if (build.game === 'poe2') {
-    // Explicit eight-second trigger state survives recovery. Otherwise use PoB's recent-hit approximation.
-    const recentHit = db.getEvalContext().conditions.BeenHitRecently ?? cfg.rawInputs?.conditionBeenHitRecently;
-    const triggered = cfg.rawInputs?.conditionHitByEnemyOnLowLifeInPast8Seconds ?? (derivedLowLife && recentHit);
-    db.setCondition('HitByEnemyOnLowLifeInPast8Seconds', !ciLife && Boolean(triggered));
-  }
   if (build.game === 'poe1') {
     const canLeechEsOnFull = db.flag('CanLeechEnergyShieldOnFullEnergyShield');
     if ((db.flag('CanLeechLifeOnFullLife') || db.flag('Overleech')) && !db.flag('GhostReaver')) {
@@ -2256,34 +2273,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       });
     }
   }
-  if (
-    build.game === 'poe1' &&
-    derivedLowLife &&
-    !cfg.conditionLowLife &&
-    db.flag('PainAttunement')
-  ) {
-    const alreadyHasPa = db
-      .calcStat('Damage', ModFlag.Spell)
-      .sources.some((s) => s.type === 'MORE' && fromMechanic(s, 'Pain Attunement'));
-    if (!alreadyHasPa) {
-      db.addMod({
-        name: 'Damage',
-        type: 'MORE',
-        value: 30,
-        flags: ModFlag.Spell,
-        keywordFlags: 0,
-        source: 'Keystone: Pain Attunement (Low Life)', sourceId: sourceIds.derived('Pain Attunement'),
-      });
-    }
-  }
-  const derivedLowMana =
-    Boolean(cfg.rawInputs?.conditionLowMana) ||
-    (defence.mana > 0 && defence.manaUnreserved <= defence.mana * lowLifeFrac + 1e-6);
-  const derivedFullMana =
-    Boolean(cfg.rawInputs?.conditionFullMana) ||
-    db.flag('Condition:FullMana');
-  db.setCondition('LowMana', derivedLowMana);
-  db.setCondition('FullMana', derivedFullMana);
   if (
     build.game === 'poe2' &&
     (db.getEvalContext().conditions.UnholyMight || (db.flag('Poe2UnholyMight') && !derivedLowMana))
@@ -2386,7 +2375,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         db.setStat('SpellBlockChance', defence.spellBlockChance);
       }
     } else {
-      defence.blockChance = clamp(Math.floor(db.calcStat('BlockChance').total + 1e-6), 0, maxAttackBlock);
+      const refreshed = resolveBlock(true);
+      ({ rawAttackBlock, rawSpellBlock } = refreshed);
+      defence.blockChance = refreshed.blockChance;
+      defence.spellBlockChance = refreshed.spellBlockChance;
     }
   }
   if (postUniqueRes.energyBlade?.active) {
@@ -2464,7 +2456,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     }
   }
 
-  const types = ['Physical', 'Lightning', 'Cold', 'Fire', 'Chaos'] as const;
+  const types = hitTypes;
   const resistances = [0, lightningResist, coldResist, fireResist, chaosResist];
   const rawConfig = reconcileBossPresetRawInputs(build.game, cfg.rawInputs, { enemyLevel: cfg.enemyLevel }) ?? {};
   const hasInput = (name: string) => rawConfig[name] !== undefined && rawConfig[name] !== '';
@@ -2584,6 +2576,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     } else {
       guardPool = guardLimit;
     }
+  }
+  if (isPoe1 && !guardPool && cfg.activeGuardSkill !== 'None' && db.sum('BASE', 'GuardAbsorbRate') > 0) {
+    guardPool = db.calcStatTotal('GuardAbsorbLimit');
+    guardRate = db.sum('BASE', 'GuardAbsorbRate') / 100;
   }
   if (isPoe1 && guardPool > 0) {
     defence.poe1GuardPool = guardPool;
@@ -2751,17 +2747,13 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const redirected = Math.min(companion.totalCompanionLife, total * companion.companionAllyDamageMitigation / 100);
     return 1 - redirected / total;
   };
-  const mitigate = (shifted: readonly number[], suppression: number, solvingMaxHit = false) => {
-    const mitigated = shifted.map((hit, i) => hit <= 0 || (i === 4 && chaosImmune) ? 0
+  const mitigate = (shifted: readonly number[], suppression: number, solvingMaxHit = false) =>
+    shifted.map((hit, i) => hit <= 0 || (i === 4 && chaosImmune) ? 0
       : hitLayers(i, hit, suppression, solvingMaxHit).damage);
-    if (!companion?.totalCompanionLife) return mitigated;
-    const mult = companionMultiplier(mitigated.reduce((sum, damage) => sum + damage, 0));
-    return mitigated.map(damage => damage * mult);
-  };
   const taken = (incoming: readonly number[], suppression: number, solvingMaxHit = false) =>
     mitigate(shiftDamage(incoming), suppression, solvingMaxHit);
 
-  const eldritchBattery = isPoe1 && db.flag('EldritchBattery');
+  const eldritchBattery = isPoe1 && db.flag(['EldritchBattery', 'EnergyShieldProtectsMana']);
   const esProtectingLife = eldritchBattery ? 0 : defence.energyShield;
   const esProtectingMana = eldritchBattery ? defence.energyShield : 0;
   let esRecoveryCap = defence.energyShield;
@@ -2777,28 +2769,33 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   if (isPoe1) {
     if (db.flag('DamageInsteadReservesLife')) {
       // Dissolution can reserve the life currently occupied by cancellable skills.
-      const uncancellableLifeReservedPct = clamp(db.sum('BASE', 'ExtraLifeReserved'), 0, 100);
-      lifePool = defence.life * (100 - uncancellableLifeReservedPct) / 100;
+      lifePool = defence.life * cancellableLifePct / 100;
     }
     lifePool = Math.max(1, lifePool);
   }
   const preventedPct = db.sum('BASE', ['LifeLossPrevented', 'LifeLossFromHitsPreventedPct']);
   const progenesisPct = db.sum('BASE', 'ProgenesisDamagePreventedPct');
   const lifeLossMult = 1 - clamp(preventedPct + progenesisPct, 0, 100) / 100;
-  const delayedLifeLossPct = clamp(preventedPct, 0, 100) / 100 * db.sum('BASE', 'LifeLossLost') + progenesisPct;
+  const delayedLifeLossPct = clamp(preventedPct, 0, 100) / 100 * (db.sum('BASE', 'LifeLossLost') || 100) + progenesisPct;
   if (delayedLifeLossPct > 0) {
     // Percentage of hit damage that would have reached Life, paid per second for four seconds.
     db.setStat('LifeLossLostPerSecondPct', delayedLifeLossPct / 4);
   }
   const recoupAmount = db.more('RecoupRecoveryAmount') * (1 + db.sum('INC', 'RecoupRecoveryAmount') / 100);
-  const baseLifeRecoup = db.sum('BASE', ['LifeRecoup', 'DamageRecoupedAsLife']);
-  const recoupEsInsteadOfLife = db.flag('RecoupESInsteadOfLife');
-  const lifeRecoup = recoupEsInsteadOfLife ? 0 : baseLifeRecoup;
-  const manaRecoup = db.sum('BASE', ['ManaRecoup', 'DamageRecoupedAsMana']) + (db.flag('AddLifeRecoupToManaRecoup') ? baseLifeRecoup : 0);
-  defence.lifeRecoupPct = lifeRecoup;
-  defence.manaRecoupPct = manaRecoup;
-  defence.esRecoupPct = db.sum('BASE', ['EnergyShieldRecoup', 'DamageRecoupedAsEnergyShield']) +
-    (recoupEsInsteadOfLife ? baseLifeRecoup : 0);
+  const redirectLife = db.flag(['RecoupESInsteadOfLife', 'EnergyShieldRecoupInsteadOfLife']);
+  const canRecoup = (pool: Resource) => !db.flag(['CannotRecoup' + pool, 'CannotGain' + pool]) &&
+    !(pool === 'Life' && (redirectLife || db.flag('CannotRecoverLifeOutsideLeech')));
+  const recoupSources = (pool: Resource) => canRecoup(pool) ? recoupResources.filter(source =>
+    source === pool || db.flag('Add' + source + 'RecoupTo' + pool + 'Recoup') ||
+    (redirectLife && source === 'Life' && pool === 'EnergyShield')) : [];
+  const sourcesByPool = {
+    Life: recoupSources('Life'), Mana: recoupSources('Mana'), EnergyShield: recoupSources('EnergyShield'),
+  };
+  const recoupPct = (pool: Resource) => sourcesByPool[pool].reduce((sum, source) =>
+    sum + db.sum('BASE', [source + 'Recoup', 'DamageRecoupedAs' + source]), 0);
+  const lifeRecoup = defence.lifeRecoupPct = recoupPct('Life');
+  const manaRecoup = defence.manaRecoupPct = recoupPct('Mana');
+  defence.esRecoupPct = recoupPct('EnergyShield');
   const recoupSpeed = Math.max(0.01, 1 + db.sum('INC', 'RecoupSpeed') / 100);
   const resolveRecoupSec = (resource: '' | 'Life' | 'Mana' | 'EnergyShield' = '') => {
     const hasOverride = (sec: 3 | 4) => db.flag(resource
@@ -2812,14 +2809,37 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   defence.lifeRecoupDurationSec = resolveRecoupSec('Life');
   defence.manaRecoupDurationSec = resolveRecoupSec('Mana');
   defence.esRecoupDurationSec = resolveRecoupSec('EnergyShield');
-  db.setStat('LifeRecoupRecoveryPct', lifeRecoup * recoupAmount);
-  db.setStat('ManaRecoupRecoveryPct', manaRecoup * recoupAmount);
-  db.setStat('EnergyShieldRecoupRecoveryPct', defence.esRecoupPct * recoupAmount);
+  const durations = { Life: defence.lifeRecoupDurationSec, Mana: defence.manaRecoupDurationSec, EnergyShield: defence.esRecoupDurationSec };
+  const recoveryMods = { Life: lifeRecoveryRateMod, Mana: manaRecoveryRateMod, EnergyShield: esRecoveryRateMod };
+  const recoup: RecoupRule[] = [];
+  for (const resource of recoupResources) {
+    const multiplier = canRecoup(resource) ? recoupAmount * recoveryMods[resource] / 100 : 0;
+    const base = recoupPct(resource);
+    db.setStat(resource + 'RecoupRecoveryPct', base * multiplier * 100);
+    const typed = (type: string, stat: string) => db.sum('BASE', type === 'Chaos' || type === 'Physical'
+      ? type + stat : [type + stat, 'Elemental' + stat]);
+    const byType = types.map(type => sourcesByPool[resource].reduce((pct, source) =>
+      pct + typed(type, source + 'Recoup'), base) * multiplier);
+    const preventedByType = types.map(type => sourcesByPool[resource].reduce((pct, source) =>
+      pct + typed(type, 'DamagePrevented' + source + 'Recoup'), 0) * multiplier);
+    if (byType.some(Boolean) || preventedByType.some(Boolean)) {
+      recoup.push({ resource, duration: durations[resource], byType, preventedByType });
+    }
+    const pseudo = 'PhysicalDamageMitigated' + resource + 'PseudoRecoup';
+    const pct = db.sum('BASE', pseudo);
+    if (pct > 0 && !db.flag('No' + resource + 'Regen')) {
+      const duration = db.sum('BASE', pseudo + 'Duration') || 4;
+      const fraction = pct / 100 * (1 + db.sum('INC', resource + 'Regen') / 100) * db.more(resource + 'Regen');
+      for (const target of recoupResources) {
+        if (target !== resource && !db.flag(resource + 'RegenerationRecovers' + target)) continue;
+        if (!db.flag(['CannotGain' + target, 'No' + target + 'Regen', 'UnaffectedBy' + target + 'Regen'])) {
+          recoup.push({ resource: target, duration, mitigatedPhysical: fraction * recoveryMods[target] });
+        }
+      }
+    }
+  }
   const lowLifeLossMult = 1 - clamp(db.sum('BASE', 'LifeLossBelowHalfPrevented'), 0, 100) / 100;
   const halfLife = defence.life * 0.5;
-  const recoverableLifeAsDamage = (amount: number) => (
-    Math.max(0, amount - halfLife) + Math.min(amount, halfLife) / Math.max(1e-12, lowLifeLossMult)
-  ) / Math.max(1e-12, lifeLossMult);
   const manaPool = defence.manaUnreserved + esProtectingMana;
   const hitOnlyMomPct = db.sum('BASE', 'HitDamageTakenFromManaBeforeLife');
   const eleMomPct = db.sum('BASE', 'ElementalDamageTakenFromManaBeforeLife');
@@ -2843,245 +2863,68 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   );
   const maxMomPct = Math.max(momPct, ...momPctByType);
   defence.momPct = round2(maxMomPct);
-  const baseEsBypass = types.map((type, i) => db.flag('AllDamageBypassEs') ? 1 : i === 4
-    ? (isPoe1 && !db.flag('ChaosDamageDoesNotBypassES') ? 1 - clamp(db.sum('BASE', 'ChaosDamageNotBypassEsPct'), 0, 100) / 100 : 0)
-    : clamp(Math.max(db.flag('CorruptedSoul') ? 50 : 0, db.sum('BASE', ['NonChaosDamageBypassEs', 'NonChaosDamageBypassesES', type + 'EnergyShieldBypass'])), 0, 100) / 100);
+  const globalBypass = isPoe1 ? [] : db.calcStat('DamageTakenBypassesES').sources.concat(db.calcStat('DamageBypassEs').sources);
+  const baseEsBypass = types.map((type, i) => {
+    if (db.flag('AllDamageBypassEs')) return 1;
+    const stat = type + 'EnergyShieldBypass';
+    if (!isPoe1) {
+      // Structured tree entries can already expand a global line to all five stats.
+      const sources = db.calcStat(stat).sources;
+      const extra = globalBypass.reduce((sum, mod) => mod.type === 'BASE' && typeof mod.value === 'number' &&
+        !sources.some(other => (other.sourceId ?? other.source) === (mod.sourceId ?? mod.source) &&
+          other.sourceLine === mod.sourceLine && other.value === mod.value)
+        ? sum + mod.value : sum, 0);
+      return clamp(db.override(stat) ?? db.sum('BASE', stat) + extra, 0, 100) / 100;
+    }
+    if (i === 4) return db.flag('ChaosDamageDoesNotBypassES') ? 0 : 1 - clamp(db.sum('BASE', 'ChaosDamageNotBypassEsPct'), 0, 100) / 100;
+    return clamp(Math.max(db.flag('CorruptedSoul') ? 50 : 0,
+      db.sum('BASE', ['NonChaosDamageBypassEs', 'NonChaosDamageBypassesES', stat])), 0, 100) / 100;
+  });
   const esBypass = db.flag('UnblockedDamageDoesBypassES') ? types.map(() => 1) : baseEsBypass;
   const wardPool = defence.ward ?? 0;
   const wardBypass = clamp(db.sum('BASE', 'WardBypass') / 100, 0, 1);
-  const wardAvoidBreakChance = db.flag('Condition:WardNotBreak')
+  const flaskWard = isPoe1 && db.getEvalContext().conditions.UsingFlask && resolveActiveFlaskSlots(build, {
+    disableUtilityFlasks: db.flag(['DisableUtilityFlasks', 'UtilityFlasksDoNotApplyToPlayer']),
+    cannotUseFlaskInFifthSlot: db.flag('CannotUseFlaskInFifthSlot'),
+  }).activeFlasks.some(({ item }) => item.explicits.some(line =>
+    /^Ward does not Break during (?:Flask )?Effect$/i.test(normalizeStatLineToEn(line.replace(/\{[^}]*\}/g, '').trim(), 'poe1'))));
+  const wardAvoidBreakChance = db.flag(['Condition:WardNotBreak', 'WardNotBreak']) || db.getEvalContext().conditions.WardNotBreak || flaskWard
     ? 1
     : clamp(db.sum('BASE', 'WardAvoidBreakChance') / 100, 0, 1);
   const persistentWard = wardAvoidBreakChance >= 1;
 
-  // Pool depletion follows the incoming damage split. Chaos bypass and Corrupted Soul
-  // can exhaust life while some shield remains. PoE 2 chaos consumes double ES.
-  const depletePoe2RunicWardTypes = (
-    perTypeDamage: readonly number[],
-    bypass: readonly number[],
-    init: { es: number; manaEs: number; mana: number; life: number; ward: number },
-  ) => {
-    let es = init.es;
-    let manaEs = init.manaEs;
-    let mana = init.mana;
-    let life = init.life;
-    let ward = init.ward;
-    let esLost = 0;
-    let manaSpent = 0;
-    let lifeAndManaDamage = 0;
-    let lifeDamage = 0;
-    let lifeLoss = 0;
-    let runicWardLoss = 0;
-    let overkill = 0;
-    const applyLifeDamage = (dmg: number) => {
-      if (dmg <= 0 || life <= 0) return 0;
-      const aboveHalf = Math.max(0, life - halfLife);
-      const imm = dmg * lifeLossMult;
-      const loss = Math.min(aboveHalf, imm) + Math.max(0, imm - aboveHalf) * lowLifeLossMult;
-      const actual = Math.min(life, loss);
-      life -= actual;
-      lifeLoss += actual;
-      return actual;
-    };
-    for (let i = types.length - 1; i >= 0; i--) {
-      let rem = perTypeDamage[i]!;
-      if (rem <= 0) continue;
-      const lifeHitPool = life > 0 ? recoverableLifeAsDamage(life) : 0;
-      const momFrac = momPctByType[i]! / 100;
-      const availableMomMana = mana + manaEs;
-      const momPool =
-        momFrac < 1
-          ? Math.min(lifeHitPool / Math.max(1e-12, 1 - momFrac) - lifeHitPool, availableMomMana)
-          : availableMomMana;
-      const esMultiplier = i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
-      const absorbedEs = Math.min(es / esMultiplier, rem * (1 - bypass[i]!));
-      const esHitLoss = absorbedEs * esMultiplier;
-      es -= esHitLoss;
-      esLost += esHitLoss;
-      rem -= absorbedEs;
-      lifeAndManaDamage += rem;
-      if (momFrac > 0 && momPool > 0) {
-        let momAbsorb = Math.min(rem * momFrac, momPool);
-        if (eldritchBattery && manaEs > 0) {
-          const ebAbsorb = Math.min(manaEs, momAbsorb * (1 - bypass[i]!));
-          manaEs -= ebAbsorb;
-          momAbsorb -= ebAbsorb;
-          rem -= ebAbsorb;
-        }
-        const mAbsorb = Math.min(mana, momAbsorb);
-        mana -= mAbsorb;
-        manaSpent += mAbsorb;
-        rem -= mAbsorb;
-      }
-      lifeDamage += rem;
-      if (life > 0 && rem > 0) {
-        const dmgToOne = life > 1 ? Math.max(0, recoverableLifeAsDamage(life) - recoverableLifeAsDamage(1)) : 0;
-        const d1 = Math.min(rem, dmgToOne);
-        applyLifeDamage(d1);
-        rem -= d1;
-        if (rem > 0 && ward > 0 && wardBypass === 0) {
-          const wAbsorb = Math.min(rem * lifeLossMult, ward);
-          ward -= wAbsorb;
-          runicWardLoss += wAbsorb;
-          rem -= wAbsorb / Math.max(1e-12, lifeLossMult);
-        }
-        if (rem > 0 && life > 0) {
-          const dmgLast = recoverableLifeAsDamage(life);
-          const d2 = Math.min(rem, dmgLast);
-          applyLifeDamage(d2);
-          rem -= d2;
-        }
-      }
-      if (rem > 0) {
-        overkill += rem;
-      }
-    }
-    return {
-      es,
-      manaEs,
-      mana,
-      life,
-      ward,
-      esLost,
-      manaEsSpent: init.manaEs - manaEs,
-      manaSpent,
-      lifeAndManaDamage,
-      lifeDamage,
-      lifeLoss,
-      runicWardLoss,
-      overkill,
-    };
-  };
   const configuredMinionLife = Number(rawConfig.TotalMinionLife ?? NaN);
   const minionLife = isPoe1 ? db.override('TotalMinionLife') ?? (Number.isFinite(configuredMinionLife)
     ? configuredMinionLife : db.getEvalContext().stats.TotalMinionLife ?? (Number(rawConfig.minionPactLife) || 0)) : 0;
-  const initialPools = {
-    wardRemaining: wardPool, guardRemaining: guardPool, manaRemaining: defence.manaUnreserved,
-    lifeRemaining: lifePool, esRemaining: esRecoveryCap, nightguardRemaining: nightguardUnreserved,
-    darknessRemaining: legacyDarknessAbsorbPool, frostShieldRemaining: frostShieldPool,
-    minionRemaining: Number.isFinite(minionLife) ? Math.max(0, minionLife) : 0,
-  };
-  const minionRedirect = isPoe1 ? clamp(db.sum('BASE', 'takenFromMinionBeforeYou'), 0, 100) / 100 : 0;
-  const depletePools = (damage: readonly number[], hits: number, allowNightguard = true, state = initialPools,
-    bypass = esBypass) => {
-    const { wardRemaining: wardPool, guardRemaining: guardPool, lifeRemaining: lifePool,
-      nightguardRemaining: nightguardUnreserved, darknessRemaining: legacyDarknessAbsorbPool } = state;
-    const esProtectingLife = eldritchBattery ? 0 : state.esRemaining;
-    const esProtectingMana = eldritchBattery ? state.esRemaining : 0;
-    const perHit = damage.reduce((sum, value) => sum + value, 0);
-    const minionAbsorbed = Math.min(state.minionRemaining, perHit * hits * minionRedirect);
-    const afterMinion = perHit * hits - minionAbsorbed;
-    const frostShieldAbsorbed = Math.min(state.frostShieldRemaining, afterMinion * frostShieldRate);
-    const afterFrostShield = Math.max(0, afterMinion - frostShieldAbsorbed);
-    let wardAbsorbed = 0;
-    if (isPoe1 && hits > 0 && wardPool > 0 && perHit > 0) {
-      const singleWard = Math.min(afterFrostShield / hits * (1 - wardBypass), wardPool);
-      if (wardAvoidBreakChance >= 1) {
-        wardAbsorbed = singleWard * Math.max(1, hits);
-      } else if (wardAvoidBreakChance <= 0 || hits <= 1) {
-        wardAbsorbed = singleWard;
-      } else {
-        const wholeHits = Math.floor(hits);
-        const fracHit = hits - wholeHits;
-        const geomWhole = (1 - Math.pow(wardAvoidBreakChance, wholeHits)) / (1 - wardAvoidBreakChance);
-        wardAbsorbed = singleWard * (geomWhole + fracHit * Math.pow(wardAvoidBreakChance, wholeHits));
-      }
-      wardAbsorbed = Math.min(afterFrostShield, wardAbsorbed);
-    }
-    const afterWard = Math.max(0, afterFrostShield - wardAbsorbed);
-    const afterGuard = afterWard - Math.min(guardPool, afterWard * guardRate);
-    // Legacy PoE 2 Darkness (0.4/0.5 Embrace the Darkness) partially reserves post-mitigation damage.
-    const afterLegacyDarkness = Math.max(0, afterGuard - legacyDarknessAbsorbPool);
-    if (!isPoe1 && wardBypass === 0 && (wardPool > 0 || (defence.ward ?? 0) > 0)) {
-      const perType = types.map((_, i) => (perHit > 0 ? (damage[i]! / perHit) * afterLegacyDarkness : 0));
-      const rw = depletePoe2RunicWardTypes(perType, bypass, {
-        es: esProtectingLife,
-        manaEs: esProtectingMana,
-        mana: state.manaRemaining,
-        life: lifePool,
-        ward: wardPool,
-      });
-      const unclampedLifeLoss = rw.lifeLoss + rw.overkill * lifeLossMult * lowLifeLossMult;
-      const nightguard =
-        allowNightguard &&
-        nightguardAbsorbsDamage &&
-        hits <= 1 &&
-        rw.esLost + unclampedLifeLoss <= nightguardUnreserved + 1e-9;
-      return {
-        lifeAndManaDamage: rw.lifeAndManaDamage,
-        lifeDamage: rw.lifeDamage,
-        lifeLoss: unclampedLifeLoss + rw.runicWardLoss,
-        overkill: rw.overkill,
-        nightguard,
-        darknessRemaining: Math.max(0, legacyDarknessAbsorbPool - afterGuard),
-        nightguardRemaining: nightguard
-          ? Math.max(0, nightguardUnreserved - rw.esLost - unclampedLifeLoss)
-          : nightguardUnreserved,
-        wardRemaining: rw.ward,
-        guardRemaining: guardPool - (afterWard - afterGuard),
-        frostShieldRemaining: state.frostShieldRemaining - frostShieldAbsorbed,
-        minionRemaining: state.minionRemaining - minionAbsorbed,
-        esRemaining: nightguard ? state.esRemaining : rw.es + rw.manaEs,
-        manaRemaining: rw.mana,
-        lifeRemaining: nightguard ? lifePool : rw.life,
-      };
-    }
-    let remainingEs = esProtectingLife;
-    let esLost = 0;
-    let manaEs = esProtectingMana;
-    let lifeAndManaDamage = 0;
-    let manaDemand = 0;
-    for (let i = types.length - 1; i >= 0; i--) {
-      const amount = perHit > 0 ? damage[i]! / perHit * afterLegacyDarkness : 0;
-      const esMultiplier = !isPoe1 && i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
-      const absorbed = Math.min(remainingEs / esMultiplier, amount * (1 - bypass[i]!));
-      const esHitLoss = absorbed * esMultiplier;
-      remainingEs -= esHitLoss;
-      esLost += esHitLoss;
-      const typeMomPct = momPctByType[i]!;
-      if (eldritchBattery) {
-        manaEs -= Math.min(manaEs, amount * typeMomPct / 100 * (1 - bypass[i]!));
-      }
-      const afterEs = amount - absorbed;
-      lifeAndManaDamage += afterEs;
-      manaDemand += afterEs * typeMomPct / 100;
-    }
-    const manaEsSpent = esProtectingMana - manaEs;
-    const manaSpent = Math.min(state.manaRemaining, Math.max(0, manaDemand - manaEsSpent));
-    const lifeDamage = lifeAndManaDamage - manaEsSpent - manaSpent;
-    const immediateLoss = lifeDamage * lifeLossMult;
-    const aboveHalf = Math.max(0, lifePool - halfLife);
-    const lifeLoss = Math.min(aboveHalf, immediateLoss) + Math.max(0, immediateLoss - aboveHalf) * lowLifeLossMult;
-    // Runic Ward protects the last point of life. PoE 1 Ward absorbs before Guard and breaks on hit.
-    const runicWardLoss = !isPoe1 && wardBypass === 0
-      ? Math.min(wardPool, Math.max(0, lifeLoss - Math.max(0, lifePool - 1))) : 0;
-    const nightguard = allowNightguard && nightguardAbsorbsDamage && hits <= 1 &&
-      esLost + (lifeLoss - runicWardLoss) <= nightguardUnreserved + 1e-9;
-    return {
-      lifeAndManaDamage, lifeDamage, lifeLoss, nightguard,
-      darknessRemaining: Math.max(0, legacyDarknessAbsorbPool - afterGuard),
-      nightguardRemaining: nightguard ? Math.max(0, nightguardUnreserved - esLost - lifeLoss + runicWardLoss)
-        : nightguardUnreserved,
-      wardRemaining: isPoe1 && wardAbsorbed > 0 && !persistentWard ? 0 : wardPool - runicWardLoss,
-      guardRemaining: guardPool - (afterWard - afterGuard),
-      frostShieldRemaining: state.frostShieldRemaining - frostShieldAbsorbed,
-      minionRemaining: state.minionRemaining - minionAbsorbed,
-      esRemaining: nightguard ? state.esRemaining : remainingEs + manaEs,
-      manaRemaining: state.manaRemaining - manaSpent,
-      lifeRemaining: nightguard ? lifePool : Math.max(0, lifePool - (lifeLoss - runicWardLoss)),
-    };
-  };
-  const survives = (damage: readonly number[], hits: number, allowNightguard = true, bypass = esBypass) => {
-    const res = depletePools(damage, hits, allowNightguard, initialPools, bypass);
-    if (res.nightguard) return true;
-    if ('overkill' in res && typeof res.overkill === 'number') {
-      return res.overkill <= 1e-9;
-    }
-    // Preserve the continuous damage threshold for the max-hit and EHP solvers,
-    // using the exact per-type ES and Eldritch Battery pool depletion computed above.
-    const extraWard = !isPoe1 && wardPool > 0 && wardBypass === 0 ? wardPool : 0;
-    return res.lifeLoss <= lifePool + extraWard + 1e-9;
-  };
+  const aegis = (name: string) => Math.max(0, db.max(name) ?? db.sum('BASE', name));
+  const rules = (isPoe1 ? compilePoe1HitRules : compilePoe2HitRules)({
+    life: lifePool, halfLife, es: esRecoveryCap, mana: defence.manaUnreserved,
+    esBypass, eldritchBattery, eternalLife: db.flag('EternalLife'), chaosNotDouble: db.flag('ChaosNotDoubleESDamage'),
+    mom: momPctByType.map(pct => pct / 100),
+    prevent: 1 - lifeLossMult, preventBelowHalf: 1 - lowLifeLossMult,
+    lossFraction: delayedLifeLossPct / Math.max(1e-12, preventedPct + progenesisPct),
+    belowHalfLossFraction: db.sum('BASE', 'LifeLossBelowHalfLost') / 100,
+    dissolution: db.flag('DamageInsteadReservesLife'),
+    ward: wardPool, wardBypass, wardBypassBelow: db.sum('BASE', 'WardBypassBelowPercent') / 100,
+    wardRechargeFaster: db.sum('INC', 'WardRechargeFaster'), persistentWard, wardRate: defence.netWardRegen,
+    guard: guardPool, guardRate, guards: types.map(type => db.calcStatTotal(type + 'GuardAbsorbLimit')),
+    guardRates: types.map(type => db.sum('BASE', type + 'GuardAbsorbRate') / 100),
+    aegis: types.map(type => aegis(type + 'AegisValue')), sharedAegis: aegis('AegisValue'),
+    elementalAegis: aegis('ElementalAegisValue'),
+    minion: companion?.totalCompanionLife ?? (Number.isFinite(minionLife) ? Math.max(0, minionLife) : 0),
+    redirect: isPoe1 ? db.sum('BASE', 'takenFromMinionBeforeYou') / 100 : (companion?.companionAllyDamageMitigation ?? 0) / 100,
+    frostShield: frostShieldPool, frostRate: frostShieldRate,
+    nightguard: nightguardAbsorbsDamage ? nightguardUnreserved : 0, darkness: legacyDarknessAbsorbPool,
+    netRate: { Life: defence.netLifeRegen, EnergyShield: defence.netEsRegen, Mana: netManaRegen },
+    recharge: { Life: defence.lifeRecharge, EnergyShield: defence.esRecharge },
+    rechargeDelay: { Life: esRechargeDelay, EnergyShield: esRechargeDelay }, recoup,
+  });
+  if (isPoe1 && wardPool > 0) db.setStat('WardRechargeDelay', rules.wardDelay);
+  const initialPools = initialHitState(rules);
+  const recoverableLifeAsDamage = (life: number) => lifeHitPool(rules, life);
+  // Max hit includes exact depletion. A real timeline records that same hit as lethal.
+  const survives = (damage: readonly number[]) =>
+    applyHit(rules, initialPools, damage, { instantaneous: true }).ledger.overkill <= 1e-9;
   const SOLVER_CEILING = 1e12;
   const solve = (survival: (value: number) => boolean, cap = SOLVER_CEILING) => {
     let lower = 0;
@@ -3208,7 +3051,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           taken(types.map((_, j) => (i === j ? hit : 0)), guaranteedSuppress, true).map(
             damage => damage * branchTaken,
           ),
-          1,
         ),
       searchCap,
     );
@@ -3419,14 +3261,18 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       criticalDamage[i]! * effectiveCritChance * critTaken,
     );
   }
-  const singleHit = unblockedDamage.map(hit => hit * guaranteedSuppress);
+  const incomingHit = unblockedDamage.map(hit => hit * guaranteedSuppress);
+  const preventedByType = shifted.map((hit, i) => Math.max(0, hit - unblockedDamage[i]!));
+  const opening = applyHit(rules, initialPools, incomingHit, { preventedByType });
+  const singleHit = companion?.totalCompanionLife
+    ? opening.ledger.byType.map(row => row.damage - row.minion) : incomingHit;
   const layers = shifted.map((hit, i) => hitLayers(i, hit, 1));
   const companionTaken = companionMultiplier(layers.reduce((sum, layer, i) =>
     sum + (shifted[i]! > 0 ? layer.damage : 0), 0));
   const displayOrder = [0, 3, 2, 1, 4] as const;
   // Solve each post-mitigation pool once. Split branches share these resources.
   const typeUsablePools = types.map((_, j) =>
-    roundHit(solve(d => survives(types.map((__, k) => k === j ? d : 0), 1))));
+    roundHit(solve(d => survives(types.map((__, k) => k === j ? d : 0)))));
   const dotPools = { Physical: 0, Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 };
   const byType = displayOrder.map((i): DefenceDamageTypeBreakdown => {
     const type = types[i];
@@ -3448,7 +3294,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const preCompanionAtMax = shiftedAtMax.reduce((sum, hit, k) =>
       sum + (hit <= 0 || (k === 4 && chaosImmune) ? 0 : hitLayers(k, hit, guaranteedSuppress, true).damage), 0);
     const companionAtMax = companionMultiplier(preCompanionAtMax);
-    const mitigatedAtMax = mitigate(shiftedAtMax, guaranteedSuppress, true).map(d => d * nonCritTaken);
+    const atMax = mitigate(shiftedAtMax, guaranteedSuppress, true).map(d => d * nonCritTaken);
+    const mitigatedAtMax = companion?.totalCompanionLife
+      ? applyHit(rules, initialPools, atMax, { instantaneous: true }).ledger.byType.map(row => row.damage - row.minion)
+      : atMax;
     const usedPool = isHitImmune ? 0 : mitigatedAtMax.reduce((sum, damage) => sum + damage, 0);
     const overallTakenMult = !isHitImmune && rawAtMax > 0 ? roundMult(usedPool / rawAtMax) : 0;
     const isSolverCapped =
@@ -3507,7 +3356,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     factor('companion_redirect', companionTaken, 'Companion Damage Transfer', '伙伴分摊承伤', '夥伴分攤承傷', 'Config: Companion Damage Transfer');
     const critBranchMult = nonCritTaken !== 1 || critTaken !== 1
       ? (shifted[i]! > 0 && layer.damage * companionTaken > 0
-        ? unblockedDamage[i]! / (layer.damage * companionTaken)
+        ? unblockedDamage[i]! / layer.damage
         : (1 - effectiveCritChance) * nonCritTaken + effectiveCritChance * critTaken)
       : 1;
     if (critMode === 'Never') {
@@ -3613,27 +3462,16 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const hitIntervalSec = clamp(inputNumber('enemyHitIntervalSec', defaultInterval), 0, 1e6);
   const includeInterHitRecovery = rawConfig.enemyHitIncludeRecovery === true;
   const multiHitSteps: MultiHitSimulationStep[] = [];
-  let state = { ...initialPools };
-  let lastWardBreak = 0;
+  let state = initialPools;
   for (let hitIndex = 1; hitIndex <= hitCount; hitIndex++) {
     if (hitIndex > 1 && includeInterHitRecovery) {
-      const recover = (remaining: number, maximum: number, regen: number) =>
-        Math.min(maximum, remaining + Math.max(0, regen) * hitIntervalSec);
-      state.lifeRemaining = recover(state.lifeRemaining, initialPools.lifeRemaining, defence.netLifeRegen!);
-      state.esRemaining = recover(state.esRemaining, initialPools.esRemaining, defence.netEsRegen!);
-      state.manaRemaining = recover(state.manaRemaining, initialPools.manaRemaining, netManaRegen);
-      if (!isPoe1 && wardPool > 0) {
-        state.wardRemaining = clamp(state.wardRemaining + (defence.netWardRegen ?? 0) * hitIntervalSec, 0, wardPool);
-      }
+      state = advanceTo(rules, state, (hitIndex - 1) * hitIntervalSec);
+      if (!state.alive) break;
     }
-    if (isPoe1 && lastWardBreak && (hitIndex - lastWardBreak) * hitIntervalSec >= 4) {
-      state.wardRemaining = wardPool;
-      lastWardBreak = 0;
-    }
-    const next = depletePools(singleHit, 1, true, state);
-    if (isPoe1 && state.wardRemaining > 0 && !next.wardRemaining) lastWardBreak = hitIndex;
+    const { state: next, ledger } = hitIndex === 1 ? opening : applyHit(rules, state, incomingHit, { preventedByType });
     multiHitSteps.push({
-      hitIndex, incomingRaw: totalIncomingRaw, damageTaken: totalMitigatedDamage,
+      hitIndex, incomingRaw: totalIncomingRaw,
+      damageTaken: companion?.totalCompanionLife ? roundHit(ledger.recoupable) : totalMitigatedDamage,
       nightguardReservedOnHit: state.nightguardRemaining - next.nightguardRemaining,
       wardRemaining: next.wardRemaining, guardRemaining: next.guardRemaining, esRemaining: next.esRemaining,
       manaRemaining: next.manaRemaining, lifeRemaining: next.lifeRemaining, survived: next.lifeRemaining > 0,
@@ -3673,7 +3511,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       id: 'frost_shield', kind: 'ally_transfer', stacking: 'buffer',
       labelEn: 'Frost Shield', labelZh: '冰霜护盾', labelZhTw: '寒霜護盾',
       value: roundPct(frostShieldRate * 100) + '% · ' + formatPool(frostShieldPool),
-      ...absorbedImpact(Math.min(frostShieldPool, singleHit.reduce((sum, hit) => sum + hit, 0) * frostShieldRate)),
+      ...absorbedImpact(frostShieldPool - opening.state.frostShieldRemaining),
     });
   }
   if (maxMomPct > 0) {
@@ -3761,7 +3599,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       [manaRecoup, 'Mana', '魔力', '魔力', defence.manaRecoupDurationSec],
       [defence.esRecoupPct, 'ES', '能量护盾', '能量護盾', defence.esRecoupDurationSec],
     ] as const).filter(([pct]) => pct > 0);
-    const amounts = resources.map(([pct]) => formatPool(totalMitigatedDamage * pct * recoupAmount / 100));
+    const amounts = resources.map(([, name]) => {
+      const rule = recoup.find(entry => entry.resource === (name === 'ES' ? 'EnergyShield' : name) && entry.byType);
+      return formatPool(rule ? recoupTotal(rule, opening.ledger.byType.map(row => row.recoupable), preventedByType) : 0);
+    });
     const sharedDuration = resources[0]![4];
     const sameDuration = resources.every(resource => resource[4] === sharedDuration);
     const impactEn = sameDuration
@@ -3818,7 +3659,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     overallMitigationPct: totalIncomingRaw > 0 ? roundPct((1 - totalMitigatedDamage / totalIncomingRaw) * 100) : 0,
     rollMode, critMode, hitCount, hitIntervalSec, includeInterHitRecovery, multiHitSteps,
     pools, survivesSingleHit: multiHitSteps[0]!.survived,
-    survivesAllHits: multiHitSteps.every(step => step.survived),
+    survivesAllHits: state.alive && multiHitSteps.length === hitCount,
     hitsSurvived: multiHitSteps.filter(step => step.survived).length,
     ...(!isDotSkill && {
       avoidanceSummary: {
@@ -3835,14 +3676,15 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   if (!isPoe1) {
     // Compare the actual hit after damage shifts with its mitigated components.
     // Recoup pays out over time and never increases the single-hit survival pool.
-    const prevented = shifted.map((hit, i) => Math.max(0, hit - unblockedDamage[i]!));
-    for (const pool of ['Life', 'Mana', 'EnergyShield']) {
+    const prevented = preventedByType;
+    for (const pool of recoupResources) {
       let total = 0;
       const stat = `DamagePrevented${pool}Recoup`;
       for (const [i, type] of types.entries()) {
         const elemental = type !== 'Physical' && type !== 'Chaos';
         const pct = db.sum('BASE', elemental ? [type + stat, 'Elemental' + stat] : type + stat);
-        const recovery = prevented[i]! * (pct / 100) * recoupAmount;
+        const rule = recoup.find(entry => entry.resource === pool && entry.preventedByType);
+        const recovery = prevented[i]! * (rule?.preventedByType?.[i] ?? 0);
         db.setStat(type + stat + 'Pct', pct);
         db.setStat(type + stat + 'PerHit', recovery);
         total += recovery;
@@ -3869,7 +3711,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const damage = unblockedDamage.map((hit, index) => hit * blockMultiplier * suppressionMultiplier * deflectionMultiplier *
     (1 - (hasTypeAvoidance ? Math.min(0.75, avoidByType[index]! + avoidProjectile * projectileShare) ** unlucky : 0)));
   const recoverOnHit = !rawConfig.DisableEHPGainOnBlock &&
-    (!isPoe1 || Math.floor(depletePools(singleHit, 1).lifeRemaining) > 0);
+    (!isPoe1 || Math.floor(opening.state.lifeRemaining) > 0);
   // EHP counts events after evasion and dodge. Include the expected wait
   // through misses in the amount regenerated between events.
   const regenWindow = includeInterHitRecovery && hitChance > 0 ? hitIntervalSec / hitChance : 0;
@@ -3880,35 +3722,44 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     return db.calcStat(stat + 'Percent').sources.reduce((sum, mod) =>
       mod.type === 'BASE' && typeof mod.value === 'number' ? sum + Math.ceil(maximumPool * mod.value / 100) : sum, flat);
   };
-  const lifeGain = Math.max(0, defence.netLifeRegen!) * regenWindow + (recoverOnHit && !db.flag(['CannotRecoverLifeOutsideLeech', 'CannotGainLife'])
+  const lifeGain = defence.netLifeRegen! * regenWindow + (recoverOnHit && !db.flag(['CannotRecoverLifeOutsideLeech', 'CannotGainLife'])
     ? recoveryOn('LifeOnBlock', defence.life) * blockChanceForHit +
       recoveryOn('LifeOnSuppress', defence.life) * suppressionChanceForHit : 0);
-  const manaGain = Math.max(0, netManaRegen) * regenWindow + (recoverOnHit
+  const manaGain = netManaRegen * regenWindow + (recoverOnHit
     ? recoveryOn('ManaOnBlock', defence.mana) * blockChanceForHit +
       (isPoe1 ? recoveryOn('ManaOnSuppress', defence.mana) * suppressionChanceForHit : 0) : 0);
   const esFromArmour = armour * db.sum('BASE', 'EsRecoverOnBlockPctArmour') / 100;
-  const shieldGain = Math.max(0, defence.netEsRegen!) * regenWindow + (recoverOnHit ? (recoveryOn('EnergyShieldOnBlock', defence.energyShield) +
+  const shieldGain = defence.netEsRegen! * regenWindow + (recoverOnHit ? (recoveryOn('EnergyShieldOnBlock', defence.energyShield) +
     (isPoe1 ? Math.ceil(esFromArmour) : esFromArmour) +
     db.sum('BASE', ['EnergyShieldOnSpellBlock', 'EsRecoverOnSpellBlock']) * spellShare) * blockChanceForHit +
     recoveryOn('EnergyShieldOnSuppress', defence.energyShield) * suppressionChanceForHit : 0);
-  const wardDelta = !isPoe1 && wardBypass === 0 && wardPool > 0 ? (defence.netWardRegen ?? 0) * regenWindow : 0;
+  const wardDelta = !isPoe1 && wardBypass === 0 && wardPool > 0
+    ? (defence.netWardRegen ?? 0) * regenWindow + (recoverOnHit ? recoveryOn('WardOnBlock', wardPool) * blockChanceForHit : 0)
+    : 0;
   const missingLifeGain = recoverOnHit ? db.sum('BASE', 'MissingLifeBeforeEnemyHit') / 100 : 0;
   const missingManaGain = recoverOnHit ? db.sum('BASE', 'MissingManaBeforeEnemyHit') / 100 : 0;
+  const hasDegen = lifeGain < 0 || manaGain < 0 || shieldGain < 0;
   const hasHitRecovery = Boolean(lifeGain || manaGain || shieldGain || wardDelta || missingLifeGain || missingManaGain);
   const averagedDamage = damage;
+  const ehpRules = { ...rules, esBypass: averageEsBypass };
+  const instantaneous = { instantaneous: true, noNightguard: true };
+  const hasTypedBuffers = initialPools.sharedAegis > 0 || initialPools.elementalAegis > 0 ||
+    initialPools.aegis.some(Boolean) || initialPools.guards.some(Boolean);
+  const useDiscreteHitLoop = hasHitRecovery || wardPool > 0 || hasTypedBuffers || maxMomPct > 0 ||
+    guardPool > 0 || frostShieldPool > 0 || initialPools.minionRemaining > 0 || rules.dissolution ||
+    (esRecoveryCap > 0 && damage.filter(v => v > 0).length > 1 && (averageEsBypass.some(Boolean) || !isPoe1));
+  const linearHits = () => solve(hits =>
+    applyHit(ehpRules, initialPools, damage.map(hit => hit * hits), instantaneous).ledger.overkill <= 1e-9);
   const poe1RecoveryHits = (): number => {
     const maxIterations = 50;
     const maxDamage = 100_000_000;
-    const hasAnyRecoup = lifeRecoup > 0 || manaRecoup > 0 || (defence.esRecoupPct ?? 0) > 0;
+    const hasAnyRecoup = recoup.length > 0;
     const speedUp = hasHitRecovery || hasAnyRecoup || lifeLossMult < 1 || lowLifeLossMult < 1 ? 4 : 8;
     const damagePerHit = damage.reduce((sum, hit) => sum + hit, 0);
     let iterations = 0;
 
     const countHits = (cycles: number): number => {
       const damagePerCycle = damagePerHit * cycles;
-      const activeWard = cycles === 1 || persistentWard ? wardPool : 0;
-      if (persistentWard && damagePerCycle < activeWard && wardBypass === 0) return Infinity;
-      let wardChance = activeWard > 0 ? 1 : 0;
       let pools = { ...initialPools };
       let hits = 0;
       let step = 1;
@@ -3937,28 +3788,22 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           pools.manaRemaining = Math.min(defence.manaUnreserved, pools.manaRemaining +
             Math.max(0, defence.manaUnreserved - pools.manaRemaining) * missingManaGain);
         }
-        const wardAbsorb = Math.min(damagePerCycle * step * (1 - wardBypass), activeWard);
-        const result = depletePools(damage.map(hit => hit * cycles * step), 1, false,
-          { ...pools, wardRemaining: wardAbsorb * wardChance }, averageEsBypass);
-        if (wardAbsorb > 0) wardChance *= wardAvoidBreakChance;
+        const { state: result, ledger } = applyHit(ehpRules, pools,
+          damage.map(hit => hit * cycles * step), instantaneous);
         if (Math.floor(result.lifeRemaining) <= 0) {
-          const overkill = cycles === 1 ? Math.ceil(Math.max(0,
-            result.lifeDamage - recoverableLifeAsDamage(pools.lifeRemaining))) / damagePerCycle : 0;
+          const overkill = cycles === 1 ? Math.ceil(ledger.overkill) / damagePerCycle : 0;
           hits += 1 - overkill;
           break;
         }
         if (damagePerCycle >= maxDamage) return Infinity;
         pools = {
-          ...pools,
-          guardRemaining: result.guardRemaining,
-          frostShieldRemaining: Math.floor(result.frostShieldRemaining),
-          minionRemaining: Math.floor(result.minionRemaining),
+          ...result,
           lifeRemaining: Math.min(lifePool, Math.floor(result.lifeRemaining) + lifeGain),
           manaRemaining: Math.min(defence.manaUnreserved, Math.floor(result.manaRemaining) + manaGain),
           esRemaining: Math.min(esRecoveryCap, Math.floor(result.esRemaining) + shieldGain),
         };
         step = 1;
-        if (!probed && (persistentWard || wardChance <= 0.01) && iterations < maxIterations) {
+        if (!probed && iterations < maxIterations) {
           const probeHits = countHits(cycles * speedUp);
           if (!Number.isFinite(probeHits)) return Infinity;
           step = Math.max((probeHits - 1) * speedUp - 1, 1);
@@ -3971,9 +3816,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
 
     return countHits(1);
   };
-  const noNightguardHits = (): number => hasHitRecovery || (!isPoe1 && wardPool > 0) || (wardPool > 0 && wardAvoidBreakChance > 0 && wardAvoidBreakChance < 1)
-    ? recoveryHits(averagedDamage, 1, false)
-    : solve(hits => survives(averagedDamage, hits, false, averageEsBypass));
+  const noNightguardHits = (): number => useDiscreteHitLoop ? recoveryHits(averagedDamage, 1, false) : linearHits();
   type HitOutcome = { probability: number; damage: number[]; poolDamage?: number[] };
   const nightguardHitOutcomes = (): HitOutcome[] => {
     // Keep each damaging outcome whole until after the reservation threshold.
@@ -4022,73 +3865,34 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const stepMissingManaGain = missingRecovery(missingManaGain);
     const maxMana = defence.manaUnreserved;
     const maxEs = defence.energyShield;
-    let remainingLife = lifePool;
-    let remainingMana = maxMana;
-    let remainingEs = maxEs;
-    let remainingGuard = guardPool;
-    let remainingRunicWard = isPoe1 ? 0 : wardPool;
-    let remainingDarkness = legacyDarknessAbsorbPool;
+    let carried = initialPools;
+    let remainingLife = initialPools.lifeRemaining;
+    let remainingMana = initialPools.manaRemaining;
+    let remainingEs = initialPools.esRemaining;
+    let remainingGuard = initialPools.guardRemaining;
+    let remainingRunicWard = initialPools.wardRemaining;
+    let remainingDarkness = initialPools.darknessRemaining;
     let remainingNightguard = allowNightguard ? nightguardUnreserved : 0;
     let nightguardStates = new Map([[remainingNightguard, 1]]);
     let everReservedNightguard = false;
     let outcomeWork = 0;
-    let wardActiveChance = 1;
     let hits = 0;
     let creditedSteps = 0;
+    let wardActiveChance = 1;
+    const currentPools = () => ({
+      ...carried, lifeRemaining: remainingLife, manaRemaining: remainingMana, esRemaining: remainingEs,
+      guardRemaining: remainingGuard, wardRemaining: remainingRunicWard, darknessRemaining: remainingDarkness,
+      nightguardRemaining: remainingNightguard,
+    });
     const evalOutcomeOnPools = (hitVec: number[]) => {
-      const total = hitVec.reduce((sum, hit) => sum + hit, 0);
-      const rawWard = isPoe1 ? Math.min(total * (1 - wardBypass), wardPool) : 0;
-      const afterWard = Math.max(0, total - rawWard * wardActiveChance);
-      const guardLoss = Math.min(remainingGuard, afterWard * guardRate);
-      const darknessLoss = Math.min(remainingDarkness, afterWard - guardLoss);
-      const postShield = afterWard - guardLoss - darknessLoss;
-      if (!isPoe1 && wardBypass === 0 && wardPool > 0) {
-        const perType = types.map((_, i) => (total > 0 ? (hitVec[i]! / total) * postShield : 0));
-        const rw = depletePoe2RunicWardTypes(perType, averageEsBypass, {
-          es: eldritchBattery ? 0 : remainingEs,
-          manaEs: eldritchBattery ? remainingEs : 0,
-          mana: remainingMana,
-          life: remainingLife,
-          ward: remainingRunicWard,
-        });
-        const lifeAvail = recoverableLifeAsDamage(remainingLife);
-        const effLifeDmg = rw.life <= 1e-9 ? lifeAvail + rw.overkill : lifeAvail - recoverableLifeAsDamage(rw.life);
-        const unclampedLifeLoss = rw.lifeLoss + rw.overkill * lifeLossMult * lowLifeLossMult;
-        return {
-          total,
-          esLoss: remainingEs - (rw.es + rw.manaEs),
-          lifeLoss: unclampedLifeLoss,
-          lifeDamage: effLifeDmg,
-          manaLoss: rw.manaSpent,
-          guardLoss,
-          darknessLoss,
-          nextWardChance: wardActiveChance,
-          runicWardLoss: rw.runicWardLoss,
-        };
-      }
-      let trialEs = remainingEs;
-      let trialMana = remainingMana;
-      let lifeDamage = 0;
-      for (let i = types.length - 1; i >= 0; i--) {
-        const hit = total > 0 ? hitVec[i]! / total * postShield : 0;
-        const esMultiplier = i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
-        const absorbed = Math.min(trialEs / esMultiplier, hit * (1 - averageEsBypass[i]!));
-        trialEs -= absorbed * esMultiplier;
-        const manaAbsorbed = Math.min(trialMana, (hit - absorbed) * momPctByType[i]! / 100);
-        trialMana -= manaAbsorbed;
-        lifeDamage += hit - absorbed - manaAbsorbed;
-      }
-      const aboveHalf = Math.max(0, remainingLife - halfLife);
-      const immediateLoss = lifeDamage * lifeLossMult;
-      const beforeWardLifeLoss = Math.min(aboveHalf, immediateLoss) + Math.max(0, immediateLoss - aboveHalf) * lowLifeLossMult;
-      const runicWardLoss = !isPoe1 && wardBypass === 0
-        ? Math.min(remainingRunicWard, Math.max(0, beforeWardLifeLoss - Math.max(0, remainingLife - 1))) : 0;
-      const lifeLoss = beforeWardLifeLoss - runicWardLoss;
-      const esLoss = remainingEs - trialEs;
-      const manaLoss = remainingMana - trialMana;
-      const nextWardChance = wardActiveChance * (rawWard > 0 && !persistentWard ? wardAvoidBreakChance : 1);
-      const afterWardLifeDamage = Math.max(0, lifeDamage - runicWardLoss / Math.max(1e-12, lifeLossMult * lowLifeLossMult));
-      return { total, esLoss, lifeLoss, lifeDamage: afterWardLifeDamage, manaLoss, guardLoss, darknessLoss, nextWardChance, runicWardLoss };
+      const { state: trial, ledger } = applyHit(ehpRules, currentPools(), hitVec, instantaneous);
+      const lifeDamage = recoverableLifeAsDamage(remainingLife) - recoverableLifeAsDamage(trial.lifeRemaining) + ledger.overkill;
+      return {
+        trial, lifeDamage, esLoss: remainingEs - trial.esRemaining, manaLoss: remainingMana - trial.manaRemaining,
+        lifeLoss: remainingLife - trial.lifeRemaining + ledger.overkill * lifeLossMult * lowLifeLossMult,
+        guardLoss: remainingGuard - trial.guardRemaining, darknessLoss: remainingDarkness - trial.darknessRemaining,
+        runicWardLoss: remainingRunicWard - trial.wardRemaining,
+      };
     };
     const worstNightguardLoss = (hitVec: readonly number[]) =>
       hitVec.reduce(
@@ -4103,6 +3907,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         0,
       );
     while (damagePerHit * hits < 1e8 && hits < 10000) {
+      if (remainingLife <= 0) return (hits + creditedSteps) * incomingHitsPerStep;
       const previousLife = remainingLife;
       const previousMana = remainingMana;
       const previousEs = remainingEs;
@@ -4110,7 +3915,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       const previousRunicWard = remainingRunicWard;
       const previousDarkness = remainingDarkness;
       const previousNightguard = remainingNightguard;
-      const previousWardActiveChance = wardActiveChance;
+      const previousBuffers = carried;
       remainingLife = Math.min(lifePool, remainingLife + (lifePool - remainingLife) * stepMissingLifeGain);
       remainingMana = Math.min(maxMana, remainingMana + (maxMana - remainingMana) * stepMissingManaGain);
       if (outcomes) {
@@ -4125,7 +3930,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         let expectedGuardLoss = 0;
         let expectedRunicWardLoss = 0;
         let expectedDarknessLoss = 0;
-        let expectedWardChance = 0;
+        const aegis = [...carried.aegis], guards = [...carried.guards];
+        let { sharedAegis, elementalAegis, minionRemaining } = carried;
         for (const outcome of outcomes) {
           // Reservation eligibility always evaluates the exact actual per-outcome hit size,
           // while unreserved pool depletion uses poolDamage (matching the baseline armour/crit
@@ -4150,7 +3956,15 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           expectedGuardLoss += poolEval.guardLoss * outcome.probability;
           expectedRunicWardLoss += poolEval.runicWardLoss * outcome.probability;
           expectedDarknessLoss += poolEval.darknessLoss * outcome.probability;
-          expectedWardChance += poolEval.nextWardChance * outcome.probability;
+          minionRemaining -= (carried.minionRemaining - poolEval.trial.minionRemaining) * outcome.probability;
+          if (hasTypedBuffers) {
+            sharedAegis -= (carried.sharedAegis - poolEval.trial.sharedAegis) * outcome.probability;
+            elementalAegis -= (carried.elementalAegis - poolEval.trial.elementalAegis) * outcome.probability;
+            for (const i of rules.barrierOrder) {
+              aegis[i]! -= (carried.aegis[i]! - poolEval.trial.aegis[i]!) * outcome.probability;
+              guards[i]! -= (carried.guards[i]! - poolEval.trial.guards[i]!) * outcome.probability;
+            }
+          }
         }
         // Bound combinatorial balances without inventing additional Nightguard.
         // Only pathological distributions are coalesced, always downwards.
@@ -4171,12 +3985,15 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           return (hits + creditedSteps + 1 - (expectedLifeDamage - lifeAvailable) / damagePerHit) * incomingHitsPerStep;
         }
         remainingLife = Math.min(lifePool, remainingLife - expectedLifeLoss + lifeGain * incomingHitsPerStep);
-        remainingMana = Math.min(maxMana, remainingMana - expectedManaLoss + manaGain * incomingHitsPerStep);
-        remainingEs = Math.min(maxEs, remainingEs - expectedEsLoss + shieldGain * incomingHitsPerStep);
-        remainingGuard -= expectedGuardLoss;
+        remainingMana = clamp(remainingMana - expectedManaLoss + manaGain * incomingHitsPerStep, 0, maxMana);
+        remainingEs = clamp(remainingEs - expectedEsLoss + shieldGain * incomingHitsPerStep, 0, maxEs);
+        remainingGuard = Math.max(0, remainingGuard - expectedGuardLoss);
         remainingRunicWard = clamp(remainingRunicWard - expectedRunicWardLoss + wardDelta * incomingHitsPerStep, 0, wardPool);
-        remainingDarkness -= expectedDarknessLoss;
-        wardActiveChance = expectedWardChance;
+        remainingDarkness = Math.max(0, remainingDarkness - expectedDarknessLoss);
+        if (hasTypedBuffers || carried.minionRemaining) carried = { ...carried,
+          minionRemaining: Math.max(0, minionRemaining), sharedAegis: Math.max(0, sharedAegis),
+          elementalAegis: Math.max(0, elementalAegis), aegis: aegis.map(x => Math.max(0, x)),
+          guards: guards.map(x => Math.max(0, x)) };
         hits++;
         // Keep the existing bounded EHP loop even for tiny hits / many outcomes.
         // Before collapsing the state distribution, credit the guaranteed lower-bound
@@ -4197,113 +4014,36 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           remainingNightguard = 0;
         }
       } else {
-        let wardAbsorbedOnHit = 0;
-        if (isPoe1 && wardPool > 0 && damagePerHit > 0 && wardActiveChance > 0) {
-          const rawWard = Math.min(damagePerHit * (1 - wardBypass), wardPool);
-          wardAbsorbedOnHit = rawWard * wardActiveChance;
-          if (rawWard > 0 && !persistentWard) {
-            wardActiveChance *= wardAvoidBreakChance;
-          }
+        const { state: next, ledger } = applyHit(ehpRules, currentPools(), damage,
+          { instantaneous: true, noNightguard: !allowNightguard, wardEffect: wardActiveChance });
+        if (!next.alive) {
+          if (allowNightguard && !everReservedNightguard) return noNightguardHits();
+          return (hits + creditedSteps + 1 - ledger.overkill / damagePerHit) * incomingHitsPerStep;
         }
-        const afterWard = Math.max(0, damagePerHit - wardAbsorbedOnHit);
-        const absorbGuard = Math.min(remainingGuard, afterWard * guardRate);
-        remainingGuard -= absorbGuard;
-        const absorbDarkness = Math.min(remainingDarkness, afterWard - absorbGuard);
-        remainingDarkness -= absorbDarkness;
-        const postShieldDamage = afterWard - absorbGuard - absorbDarkness;
-        let trialEs = remainingEs;
-        let trialMana = remainingMana;
-        let trialEsLost = 0;
-        let lifeDamage = 0;
-        let appliedLifeLoss = 0;
-        let runicWardOverkill: number | undefined;
-        let runicWardKilled = false;
-        if (!isPoe1 && wardBypass === 0 && wardPool > 0) {
-          const perType = types.map((_, i) => (damagePerHit > 0 ? (damage[i]! / damagePerHit) * postShieldDamage : 0));
-          const rw = depletePoe2RunicWardTypes(perType, averageEsBypass, {
-            es: eldritchBattery ? 0 : remainingEs,
-            manaEs: eldritchBattery ? remainingEs : 0,
-            mana: remainingMana,
-            life: remainingLife,
-            ward: remainingRunicWard,
-          });
-          trialEs = rw.es + rw.manaEs;
-          trialMana = rw.mana;
-          trialEsLost = remainingEs - trialEs;
-          appliedLifeLoss = rw.lifeLoss + rw.overkill * lifeLossMult * lowLifeLossMult;
-          remainingRunicWard = rw.ward;
-          runicWardOverkill = rw.overkill;
-          runicWardKilled = rw.life <= 1e-9;
-          const lifeAvail = recoverableLifeAsDamage(remainingLife);
-          lifeDamage = runicWardKilled ? lifeAvail + rw.overkill : lifeAvail - recoverableLifeAsDamage(rw.life);
-        } else {
-          for (let i = types.length - 1; i >= 0; i--) {
-            const hit = damage[i]! / damagePerHit * postShieldDamage;
-            const esMultiplier = !isPoe1 && i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
-            const absorbEs = eldritchBattery ? 0 : Math.min(trialEs / esMultiplier, hit * (1 - averageEsBypass[i]!));
-            const esHitLoss = absorbEs * esMultiplier;
-            trialEs -= esHitLoss;
-            trialEsLost += esHitLoss;
-            let manaDamage = (hit - absorbEs) * momPctByType[i]! / 100;
-            if (eldritchBattery) {
-              const absorbManaEs = Math.min(trialEs, manaDamage * (1 - averageEsBypass[i]!));
-              trialEs -= absorbManaEs;
-              manaDamage -= absorbManaEs;
-              lifeDamage -= absorbManaEs;
-            }
-            const absorbMana = Math.min(trialMana, manaDamage);
-            trialMana -= absorbMana;
-            lifeDamage += hit - absorbEs - absorbMana;
-          }
-          const aboveHalfLife = Math.max(0, remainingLife - halfLife);
-          const immediateLoss = lifeDamage * lifeLossMult;
-          appliedLifeLoss = Math.min(aboveHalfLife, immediateLoss) + Math.max(0, immediateLoss - aboveHalfLife) * lowLifeLossMult;
-        }
-        const qualifyingNightguardLoss = trialEsLost + appliedLifeLoss;
-        if (
-          allowNightguard &&
-          qualifyingNightguardLoss > 0 &&
-          remainingNightguard >= qualifyingNightguardLoss - 1e-9
-        ) {
-          // All-or-nothing Nightguard: reserve the full qualifying ES+Life loss;
-          // ES and Life lose 0, while Mana (MoM) still pays its share of the hit.
+        const reserved = remainingNightguard - next.nightguardRemaining;
+        carried = next;
+        remainingEs = clamp(next.esRemaining + shieldGain * incomingHitsPerStep, 0, maxEs);
+        remainingMana = clamp(next.manaRemaining + manaGain * incomingHitsPerStep, 0, maxMana);
+        remainingLife = Math.min(lifePool - next.damageReserved, next.lifeRemaining + lifeGain * incomingHitsPerStep);
+        remainingGuard = next.guardRemaining;
+        remainingDarkness = next.darknessRemaining;
+        remainingRunicWard = clamp(next.wardRemaining + wardDelta * incomingHitsPerStep, 0, wardPool);
+        hits++;
+        if (reserved > 0) {
           everReservedNightguard = true;
-          const nextMana = Math.min(maxMana, trialMana + manaGain * incomingHitsPerStep);
-          const nextLife = Math.min(lifePool, remainingLife + lifeGain * incomingHitsPerStep);
-          const nextEs = Math.min(maxEs, remainingEs + shieldGain * incomingHitsPerStep);
-          const nextWard = clamp(remainingRunicWard + wardDelta * incomingHitsPerStep, 0, wardPool);
-          const steadyPools =
-            Math.abs(nextMana - remainingMana) <= 1e-9 &&
-            Math.abs(nextLife - remainingLife) <= 1e-9 &&
-            Math.abs(nextEs - remainingEs) <= 1e-9 &&
-            Math.abs(nextWard - previousRunicWard) <= 1e-9 &&
-            absorbGuard <= 1e-9 &&
-            absorbDarkness <= 1e-9 &&
-            wardAbsorbedOnHit <= 1e-9;
-          const bulkSteps = steadyPools
-            ? Math.max(1, Math.floor((remainingNightguard + 1e-9) / qualifyingNightguardLoss))
-            : 1;
-          remainingNightguard = Math.max(0, remainingNightguard - qualifyingNightguardLoss * bulkSteps);
-          remainingMana = nextMana;
-          remainingLife = nextLife;
-          remainingEs = nextEs;
-          remainingRunicWard = nextWard;
-          hits += 1;
+          const steadyPools = Math.abs(remainingMana - previousMana) <= 1e-9 &&
+            Math.abs(remainingLife - previousLife) <= 1e-9 && Math.abs(remainingEs - previousEs) <= 1e-9 &&
+            remainingRunicWard === previousRunicWard && remainingGuard === previousGuard &&
+            remainingDarkness === previousDarkness && !hasTypedBuffers && previousBuffers.minionRemaining === next.minionRemaining;
+          const bulkSteps = steadyPools ? Math.max(1, Math.floor((remainingNightguard + 1e-9) / reserved)) : 1;
+          remainingNightguard = Math.max(0, remainingNightguard - reserved * bulkSteps);
           creditedSteps += bulkSteps - 1;
-        } else {
-          remainingEs = trialEs;
-          remainingMana = trialMana;
-          const lifeAvailable = recoverableLifeAsDamage(remainingLife);
-          if (runicWardKilled || lifeDamage >= lifeAvailable) {
-            if (allowNightguard && !everReservedNightguard) return noNightguardHits();
-            const overkillDmg = runicWardOverkill ?? Math.max(0, lifeDamage - lifeAvailable);
-            return (hits + creditedSteps + 1 - overkillDmg / damagePerHit) * incomingHitsPerStep;
-          }
-          remainingLife = Math.min(lifePool, remainingLife - appliedLifeLoss + lifeGain * incomingHitsPerStep);
-          remainingMana = Math.min(maxMana, remainingMana + manaGain * incomingHitsPerStep);
-          remainingEs = Math.min(maxEs, remainingEs + shieldGain * incomingHitsPerStep);
-          remainingRunicWard = clamp(remainingRunicWard + wardDelta * incomingHitsPerStep, 0, wardPool);
-          hits++;
+        }
+        // Lua EHP weights the absorbed damage of an intact Ward. The
+        // timeline instead supplies a deterministic break outcome per hit.
+        if (isPoe1 && previousRunicWard > 0 && !remainingRunicWard && wardAvoidBreakChance > 0) {
+          wardActiveChance *= wardAvoidBreakChance;
+          if (wardActiveChance > 1e-12) remainingRunicWard = previousRunicWard;
         }
       }
       // Temporary hit buffers can leave every recoverable pool full while depleting.
@@ -4312,7 +4052,12 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           remainingEs >= previousEs - 1e-9 && remainingGuard === previousGuard &&
           remainingRunicWard === previousRunicWard &&
           remainingDarkness === previousDarkness && remainingNightguard === previousNightguard &&
-          (!isPoe1 || persistentWard || previousWardActiveChance <= 1e-9 || wardPool === 0)) {
+          (!isPoe1 || !remainingRunicWard || persistentWard || wardActiveChance === 1) &&
+          previousBuffers.minionRemaining === carried.minionRemaining &&
+          previousBuffers.frostShieldRemaining === carried.frostShieldRemaining &&
+          previousBuffers.sharedAegis === carried.sharedAegis && previousBuffers.elementalAegis === carried.elementalAegis &&
+          (!hasTypedBuffers || rules.barrierOrder.every(i =>
+            previousBuffers.guards[i] === carried.guards[i] && previousBuffers.aegis[i] === carried.aegis[i]))) {
         return allowNightguard && !everReservedNightguard ? noNightguardHits() : Infinity;
       }
     }
@@ -4364,17 +4109,49 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       : conditional;
     return recoveryHits(conditionalBaselineDamage, incomingHitsPerStep, true, normalizedOutcomes);
   };
-  const useDiscreteHitLoop =
-    hasHitRecovery ||
-    (!isPoe1 && wardPool > 0) ||
-    nightguardAbsorbsDamage ||
-    (wardPool > 0 && wardAvoidBreakChance > 0 && wardAvoidBreakChance < 1);
   const mitigatedHits = damage.every(hit => hit === 0) ? Infinity
     : nightguardAbsorbsDamage && nightguardUnreserved > 0 ? nightguardHits()
-    : isPoe1 && (hasHitRecovery || frostShieldPool > 0 && frostShieldRate > 0) ? poe1RecoveryHits()
-    : useDiscreteHitLoop ? recoveryHits() : solve(hits => survives(damage, hits, true, averageEsBypass));
+    : isPoe1 && !hasDegen && !wardPool && !hasTypedBuffers && !rules.dissolution &&
+        (hasHitRecovery || frostShieldPool > 0 && frostShieldRate > 0) ? poe1RecoveryHits()
+    : noNightguardHits();
   const expectedDamage = damage.reduce((sum, hit) => sum + hit, 0) * hitChance;
   const expectedHits = expectedDamage > 0 ? Math.min(9999, mitigatedHits / hitChance) : 9999;
+  // Oracle recoup is reported after survival time is known. It never funds
+  // the EHP loop. The simulator's speed modifiers do not change Lua's clocks.
+  if (recoup.length && !isDotSkill) {
+    const survivalTime = expectedHits * hitIntervalSec;
+    db.setStat('EHPSurvivalTime', survivalTime);
+    // The full final hit enters the ledger before overkill is deducted from the hit count.
+    const count = Math.ceil(Math.min(9999, mitigatedHits) - 1e-9);
+    const base = types.map(() => 0);
+    let buffers = initialPools;
+    for (let i = 0; i < count; i++) {
+      const { state: next, ledger } = applyHit(ehpRules, buffers, damage, instantaneous);
+      const repeat = buffers.minionRemaining === next.minionRemaining &&
+        buffers.frostShieldRemaining === next.frostShieldRemaining ? count - i : Math.min(1, count - i);
+      ledger.byType.forEach((row, j) => { base[j]! += row.recoupable * repeat; });
+      if (repeat >= count - i) break;
+      buffers = { ...initialPools, frostShieldRemaining: next.frostShieldRemaining, minionRemaining: next.minionRemaining };
+    }
+    types.forEach((type, i) => db.setStat(type + 'RecoupableDamageTaken', base[i]!));
+    const prevented = preventedByType.map(v => v * Math.min(9999, mitigatedHits));
+    for (const resource of recoupResources) {
+      let peak = 0, average = 0, pseudoTotal = 0;
+      for (const rule of recoup) {
+        if (rule.resource !== resource) continue;
+        const total = recoupTotal(rule, base, prevented);
+        const duration = rule.mitigatedPhysical ? rule.duration : isPoe1 ? rule.duration :
+          db.flag(['4SecondRecoup', '4Second' + resource + 'Recoup']) ? 4 : 8;
+        peak += total / duration;
+        average += total / (survivalTime + duration);
+        if (rule.mitigatedPhysical) pseudoTotal += total;
+        else db.setStat('Total' + resource + 'RecoupRecovery', total);
+      }
+      db.setStat('Total' + resource + 'PseudoRecoup', pseudoTotal);
+      db.setStat(resource + 'RecoupRecoveryMax', peak);
+      db.setStat(resource + 'RecoupRecoveryAvg', average);
+    }
+  }
   if (!isDotSkill) {
     defence.mitigationBreakdown.expectedHitsBeforeDeath = roundHit(expectedHits);
     defence.mitigationBreakdown.timeBeforeDeathSec = roundHit(expectedHits * hitIntervalSec);
@@ -4387,7 +4164,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     defence,
     guardSkillName: guardDefinition?.name.en,
     postUniqueRes,
-    rawAttackBlock, rawSpellBlock: rawSpellBlock + (isPoe1 ? 0 : blockChance),
+    rawAttackBlock, rawSpellBlock: rawSpellBlock + (isPoe1 ? 0 : defence.blockChance),
     referenceArmourDrPct: roundPct(armourMit), dotPools,
     str,
     dex,

@@ -627,7 +627,7 @@ export function applyPoolZeroingAndKeystoneRules(
       Math.max(0, (ctx.baseMaxBlockChance ?? 75) + Math.round(db.sum('BASE', 'BlockChanceMax'))),
     );
     const rawAttackBlock = ctx.rawAttackBlockChance ?? db.calcStat('BlockChance').total;
-    const overcap = Math.max(0, Math.floor(rawAttackBlock + 1e-6) - maxAttackBlock);
+    const overcap = Math.max(0, (game === 'poe2' ? Math.round(rawAttackBlock) : Math.floor(rawAttackBlock + 1e-6)) - maxAttackBlock);
     if (overcap > 0) {
       const bonus = overcap * (game === 'poe1' ? db.max('VersatileCombatantRatio') || 2 : 2);
       if (!hasRawSourceMod(db, 'SpellBlockChance', 'versatile combatant', 'BASE')) {
