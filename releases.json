@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.96",
+      "tag": "v0.9.96",
+      "commit": "7185ebca",
+      "deploymentId": "207c7b21-51dd-4213-a087-5b957ba62f09",
+      "previewUrl": "https://207c7b21.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Exact Timeless Jewel seed, conqueror, and Militant Faith Devotion market searches across Items & sub-sockets, inline CN/Intl Trade2 switcher in PoE 2 Jewel Workshop, and official CN/TW conqueror & Historic label parity",
+      "status": "active",
+      "deployedAt": "2026-12-31T02:26:57.939Z"
+    },
+    {
       "version": "0.9.95",
       "tag": "v0.9.95",
       "commit": "6f8d2695",
@@ -11,7 +22,7 @@
       "previewUrl": "https://a0ed1b27.webpob.pages.dev",
       "branch": "main",
       "notes": "Sync PoE 2 1.0 Spectre Spirit reservations and monster skills, Kalandra's Touch and corruption enchant affinities, Transcendent Limb imports, and keystone/passive combat calculations",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-30T23:57:13.140Z"
     },
     {
@@ -1664,5 +1675,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-30T23:57:13.140Z"
+  "updatedAt": "2026-12-31T02:26:57.939Z"
 }
