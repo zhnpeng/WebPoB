@@ -195,6 +195,7 @@ function recoverPassiveMods(
   for (const mod of structured) {
     const index = remaining.findIndex(other => sameScope(mod, other) &&
       other.value === mod.value && other.target === mod.target &&
+      JSON.stringify(other.condition) === JSON.stringify(mod.condition) && other.omniDiv === mod.omniDiv &&
       JSON.stringify(other.tags ?? []) === JSON.stringify(mod.tags ?? []));
     if (index < 0) parsed.push(mod);
     else remaining.splice(index, 1);

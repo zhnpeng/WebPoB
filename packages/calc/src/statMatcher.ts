@@ -204,7 +204,7 @@ export function matchCompiledStatLine(
   game: GameId,
   context: 'global' | 'armour' | 'weapon',
   source: string,
-  opts?: { allowBonded?: boolean },
+  opts?: { allowBonded?: boolean; canonical?: string },
 ): Mod[] {
   const index = getOrBuildIndex(game);
   if (!index) return [];
@@ -212,6 +212,13 @@ export function matchCompiledStatLine(
   const { text, isBonded } = cleanLineForMatcher(rawLine);
   if (!text) return [];
   if (isBonded && !opts?.allowBonded) return [];
+
+  // A fully translated line should select the same compiled rule as an English
+  // import. Retain native-only idioms when the English index has no entry.
+  if (opts?.canonical && opts.canonical !== rawLine && /^[\x00-\x7F]+$/.test(opts.canonical)) {
+    const english = matchCompiledStatLine(opts.canonical, game, context, source, { allowBonded: opts.allowBonded });
+    if (english.length) return english;
+  }
 
   const isAscii = /^[\x00-\x7F]+$/.test(text);
   if (isAscii) {

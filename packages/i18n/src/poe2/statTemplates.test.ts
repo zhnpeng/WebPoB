@@ -7,6 +7,16 @@ import { POE2_STAT_TEMPLATES } from './statTemplates.js';
 const importItem = (line: string) => normalizeStatLineToPoe2En(line, { target: 'import', item: true });
 
 describe('PoE 2 1.0 Simplified Chinese item and rune wording', () => {
+  it('distinguishes regeneration from recovery before folding Traditional Chinese spelling', () => {
+    expect(importItem('增加15%魔力回復率')).toBe('15% increased Mana Regeneration Rate');
+    expect(importItem('增加15%魔力恢復率')).toBe('15% increased Mana Recovery rate');
+  });
+
+  it('retains both the conditional time window and the magnitude on import', () => {
+    expect(importItem('过去 6 秒内使用过魔力药剂时，攻击的魔力消耗效益提高 28%'))
+      .toBe("28% increased Mana Cost Efficiency of Attacks if you've used a Mana Flask in the past 6 seconds");
+  });
+
   it.each([
     ['已装备物品上每有一个镶嵌的符文，获得等同于伤害 1% 的额外随机元素伤害', 'Gain 1% of Damage as Extra Damage of a random Element per Rune Socketed in Equipped Items'],
     ['使用此武器的攻击获得等同于 100% 物理伤害的额外每种元素伤害', 'Attacks with this Weapon Gain 100% of Physical damage as extra damage of each Element'],

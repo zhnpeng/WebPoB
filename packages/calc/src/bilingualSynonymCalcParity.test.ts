@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import type { Mod } from '@webpob/core';
+import { KeywordFlag, ModFlag, type GameId, type Mod } from '@webpob/core';
 import { xmlToBuild } from '@webpob/codec';
 import {
   getPassiveMods, getStatMatcher, getTreeForGame, registerPassiveMods, registerStatMatcher, type PassiveStructuredModsPayload,
@@ -88,6 +88,60 @@ describe('official tree lines through custom mods and pasted item modifiers', ()
 });
 
 describe('game and slot scope survive normalization', () => {
+  function database(game: GameId, ...lines: string[]) {
+    const db = new ModDB();
+    db.addMods(parseModLines(lines, 'Tree: Scope', { game }));
+    return db;
+  }
+
+  it('retains the shield condition and two-handed melee hit mask after translation', () => {
+    const db = database('poe1', '攻击伤害格挡率在持盾牌时 +3%', '持近戰雙手武器時增加 12% 物理傷害');
+    expect(db.sum('BASE', 'BlockChance')).toBe(0);
+    db.setCondition('UsingShield', true);
+    expect(db.sum('BASE', 'BlockChance')).toBe(3);
+    const melee = ModFlag.WeaponMelee | ModFlag.Hit;
+    expect(db.sum('INC', 'PhysicalDamage', melee | ModFlag.Weapon2H)).toBe(12);
+    expect(db.sum('INC', 'PhysicalDamage', melee | ModFlag.Weapon1H)).toBe(0);
+    expect(db.sum('INC', 'Damage', melee | ModFlag.Weapon2H)).toBe(0);
+  });
+
+  it.each(['poe1', 'poe2'] as const)('cast speed affects spells alone in %s', game => {
+    const db = database(game, game === 'poe1' ? '施法速度加快 4%' : '施法速度提高 4%');
+    expect(db.sum('INC', 'Speed', ModFlag.Spell)).toBe(4);
+    expect(db.sum('INC', 'Speed', ModFlag.Attack)).toBe(0);
+    expect(db.sum('INC', 'Speed', ModFlag.Cast)).toBe(0);
+  });
+
+  it('keeps PoE 2 critical bonus, elemental armour, skill and warcry speed and all-attribute semantics', () => {
+    const db = database('poe2', '暴击伤害加成提高 15%', '+6% 的护甲同样作用于元素伤害', '技能速度提高 4%', '+3 全属性');
+    expect(db.sum('INC', 'CritDamageBonusInc')).toBe(15);
+    expect(db.sum('BASE', 'CritMultiplier')).toBe(0);
+    expect(db.sum('BASE', 'ArmourAppliesToElementalPct')).toBe(6);
+    expect(db.sum('BASE', 'ArmourAppliesToEle')).toBe(0);
+    expect(db.sum('INC', 'Speed', ModFlag.Attack)).toBe(4);
+    expect(db.sum('INC', 'Speed', ModFlag.Spell)).toBe(4);
+    expect(db.sum('INC', 'WarcrySpeed', 0, KeywordFlag.Warcry)).toBe(4);
+    expect(db.sum('INC', 'WarcrySpeed', 0, KeywordFlag.Aura)).toBe(0);
+    expect(db.sumOmni('BASE', ['Str', 'Dex', 'Int'])).toBe(3);
+    expect(db.sum('BASE', ['Str', 'Dex', 'Int'])).toBe(9);
+  });
+
+  it('retains Fissure skill type, including a roll absent from the passive data', () => {
+    for (const line of ['产生裂隙的技能伤害提高 37%', '產生裂隙的技能傷害提高 37%']) {
+      expect(parseModLine(line, 'Tree: Fissure Damage', { game: 'poe2' })).toMatchObject([
+        { name: 'Damage', value: 37, tags: [{ type: 'SkillType', skillType: 'Fissure' }] },
+      ]);
+    }
+  });
+
+  it('uses the Runic Ward stat consumed by calcDefence for all three item languages', () => {
+    const english = parseModLine('Gain 45% of maximum Life as Extra maximum Runic Ward', 'Item', { game: 'poe2' });
+    expect(english).toMatchObject([{ name: 'LifeGainAsWard', type: 'BASE', value: 45 }]);
+    for (const line of ['获得相当于生命上限 45% 的额外符文结界上限', '獲得等同於最大生命45%的額外最大符文結界']) {
+      expect(parseModLine(line, 'Item', { game: 'poe2' })).toEqual(english);
+    }
+  });
+
   it.each([
     ['Helmet', '头盔', '頭盔'], ['Body Armour', '身体护甲', '身體護甲'], ['Gloves', '手套', '手套'],
     ['Boots', '鞋子', '長靴'], ['Shield', '盾牌', '盾牌'], ['Focus', '法器', '法器'],
@@ -156,7 +210,7 @@ describe('PoE 2 passive table integrity', () => {
       ...Object.keys((table as { extraMods?: object }).extraMods ?? {})]);
     const obsolete = new Set([21279, 28258, 29871, 33215, 44280, 49165, 59064]);
     const tuples = (mods: Mod[]) => mods.map(m => JSON.stringify(
-      [m.name, m.type, m.value, m.flags, m.keywordFlags, m.tags ?? [], m.target, m.omniDiv],
+      [m.name, m.type, m.value, m.flags, m.keywordFlags, m.tags ?? [], m.target, m.condition, m.omniDiv],
     )).sort();
     expect(keys.size).toBeGreaterThan(5000);
     for (const key of keys) {

@@ -12,6 +12,19 @@ import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 import { UI_MESSAGES } from './messages.js';
 
 describe('Localized clipboard item modifiers', () => {
+  it.each(['你自身无法用技能造成伤害', '你無法親自以技能造成傷害', '你自己发动的技能无法造成伤害'])(
+    'normalizes the PoE 1 Ancestral Bond self restriction in %s', line => {
+      const restriction = "You can't deal Damage with Skills yourself";
+      expect(normalizeStatLineToEn(line, 'poe1')).toBe(restriction);
+      expect(normalizeStatLineToEn(line, 'poe2')).not.toBe(restriction);
+    },
+  );
+
+  it('keeps both clauses of the Traditional Chinese Ancestral Bond entry', () => {
+    expect(normalizeStatLineToEn('你的技能不能造成傷害 +1 召喚圖騰的最大上限', 'poe1'))
+      .toBe("You can't deal Damage with Skills yourself\n+1 to maximum number of Summoned Totems");
+  });
+
   it.each([false, true])('normalizes PoE 1 Eldritch and other modifiers with the official pack loaded=%s', async loaded => {
     vi.resetModules();
     if (!loaded) vi.doMock('./officialItemTemplatesSource.js', () => ({ INITIAL_OFFICIAL_ITEM_TEMPLATES: [] }));

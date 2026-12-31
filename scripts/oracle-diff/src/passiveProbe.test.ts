@@ -1,0 +1,89 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { available, baselineFile, compare, isolated, plan, runGame, versions } from './passiveProbe.js';
+
+const text = readFileSync(baselineFile, 'utf8');
+const reports: Awaited<ReturnType<typeof runGame>>[] = JSON.parse(text);
+const expected = { poe1: [48, 667], poe2: [38, 1332] };
+
+describe('primary passive differential probes', () => {
+  it('distinguishes missing data, double zero, one-sided zero, rounding and actual gaps', () => {
+    const score = (a: number, b: number) =>
+      compare([{ Life: 100 }, { Life: 100 + a }], [{ Life: 130 }, { Life: 130 + b }]).status;
+    expect(compare([{}, {}], [{}, {}]).status).toBe('MISSING');
+    expect(score(0, 0)).toBe('NO_SIGNAL');
+    expect(score(0.01, 0)).toBe('ZERO_MISMATCH');
+    expect(score(0, 1)).toBe('ZERO_MISMATCH');
+    expect(score(20, 20.09)).toBe('PASS');
+    expect(score(-20, -19)).toBe('DELTA_GAP');
+  });
+
+  it('preserves all original IDs, exact paths, carrier selection and special classifications', () => {
+    expect(reports.map(r => r.game)).toEqual(['poe1', 'poe2']);
+    expect(text).not.toMatch(/\.cache[\\/]|[\\/]Users[\\/]|[\\/]home[\\/]|[A-Z]:\\\\/);
+    for (const { game, version, revision, rows, counts } of reports) {
+      const targets = plan(game);
+      expect(version).toBe(versions[game]);
+      expect(revision).toMatch(/^[0-9a-f]{40}$/);
+      expect(['K', 'n'].map(k => targets.filter(n => n.type === k).length)).toEqual(expected[game]);
+      expect(new Set(rows.map(n => n.id)).size).toBe(targets.length);
+      expect(rows.map(n => n.id)).toEqual(targets.map(n => n.id));
+      const actual: Record<string, number> = {};
+      for (const [index, target] of targets.entries()) {
+        const row = rows[index]!;
+        actual[row.status] = (actual[row.status] ?? 0) + 1;
+        expect(row).toMatchObject(JSON.parse(JSON.stringify(target)));
+        expect(target.control).not.toContain(target.id);
+        expect(new Set(target.control).size).toBe(target.control.length);
+        if (!target.control.length) {
+          expect(row.status).toBe('UPSTREAM_UNSUPPORTED');
+          expect(target.asc).toBe('Abyssal Lich');
+          continue;
+        }
+        expect(new Set(row.xmlSha256).size).toBe(2);
+        if (game === 'poe2') expect(target.control).toEqual(expect.arrayContaining(
+          [9654, 14354, 17386, 34570, 46213, 48343, 49123, 49308, 55625]));
+      }
+      expect(actual).toEqual(counts);
+      expect(actual.INVALID ?? 0).toBe(0);
+      expect(actual.MISSING ?? 0).toBe(0);
+    }
+    const poe2 = reports[1]!.rows;
+    expect(poe2.find(r => r.id === 20686)).toMatchObject({ kind: 'anoint', status: 'PASS' });
+    expect(poe2.find(r => r.id === 46742)).toMatchObject({ kind: 'event_cycle' });
+  });
+
+  it('rejects dropped controls, pre-existing targets and extra allocations', () => {
+    const node = plan('poe1').find(n => n.id === 41970)!;
+    const control = node.control, experiment = [...control, node.id];
+    expect(isolated(node, control, experiment)).toBe(true);
+    expect(isolated(node, control, experiment.slice(1))).toBe(false);
+    expect(isolated(node, experiment, experiment)).toBe(false);
+    expect(isolated(node, control, [...experiment, 0])).toBe(false);
+  });
+
+  // Local upstream checkouts are optional in public CI. Cycle through all
+  // notables with PASSIVE_PROBE_SHARD=0..36, retaining every keystone each time.
+  for (const baseline of reports) {
+    const game = baseline.game;
+    it.skipIf(!available(game))(`${game} live keystones and notable shard`, async () => {
+      const shard = Number(process.env.PASSIVE_PROBE_SHARD ?? 0);
+      expect(Number.isInteger(shard) && shard >= 0 && shard < 37).toBe(true);
+      const targets = plan(game).filter((n, i) => n.type === 'K' || i % 37 === shard || n.id === 20686);
+      const live = await runGame(game, targets, 2);
+      expect(live.revision).toBe(baseline.revision);
+      expect(live.rows).toHaveLength(targets.length);
+      const old = new Map(baseline.rows.map(r => [r.id, r]));
+      for (const row of live.rows) {
+        const prior = old.get(row.id)!;
+        const label = game + ' #' + row.id + ' ' + row.name;
+        expect(row.xmlSha256, label).toEqual(prior.xmlSha256);
+        if (prior.status === 'PASS') expect(row.status, label).toBe('PASS');
+        if (prior.status === 'NO_SIGNAL') expect(['NO_SIGNAL', 'PASS'], label).toContain(row.status);
+        if (prior.status === 'DELTA_GAP') expect(['DELTA_GAP', 'PASS'], label).toContain(row.status);
+        if (prior.status === 'ZERO_MISMATCH') expect(['ZERO_MISMATCH', 'DELTA_GAP', 'PASS'], label).toContain(row.status);
+        expect(['MISSING', 'INVALID'], label).not.toContain(row.status);
+      }
+    }, 180_000);
+  }
+});

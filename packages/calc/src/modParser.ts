@@ -2766,7 +2766,14 @@ export function parseModLineWithProvenance(rawLine: string, source: string, opts
     mods: canonicalModNames(mods), status, normalizedLine: canonical, ...(layer ? { layer } : {}), ...(ruleIndex !== undefined ? { ruleIndex } : {}),
   });
   if (!canonical || IGNORED_LINE.test(canonical)) return result([], 'ignored');
-  if (/[^\x00-\x7F]/.test(rawLine)) {
+  // Some native descriptions pack two independent English clauses on one line.
+  if (!rawLine.includes('\n') && canonical.includes('\n') && /^[\x00-\x7F]+$/.test(canonical)) {
+    const clauses = parseModLines([canonical], source, opts);
+    if (clauses.length) return result(clauses, 'matched', 'compositional');
+  }
+  // Only untranslated lines need the native matcher before semantic rules.
+  const localized = /[^\x00-\x7F]/.test(rawLine);
+  if (localized && /[^\x00-\x7F]/.test(canonical)) {
     const compiled = matchCompiledStatLine(rawLine, opts.game, 'global', source, { allowBonded: opts.allowBonded });
     if (compiled.length) return result(compiled, 'matched', 'stat-matcher');
   }
@@ -2864,7 +2871,9 @@ export function parseModLineWithProvenance(rawLine: string, source: string, opts
       return result(built, 'matched', provenance.layer, provenance.ruleIndex);
     }
   }
-  const compiled = matchCompiledStatLine(rawLine, opts.game, 'global', source, { allowBonded: opts.allowBonded });
+  const compiled = matchCompiledStatLine(rawLine, opts.game, 'global', source, {
+    allowBonded: opts.allowBonded, canonical: localized ? canonical : undefined,
+  });
   if (compiled.length) return result(compiled, 'matched', 'stat-matcher');
   // Unconditional player+allies aura-radius prefix (e.g. That Which Was Taken:
   // "You and Allies within 6 metres have +19% to Elemental Resistances")
@@ -2920,6 +2929,16 @@ export function parseModLines(
     const parts = rawParts.map(s => s.trim());
     if (parts.length === 0) continue;
     if (parts.length > 1) {
+      // A CJK word wrap has no intervening space. Only join when a complete
+      // sentence translates, never flatten a header or bullet list.
+      if (parts.every(p => /[\u3400-\u9fff]/.test(p) && !STRUCTURED_BULLET.test(p) && !/[:：]$/.test(p))) {
+        const joined = parts.join('');
+        const translated = normalizeStatLineToEn(joined, opts.game);
+        if (/^[\x00-\x7F]+$/.test(translated)) {
+          flatLines.push({ text: joined, indented: /^\s/.test(rawParts[0]!) });
+          continue;
+        }
+      }
       // If a continuation line starts with a lowercase word (mid-sentence wrap like "dealing up\nto 30%..."
       // or "you\nand nearby Allies...") or a digit after a trailing preposition ("per\n200 Mana..."),
       // test joining the whole entry first.

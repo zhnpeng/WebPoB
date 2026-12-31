@@ -122,7 +122,8 @@ export function applyLocaleOverlayToTree(tree: PassiveTreeData): void {
   const pack = overlayCache[tree.game]['zh-TW'];
   if (!pack) return;
   const version = normalizeTreeVersion(tree.version);
-  const scoped = Object.entries(pack.treeOverlays ?? {}).find(([key]) => normalizeTreeVersion(key) === version)?.[1];
+  const scoped = pack.treeOverlays?.[version] ??
+    Object.entries(pack.treeOverlays ?? {}).find(([key]) => normalizeTreeVersion(key) === version)?.[1];
   // The unversioned PoE 2 pack was extracted from 0.5. Reused IDs in later trees
   // cannot inherit it. Missing exact scopes fall back to the current tree's native text.
   const [major, minor] = version.split('_').map(Number);
