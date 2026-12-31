@@ -68,7 +68,17 @@ import {
 } from '@webpob/data';
 import { itemGrantIdOverrides, parseItemGrantIds, poe2ItemEffect } from './poe2/itemSkillEffects.js';
 import { resolvePoe2EquipmentSkillId } from './characterImporter.js';
-import { ADVANCED_MOD_HEADER_LINE, formatItemToPobText, normalizePoe2MinionLife, parseItemText, type ParseItemOptions } from './itemParser.js';
+import {
+  ADVANCED_MOD_HEADER_LINE,
+  canonicalItemModSource,
+  formatItemToPobText,
+  isItemHeaderOrMetaLine,
+  isStructuredItemHeader,
+  ITEM_MOD_SOURCE_TAG_RE,
+  normalizePoe2MinionLife,
+  parseItemText,
+  type ParseItemOptions,
+} from './itemParser.js';
 import {
   escapeXml,
   extractActiveConfigSetXml,
@@ -91,9 +101,8 @@ import {
   unescapeXml,
 } from './pobXmlHelpers.js';
 
-const HAS_SOURCE_TAG_RE = /\{(enchant|desecrated|crafted|fractured|mutated|bloodforged|veiled)\}|[（(](enchant|desecrated|crafted|fractured|mutated|bloodforged|veiled|附魔|[亵褻][渎瀆]|渎灵|瀆靈|工艺|工藝|分裂|破溃|破潰|变异|變異|血[锻鍛铸鑄]|加密|[隐隱]匿)[）)]|\{forgemark:([^}\s]+)\}|\{forgemarkside:([PS])\}/i;
-const SOURCE_TAG_RE = new RegExp(HAS_SOURCE_TAG_RE.source, 'gi');
-const RUNE_SOURCE_TAG_RE = /(?:\{(?:rune|scourge)\}|[（(](?:rune|scourge|符文)[）)])/i;
+const HAS_SOURCE_TAG_RE = new RegExp(ITEM_MOD_SOURCE_TAG_RE.source, 'i');
+const LEGACY_SCOURGE_SOURCE_TAG_RE = /\{scourge\}|[（(]\s*scourge\s*[）)]/i;
 const DESKTOP_POB_ITEM_SPEC_OR_FLAG_LINE_RE =
   /^(?:(?:Base Type Id|Unique ID|League|Variant|Version|Base Variant|Selected |Has Alt Variant|Has Variants|Allow Duplicate Variants|Quality|Catalyst|CatalystQuality|Sockets|Rune|Charm Slots|LevelReq|ItemLevel|Item Level|Level|Requires|Class|Radius|Limited to|Talisman Tier|Armour|Evasion|Evasion Rating|Energy Shield|Ward|Runic Ward|Chance to Block|Block|Block chance|Physical Damage|Elemental Damage|Fire Damage|Cold Damage|Lightning Damage|Chaos Damage|Critical |Attacks per Second|Weapon Range|Reload Time|Spirit|Implicits|Implicit|Prefixes|Suffixes|Prefix|Suffix|Crafted|Unreleased|Upgrade|Source|Note|Cluster Jewel)\s*:|(?:Corrupted|Twice Corrupted|Mirrored|Unidentified|Split|Sanctified|Desecrated Prefix|Desecrated Suffix|Fractured Item|Synthesised Item|-{4,})$)/i;
 
@@ -120,11 +129,6 @@ function resolveDesktopItemTitleFromPobText(item: Item, itemText: string): strin
   }
   return titleLine;
 }
-const ITEM_HEADER_OR_META_LINE_RE =
-  /^(?:(?:Item Class|Rarity|Quality|Implicits|Sockets|Item Level|LevelReq|Requires|Radius|Limited to|Catalyst|CatalystQuality|Charm Slots|Reload Time|Base Variant|Base Type Id|Selected Base Variant|Variant|Version|Selected Variant|Selected Version|Selected Variant Group|Selected Alt Variant(?:\s+(?:Two|Three|Four|Five))?|Has Alt Variant(?:\s+(?:Two|Three|Four|Five))?|Allow Duplicate Variants|Prefix|Suffix|Crafted|Unique ID|Armour|Evasion|Energy Shield|Ward|Block|Chance to Block|Physical Damage|Elemental Damage|Chaos Damage|Critical Strike Chance|Critical Hit Chance|Attacks per Second|Weapon Range|ModRange|物品类别|物品種類|稀缺度|稀有度|物品等级|物品等級|需求|品质|品質|护甲|護甲|闪避值|閃避值|能量护盾|能量護盾|格挡几率|格擋機率|攻击速度|攻擊速度|暴击率|暴擊率|物理伤害|物理傷害|元素伤害|元素傷害|混沌伤害|混沌傷害)\s*[:：]|(?:Corrupted|Twice Corrupted|Mirrored|Unidentified|Split|Sanctified|Desecrated Prefix|Desecrated Suffix|Fractured Item|Synthesised Item|Shaper Item|Elder Item|Crusader Item|Hunter Item|Redeemer Item|Warlord Item|Searing Exarch Item|Eater of Worlds Item|(?:已|[双雙][重倍])(?:腐化|[汙污]染)|已复制|已複製|未鉴定|未鑑定|已分裂|已圣化|已聖化|破溃物品|破潰物品|-{4,}|\s*)$|<ModRange\b)/i;
-const STRUCTURED_ITEM_HEADER_RE =
-  /^(?:Rarity|Item Class|稀缺度|稀有度|物品类别|物品種類)\s*[:：]|^Implicits\s*:|^-{4,}$/i;
-
 const ALT_VARIANT_SUFFIXES = ['', ' Two', ' Three', ' Four', ' Five'];
 const ALT_VARIANT_PATTERN = /^Selected Alt Variant\s*(Two|Three|Four|Five|[2-5])?\s*[:：]\s*(\d+)$/i;
 
@@ -146,9 +150,8 @@ function getItemAltVariants(text: string, attrs: Record<string, string> = {}): n
 }
 
 function extractCanonicalModSourceTags(line: string): string {
-  if (RUNE_SOURCE_TAG_RE.test(line)) return '';
   const tags = new Set<string>();
-  for (const [, inline, localized, markId, markSide] of line.matchAll(SOURCE_TAG_RE)) {
+  for (const [, inline, localized, markId, markSide] of line.matchAll(ITEM_MOD_SOURCE_TAG_RE)) {
     // Only the tag names and side are case-insensitive. Mark IDs index the crafting catalog.
     if (markId) {
       tags.add('{forgemark:' + markId + '}');
@@ -158,24 +161,8 @@ function extractCanonicalModSourceTags(line: string): string {
       tags.add('{forgemarkside:' + markSide.toUpperCase() + '}');
       continue;
     }
-    const token = (inline ?? localized ?? '').toLowerCase();
-    const canonical =
-      token === 'enchant' || token === '附魔'
-        ? '{enchant}'
-        : token === 'desecrated' || /^[亵褻][渎瀆]$/.test(token) || token === '渎灵' || token === '瀆靈'
-          ? '{desecrated}'
-          : token === 'crafted' || token === '工艺' || token === '工藝'
-            ? '{crafted}'
-            : token === 'fractured' || token === '分裂' || token === '破溃' || token === '破潰'
-              ? '{fractured}'
-              : token === 'mutated' || token === '变异' || token === '變異'
-                ? '{mutated}'
-                : token === 'bloodforged' || /^血[锻鍛铸鑄]$/.test(token)
-                  ? '{bloodforged}'
-                  : token === 'veiled' || token === '加密' || /^[隐隱]匿$/.test(token)
-                    ? '{veiled}'
-                    : '';
-    if (canonical) tags.add(canonical);
+    const canonical = canonicalItemModSource(inline ?? localized ?? '');
+    if (canonical) tags.add(`{${canonical}}`);
   }
   return [...tags].join('');
 }
@@ -191,7 +178,7 @@ function matchPassiveVariantEffectFromOverride(
 }
 
 function itemSourceTagKey(line: string, game: GameId): string {
-  const cleaned = interpolateModRanges(line.replace(SOURCE_TAG_RE, '')).trim();
+  const cleaned = interpolateModRanges(line.replace(ITEM_MOD_SOURCE_TAG_RE, '')).trim();
   const normalized = normalizeStatLineToEn(cleaned, game);
   const key = game === 'poe2'
     ? normalizePoe2MinionLife(normalizeStatLineToPoe2En(normalized, { item: true }), 'export')
@@ -207,11 +194,11 @@ function itemSourceTagKey(line: string, game: GameId): string {
  */
 export function recoverItemModSourceTagQueues(item: Item, game: GameId): Map<string, string[]> {
   const sources = new Map<string, string[]>();
-  if (!item.rawText || !HAS_SOURCE_TAG_RE.test(item.rawText)) return sources;
+  if (!item.rawText || !extractCanonicalModSourceTags(item.rawText).replace('{rune}', '')) return sources;
   const keyFor = (line: string) => itemSourceTagKey(line, game);
   const rawLines = item.rawText.split(/\r?\n/);
   const options = { variant: item.variant ?? item.selectedVariant, variantAlts: item.variantAlts };
-  const hasStructuredHeader = rawLines.some((l) => STRUCTURED_ITEM_HEADER_RE.test(l.trim()));
+  const hasStructuredHeader = rawLines.some(l => isStructuredItemHeader(toSimplifiedZh(l.trim())));
   const parsed = hasStructuredHeader ? parseItemText(item.rawText, item.id, game, options) : null;
   const parsedKeys = parsed ? [...parsed.implicits, ...parsed.explicits].map(keyFor) : [];
   const useParserProbe = Boolean(parsed && parsedKeys.length > 0);
@@ -225,13 +212,13 @@ export function recoverItemModSourceTagQueues(item: Item, game: GameId): Map<str
 
   for (const [index, line] of rawLines.entries()) {
     const trimmed = line.trim();
-    if (!trimmed || index <= nameHeaderEnd || ITEM_HEADER_OR_META_LINE_RE.test(trimmed)) continue;
-    if (ADVANCED_MOD_HEADER_LINE.test(trimmed)) {
+    const simplified = toSimplifiedZh(trimmed);
+    if (!trimmed || index <= nameHeaderEnd || isItemHeaderOrMetaLine(simplified)) continue;
+    if (ADVANCED_MOD_HEADER_LINE.test(simplified)) {
       continue;
     }
-    if (RUNE_SOURCE_TAG_RE.test(trimmed)) continue;
     const tags = extractCanonicalModSourceTags(line);
-    let key = keyFor(line);
+    if (tags.includes('{rune}') || LEGACY_SCOURGE_SOURCE_TAG_RE.test(trimmed)) continue;
     if (useParserProbe) {
       // Disable in place to preserve ModRange indexes and implicit boundaries.
       // Reusing the parser also honors variants, disabled lines, catalysts, ranges, and corruption scalars.
@@ -264,6 +251,7 @@ export function recoverItemModSourceTagQueues(item: Item, game: GameId): Map<str
       }
       continue;
     }
+    const key = keyFor(line);
     const occurrences = sources.get(key) ?? [];
     occurrences.push(tags);
     sources.set(key, occurrences);
@@ -284,7 +272,7 @@ function formatItemWithSourceTags(item: Item, game: GameId): string {
     // Older structured modifiers can already carry flags such as {fractured}
     // while their Forgemark fields exist only in rawText. Prefer each emitted field.
     let missing = '';
-    for (const [tag, , , markId, markSide] of tags.matchAll(SOURCE_TAG_RE)) {
+    for (const [tag, , , markId, markSide] of tags.matchAll(ITEM_MOD_SOURCE_TAG_RE)) {
       if (markId && !/\{forgemark:/i.test(line)) missing += tag;
       if (markSide && !/\{forgemarkside:/i.test(line)) missing += tag;
     }

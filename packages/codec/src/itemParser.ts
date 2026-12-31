@@ -54,7 +54,69 @@ export function normalizePoe2MinionLife(line: string, target: 'import' | 'export
 }
 
 const GRANTED_SKILL_LINE = /^(?:Grants\s+Skill|授予技能|获得技能|獲得技能|赋予技能|賦予技能)\s*[:：]/i;
-export const ADVANCED_MOD_HEADER_LINE = /^\{\s*(?:(?:Prefix|Suffix|Unique|Implicit|Explicit|Crafted|Fractured|Desecrated|Corrupted|Enchant|Mutated|Bloodforged|Veiled|Unveiled|Vaal|Runic|Rune|Master)\b|(?:瓦[尔爾][传傳]奇|培育|栽培|[变變][异異]|血[锻鍛铸鑄]|加密|[隐隱]匿|[前后後][缀綴]|[传傳]奇)[词詞][缀綴]|[^}]*\bEnhancement\b)[^}]*\}$/i;
+const ITEM_CLASS_HEADER = /^(?:Item Class|物品类别|物品种类|物品类型)\s*[:：]\s*(.+)$/i;
+const RARITY_HEADER = /^(?:Rarity|稀\s*[有缺]\s*度)\s*[:：]\s*(.+)$/i;
+const FLASK_OR_CHARM_STATE_LINE = /^(?:(?:Recovers\s+.+\s+over\s+.+\s+Seconds?|Lasts\s+\d+(?:\.\d+)?(?:\s*\([^)]*\))?\s+Seconds?|Consumes\s+\d+.*\s+of\s+\d+.*\s+Charges?\s+on\s+use|Currently\s+has\s+\d+.*\s+Charges?|持续\s*\d+(?:\.\d+)?(?:\s*[（(][^）)]*[）)])?\s*秒)(?:\s*[（(][^）)]*[）)])?\s*$|在\s*\d+(?:\.\d+)?\s*秒[内內]\s*回[复復]|(?:使用时|每次使用)\s*消耗\s*\d+.*充能|(?:当前|目前)\s*拥有\s*\d+.*充能)/i;
+const ITEM_PROPERTY_LABELS = [
+  'Quality|品质|Implicits|Sockets|插槽|Rune|符文|Item ?Level|物品等级|LevelReq|Level|等级|Requires|Requirements|需求|需求等级',
+  'Radius|范围|半径|影响范围|Limited to|仅限|Catalyst|CatalystQuality|Charm Slots|咒符栏位?|护符栏位?',
+  String.raw`Base Variant|Base Type Id|Selected Base Variant|Variant|Version|Selected Variant|Selected Version|Selected Variant Group|(?:Selected|Has) Alt Variant(?:\s*(?:Two|Three|Four|Five|[2-5]))?`,
+  'Allow Duplicate Variants|Prefix|Suffix|Crafted|Unique ID|League|Note|备注|ModRange',
+  'Armour|护甲值?|Evasion Rating|Evasion|闪避值?|Energy Shield|能量护盾|Runic Ward|Ward|符文结界|符文保护|结界',
+  'Block Chance|Chance to Block|Block|格挡(?:几率|机率|率)|Deflection(?: Rating)?|偏转(?:值|率)?|偏斜(?:值|率)?|Spirit|精魂',
+  'Physical Damage|物理伤害|Fire Damage|火焰伤害|Cold Damage|冰霜伤害|冰冷伤害|Lightning Damage|闪电伤害|Chaos Damage|混沌伤害|Elemental Damage|元素伤害',
+  'Critical Strike Chance|Critical Hit Chance|(?:击中|攻击)?暴击(?:几率|机率|率)|Attacks per Second|每秒攻击次数|攻击速度',
+  'Weapon Range|武器范围|攻击范围|Reload Time|装填时间',
+];
+const ITEM_PROPERTY_LINE = new RegExp(String.raw`^(?:${ITEM_PROPERTY_LABELS.join('|')})\s*[:：]`, 'i');
+const ITEM_STATE_LINE = /^(?:Corrupted|Twice Corrupted|Mirrored|Unidentified|Split|Sanctified|Desecrated (?:Prefix|Suffix)|Fractured Item|Synthesised Item|(?:Shaper|Elder|Crusader|Hunter|Redeemer|Warlord) Item|(?:已|双[重倍])(?:腐化|[汙污]染)|已复制|未鉴定|已分裂|已圣化|(?:分裂|破溃|追忆)物品|(?:渎灵|亵渎)(?:前缀|后缀)|-{4,})$/i;
+
+/** Match metadata after Chinese phrase and character normalization. */
+export function isItemHeaderOrMetaLine(line: string): boolean {
+  return ITEM_CLASS_HEADER.test(line) || RARITY_HEADER.test(line) || ITEM_PROPERTY_LINE.test(line) ||
+    /^(?:Quality|品质)\s*[（(][^)）]+[)）]\s*[:：]/i.test(line) ||
+    ITEM_STATE_LINE.test(line) || FLASK_OR_CHARM_STATE_LINE.test(line) ||
+    POE1_EXARCH_HEADER_LINE_RE.test(line) || POE1_EATER_HEADER_LINE_RE.test(line) || /^<ModRange\b/i.test(line);
+}
+
+export function isStructuredItemHeader(line: string): boolean {
+  return ITEM_CLASS_HEADER.test(line) || RARITY_HEADER.test(line) || /^(?:Implicits\s*[:：]|-{4,}$)/i.test(line);
+}
+
+const CLIPBOARD_MOD_SOURCES = {
+  implicit: '基底|固有|固定', enchant: '附魔', crafted: '工艺|工藝',
+  fractured: '分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定',
+  desecrated: '渎灵|瀆靈|亵渎|亵瀆|褻瀆|褻渎|深渊|深淵',
+  rune: 'augment|符文|增幅|镶嵌物|鑲嵌物', mutated: '变异|變異',
+  bloodforged: '血锻|血鍛|血铸|血鑄', veiled: 'unveiled|加密|隐匿|隱匿',
+} as const;
+type ModSource = keyof typeof CLIPBOARD_MOD_SOURCES;
+const MOD_SOURCE_BY_ALIAS = new Map<string, ModSource>(Object.entries(CLIPBOARD_MOD_SOURCES)
+  .flatMap(([source, aliases]) => [source, ...aliases.split('|')].map(alias => [alias, source as ModSource])));
+const MOD_SOURCE_TOKENS = [...MOD_SOURCE_BY_ALIAS.keys()].join('|');
+// The parentheses in the localized Trigger Craft support name are part of the name.
+const CLIPBOARD_MOD_SOURCE_SUFFIX = String.raw`[（(]\s*(${MOD_SOURCE_TOKENS})\s*[）)](?!辅助|輔助)`;
+const CLIPBOARD_MOD_SOURCE_RE = new RegExp(String.raw`\s*${CLIPBOARD_MOD_SOURCE_SUFFIX}`, 'gi');
+export const ITEM_MOD_SOURCE_TAG_RE = new RegExp(
+  String.raw`\{(${Object.keys(CLIPBOARD_MOD_SOURCES).join('|')}|unveiled)\}|${CLIPBOARD_MOD_SOURCE_SUFFIX}|\{forgemark:([^}\s]+)\}|\{forgemarkside:([PS])\}`, 'gi',
+);
+export function canonicalItemModSource(token: string): ModSource | undefined {
+  return MOD_SOURCE_BY_ALIAS.get(token.toLowerCase());
+}
+
+const ADVANCED_ZH_MOD_TYPES: Readonly<Record<string, string>> = {
+  前缀: 'Prefix', 后缀: 'Suffix', 传奇: 'Unique', 暗金: 'Unique',
+  基底: 'Implicit', 固有: 'Implicit', 固定: 'Implicit', 附魔: 'Enchant',
+  符文: 'Rune', 增幅: 'Rune', 镶嵌物: 'Rune', 工艺: 'Crafted',
+  分裂: 'Fractured', 破溃: 'Fractured', 亵渎: 'Desecrated', 渎灵: 'Desecrated',
+  瓦尔传奇: 'Mutated', 瓦尔暗金: 'Mutated', 培育: 'Mutated', 栽培: 'Mutated', 变异: 'Mutated',
+  血锻: 'Bloodforged', 血铸: 'Bloodforged', 加密: 'Veiled', 隐匿: 'Veiled',
+};
+const ADVANCED_ZH_MOD_TYPE_PATTERN = String.raw`(${Object.keys(ADVANCED_ZH_MOD_TYPES).join('|')})\s*(?:词缀|词条)`;
+const ADVANCED_ZH_MOD_TYPE = new RegExp(`^${ADVANCED_ZH_MOD_TYPE_PATTERN}`);
+export const ADVANCED_MOD_HEADER_LINE = new RegExp(
+  String.raw`^\{\s*(?:(?:Prefix|Suffix|Unique|Implicit|Explicit|Crafted|Fractured|Desecrated|Corrupted|Enchant|Mutated|Bloodforged|Veiled|Unveiled|Vaal|Runic|Rune|Master)\b|${ADVANCED_ZH_MOD_TYPE_PATTERN}|[^}]*\bEnhancement\b)[^}]*\}$`, 'i',
+);
 const MODIFIER_LINE_SIGNAL = /[\d%+]|\b(?:You|Your|Grants?|Gain|Cannot|Can|Skills?|Hits?|Damage|Converts?|Socketed|Allocates|Has|Have|Counts|Always|Never|Immune|Unaffected|Enemies|Allies|Minions?|Companions?|Nearby|While|When|Adds?|Deals?|Inflict|Trigger|Spells?|Attacks?|Projectiles?|Critical|Armour|Evasion|Energy Shield|Life|Mana|Spirit|Resistances?|Ailments?|Curses?|Flasks?|Charms?|Charges?|Block|Dodge|Stun|Freeze|Chill|Shock|Ignite|Bleed|Poison|Wither|Lucky|Unlucky)\b|技能|伤害|傷害|获得|獲得|无法|無法|不能|可以|抗性|生命|魔力|精魂|护盾|護盾|护甲|護甲|闪避|閃避|暴击|暴擊/i;
 const FLAVOUR_SENTENCE_PUNCTUATION = /[.!?…—"”「」『』。！？]/;
 const EXPLICIT_FLAVOUR_PLACEHOLDER = /\bflavou?r\s+text\b/i;
@@ -85,13 +147,8 @@ function parseAdvancedModHeader(line: string): AdvancedModHeaderMeta | undefined
   if (/\bEnhancement\b/i.test(rawHead)) {
     meta.enchant = true;
   }
-  const normalizedHead = toSimplifiedZh(rawHead)
-    .replace(/^(?:瓦尔传奇|培育|栽培|变异)词缀/, 'Mutated Modifier')
-    .replace(/^(?:血锻|血铸)词缀/, 'Bloodforged Modifier')
-    .replace(/^(?:加密|隐匿)词缀/, 'Veiled Modifier')
-    .replace(/^前缀词缀/, 'Prefix Modifier')
-    .replace(/^后缀词缀/, 'Suffix Modifier')
-    .replace(/^传奇词缀/, 'Unique Modifier')
+  const normalizedHead = rawHead
+    .replace(ADVANCED_ZH_MOD_TYPE, (_, kind: string) => `${ADVANCED_ZH_MOD_TYPES[kind]} Modifier`)
     .replace(/\bVaal\s+Unique\b/gi, 'Mutated');
   const flagSource = normalizedHead.match(/^(.*?)\bModifier\b/i)?.[1] ?? normalizedHead;
   for (const word of flagSource.match(/[A-Za-z]+/g) ?? []) {
@@ -222,11 +279,12 @@ function inferPastedPoe2Runes(baseName: string, socketCount: number, runeLines: 
 const CATALYST_KINDS_ZH: ReadonlyMap<string, string> = new Map(Object.entries({
   闪电: 'Lightning', 火焰: 'Fire', 冰霜: 'Cold', 冰冷: 'Cold', 混沌: 'Chaos',
   物理与混沌: 'Physical and Chaos', 物理和混沌: 'Physical and Chaos',
-  物理: 'Physical', 元素: 'Elemental', 攻击: 'Attack', 施法: 'Caster', 法术: 'Caster',
-  速度: 'Speed', 生命与魔力: 'Life and Mana', 生命和魔力: 'Life and Mana',
-  生命: 'Life', 魔力: 'Mana', 防御: 'Defence', 防禦: 'Defence', '护甲、闪避和能量护盾': 'Defence',
+  物理: 'Physical', 元素: 'Elemental', 攻击: 'Attack', 施法: 'Caster', 施法者: 'Caster', 法术: 'Caster',
+  速度: 'Speed', 生命与魔力: 'Life and Mana', 生命和魔力: 'Life and Mana', '生命、魔力': 'Life and Mana',
+  生命: 'Life', 魔力: 'Mana', 防御: 'Defence', 防禦: 'Defence',
+  '护甲、闪避和能量护盾': 'Defence', '护甲、闪避与能量护盾': 'Defence',
   属性: 'Attribute', 抗性: 'Resistance', 暴击: 'Critical',
-  召唤生物: 'Minion', 召唤: 'Minion', 前缀: 'Prefix', 后缀: 'Suffix',
+  召唤生物: 'Minion', 召唤物: 'Minion', 召唤: 'Minion', 前缀: 'Prefix', 后缀: 'Suffix',
 }));
 
 const POE2_CATALYST_CANONICAL_MAP: Readonly<Record<string, string>> = {
@@ -446,13 +504,22 @@ const RARITY_MAP: Record<string, ItemRarity> = {
   rare: 'RARE',
   unique: 'UNIQUE',
   relic: 'UNIQUE',
+  foil: 'UNIQUE',
+  'foil unique': 'UNIQUE',
   普通: 'NORMAL',
   魔法: 'MAGIC',
   稀有: 'RARE',
   传奇: 'UNIQUE',
+  传奇暗金: 'UNIQUE',
   暗金: 'UNIQUE',
   古物: 'UNIQUE',
+  圣物: 'UNIQUE',
 };
+
+function parseRarity(label: string): ItemRarity {
+  const key = label.replace(/\s*[（(]\s*(?:foil|relic|古物|圣物)\s*[）)]\s*$/i, '').trim().toLowerCase();
+  return Object.hasOwn(RARITY_MAP, key) ? RARITY_MAP[key]! : 'RARE';
+}
 
 const VISCERA_SUBTITLES: Readonly<Record<string, EquipmentSlotId>> = {
   head: 'Head', '头部': 'Head', '頭部': 'Head', torso: 'Body', '躯干': 'Body', '軀幹': 'Body',
@@ -581,9 +648,7 @@ function inferSlotAndWeapon(hintText: string, game: GameId = 'poe1'): {
 }
 
 function stripAugmented(val: string): string {
-  return val
-    .replace(/\(augmented\)|\(unmet\)|\(fire\)|\(cold\)|\(lightning\)|\(chaos\)|（已增强）|（已增強）|（未满足）|（未滿足）/gi, '')
-    .trim();
+  return val.replace(/\s*[（(]\s*(?:augmented|unmet|fractured|fire|cold|lightning|chaos|已增强|已强化|未满足|分裂|破溃)\s*[）)]/gi, '').trim();
 }
 
 function parseDamageRange(val: string): [number, number] | null {
@@ -592,16 +657,10 @@ function parseDamageRange(val: string): [number, number] | null {
   return [Number(m[1]), Number(m[2])];
 }
 
-function parseAllDamageRanges(val: string): Array<[number, number]> {
-  const cleaned = stripAugmented(val);
-  const ranges: Array<[number, number]> = [];
-  const re = /(\d+)\s*(?:-|–|~|至|到)\s*(\d+)/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(cleaned)) !== null) {
-    ranges.push([Number(m[1]), Number(m[2])]);
-  }
-  return ranges;
-}
+const DAMAGE_TYPE_BY_LABEL = {
+  fire: 'Fire', cold: 'Cold', lightning: 'Lightning', chaos: 'Chaos',
+  火焰: 'Fire', 冰霜: 'Cold', 冰冷: 'Cold', 闪电: 'Lightning', 混沌: 'Chaos',
+} as const;
 
 type Poe2SocketSource = Pick<Item, 'implicits' | 'explicits' | 'runes'> & Partial<Pick<Item, 'baseName'>>;
 
@@ -765,52 +824,32 @@ export function parseItemText(
   const headerLines = sections[0] ?? [];
   const nameCandidates: string[] = [];
   let bodyStartIdxInFlatLines = 0;
+  let baseLocaleHint: 'zh-CN' | undefined;
 
-  if (hasSeparators) {
-    for (const line of headerLines) {
-      const sLine = toSimplifiedZh(line);
-      const classMatch = sLine.match(/^(?:Item Class|物品类别|物品种类|物品类型)\s*[:：]\s*(.+)$/i);
-      if (classMatch) {
-        itemClassHint = classMatch[1]!.trim();
-        continue;
-      }
-      const rarityMatch = sLine.match(/^(?:Rarity|稀\s*有\s*度)\s*[:：]\s*(.+)$/i);
-      if (rarityMatch) {
-        const key = rarityMatch[1]!.trim().toLowerCase();
-        rarity = RARITY_MAP[key] ?? RARITY_MAP[rarityMatch[1]!.trim()] ?? 'RARE';
-        continue;
-      }
-      nameCandidates.push(line);
+  let idx = 0;
+  for (; idx < headerLines.length; idx++) {
+    const line = headerLines[idx]!;
+    const simplified = toSimplifiedZh(line);
+    const classMatch = simplified.match(ITEM_CLASS_HEADER);
+    if (classMatch) {
+      itemClassHint = classMatch[1]!.trim();
+      continue;
     }
-  } else {
-    // Standard Path of Building XML <Item> text format (no "--------" separators):
-    // Rarity: RARE -> Line 1: Name -> Line 2: BaseName (for RARE/UNIQUE) -> remaining lines are properties & mods
-    let idx = 0;
-    while (idx < lines.length) {
-      const line = lines[idx]!;
-      const sLine = toSimplifiedZh(line);
-      const classMatch = sLine.match(/^(?:Item Class|物品类别|物品种类|物品类型)\s*[:：]\s*(.+)$/i);
-      if (classMatch) {
-        itemClassHint = classMatch[1]!.trim();
-        idx++;
-        continue;
-      }
-      const rarityMatch = sLine.match(/^(?:Rarity|稀\s*有\s*度)\s*[:：]\s*(.+)$/i);
-      if (rarityMatch) {
-        const key = rarityMatch[1]!.trim().toLowerCase();
-        rarity = RARITY_MAP[key] ?? RARITY_MAP[rarityMatch[1]!.trim()] ?? 'RARE';
-        idx++;
-        continue;
-      }
-      break;
+    const rarityMatch = simplified.match(RARITY_HEADER);
+    if (rarityMatch) {
+      rarity = parseRarity(rarityMatch[1]!);
+      if (/^稀\s*缺\s*度/.test(simplified)) baseLocaleHint = 'zh-CN';
+      continue;
     }
+    if (!hasSeparators) break;
+    nameCandidates.push(line);
+  }
+  if (!hasSeparators) {
+    // Flat PoB text places one or two title lines between rarity and properties.
     const expectedHeaderLines = rarity === 'NORMAL' || rarity === 'MAGIC' ? 1 : 2;
     for (let k = 0; k < expectedHeaderLines && idx < lines.length; k++) {
       const candidate = lines[idx]!;
-      if (/^(?:Unidentified|未鉴定|未鑑定)$/i.test(candidate)) break;
-      if (/^(?:Unique ID|Base Type Id|Item Level|Quality|Sockets|LevelReq|Implicits|Armour|Evasion|Energy Shield|Runic Ward|Ward|Physical Damage)\s*[:：]/i.test(candidate)) {
-        break;
-      }
+      if (isItemHeaderOrMetaLine(toSimplifiedZh(candidate))) break;
       nameCandidates.push(candidate);
       idx++;
     }
@@ -847,7 +886,7 @@ export function parseItemText(
     return resolveBaseItemName(raw, game, itemClassHint, candidates => {
       ambiguousBases = candidates;
       return undefined;
-    }) ?? raw;
+    }, baseLocaleHint) ?? raw;
   };
   baseName = resolveHeaderBase(baseName);
 
@@ -1096,19 +1135,7 @@ export function parseItemText(
     }
 
     // Strip Flask / Charm clipboard state lines so they never pollute implicits[] / explicits[]
-    if (
-      (hasSeparators || !afterImplicitsMarker) &&
-      (
-        /^Recovers\s+.+\s+over\s+.+\s+Seconds?$/i.test(line) ||
-        /^Lasts\s+\d+(?:\.\d+)?(?:\s*\([^)]*\))?\s+Seconds?$/i.test(line) ||
-        /^Consumes\s+\d+.*\s+of\s+\d+.*\s+Charges?\s+on\s+use$/i.test(line) ||
-        /^Currently\s+has\s+\d+.*\s+Charges?$/i.test(line) ||
-        /^在\s*.+\s*秒内回复/.test(line) ||
-        /^使用时消耗\s*\d+.*充能/.test(line) ||
-        /^当前拥有\s*\d+.*充能/.test(line) ||
-        /^持续\s*\d+(?:\.\d+)?(?:\s*[（(][^）)]*[）)])?\s*秒$/.test(line)
-      )
-    ) {
+    if ((hasSeparators || !afterImplicitsMarker) && FLASK_OR_CHARM_STATE_LINE.test(line)) {
       continue;
     }
 
@@ -1310,7 +1337,7 @@ export function parseItemText(
     if (
       /^Requires\s*(?::|Level\b|(?:\d+\s+)?(?:Str|Dex|Int|Strength|Dexterity|Intelligence)\b)/i.test(line) ||
       /^(?:范围|範圍|半径|半徑)\s*[:：]/.test(line) ||
-      /^(?:Unique ID|Requirements|需求|Item Level|物品等级|需求等级|Note|备注|Weapon Range|攻击范围|Limited to|仅限|Radius|影响范围|ArmourBasePercentile|EvasionBasePercentile|EnergyShieldBasePercentile|WardBasePercentile|<ModRange\b)/i.test(line) ||
+      /^(?:Unique ID|Requirements|需求|Item Level|物品等级|需求等级|Note|备注|Limited to|仅限|Radius|影响范围|ArmourBasePercentile|EvasionBasePercentile|EnergyShieldBasePercentile|WardBasePercentile|<ModRange\b)/i.test(line) ||
       /^(?:Rune|符文|Crafted|Prefix|Suffix|League|Source|Upgrade|Unreleased|Catalyst|CatalystQuality|Cluster Jewel Skill|Cluster Jewel Node Count|Talisman Tier|Memory Strands|Graftblood|Intangibility|Charm Slots|Has Alt Variant(?:\s*(?:Two|Three|Four|Five|[2-5]))?|Allow Duplicate Variants|Has Variants|Selected Variants)\s*[:：]/i.test(line) ||
       /^(?:Str|Dex|Int|Strength|Dexterity|Intelligence|力量|敏捷|智慧|Class|职业)\s*[:：]\s*\d+/i.test(line) ||
       /^(?:Unidentified|未鉴定|未鑑定|Split|已分裂|Historic|Foulborn Unique|Foil Unique(?:\s*\([^)]*\))?|Synthesised Item|追忆物品|追憶物品|Fractured Item|分裂物品|破溃物品|破潰物品|Searing Exarch Item|Eater of Worlds Item|炙阳物品|熾陽物品|焚界者物品|灭界物品|滅界物品|吞噬天地物品|Shaper Item|Elder Item|Crusader Item|Hunter Item|Redeemer Item|Warlord Item)$/i.test(line)
@@ -1344,7 +1371,7 @@ export function parseItemText(
       }
       continue;
     }
-    const wardMatch = line.match(/^(?:Runic Ward|Ward|符文结界|结界)\s*[:：]\s*(\d+)/i);
+    const wardMatch = line.match(/^(?:Runic Ward|Ward|符文结界|符文保护|结界)\s*[:：]\s*(\d+)/i);
     if (wardMatch) {
       if (!afterImplicitsMarker) {
         armourStats.ward = Number(wardMatch[1]);
@@ -1352,7 +1379,7 @@ export function parseItemText(
       }
       continue;
     }
-    const blkMatch = line.match(/^(?:Chance to Block|Block Chance|格挡几率|格挡率)\s*[:：]\s*(\d+)%/i);
+    const blkMatch = line.match(/^(?:Chance to Block|Block Chance|Block|格挡几率|格挡机率|格挡率)\s*[:：]\s*(\d+(?:\.\d+)?)\s*%/i);
     if (blkMatch) {
       if (!afterImplicitsMarker) {
         armourStats.blockChance = Number(blkMatch[1]);
@@ -1406,22 +1433,23 @@ export function parseItemText(
     }
     const eleMatch = line.match(/^(?:Elemental Damage|元素伤害)\s*[:：]\s*(.+)$/i);
     if (eleMatch) {
-      const ranges = parseAllDamageRanges(eleMatch[1]!);
-      const slots: Array<'Fire' | 'Cold' | 'Lightning'> = ['Fire', 'Cold', 'Lightning'];
-      ranges.forEach((r, idx) => {
-        const target = slots[idx] ?? 'Lightning';
+      const slots = ['Fire', 'Cold', 'Lightning'] as const;
+      const ranges = [...eleMatch[1]!.matchAll(/(\d+)\s*(?:-|–|~|至|到)\s*(\d+)((?:\s*[（(][^）)]*[）)])*)/g)];
+      ranges.forEach(([, min, max, suffix], idx) => {
+        const label = suffix?.match(/[（(]\s*(fire|cold|lightning|chaos|火焰|冰霜|冰冷|闪电|混沌)\s*[）)]/i)?.[1]?.toLowerCase();
+        const target = DAMAGE_TYPE_BY_LABEL[label as keyof typeof DAMAGE_TYPE_BY_LABEL] ?? slots[idx] ?? 'Lightning';
         const prev = eleDamage[target];
-        eleDamage[target] = prev ? [prev[0] + r[0], prev[1] + r[1]] : r;
+        eleDamage[target] = [(prev?.[0] ?? 0) + Number(min), (prev?.[1] ?? 0) + Number(max)];
       });
       continue;
     }
-    const critMatch = line.match(/^(?:Critical Strike Chance|Critical Hit Chance|攻击暴击率|暴击几率|暴击率)\s*[:：]\s*(\d+(?:\.\d+)?)%/i);
+    const critMatch = line.match(/^(?:Critical Strike Chance|Critical Hit Chance|(?:击中|攻击)?暴击(?:几率|机率|率))\s*[:：]\s*(\d+(?:\.\d+)?)\s*%/i);
     if (critMatch) {
       critChance = Number(critMatch[1]);
       augmentedCrit = stripAugmented(line) !== line;
       continue;
     }
-    const apsMatch = line.match(/^(?:Attacks per Second|每秒攻击次数)\s*[:：]\s*(\d+(?:\.\d+)?)/i);
+    const apsMatch = line.match(/^(?:Attacks per Second|每秒攻击次数|攻击速度)\s*[:：]\s*(\d+(?:\.\d+)?)/i);
     if (apsMatch) {
       aps = Number(apsMatch[1]);
       continue;
@@ -1431,6 +1459,7 @@ export function parseItemText(
       reloadTime = Number(reloadMatch[1]);
       continue;
     }
+    if (ITEM_PROPERTY_LINE.test(line)) continue;
 
     // Skip standalone weapon class lines like "Wand" or "One Handed Sword" (only before Implicits marker!)
     if (
@@ -1444,7 +1473,11 @@ export function parseItemText(
     }
 
     // Preserve section boundaries here; clipboard flavour is handled after grouping.
-    const isImplicitTag = /\((?:implicit|enchant|rune)\)|(?:（|\()(?:基底|固有|固定|附魔|符文)(?:）|\))/i.test(line);
+    const isImplicitTag = pendingAdvancedHeader?.implicit || pendingAdvancedHeader?.enchant || pendingAdvancedHeader?.rune ||
+      [...line.matchAll(ITEM_MOD_SOURCE_TAG_RE)].some(([, inline, suffix]) => {
+        const source = canonicalItemModSource(inline ?? suffix ?? '');
+        return source === 'implicit' || source === 'enchant' || source === 'rune';
+      });
     const modText = catalogModStart.test(rawLine) ? rawLine : line;
     const collectedEntry: RawCollectedLine = pendingAdvancedHeader
       ? { rawLine: modText, headerMeta: pendingAdvancedHeader }
@@ -1483,8 +1516,6 @@ export function parseItemText(
   };
 
   let runeImplicitsCount = 0;
-  const isRuneLine = (rawLine: string): boolean => /\{rune\}|[（(](?:rune|符文)[）)]/i.test(rawLine);
-
   const activeCatalystTags = getCatalystTags(game, catalyst, catalystQuality);
 
   interface ResolvedModEntry {
@@ -1519,24 +1550,17 @@ export function parseItemText(
     if (!shouldIncludeVariantLine(rawLine, variantSelection)) {
       return null;
     }
-    const isRune = isRuneLine(rawLine) || Boolean(headerMeta?.rune);
-    const isEnchant = /\{enchant\}|[（(](?:enchant|附魔)[）)]/i.test(rawLine) || Boolean(headerMeta?.enchant);
-    const isImplicitFlag = /\{implicit\}|[（(](?:implicit|基底|固有|固定)[）)]/i.test(rawLine) || Boolean(headerMeta?.implicit);
+    const sources = new Set([...rawLine.matchAll(ITEM_MOD_SOURCE_TAG_RE)]
+      .map(([, inline, suffix]) => canonicalItemModSource(inline ?? suffix ?? '')));
+    const isRune = sources.has('rune') || Boolean(headerMeta?.rune);
+    const isEnchant = sources.has('enchant') || Boolean(headerMeta?.enchant);
+    const isImplicitFlag = sources.has('implicit') || Boolean(headerMeta?.implicit);
     const isBuffFlag = /\{buff\}/i.test(rawLine);
-    // In Trigger Craft, （工藝） is part of the support name, not a provenance tag.
-    const isCrafted = /\{crafted\}|[（(](?:crafted|工艺|工藝)[）)](?!辅助|輔助)/i.test(rawLine) || Boolean(headerMeta?.crafted);
-    const isFractured =
-      /\{fractured\}|[（(](?:fractured|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定)[）)]/i.test(rawLine) ||
-      Boolean(headerMeta?.fractured);
-    const isDesecrated =
-      /\{desecrated\}|[（(](?:desecrated|渎灵|瀆靈|亵渎|褻瀆|褻渎|深渊|深淵)[）)]/i.test(rawLine) ||
-      Boolean(headerMeta?.desecrated);
-    const isMutated =
-      /\{mutated\}|[（(](?:mutated|变异|變異)[）)]/i.test(rawLine) ||
-      Boolean(headerMeta?.mutated);
-    const isBloodforged =
-      /\{bloodforged\}|[（(](?:bloodforged|血锻|血鍛|血铸|血鑄)[）)]/i.test(rawLine) ||
-      Boolean(headerMeta?.bloodforged);
+    const isCrafted = sources.has('crafted') || Boolean(headerMeta?.crafted);
+    const isFractured = sources.has('fractured') || Boolean(headerMeta?.fractured);
+    const isDesecrated = sources.has('desecrated') || Boolean(headerMeta?.desecrated);
+    const isMutated = sources.has('mutated') || Boolean(headerMeta?.mutated);
+    const isBloodforged = sources.has('bloodforged') || Boolean(headerMeta?.bloodforged);
     const forgemarkId = rawLine.match(/\{forgemark:([^}\s]+)\}/i)?.[1];
     const forgemarkSide = rawLine.match(/\{forgemarkside:([PS])\}/i)?.[1]?.toUpperCase() as ItemModLine['forgemarkSide'];
     const eldritch: ItemModLine['eldritch'] = /\{exarch\}/i.test(rawLine)
@@ -1547,9 +1571,7 @@ export function parseItemText(
     const eldritchTierRaw = rawLine.match(/\{eldritch_tier:([1-6])\}/i)?.[1];
     const eldritchTier = eldritchTierRaw ? Number(eldritchTierRaw) : undefined;
     const eldritchModId = rawLine.match(/\{eldritch_mod:([^}\s]+)\}/i)?.[1];
-    const isVeiled =
-      /\{(?:veiled|unveiled)\}|[（(](?:veiled|unveiled|加密|隐匿|隱匿)[）)]/i.test(rawLine) ||
-      Boolean(headerMeta?.veiled);
+    const isVeiled = sources.has('veiled') || Boolean(headerMeta?.veiled);
 
     if (isRune) {
       runeImplicitsCount++;
@@ -1742,10 +1764,7 @@ export function parseItemText(
     const stripModAnnotations = (line: string): string => line
       .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
       .replace(/\{[^}]+\}/g, '')
-      .replace(
-        /\s*[（(]\s*(?:fractured|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|crafted|工艺|工藝|desecrated|渎灵|瀆靈|亵渎|褻瀆|褻渎|深渊|深淵|mutated|变异|變異|bloodforged|血锻|血鍛|血铸|血鑄|veiled|unveiled|加密|隐匿|隱匿|implicit|enchant|rune|基底|固有|固定|附魔|符文)\s*[）)](?!辅助|輔助)/gi,
-        '',
-      )
+      .replace(CLIPBOARD_MOD_SOURCE_RE, '')
       .trim();
     interpolated = stripModAnnotations(interpolated);
 
@@ -2053,7 +2072,7 @@ export function parseItemText(
         } else if (explicitStarted && isLast && isTrailingClipboardFlavourSection(sec.lines, sec.hasAdvancedModHeader)) {
           continue;
         } else if (
-          !explicitStarted && implicits.length === 0 && i === 0 && sec.lines.length <= 2 &&
+          !explicitStarted && implicits.length === 0 && i === 0 && sec.lines.length <= 2 && !sec.hasAdvancedModHeader &&
           nextSection && !nextIsTrailingFlavour &&
           !sec.lines.some(line => GRANTED_SKILL_LINE.test(line))
         ) {
@@ -2067,7 +2086,7 @@ export function parseItemText(
       }
     } else if (nonEmptySections.length >= 2 && implicits.length === 0) {
       // Heuristic: if first mod section has <= 2 lines, treat as implicits and last as explicits
-      if (nonEmptySections[0]!.lines.length <= 2) {
+      if (nonEmptySections[0]!.lines.length <= 2 && !nonEmptySections[0]!.hasAdvancedModHeader) {
         pushSection(nonEmptySections[0]!, 'implicit');
         for (let i = 1; i < nonEmptySections.length; i++) {
           pushSection(nonEmptySections[i]!, 'explicit');
@@ -2085,7 +2104,7 @@ export function parseItemText(
   }
 
   if (ambiguousBases && (baseName === unresolvedBaseName || baseTypeId ||
-      (game === 'poe2' && (physDamage || critChance !== null || implicits.length)))) {
+      (game === 'poe2' && (physDamage || critChance !== null || hasArmourStats || levelReq || implicits.length)))) {
     const candidates = ambiguousBases.map(en => ({ en, stats: getBaseItemStats(en, quality, game) }));
     const uniqueBases = new Set<string>();
     if (rarity === 'UNIQUE') {
@@ -2219,9 +2238,7 @@ export function parseItemText(
     if (socketCount === undefined && /\{variant:[^}]+\}.*Has \d+ Augment Sockets?/i.test(trimmed)) socketCount = 0;
   }
   if (game === 'poe2' && runes.length === 0 && socketCount && hasSeparators) {
-    const pastedRunes = rawTaggedImplicits
-      .filter((e) => isRuneLine(e.rawLine))
-      .map((e) => normalizeStatLineToPoe2En(e.rawLine.replace(/\{[^}]+\}/g, ''), { target: 'import', item: true }));
+    const pastedRunes = modLines.filter(mod => mod.bucket === 'rune').map(mod => mod.line);
     runes.push(...inferPastedPoe2Runes(baseName, socketCount, pastedRunes, [...implicits, ...explicits]));
   }
   baseTypeId ??= officialBase?.baseTypeId;
@@ -2342,23 +2359,26 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     : safeName;
   const rawImplicits = coerceItemModStrings(item.implicits);
   const rawExplicits = coerceItemModStrings(item.explicits);
-  const exportedRuneTags = new Map((item.rawText ?? '').split(/\r?\n/)
-    .filter(line => /\{rune\}|[（(](?:rune|符文)[）)]/i.test(line))
-    .map(line => [
-      (game === 'poe2'
-        ? normalizeStatLineToPoe2En(line.replace(/\{[^}]+\}/g, ''), { target: 'import', item: true })
-        : normalizeStatLineToEn(line.replace(/\{[^}]+\}/g, ''), game)
-      ).toLowerCase(),
-      /\{rune\}/i.test(line) && !/\{enchant\}/i.test(line) ? '{rune}' : '{enchant}{rune}',
-    ]));
   // Match structured provenance to each occurrence, including identical modifier rolls.
   const modLineTagKey = (raw: string): string => {
-    const stripped = raw.replace(/\{[^}]+\}/g, '').replace(UNSCALABLE_VALUE_SUFFIX, '').trim();
+    const stripped = raw.replace(/\{[^}]+\}/g, '').replace(CLIPBOARD_MOD_SOURCE_RE, '')
+      .replace(UNSCALABLE_VALUE_SUFFIX, '').trim();
     const norm = game === 'poe2'
       ? normalizeStatLineToPoe2En(stripped, { target: 'import', item: true })
       : normalizeStatLineToEn(stripped, game);
     return norm.toLowerCase().replace(/\s+/g, ' ').trim();
   };
+  const rawLinesForSources = game === 'poe2' ? (item.rawText ?? '').split(/\r?\n/) : [];
+  const fromClipboard = rawLinesForSources.some(line => /^-{4,}$/.test(line.trim()));
+  const exportedRuneTags = new Map<string, string[]>();
+  for (const line of rawLinesForSources) {
+    const sources = [...line.matchAll(ITEM_MOD_SOURCE_TAG_RE)];
+    if (!sources.some(([, inline, suffix]) => canonicalItemModSource(inline ?? suffix ?? '') === 'rune')) continue;
+    const key = modLineTagKey(line);
+    const queue = exportedRuneTags.get(key) ?? [];
+    queue.push(/\{rune\}/i.test(line) && !/\{enchant\}/i.test(line) ? '{rune}' : '{enchant}{rune}');
+    exportedRuneTags.set(key, queue);
+  }
   const catalystTags = getCatalystTags(game, item.catalyst, item.catalystQuality ?? 20);
   const modLineTagQueues = new Map<string, Array<{ tags: string; template?: string; catalogRoll?: boolean }>>();
   if (Array.isArray(item.modLines)) {
@@ -2433,8 +2453,10 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     const key = modLineTagKey(raw);
     const queued = modLineTagQueues.get(key)?.shift();
     const queuedTags = queued?.tags ?? '';
-    if (game === 'poe2' && !/\{rune\}/i.test(tags)) {
-      tags = mergeUniqueTags(tags, exportedRuneTags.get(key) ?? '');
+    if (game === 'poe2' && (!queued || /\{rune\}/i.test(queuedTags))) {
+      const rawRuneTags = exportedRuneTags.get(key)?.shift();
+      const clipboardRuneTags = fromClipboard && /\{rune\}/i.test(queuedTags) ? '{enchant}{rune}' : '';
+      tags = mergeUniqueTags(tags, rawRuneTags ?? clipboardRuneTags);
     }
     if (queuedTags) {
       tags = mergeUniqueTags(tags, queuedTags);
@@ -2488,16 +2510,14 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     /^[\x20-\x7E]+$/.test(safeName) &&
     Boolean(canonicalBase) &&
     safeName.includes(canonicalBase);
+  const isSingleLineTitle = safeRarity === 'NORMAL' || safeRarity === 'MAGIC';
+  const useBaseTitle = isSingleLineTitle && (game === 'poe2'
+    ? !preservePoe2MagicName
+    : /[\u3400-\u9fff]/.test(canonicalName) && !/[\u3400-\u9fff]/.test(canonicalBase));
   lines.push(
-    game === 'poe2' && (safeRarity === 'NORMAL' || (safeRarity === 'MAGIC' && !preservePoe2MagicName))
-      ? canonicalBase
-      : preservePoe2MagicName ? canonicalName.replace(resolvedBase, canonicalBase) : canonicalName,
+    useBaseTitle ? canonicalBase : preservePoe2MagicName ? canonicalName.replace(resolvedBase, canonicalBase) : canonicalName,
   );
-  if (
-    safeRarity !== 'NORMAL' &&
-    safeRarity !== 'MAGIC' &&
-    canonicalBase
-  ) {
+  if (!isSingleLineTitle && canonicalBase) {
     lines.push(canonicalBase);
   }
   if (game === 'poe2') {
@@ -2739,6 +2759,8 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     for (const header of specialHeaders) {
       if (activeHeaders.has(header)) lines.push(header);
     }
+  } else if (item.fractured) {
+    lines.push('Fractured Item');
   }
   if (item.mirrored) {
     lines.push('Mirrored');

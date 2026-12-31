@@ -103,6 +103,7 @@ const POE2_OFFICIAL_CN_BASE_NAMES: Readonly<Record<string, string>> = {
   "Amber Amulet": "琥珀项链",
   "Amethyst Ring": "紫晶戒指",
   "Ancestral Tiara": "先祖冠冕",
+  "Antler Focus": "鹿角法器",
   "Antidote Charm": "抗毒咒符",
   "Apostle Leggings": "使徒护腿",
   "Arrayed Focus": "排列法器",
@@ -183,6 +184,7 @@ const POE2_OFFICIAL_CN_BASE_NAMES: Readonly<Record<string, string>> = {
   "Hallowed Focus": "神圣法器",
   "Heavy Belt": "重革腰带",
   "Heroic Armour": "英武护甲",
+  "Hunting Spear": "狩猎长矛",
   "Imperial Greathelm": "帝国巨盔",
   "Intricate Crest Shield": "精巧纹章盾",
   "Jade Amulet": "翠玉项链",
@@ -536,6 +538,7 @@ export const POE2_CN_BASE_ALIASES: Readonly<Record<string, string>> = {
   // legacy text without an ID or weapon stats.
   "符文短剑": "Runic Shortsword",
   // Previous dataset labels remain accepted when the official display name changes.
+  "猎手长矛": "Hunting Spear",
   "神御轻盾": "Aegis Buckler",
   "阿科扬战棒": "Akoyan Club",
   "阵列法器": "Arrayed Focus",
@@ -1163,6 +1166,7 @@ const LOCALIZED_ITEM_CLASS_TO_CANONICAL: Readonly<Record<string, string>> = {
   链锤: 'flail',
   弓: 'bow',
   弩: 'crossbow',
+  战弩: 'crossbow',
   十字弓: 'crossbow',
   节杖: 'quarterstaff',
   细杖: 'quarterstaff',
@@ -1174,6 +1178,7 @@ const LOCALIZED_ITEM_CLASS_TO_CANONICAL: Readonly<Record<string, string>> = {
   盾: 'shield',
   盾牌: 'shield',
   轻盾: 'buckler',
+  扣盾: 'buckler',
   箭袋: 'quiver',
   法器: 'focus',
   护手: 'gloves',
@@ -1316,10 +1321,11 @@ export function refreshBaseItemLocaleIndex(game: GameId): void {
   baseNameCatalogCache[game] = { known, englishVariants, candidates };
 }
 
-/** Resolve exact EN, official TW, and CN names before considering Magic affixes. */
+/** Resolve exact names before Magic affixes, with a locale hint for names shared across catalogs. */
 export function resolveBaseItemName(
   baseName: string, game: GameId, itemClassHint?: string,
   disambiguate?: (candidates: readonly string[]) => string | undefined,
+  localeHint?: 'zh-CN' | 'zh-TW',
 ): string | undefined {
   const name = game === 'poe2' ? resolvePoe2RenamedBaseName(baseName) : baseName.trim();
   if (!name) return undefined;
@@ -1330,12 +1336,21 @@ export function resolveBaseItemName(
     const selected = variants && disambiguate?.(variants);
     return selected && variants?.includes(selected) ? selected : name;
   }
+  if (game === 'poe2' && /^(?:Advanced|Expert)\s+Hunter Spear$/i.test(name)) return 'Hunting Spear';
   const aliases = game === 'poe2' ? POE2_CN_BASE_ALIASES : POE1_CN_BASE_ALIASES;
+  const catalog = dynamicBases[game];
   const normalizeClass = (value: string): string => {
     const simplifiedValue = toSimplifiedZh(value).trim();
     const mapped = LOCALIZED_ITEM_CLASS_TO_CANONICAL[simplifiedValue];
     if (mapped) return mapped;
     return simplifiedValue.toLowerCase().replace(/handed/g, 'hand').replace(/\s+tools?$/, '').replace(/s$/, '').trim();
+  };
+  const hint = itemClassHint && normalizeClass(itemClassHint);
+  const matchesClass = (en: string): boolean => {
+    const entry = catalog[en];
+    if (!hint || !entry) return false;
+    return normalizeClass(entry.itemType ?? '') === hint || normalizeClass(entry.itemClass ?? '') === hint ||
+      (hint === 'buckler' && Boolean(entry.craftTags?.includes('buckler')));
   };
   const pickPreferred = (pool: string[], alias: string): string | undefined => {
     if (pool.length === 1) return pool[0]!;
@@ -1364,37 +1379,50 @@ export function resolveBaseItemName(
   };
   const choose = (names: string[] | undefined, alias: string): string | undefined => {
     if (!names?.length) return undefined;
-    const hint = itemClassHint && normalizeClass(itemClassHint);
-    const hintMatches = hint ? names.filter(en => normalizeClass(dynamicBases[game][en]?.itemType ?? '') === hint) : [];
+    const hintMatches = names.filter(matchesClass);
     if (hintMatches.length > 0) return pickPreferred(hintMatches, alias);
     return pickPreferred(names, alias);
   };
   const simplified = toSimplifiedZh(name);
   const charmName = simplified.replace(/护符/g, '咒符');
-  const sceptreName = game === 'poe2' ? simplified.replace(/节杖/g, '权杖') : simplified;
-  const exactBuckets: Array<readonly [string[] | undefined, string]> = [
-    [exactTwBaseNames[game].get(name), name],
-    [exactCnBaseNames[game].get(name), name],
-    [exactCnBaseNames[game].get(simplified), simplified],
-    [exactCnBaseNames[game].get(charmName), charmName],
-    [exactCnBaseNames[game].get(sceptreName), sceptreName],
-    [simplifiedTwBaseNames[game].get(simplified), simplified],
-  ];
-  const hint = itemClassHint && normalizeClass(itemClassHint);
-  if (hint) {
-    for (const [names, alias] of exactBuckets) {
-      const hintMatches = names?.filter(en => normalizeClass(dynamicBases[game][en]?.itemType ?? '') === hint) ?? [];
-      if (hintMatches.length > 0) return pickPreferred(hintMatches, alias);
+  const exactMatch = (original: string) => {
+    const converted = toSimplifiedZh(original);
+    const charm = converted.replace(/护符/g, '咒符');
+    const sceptre = game === 'poe2' ? converted.replace(/节杖/g, '权杖') : converted;
+    const traditional = [exactTwBaseNames[game].get(original), original] as const;
+    const convertedTraditional = [simplifiedTwBaseNames[game].get(converted), converted] as const;
+    const buckets = [
+      ...(localeHint !== 'zh-CN' ? [traditional] : []),
+      ...(localeHint === 'zh-TW' ? [convertedTraditional] : []),
+      [exactCnBaseNames[game].get(original), original],
+      [exactCnBaseNames[game].get(converted), converted],
+      ...(localeHint === 'zh-CN' ? [traditional] : []),
+      [exactCnBaseNames[game].get(charm), charm],
+      [exactCnBaseNames[game].get(sceptre), sceptre],
+      ...(localeHint !== 'zh-TW' ? [convertedTraditional] : []),
+    ] as const;
+    for (const [candidates, alias] of buckets) {
+      const hintMatches = candidates?.filter(matchesClass);
+      if (hintMatches?.length) return { names: hintMatches, alias };
     }
-  }
-  for (const [names, alias] of exactBuckets) {
-    if (names?.length) return choose(names, alias);
+    for (const [candidates, alias] of buckets) {
+      if (candidates?.length) return { names: candidates, alias };
+    }
+  };
+  const exact = exactMatch(name);
+  if (exact) return pickPreferred(exact.names, exact.alias);
+  // Retired Chinese tier labels put a prefix immediately before the base name.
+  // Resolve that full base before scanning for embedded substrings in Magic names.
+  const untiered = game === 'poe2' && name.match(/^(?:[专專]家|[进進][阶階]|高[级級阶階])\s*(.+)$/)?.[1];
+  if (untiered) {
+    const tierBase = exactMatch(untiered);
+    if (tierBase) return pickPreferred(tierBase.names, tierBase.alias);
   }
   // Older CN exports use compositional runic prefixes absent from the catalog.
   // Resolve the complete enhanced base before an embedded ordinary base.
   const runic = game === 'poe2' && simplified.match(/^(符文师匠|符炼|符锻|符文)(.+)$/);
   if (runic) {
-    const inner = resolveBaseItemName(runic[2]!, game, itemClassHint);
+    const inner = resolveBaseItemName(runic[2]!, game, itemClassHint, undefined, localeHint);
     const enhanced = `${/师匠|炼/.test(runic[1]!) ? 'Runemastered' : 'Runeforged'} ${inner}`;
     if (known.has(enhanced)) return enhanced;
     // Some enhanced bases retain their old name even when the ordinary base was renamed.
@@ -1406,15 +1434,25 @@ export function resolveBaseItemName(
   }
   // Preserve retired PoE 2 Advanced/Expert tiered base names instead of stripping them as Magic affixes.
   if (game === 'poe2' && /^(?:Advanced|Expert)\s+.+$/i.test(name)) return undefined;
+  let match: { alias: string; names: string[] } | undefined;
   for (const [alias, matchedCanonicals] of candidates) {
+    if (match && alias.length < match.alias.length) break;
     const source = name.includes(alias) ? name : simplified.includes(alias) ? simplified : charmName;
     const index = source.indexOf(alias);
     if (index < 0) continue;
     if (/^[\x00-\x7f]+$/.test(alias) &&
       (/[A-Za-z]/.test(source[index - 1] ?? '') || /[A-Za-z]/.test(source[index + alias.length] ?? ''))) continue;
-    return choose(matchedCanonicals, alias);
+    match ??= { alias, names: matchedCanonicals };
+    // If two equally long matches differ only after conversion, retain the
+    // spelling the player actually pasted (e.g. 優雅細杖 vs 优雅节杖).
+    if (source === name) {
+      match = { alias, names: matchedCanonicals };
+      break;
+    }
   }
-  return undefined;
+  if (!match) return undefined;
+  const matchedExact = exactMatch(match.alias);
+  return matchedExact ? pickPreferred(matchedExact.names, matchedExact.alias) : choose(match.names, match.alias);
 }
 
 export const OFFICIAL_BASES_FILES: Record<GameId, string> = {
@@ -1439,13 +1477,16 @@ export function registerBaseItems(payload: CompactBaseItemsPayload): number {
     }
     if (compact.w) {
       const [pMin, pMax, aps, crit, wt, twoH] = compact.w;
+      const itemType = compact.t ?? compact.c;
+      // Some compact PoE 2 spear tuples still use the legacy Sword weapon type.
+      const weaponType = payload.game === 'poe2' && itemType === 'Spear' && wt === 'Sword' ? 'Spear' : wt;
       entry.weapon = {
         physicalMin: pMin,
         physicalMax: pMax,
         ...(compact.we ? { elementalDamage: compact.we } : {}),
         attacksPerSecond: aps,
         critChance: crit,
-        weaponType: wt,
+        weaponType,
         twoHanded: twoH === 1,
       };
     }
