@@ -52,7 +52,7 @@ export function primePoe2GemTags(db: ModDB, auraEnemyDb: ModDB, raw: BuildConfig
   db.setCondition('EyeOfWinterLightning', raw?.eyeOfWinterLightning === true);
   const { Combat, Effective } = db.getEvalContext().conditions;
   const combat = Combat !== false && raw?.conditionCombat !== false;
-  const effective = combat && Effective !== false && raw?.conditionEffective !== false;
+  const effective = Effective !== false && raw?.conditionEffective !== false;
   db.setCondition('Effective', effective);
   auraEnemyDb.setCondition('Effective', effective);
   db.setCondition('EnemyHigherLifePercent', raw?.clashCondition === true);

@@ -576,7 +576,7 @@ describe('equipmentAndFlasks — Special Meta Unique Gear Mechanics', () => {
     expect(db.override('FireResistMax')).toBe(90);
   });
 
-  it("Ralakesh's Impatience grants max Power/Frenzy/Endurance charge flags and syncs min=max", () => {
+  it("Ralakesh's Impatience grants max Power/Frenzy/Endurance charge flags without inflating removable minimum charges", () => {
     const ralakesh = makeItem({
       id: 'boots-ral',
       name: "Ralakesh's Impatience",
@@ -591,7 +591,7 @@ describe('equipmentAndFlasks — Special Meta Unique Gear Mechanics', () => {
     const res = evaluateSpecialUniqueGearMechanics([{ slot: 'Boots', item: ralakesh }], db, 'poe1');
     expect(res.ralakeshCharges).toEqual({ power: true, frenzy: false, endurance: false });
     expect(db.flag('CountAsMaxPowerCharges')).toBe(true);
-    expect(db.sum('BASE', 'MinPowerCharges')).toBe(10);
+    expect(db.sum('BASE', 'MinPowerCharges')).toBe(0);
   });
 
   it('The Ivory Tower grants +30 maximum ES per 100 Reserved Life', () => {

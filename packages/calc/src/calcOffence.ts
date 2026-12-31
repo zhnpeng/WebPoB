@@ -547,7 +547,7 @@ export function prepareTriggerActivation(build: Build, setup: CalcSetupResult, d
       const { def, supportInstanceId } = target;
       const data = def.skillData;
       if (!supportInstanceId || !data?.fromSupport || data.livingBolt || data.doomBlastOnCurseRemoved ||
-          data.frogOnCursedGround) continue;
+          data.frogOnCursedGround || def.skillTypes?.includes('CreatesMinion')) continue;
       const action = members[i]!;
       const groupForTarget = { ...group, mainActiveSkillIndex: i + 1 };
       const resolved = resolveActiveSkill({ build, mainGroup: groupForTarget, baseBuses: buses, _defence: defence.defence,

@@ -1698,15 +1698,17 @@ export function evaluatePersistentBuffAndStanceSkills(
             ctxMult.ScavengedPlatingStack ?? ctxMult.ScavengedPlatingStacks ?? gem.count ?? 0;
           const stacks = Math.min(12, Math.max(0, Math.round(configuredStacks)));
           if (stacks > 0) {
-            const perStackPct = Math.floor(4 + (level - 1) * 0.15);
-            addPlayerMod({
-              name: 'Armour',
-              type: 'MORE',
-              value: perStackPct * stacks,
-              flags: 0,
-              keywordFlags: 0,
-              source: `Scavenged Plating (${stacks} stacks)`,
-            });
+            if (!playerDb.calcStat('Armour').sources.some((s) => s.source.includes('Scavenged Plating'))) {
+              const perStackPct = Math.floor(4 + (level - 1) * 0.15);
+              addPlayerMod({
+                name: 'Armour',
+                type: 'MORE',
+                value: perStackPct * stacks,
+                flags: 0,
+                keywordFlags: 0,
+                source: `Scavenged Plating (${stacks} stacks)`,
+              });
+            }
             addPlayerMod({
               name: 'Thorns',
               type: 'BASE',
@@ -2595,7 +2597,12 @@ export function getPoe2SecondaryGrantedEffect(def: GemDefinition, lookup: GemDef
   if (def.game !== 'poe2') return undefined;
   if (def.grants?.length || def.additionalGrantedEffectIds?.length) {
     const granted = resolvePoe2SupportGrantedEffects(def, lookup);
-    if (granted[0]) return granted[0];
+    if (granted[0]) {
+      const fallback = POE2_SECONDARY_EFFECTS[def.id];
+      return fallback?.skillData
+        ? { ...granted[0], skillData: { ...fallback.skillData, ...granted[0].skillData } }
+        : granted[0];
+    }
   }
   const zeroCostScaling = def.levelScaling
     ? Object.fromEntries(

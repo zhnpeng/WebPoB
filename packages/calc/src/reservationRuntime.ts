@@ -899,6 +899,8 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       const attritionCull = lowerAuraName === 'attrition'
         ? compiledMods.find(mod => mod.name === 'Multiplier:AttritionCullSeconds')?.value : undefined;
       const allyCmods = compiledMods.filter((m) => m.target === 'player' &&
+        !(build.game === 'poe2' && def.id === 'poe2_scavengedplating' &&
+          (m.name === 'PhysicalMin' || m.name === 'PhysicalMax')) &&
         (!isGolemBuff || grantsGolemBuff || (m.type === 'FLAG' && m.name.startsWith('Condition:Have'))))
         .map(mod => mod.name === 'CanCull' && typeof attritionCull === 'number' ? {
           ...mod, tags: mod.tags?.map(tag => tag.type === 'Condition' && tag.var === 'MultiplierThreshold:EnemyPresenceSeconds:0'

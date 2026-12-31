@@ -54,10 +54,29 @@ export function orderedActiveEffects(parent: GemDefinition, inst: GemInstance,
     // as a separate non-damaging effect.
     const firing = specialized?.hit === false && grant.origin !== 'primary' &&
       parent.grants?.some(g => g.origin === 'primary' && specialized.altIds?.includes(g.effectId));
-    // Trap tables store the triggered stat sets on the compact parent.
+    // Trap tables store the triggered stat sets and throw cooldown/storedUses on the compact parent.
     const trap = parent.skillTypes?.includes('ThrowsTrap') && grant.effect?.skillTypes?.includes('TriggeredByTrap');
-    const def = firing || trap ? parent : specialized && (specialized.id === id || specialized.altIds?.includes(grant.effectId))
+    const rawDef = firing || trap ? parent : specialized && (specialized.id === id || specialized.altIds?.includes(grant.effectId))
       ? specialized : grantDefinition(parent, grant, lookup);
+    const inheritTrapThrow = Boolean(rawDef && rawDef !== parent && parent.skillTypes?.includes('ThrowsTrap') &&
+      rawDef.skillTypes?.includes('Triggered'));
+    const inheritedTrapTypes = inheritTrapThrow
+      ? ['TriggeredByTrap', ...((parent.skillTypes ?? []).includes('Cooldown') ? ['Cooldown'] : [])]
+          .filter(t => !rawDef!.skillTypes?.includes(t))
+      : [];
+    const def = inheritTrapThrow && rawDef
+      ? {
+          ...rawDef,
+          ...(inheritedTrapTypes.length ? { skillTypes: [...(rawDef.skillTypes ?? []), ...inheritedTrapTypes] } : {}),
+          ...(rawDef.weaponRequirements === undefined && parent.weaponRequirements !== undefined
+            ? { weaponRequirements: parent.weaponRequirements } : {}),
+          skillData: {
+            ...(parent.skillData?.cooldown !== undefined ? { cooldown: parent.skillData.cooldown } : {}),
+            ...(parent.skillData?.storedUses !== undefined ? { storedUses: parent.skillData.storedUses } : {}),
+            ...rawDef.skillData,
+          },
+        }
+      : rawDef;
     return def ? [{ def, grant, inst }] : [];
   });
 }

@@ -12,6 +12,7 @@ import { POE1_TAIL_BENCHMARKS } from './poe1TailBenchmarks.js';
 import { acidicConcoctionBenchmarks } from './poe2/acidicConcoctionBenchmarks.js';
 import { toxicQuiverBenchmarks } from './poe2/toxicQuiverBenchmarks.js';
 import { v1ParityBenchmarks } from './poe2/v1ParityBenchmarks.js';
+import { LOCALIZED_ORACLE_BENCHMARKS } from './localizedBenchmarks.js';
 
 // PoB2 f32fc1ec models campaign rewards as disconnected quest passives.
 // Include them explicitly to match the WebPoB default character.
@@ -13755,3 +13756,5 @@ Gain 1 Rage on Hit
   </ConfigSet></Config>
 </PathOfBuilding2>`;
 }
+
+ORACLE_BENCHMARKS.push(...LOCALIZED_ORACLE_BENCHMARKS);
