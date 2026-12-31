@@ -1,7 +1,7 @@
 /** Pool-zeroing uniques, reservation keystones and resource conversions. */
 import { type GameId, type Item, type PassiveNode } from '@webpob/core';
 import { resolveItemEffectiveStats } from './localItem.js';
-import { ModDB } from './modDb.js';
+import { MECHANIC_SOURCE, ModDB } from './modDb.js';
 import {
   collectCleanItemLines,
   hasStatSource,
@@ -588,14 +588,17 @@ export function applyPoolZeroingAndKeystoneRules(
         (s) =>
           s.type === 'BASE' &&
           typeof s.value === 'number' &&
-          (s.source === 'Dual Wielding' || s.source === 'Dual Wielding (Doubled)'),
+          (s.sourceId === undefined ? s.source === 'Dual Wielding' || s.source === 'Dual Wielding (Doubled)'
+            : s.sourceId === MECHANIC_SOURCE.dualWieldBlock),
       )
       .reduce((sum, s) => sum + Number(s.value), 0);
     const alreadyCancelled = db
       .calcStat('BlockChance')
-      .sources.some((s) => s.source === 'Dual Wielding (NoInherentBlock)');
+      .sources.some((s) => s.type === 'BASE' && (s.sourceId === undefined
+        ? s.source === 'Dual Wielding (NoInherentBlock)' : s.sourceId === MECHANIC_SOURCE.cancelDualWieldBlock));
     if (dwInherentBlock > 0 && !alreadyCancelled) {
-      db.addMod(mkMod('BlockChance', 'BASE', -dwInherentBlock, 'Dual Wielding (NoInherentBlock)'));
+      db.addMod({ ...mkMod('BlockChance', 'BASE', -dwInherentBlock, 'Dual Wielding (NoInherentBlock)'),
+        sourceId: MECHANIC_SOURCE.cancelDualWieldBlock });
     }
   }
 

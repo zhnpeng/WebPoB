@@ -1,12 +1,12 @@
 import {
-  CONFIG_NUMERIC_FIELDS, FESTERING_WOUNDS_CONFIG_SPEC as wounds, POE1_BLOOD_CHARGES_CONFIG_SPEC as blood,
+  CONFIG_NUMERIC_FIELDS, type ConfigFieldContext, type ConfigNumericFieldSpec, FESTERING_WOUNDS_CONFIG_SPEC as wounds, POE1_BLOOD_CHARGES_CONFIG_SPEC as blood,
 } from "@webpob/core";
 import type { BuildConfig, GameId, Locale, Mod, ModTag } from "@webpob/core";
 import { createDefaultConfig } from "@webpob/data";
 import { localizeStatLine, uiText } from "@webpob/i18n";
 import { formatPartyModSummary, stripPoEMarkup } from "./alliesWorkspace";
 import { semanticJson } from "./buildExperience";
-import { configOptions, poe2ConfigCounts, readConfigCount } from "./configRelevance";
+import { configOptions } from "./configRelevance";
 
 export interface ConfigDiffRow {
   id: string;
@@ -161,12 +161,18 @@ function scalar(value: unknown): value is string | number | boolean {
   return typeof value === "string" || typeof value === "boolean" || Number.isFinite(value);
 }
 
+const numericTyped = new Set<string>(CONFIG_NUMERIC_FIELDS.flatMap(spec => spec.typedField ? [spec.typedField] : []));
+function counterpart(spec: ConfigNumericFieldSpec, context: ConfigFieldContext) {
+  return CONFIG_NUMERIC_FIELDS.find(field => field.game === context.game && field.canonicalRawKey === spec.canonicalRawKey);
+}
+
 function eligible(key: string, game: GameId) {
   const canonical = rawAliases.get(key) ?? key;
   const only = Object.hasOwn(fields, canonical) ? fields[canonical as Field][4] : undefined;
   if (only) return only === game;
   if (/^(?:__)?quest|^override(?:Power|Frenzy|Endurance)Charges$/.test(key)) return game === "poe2";
-  if (key === blood.enabledKey || blood.rawAliases.some(alias => alias === key)) return game === blood.game;
+  const owners = CONFIG_NUMERIC_FIELDS.filter(field => field.rawAliases.includes(key));
+  if (owners.length) return owners.some(spec => spec.game === game);
   if (key === "bandit") return game === "poe1";
   return true;
 }
@@ -256,7 +262,7 @@ export function buildSafeReferenceConfigPatch(
   const patch = createDefaultConfig();
   for (const key of Object.keys(fields) as Field[]) {
     if (!eligible(key, game) || key === "importedPartyMods") continue;
-    if (key === wounds.typedField) continue;
+    if (numericTyped.has(key)) continue;
     if (Object.hasOwn(referenceConfig, key) || Object.hasOwn(currentConfig, key))
       Object.assign(patch, { [key]: referenceConfig[key] });
   }
@@ -269,7 +275,8 @@ export function buildSafeReferenceConfigPatch(
     if (spec.game !== game) continue;
     const hasTyped = spec.typedField && (Object.hasOwn(referenceConfig, spec.typedField) || Object.hasOwn(currentConfig, spec.typedField));
     if (!hasTyped && !spec.rawAliases.some(key => Object.hasOwn(patch.rawInputs ?? {}, key))) continue;
-    Object.assign(patch, spec.writeEdit(patch, spec.storedValue(referenceConfig, source), target));
+    const sourceField = counterpart(spec, source);
+    Object.assign(patch, spec.writeEdit(patch, sourceField?.storedValue(referenceConfig, source), target));
   }
   if (currentConfig.importedPartyMods || referenceConfig.importedPartyMods)
     patch.importedPartyMods = structuredClone(safePartyMods(referenceConfig.importedPartyMods, game));
@@ -338,62 +345,56 @@ export function diffBuildConfigs(
 ): ConfigDiffRow[] {
   if (!record(referenceConfig)) return [];
   const rows: ConfigDiffRow[] = [];
-  const add = (id: string, key: string, category: ConfigDiffRow["category"], label: string, a: Value, b: Value) => {
+  const add = (id: string, key: string, category: ConfigDiffRow["category"], label: string, a: Value, b: Value,
+    absentText?: string) => {
     const changed = semanticJson(a) !== semanticJson(b);
     rows.push({
       id, category, label, changed,
-      currentText: formatValue(key, a, game, locale),
-      referenceText: formatValue(key, b, game, locale),
+      currentText: a === undefined && absentText ? absentText : formatValue(key, a, game, locale),
+      referenceText: b === undefined && absentText ? absentText : formatValue(key, b, game, locale),
       inflationWarning: changed && aggressive(key, category, a, b),
     });
   };
   for (const key of Object.keys(fields) as Field[]) {
     const [category, cn, en, tw] = fields[key];
-    if (!eligible(key, game)) continue;
+    if (!eligible(key, game) || numericTyped.has(key)) continue;
     const label = uiText(locale, cn, en, tw);
     if (key === "importedPartyMods")
       add(key, key, category, label, safePartyMods(currentConfig[key], game), safePartyMods(referenceConfig[key], game));
-    else if (key === wounds.typedField) {
-      const current = wounds.resolve(currentConfig, { game, treeVersion: context?.currentTreeVersion });
-      const reference = wounds.resolve({
-        festeringWoundsStacks: referenceConfig.festeringWoundsStacks,
-        rawInputs: record(referenceConfig.rawInputs) ? referenceConfig.rawInputs : undefined,
-      }, { game: context?.referenceGame ?? game, treeVersion: context?.referenceTreeVersion });
-      if (current.state === "unsupported" && reference.state === "unsupported") continue;
-      add(key, key, category, label, current.value, reference.value);
-    } else add(key, key, category, label, currentConfig[key], referenceConfig[key] as Value);
+    else add(key, key, category, label, currentConfig[key], referenceConfig[key] as Value);
   }
 
   const current = safeRawInputs(currentConfig.rawInputs, game) ?? {};
   const reference = safeRawInputs(referenceConfig.rawInputs, game) ?? {};
   const keys = new Set([...Object.keys(current), ...Object.keys(reference)]);
+  const target = { game, treeVersion: context?.currentTreeVersion };
+  const source = { game: context?.referenceGame ?? game, treeVersion: context?.referenceTreeVersion };
   for (const spec of CONFIG_NUMERIC_FIELDS) {
-    if (spec.game !== game || spec.typedField) continue;
-    if (!spec.rawAliases.some(key => keys.has(key))) continue;
+    if (spec.game !== game) continue;
+    const { canonicalRawKey: key, typedField, labels } = spec;
+    if (!typedField && !spec.rawAliases.some(alias => keys.has(alias))) continue;
     for (const alias of spec.rawAliases) keys.delete(alias);
-    // Compare configured overrides. A charge cap can depend on skills outside this config.
-    const a = spec.storedValue({ rawInputs: current }) ?? spec.defaultValue;
-    const b = spec.storedValue({ rawInputs: reference }, { game: context?.referenceGame ?? game }) ?? spec.defaultValue;
-    const { canonicalRawKey: key, labels } = spec;
-    if (a !== b) add(`rawInputs.${key}`, key, "buffs", uiText(locale, labels.zhCn, labels.en, labels.zhTw), a, b);
+    const other = counterpart(spec, source);
+    if (!spec.isSupported(target) && !other?.isSupported(source)) continue;
+    // Keep automatic caps and inherited counts distinct from explicit numeric overrides.
+    const absent = spec.defaultToActorMaximum
+      ? uiText(locale, "自动（随上限）", "Auto (max)", "自動（隨上限）")
+      : spec.inherited ? uiText(locale, "自动", "Auto", "自動") : undefined;
+    const a = spec.storedValue(currentConfig, target) ?? (absent ? undefined : spec.defaultValue);
+    const b = other?.storedValue({ ...referenceConfig, rawInputs: reference }, source)
+      ?? (absent ? undefined : other?.defaultValue ?? spec.defaultValue);
+    if (!typedField && a === b) continue;
+    const label = uiText(locale, labels.zhCn, labels.en, labels.zhTw);
+    const prefix = rawLabels.has(key) ? uiText(locale, "导入参数", "Imported input", "匯入參數") + " · " : "";
+    add(typedField ?? `rawInputs.${key}`, typedField ?? key, typedField ? fields[typedField][0] : "buffs",
+      prefix + label, a, b, absent);
   }
   let unknown = 0;
   for (const key of [...keys].sort()) {
     const a = Object.hasOwn(current, key) ? current[key] : undefined;
     const b = Object.hasOwn(reference, key) ? reference[key] : undefined;
     if (a === b || key.startsWith("__pobPlaceholder:")) continue;
-    if (Object.hasOwn(poe2ConfigCounts, key)) {
-      if (game !== "poe2") continue;
-      const { fallback, label: [cn, en, tw] } = poe2ConfigCounts[key as keyof typeof poe2ConfigCounts];
-      const currentCount = readConfigCount(a) ?? fallback;
-      const referenceCount = readConfigCount(b) ?? fallback;
-      if (currentCount !== referenceCount) {
-        add(`rawInputs.${key}`, key, "buffs", uiText(locale, cn, en, tw), currentCount, referenceCount);
-      }
-      continue;
-    }
     const canonical = rawAliases.get(key) ?? key;
-    if (canonical === wounds.typedField) continue;
     const field = Object.hasOwn(fields, canonical) ? fields[canonical as Field] : undefined;
     const known = rawLabels.get(key);
     const title = field ? uiText(locale, field[1], field[2], field[3])

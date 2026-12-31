@@ -1,3 +1,4 @@
+import { CONFIG_FIELDS } from '@webpob/core';
 import type { Build, BuildConfig, CalcDefenceOutput, DamageType, GemLevelStats } from '@webpob/core';
 import { getRuleset } from '@webpob/data';
 import type { ModDB } from '../modDb.js';
@@ -226,11 +227,11 @@ export function primePoe2SkillConfig(input: {
   // Upstream ConfigOptions.lua:846-854:
   // Sacrificial Flame defaults to 3 when omitted and preserves an explicit zero.
   // - multiplierLeviathanScale: type="countAllowZero", defaultPlaceholderState=10 (omitted -> 10; explicit 0 -> 0)
-  const flames = combat ? poe2ResolvedCount(cfg, 'multiplierSacrificialFlame', 3, true) : 0;
+  const flames = combat ? CONFIG_FIELDS.poe2.sacrificialFlame.resolve(cfg).value : 0;
   db.setMultiplier('SacrificialFlame', flames);
   db.addMod({ ...config, name: 'Multiplier:SacrificialFlame', type: 'BASE', value: flames });
 
-  const scales = poe2ResolvedCount(cfg, 'multiplierLeviathanScale', 10, true);
+  const scales = CONFIG_FIELDS.poe2.leviathanScale.resolve(cfg).value;
   db.setMultiplier('LeviathanScale', scales);
   if (scales > 0) {
     db.addMod({ ...config, name: 'Multiplier:LeviathanScale', type: 'BASE', value: scales });

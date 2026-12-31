@@ -6,12 +6,20 @@ import {
   type ModEvalContext,
 } from './modTagEval.js';
 
+/** Stable IDs for single-instance effects scoped to an actor and stat. */
+export const MECHANIC_SOURCE = {
+  coveredInAsh: 'mech:covered_in_ash',
+  malediction: 'mech:poe1.malediction',
+  dualWieldBlock: 'mech:poe1.dual_wield_block',
+  cancelDualWieldBlock: 'mech:poe1.no_inherent_block',
+} as const;
+
 export interface EvaluatedStat {
   base: number;
   incPct: number;
   moreMultiplier: number;
   total: number;
-  sources: Array<{ source: string; type: ModType; value: number | string; nodeId?: number }>;
+  sources: Array<{ source: string; sourceId?: string; type: ModType; value: number | string; nodeId?: number }>;
 }
 
 const KEYWORD_FLAG_MATCH_ALL = 0x40000000;
@@ -329,7 +337,11 @@ export class ModDB {
       const cur = bucket[i]!;
       if (
         cur.type !== 'MORE' ||
-        !cur.source.startsWith(slotSourcePrefix) ||
+        (template.sourceId === undefined
+          ? cur.sourceId !== undefined || !cur.source.startsWith(slotSourcePrefix)
+          : cur.sourceId !== template.sourceId) ||
+        cur.sourceNodeId !== template.sourceNodeId ||
+        JSON.stringify(cur.condition) !== JSON.stringify(template.condition) ||
         cur.flags !== template.flags ||
         cur.keywordFlags !== template.keywordFlags ||
         (cur.target ?? '') !== (template.target ?? '') ||
@@ -545,7 +557,7 @@ export class ModDB {
   moreOmni(names: readonly string[]): number {
     const ctx = this.getQueryEvalContext(0, 0);
     let result = 1;
-    const seenGroups = new Set<number>();
+    const seenGroups = new Set<string>();
     const seenFallback = new Set<string>();
     for (const mod of this.collect(names, 0, 0)) {
       if (mod.type !== 'MORE' || typeof mod.value !== 'number') continue;
@@ -554,10 +566,12 @@ export class ModDB {
       const v = applyModTagEval(mod.value, evalRes);
       if (mod.omniDiv && mod.omniDiv > 1) {
         if (mod.omniGroupId !== undefined) {
-          if (seenGroups.has(mod.omniGroupId)) continue;
-          seenGroups.add(mod.omniGroupId);
+          const key = JSON.stringify([mod.sourceId, mod.sourceNodeId, mod.omniGroupId, mod.target]);
+          if (seenGroups.has(key)) continue;
+          seenGroups.add(key);
         } else {
-          const key = `${mod.source}|${v}|${mod.omniDiv}`;
+          const key = JSON.stringify([mod.sourceId, mod.sourceId === undefined ? mod.source : undefined,
+            mod.sourceNodeId, mod.target, mod.flags, mod.keywordFlags, mod.condition, mod.tags, v, mod.omniDiv]);
           if (seenFallback.has(key)) continue;
           seenFallback.add(key);
         }
@@ -702,7 +716,7 @@ export class ModDB {
           continue;
         }
         if (includeSources) {
-          sources.push({ source: mod.source, type: mod.type, value: effectiveVal, nodeId: mod.sourceNodeId });
+          sources.push({ source: mod.source, sourceId: mod.sourceId, type: mod.type, value: effectiveVal, nodeId: mod.sourceNodeId });
         }
       }
       if (hasBucketMore) {

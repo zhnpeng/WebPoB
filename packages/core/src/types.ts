@@ -1096,7 +1096,7 @@ export interface StatBreakdownRow {
   incPct: number;
   moreMultiplier: number;
   total: number;
-  sources: Array<{ source: string; type: ModType; value: number | string; nodeId?: number }>;
+  sources: Array<{ source: string; sourceId?: string; type: ModType; value: number | string; nodeId?: number }>;
 }
 
 export interface ItemGrantedSupportSummary {

@@ -4,6 +4,7 @@ import {
   applyEnemyHitFieldEdit,
   buildEnemyHitConfigPatchFromPreset,
   clearEnemyHitPresetOnEnemyTypeChange,
+  CONFIG_FIELDS, type ConfigNumericFieldSpec,
   ENEMY_HIT_RAW_INPUT_KEYS,
   FESTERING_WOUNDS_CONFIG_SPEC as wounds,
   POE2_TRINITY_RESONANCE_CONFIG_SPEC as trinity,
@@ -40,8 +41,7 @@ import {
   configOptionKeywords,
   isPoe2EnemyArmourBrokenChecked,
   matchesConfigSearchQuery,
-  poe2ConfigCounts,
-  readConfigCount,
+  additionalNumericControls,
 } from '../utils/configRelevance';
 import {
   getEffectivePoe1AnimateGuardianState,
@@ -370,17 +370,6 @@ export function ConfigTab() {
   const setRawNum = (key: string, value: number) => {
     transformBuild((cur) => applyRawConfigInput(cur, key, value));
   };
-  const setRawCount = (key: keyof typeof poe2ConfigCounts, value: number | undefined) => {
-    if (value !== undefined) {
-      setRawNum(key, value);
-      return;
-    }
-    transformBuild((cur) => {
-      const rawInputs = { ...cur.config.rawInputs };
-      delete rawInputs[key];
-      return { ...cur, config: { ...cur.config, rawInputs } };
-    });
-  };
   const setRawFlag = (key: 'parryActive' | 'conditionHitMeleeRecently', checked: boolean) => {
     const rawInputs = { ...raw };
     if (checked) rawInputs[key] = true;
@@ -401,39 +390,23 @@ export function ConfigTab() {
 
   const configContext = { game: build.game, treeVersion: build.tree?.treeVersion };
   const setResonance = (value: number | undefined) => updateConfig(trinity.writeEdit(cfg, value, configContext));
+  const numeric = CONFIG_FIELDS[build.game];
+  const poe2 = CONFIG_FIELDS.poe2;
+  const editCount = (spec: ConfigNumericFieldSpec, input: string) => {
+    const value = spec.parseValue(input, spec.defaultToActorMaximum ? undefined : spec.uiMax);
+    if (spec.typedField) {
+      updateConfig(spec.writeEdit(cfg, value, configContext));
+    } else {
+      transformBuild(cur => ({
+        ...cur, config: { ...cur.config, ...spec.writeEdit(cur.config, value, configContext) },
+      }));
+    }
+  };
   const spiritInputs = {
-    trinity: {
-      key: trinity.canonicalRawKey,
-      min: trinity.min,
-      max: trinity.max,
-      step: 1,
-      fallback: trinity.defaultValue,
-      label: [trinity.labels.zhCn, trinity.labels.en, trinity.labels.zhTw],
-    },
-    winddancer: {
-      key: 'windDancerStacks',
-      min: 0,
-      max: 6,
-      step: 1,
-      fallback: 0,
-      label: ['层数', 'Stages', '層數'],
-    },
-    scavengedplating: {
-      key: 'scavengedPlatingStacks',
-      min: 0,
-      max: 12,
-      step: 1,
-      fallback: 0,
-      label: ['层数', 'Stacks', '層數'],
-    },
-    demonform: {
-      key: 'demonFormStacks',
-      min: 0,
-      max: 99,
-      step: 1,
-      fallback: poe2ConfigCounts.demonFormStacks.fallback,
-      label: ['层数', 'Stacks', '層數'],
-    },
+    trinity: { spec: trinity, label: [trinity.labels.zhCn, trinity.labels.en, trinity.labels.zhTw] },
+    winddancer: { spec: poe2.windDancerStacks, label: ['层数', 'Stages', '層數'] },
+    scavengedplating: { spec: poe2.scavengedPlatingStacks, label: ['层数', 'Stacks', '層數'] },
+    demonform: { spec: poe2.demonFormStacks, label: ['层数', 'Stacks', '層數'] },
   } as const;
 
   const visibleSpiritRows = spiritRows.filter((row) =>
@@ -764,9 +737,7 @@ export function ConfigTab() {
             const key = row.specialKey;
             const input =
               key && key in spiritInputs ? spiritInputs[key as keyof typeof spiritInputs] : undefined;
-            const inputValue = key === 'trinity' ? trinity.resolve(cfg, configContext).value
-              : input?.key === 'demonFormStacks' ? readConfigCount(raw.demonFormStacks) ?? ''
-              : input && Number(raw[input.key] ?? input.fallback);
+            const inputValue = input?.spec.storedValue(cfg, configContext) ?? (key === 'trinity' ? trinity.defaultValue : '');
             return (
               <div
                 key={`${row.groupId}:${row.instanceId}`}
@@ -815,28 +786,14 @@ export function ConfigTab() {
                       <span>{uiText(locale, input.label[0], input.label[1], input.label[2])}</span>
                       <input
                         type="number"
-                        data-testid={`config-${input.key}`}
+                        data-testid={`config-${input.spec.canonicalRawKey}`}
                         className="w-20 min-w-0 max-w-full rounded border border-[#343b54] bg-[#121725] px-2 py-1"
-                        min={input.min}
-                        max={input.max}
-                        step={input.step}
-                        placeholder={input.key === 'demonFormStacks' ? String(input.fallback) : undefined}
+                        min={input.spec.min}
+                        max={input.spec.uiMax}
+                        step={1}
+                        placeholder={key === 'demonform' ? String(input.spec.defaultValue) : undefined}
                         value={inputValue}
-                        onChange={(e) => {
-                          if (key === 'trinity') {
-                            setResonance(trinity.parseValue(e.target.value));
-                            return;
-                          }
-                          if (input.key === 'demonFormStacks' && e.target.value === '') {
-                            setRawCount(input.key, undefined);
-                            return;
-                          }
-                          const value = Math.min(
-                            input.max,
-                            Math.max(input.min, Math.round(Number(e.target.value) || input.min)),
-                          );
-                          setRawNum(input.key, value);
-                        }}
+                        onChange={e => editCount(input.spec, e.target.value)}
                       />
                     </label>
                     {key === 'trinity' && (
@@ -1218,11 +1175,10 @@ export function ConfigTab() {
                   <input
                     type="number"
                     min={0}
-                    max={100}
-                    value={cfg.rage ?? 0}
-                    onChange={(e) =>
-                      updateConfig({ rage: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })
-                    }
+                    max={numeric.rage.uiMax}
+                    value={numeric.rage.storedValue(cfg) ?? ''}
+                    placeholder={raw.useRage ? uiText(locale, '自动', 'Auto', '自動') : '0'}
+                    onChange={e => editCount(numeric.rage, e.target.value)}
                     className="pob-input rounded w-16 shrink-0 px-2 py-1 text-center font-mono"
                   />
                 </label>
@@ -1940,11 +1896,10 @@ export function ConfigTab() {
                 <input
                   type="number"
                   min={0}
-                  max={50}
-                  value={Number(raw.multiplierCombo ?? 0)}
-                  onChange={(e) =>
-                    setRawNum('multiplierCombo', Math.max(0, Math.min(50, Number(e.target.value) || 0)))
-                  }
+                  max={poe2.combo.uiMax}
+                  value={poe2.combo.storedValue(cfg) ?? ''}
+                  placeholder="0"
+                  onChange={e => editCount(poe2.combo, e.target.value)}
                   className="pob-input rounded w-16 shrink-0 px-2 py-1 text-center font-mono"
                 />
               </label>
@@ -2003,35 +1958,38 @@ export function ConfigTab() {
                   className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
               </label>
             )}
-            {build.game === 'poe2' && isVisible('multiplierLifeSpentRecently') && (
-              <label className="flex min-w-0 items-center justify-between gap-2">
-                <span className="min-w-0 break-words">{controlLabel('multiplierLifeSpentRecently')}</span>
-                <input type="number" min={0} max={100000} step={1} data-testid="config-poe2-life-spent-recently"
-                  value={nonNegativeInteger(raw.multiplierLifeSpentRecently ?? 0)}
-                  onChange={e => setRawNum('multiplierLifeSpentRecently', Math.min(100000, nonNegativeInteger(e.target.value)))}
-                  className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
+            {isVisible(numeric.bloodCharges.canonicalRawKey) && (
+              <label className="flex min-w-0 items-center gap-2">
+                <input type="checkbox" data-testid="config-useBloodCharges"
+                  checked={raw.useBloodCharges !== false}
+                  onChange={e => setRawBool(numeric.bloodCharges.enabledKey, e.target.checked)} />
+                {uiText(locale, '使用赤炼球', 'Use blood charges', '使用血腥球')}
               </label>
             )}
-            {build.game === 'poe2' && isVisible('multiplierPiercedCount') && (
-              <label className="flex min-w-0 items-center justify-between gap-2">
-                <span className="min-w-0 break-words">{controlLabel('multiplierPiercedCount')}</span>
-                <input type="number" min={0} max={50} step={1} data-testid="config-poe2-pierced-count"
-                  value={nonNegativeInteger(raw.skillPierceCount ?? raw.multiplierPiercedCount ?? raw.multiplierEnemyPiercedCount ?? 0)}
-                  onChange={e => {
-                    const next = Math.min(50, nonNegativeInteger(e.target.value));
-                    transformBuild(cur => {
-                      const nextRaw: NonNullable<BuildConfig['rawInputs']> = {
-                        ...cur.config.rawInputs,
-                        skillPierceCount: next,
-                      };
-                      delete nextRaw.multiplierPiercedCount;
-                      delete nextRaw.multiplierEnemyPiercedCount;
-                      return { ...cur, config: { ...cur.config, rawInputs: nextRaw } };
-                    });
-                  }}
+            {additionalNumericControls(build.game).map(([spec]) => isVisible(spec.canonicalRawKey) && (
+              <label key={spec.id} className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{controlLabel(spec.canonicalRawKey)}</span>
+                <input type="number" min={spec.min} max={spec.defaultToActorMaximum ? undefined : spec.uiMax}
+                  step={1} data-testid={`config-${spec.canonicalRawKey}`}
+                  disabled={spec.enabledKey !== undefined && raw[spec.enabledKey] === false}
+                  placeholder={spec.defaultToActorMaximum ? uiText(locale, '自动', 'Auto', '自動') : String(spec.defaultValue)}
+                  value={spec.storedValue(cfg) ?? ''}
+                  onChange={e => editCount(spec, e.target.value)}
                   className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
               </label>
-            )}
+            ))}
+            {([
+              [numeric.lifeSpentRecently, 'multiplierLifeSpentRecently', 'life-spent-recently'],
+              [numeric.skillPierceCount, 'multiplierPiercedCount', 'pierced-count'],
+            ] as const).map(([spec, key, id]) => isVisible(key) && (
+              <label key={key} className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{controlLabel(key)}</span>
+                <input type="number" min={spec.min} max={spec.uiMax} step={1} data-testid={`config-${build.game}-${id}`}
+                  value={spec.storedValue(cfg) ?? ''} placeholder="0"
+                  onChange={e => editCount(spec, e.target.value)}
+                  className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
+              </label>
+            ))}
             {build.game === 'poe2' && isVisible('decayInflictedPerSecond') && (
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{uiText(locale, '额外每秒施加腐朽', 'Additional Decay inflicted /s', '額外每秒施加腐朽')}</span>
@@ -2088,38 +2046,17 @@ export function ConfigTab() {
                   className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
               </label>
             )}
-            {([
-              ['multiplierSacrificialFlame', 50],
-              ['multiplierSatiated', 10],
-              ['multiplierEnemyFrozenPast8s', 50],
-            ] as const).filter(([key]) => isVisible(key)).map(([key, max]) => (
-              <label key={key} className="flex min-w-0 items-center justify-between gap-2">
-                <span className="min-w-0 break-words">{controlLabel(key)}</span>
-                <input type="number" min={0} max={max} step={1} data-testid={`config-${key}`}
-                  placeholder={String(poe2ConfigCounts[key].fallback)}
-                  value={readConfigCount(raw[key]) ?? ''}
-                  onChange={e => {
-                    const count = readConfigCount(e.target.value);
-                    setRawCount(key, count === undefined ? undefined : Math.min(max, Math.trunc(count)));
-                  }}
+            {[poe2.sacrificialFlame, poe2.satiated, poe2.enemyFrozenPast8s, poe2.leviathanScale]
+              .map(spec => isVisible(spec.canonicalRawKey) && (
+              <label key={spec.id} className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{controlLabel(spec.canonicalRawKey)}</span>
+                <input type="number" min={spec.min} max={spec.uiMax} step={1} data-testid={`config-${spec.canonicalRawKey}`}
+                  placeholder={String(spec.defaultValue)}
+                  value={spec.storedValue(cfg) ?? ''}
+                  onChange={e => editCount(spec, Number(e.target.value) < 0 ? '' : e.target.value)}
                   className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
               </label>
             ))}
-            {build.game === 'poe2' && isVisible('multiplierLeviathanScale') && (
-              <label className="flex min-w-0 items-center justify-between gap-2">
-                <span className="min-w-0 break-words">{uiText(locale, '利维坦鳞片层数', '# of Leviathan Scales', '利維坦鱗片層數')}</span>
-                <input type="number" min={0} max={10} step={1} data-testid="config-multiplierLeviathanScale"
-                  placeholder="10"
-                  value={raw.multiplierLeviathanScale !== undefined ? Math.min(10, nonNegativeInteger(raw.multiplierLeviathanScale)) : ''}
-                  onChange={e => {
-                    const next = { ...raw };
-                    if (e.target.value === '') delete next.multiplierLeviathanScale;
-                    else next.multiplierLeviathanScale = Math.min(10, nonNegativeInteger(e.target.value));
-                    updateConfig({ rawInputs: next });
-                  }}
-                  className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
-              </label>
-            )}
             {build.game === 'poe2' && isVisible('multiplierDarkWhisper') && (
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{uiText(locale, '暗影低语层数', '# of Dark Whispers', '暗影低語層數')}</span>
@@ -2240,16 +2177,9 @@ export function ConfigTab() {
                 <input
                   type="number"
                   min={0}
-                  max={build.game === 'poe2' ? 10 : 15}
-                  value={cfg.witheredStacks ?? 0}
-                  onChange={(e) =>
-                    updateConfig({
-                      witheredStacks: Math.max(
-                        0,
-                        Math.min(build.game === 'poe2' ? 10 : 15, Number(e.target.value) || 0),
-                      ),
-                    })
-                  }
+                  max={numeric.witheredStacks.uiMax}
+                  value={numeric.witheredStacks.storedValue(cfg) ?? ''} placeholder="0"
+                  onChange={e => editCount(numeric.witheredStacks, e.target.value)}
                   className="pob-input rounded w-16 shrink-0 px-2 py-1 text-center font-mono"
                 />
               </label>
@@ -2263,9 +2193,8 @@ export function ConfigTab() {
                 <input type="number" min={0} max={10} step={1}
                   data-testid="config-witheredStacksFromYou"
                   placeholder={uiText(locale, '全部', 'All', '全部')}
-                  value={cfg.witheredStacksFromYou === undefined ? '' : Math.min(10, nonNegativeInteger(cfg.witheredStacksFromYou))}
-                  onChange={e => updateConfig({ witheredStacksFromYou: e.target.value === ''
-                    ? undefined : Math.min(10, nonNegativeInteger(e.target.value)) })}
+                  value={poe2.witheredStacksFromYou.storedValue(cfg) ?? ''}
+                  onChange={e => editCount(poe2.witheredStacksFromYou, e.target.value)}
                   className="pob-input rounded w-16 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
               </label>
             )}

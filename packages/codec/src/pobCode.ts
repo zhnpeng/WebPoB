@@ -26,7 +26,8 @@ import {
   toSimplifiedZh,
 } from '@webpob/i18n';
 import {
-  CONFIG_NUMERIC_FIELDS,
+  getConfigNumericFieldsForContext,
+  getOwnedRawConfigKeys,
   KeywordFlag,
   ModFlag,
   POE1_NESTED_EXPANSION_SOCKET_IDS,
@@ -531,14 +532,7 @@ function appendPartyMods(lines: string[], mods: readonly Mod[]): void {
   lines.push('    </ImportedBuffs>', '  </Party>');
 }
 
-const NUMERIC_CONFIG_KEYS = new Set(CONFIG_NUMERIC_FIELDS.flatMap(spec => spec.rawAliases));
 const POE2_COUNT_PLACEHOLDERS = ['demonFormStacks', 'multiplierSacrificialFlame'] as const;
-const POE2_RAW_COUNT_INPUTS = new Set<string>([
-  ...POE2_COUNT_PLACEHOLDERS,
-  'multiplierSatiated',
-  'multiplierEnemyFrozenPast8s',
-]);
-
 /** Serializes a build into official Path of Building XML for its game. */
 export function buildToPobXml(build: Build): string {
   const rootTag = build.game === 'poe2' ? 'PathOfBuilding2' : 'PathOfBuilding';
@@ -1277,6 +1271,7 @@ export function buildToPobXml(build: Build): string {
   const setStr = (name: string, value: string) => configInputs.set(name, { kind: 'string', value });
 
   // Canonical BuildConfig keys (owned by typed fields above rawInputs so UI/config mutations always win).
+  const numericContext = { game: build.game, treeVersion: build.tree?.treeVersion };
   const CANONICAL_CONFIG_KEYS = new Set<string>([
     'decayInflictedPerSecond',
     'adhesiveGrenadesStationary',
@@ -1315,13 +1310,10 @@ export function buildToPobXml(build: Build): string {
     'conditionEnemyUnnerved',
     'conditionEnemyBlinded',
     'conditionEnemyTaunted',
-    'multiplierWitheredStackCount',
-    'witheredStacksFromYou',
-    ...NUMERIC_CONFIG_KEYS,
+    ...getOwnedRawConfigKeys(numericContext),
     'conditionEnemyFireExposure',
     'conditionEnemyColdExposure',
     'conditionEnemyLightningExposure',
-    'multiplierRage',
     'buffFortification',
     'overrideFortification',
     'activeGuardSkill',
@@ -1423,16 +1415,13 @@ export function buildToPobXml(build: Build): string {
       setNum(key, cfg[field]);
     }
   }
-  if (cfg.witheredStacks) setNum('multiplierWitheredStackCount', cfg.witheredStacks);
-  if (typeof cfg.witheredStacksFromYou === 'number') setNum('witheredStacksFromYou', cfg.witheredStacksFromYou);
-  for (const spec of CONFIG_NUMERIC_FIELDS) {
-    const input = spec.serializeXmlValue(cfg, { game: build.game, treeVersion: build.tree?.treeVersion });
+  for (const spec of getConfigNumericFieldsForContext(numericContext)) {
+    const input = spec.serializeXmlValue(cfg, numericContext);
     if (input) setNum(input.key, input.value);
   }
   if (cfg.enemyFireExposure) setBool('conditionEnemyFireExposure', true);
   if (cfg.enemyColdExposure) setBool('conditionEnemyColdExposure', true);
   if (cfg.enemyLightningExposure) setBool('conditionEnemyLightningExposure', true);
-  if (cfg.rage && cfg.rage > 0) setNum('multiplierRage', cfg.rage);
   if (cfg.fortified) {
     setBool('buffFortification', true);
     if (cfg.fortificationStacks !== undefined && cfg.fortificationStacks !== 20) {
@@ -1492,20 +1481,7 @@ export function buildToPobXml(build: Build): string {
         setNum('conditionStationary', cfg.rawInputs.multiplierStationarySeconds as number);
         continue;
       }
-      if (
-        (key === 'multiplierPiercedCount' || key === 'multiplierEnemyPiercedCount') &&
-        typeof value === 'number' &&
-        Number.isFinite(value)
-      ) {
-        if (cfg.rawInputs.skillPierceCount === undefined) {
-          setNum('skillPierceCount', value);
-        }
-        continue;
-      }
-      if (poe2 && POE2_RAW_COUNT_INPUTS.has(key)) {
-        const count = typeof value === 'number' || (typeof value === 'string' && value.trim()) ? Number(value) : NaN;
-        if (count >= 0) setNum(key, count);
-      } else if (typeof value === 'boolean') {
+      if (typeof value === 'boolean') {
         setBool(key, value);
       } else if (typeof value === 'number' && Number.isFinite(value)) {
         setNum(key, value);
@@ -3172,7 +3148,7 @@ export function xmlToBuild(xml: string): Build {
           rawInputs.buffAdrenaline = true;
         }
       } else if (attrs.number !== undefined) {
-        const parsedNum = NUMERIC_CONFIG_KEYS.has(key) && !attrs.number.trim() ? NaN : Number(attrs.number);
+        const parsedNum = Number(attrs.number);
         if (Number.isFinite(parsedNum)) {
           if (key === 'conditionStationary') {
             // PoB 1 ConfigOptions.lua:158-170: numeric conditionStationary sets both StationarySeconds & Condition:Stationary
@@ -3364,14 +3340,9 @@ export function xmlToBuild(xml: string): Build {
     if (game === 'poe2' && key === 'multiplierValour' && attrs.number) config.valour = Number(attrs.number);
     if (game === 'poe2' && key === 'multiplierGlory' && attrs.number) config.glory = Number(attrs.number);
     if (game === 'poe2' && key === 'multiplierDarkness' && attrs.number) config.darkness = Number(attrs.number);
-    if (key === 'multiplierWitheredStackCount' && attrs.number) config.witheredStacks = Number(attrs.number);
-    if (game === 'poe2' && key === 'witheredStacksFromYou' && attrs.number?.trim() && Number.isFinite(Number(attrs.number))) {
-      config.witheredStacksFromYou = Math.max(0, Math.min(10, Math.trunc(Number(attrs.number))));
-    }
     if (key === 'conditionEnemyFireExposure' && attrs.boolean) config.enemyFireExposure = attrs.boolean === 'true';
     if (key === 'conditionEnemyColdExposure' && attrs.boolean) config.enemyColdExposure = attrs.boolean === 'true';
     if (key === 'conditionEnemyLightningExposure' && attrs.boolean) config.enemyLightningExposure = attrs.boolean === 'true';
-    if (key === 'multiplierRage' && attrs.number) config.rage = Number(attrs.number);
     if (game === 'poe1' && key === 'buffFortification' && attrs.boolean) config.fortified = attrs.boolean === 'true';
     if (game === 'poe1' && key === 'overrideFortification' && attrs.number) config.fortificationStacks = Number(attrs.number);
     if (game === 'poe1' && key === 'activeGuardSkill' && attrs.string) {
@@ -3410,20 +3381,20 @@ export function xmlToBuild(xml: string): Build {
     }
     if (config.reservedNightguard !== undefined) delete rawInputs.reservedDarkness;
   }
-  // Consume all aliases once, then restore only canonical inputs supported by this build.
+  // Old trees intentionally drop disabled fields. Other games' inputs remain opaque.
+  const numericContext = { game, treeVersion: activeTreeSpec.treeVersion };
   const numericInputs: NonNullable<BuildConfig['rawInputs']> = {};
-  for (const key of NUMERIC_CONFIG_KEYS) {
+  for (const key of getOwnedRawConfigKeys(numericContext)) {
     if (rawInputs[key] === undefined) continue;
     numericInputs[key] = rawInputs[key];
     delete rawInputs[key];
   }
-  for (const spec of CONFIG_NUMERIC_FIELDS) {
-    const context = { game, treeVersion: activeTreeSpec.treeVersion };
-    const value = spec.storedValue({ rawInputs: numericInputs }, context);
+  for (const spec of getConfigNumericFieldsForContext(numericContext)) {
+    const value = spec.storedValue({ rawInputs: numericInputs }, numericContext);
     if (value === undefined) continue;
-    const patch = spec.writeEdit(config, value, context);
-    if (patch.rawInputs) Object.assign(rawInputs, patch.rawInputs);
-    else Object.assign(config, patch);
+    const { rawInputs: rawPatch, ...typedPatch } = spec.writeEdit(config, value, numericContext);
+    Object.assign(rawInputs, rawPatch);
+    Object.assign(config, typedPatch);
   }
   const customModifierBlocks = extractCustomModifierBlocks(activeConfigXml);
   const customModParts: string[] = [];

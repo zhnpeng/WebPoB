@@ -25,6 +25,11 @@ describe("reference combat configuration audit", () => {
     const reference = { ...current, rawInputs: Object.fromEntries(controls.map(([key, value]) => [key, value])) };
     const rows = diffBuildConfigs(current, reference, "poe2", locale);
     for (const [key, , labels] of controls) {
+      if (key === "multiplierPiercedCount") {
+        expect(rows.some(row => row.id === "rawInputs.multiplierPiercedCount")).toBe(false);
+        expect(rows.find(row => row.id === "rawInputs.skillPierceCount")?.referenceText).toBe("4");
+        continue;
+      }
       const id = "rawInputs." + key;
       expect(rows.find(row => row.id === id), id).toMatchObject({
         label: prefix + " · " + labels[labelIndex],
@@ -144,6 +149,39 @@ describe("reference combat configuration audit", () => {
       expect(rows.find(row => row.id === "stance")?.referenceText)
         .toBe(locale === "en" ? "Blood" : locale === "zh-CN" ? "鲜血" : "鮮血");
     }
+  });
+});
+
+describe("numeric configuration comparison", () => {
+  const base = createDefaultConfig();
+  it.each([["en", "Auto (max)"], ["zh-CN", "自动（随上限）"], ["zh-TW", "自動（隨上限）"]] as const)(
+    "distinguishes automatic caps from numeric overrides in %s", (locale, auto) => {
+      for (const game of ["poe1", "poe2"] as const) {
+        const rawInputs = { multiplierBloodCharges: 5, useBloodCharges: false };
+        const rows = diffBuildConfigs(base, { ...base, rawInputs }, game, locale);
+        expect(rows.find(row => row.id === "rawInputs.overrideBloodCharges")).toMatchObject({
+          currentText: auto, referenceText: "5", changed: true,
+        });
+      }
+    });
+
+  it.each(["poe1", "poe2"] as const)("copies shared overrides to %s without using the target cap", game => {
+    const rawInputs = { multiplierBloodCharges: 9, useBloodCharges: false, multiplierRage: 8, unrelated: true };
+    const copy = buildSafeReferenceConfigPatch(base, { ...base, rawInputs, rage: 0 }, game,
+      { referenceGame: game === "poe1" ? "poe2" : "poe1" });
+    if (!copy.ok) throw new Error("Expected a valid patch");
+    expect(copy.patch.rawInputs).toEqual({ overrideBloodCharges: 9, useBloodCharges: false, unrelated: true });
+    expect(copy.patch.rage).toBe(0);
+    expect(diffBuildConfigs(base, copy.patch, game, "en").find(row => row.id === "rage")).toMatchObject({
+      currentText: "Auto (max)", referenceText: "0", changed: true,
+    });
+  });
+
+  it("distinguishes inherited Withered stacks from explicit zero", () => {
+    const rows = diffBuildConfigs(base, { ...base, witheredStacksFromYou: 0 }, "poe2", "en");
+    expect(rows.find(row => row.id === "witheredStacksFromYou")).toMatchObject({
+      currentText: "Auto", referenceText: "0", changed: true,
+    });
   });
 });
 

@@ -1,4 +1,5 @@
 import {
+  CONFIG_FIELDS, type ConfigNumericFieldSpec,
   FESTERING_WOUNDS_CONFIG_SPEC, POE2_TRINITY_RESONANCE_CONFIG_SPEC,
   getAllWeaponSetNodeIds, getWeaponSetNodeIds,
 } from '@webpob/core';
@@ -76,18 +77,38 @@ export interface AnalyzeConfigRelevanceOptions {
   spiritRows?: readonly SpiritSkillRow[];
 }
 
-export function readConfigCount(value: unknown): number | undefined {
-  if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return undefined;
-  const count = Number(value);
-  return Number.isFinite(count) && count >= 0 ? count : undefined;
+const poe2 = CONFIG_FIELDS.poe2;
+
+function countControl(spec: ConfigNumericFieldSpec) {
+  const { zhCn, en, zhTw } = spec.labels;
+  return { spec, fallback: spec.defaultValue, label: [zhCn, en, zhTw] as const };
 }
 
 export const poe2ConfigCounts = {
-  demonFormStacks: { fallback: 10, label: ['走火入魔层数', 'Demon Form Stacks', '走火入魔層數'] },
-  multiplierSacrificialFlame: { fallback: 3, label: ['献祭之焰层数', '# of Sacrificial Flames', '獻祭之焰層數'] },
-  multiplierSatiated: { fallback: 0, label: ['饱足层数', 'Satiated Stacks', '飽足層數'] },
-  multiplierEnemyFrozenPast8s: { fallback: 0, label: ['过去 8 秒内冰冻敌人数', '# of Enemies Frozen in past 8s', '過去 8 秒內冰凍敵人數'] },
+  demonFormStacks: countControl(poe2.demonFormStacks),
+  multiplierSacrificialFlame: countControl(poe2.sacrificialFlame),
+  multiplierSatiated: countControl(poe2.satiated),
+  multiplierEnemyFrozenPast8s: countControl(poe2.enemyFrozenPast8s),
 } as const;
+
+export function additionalNumericControls(game: GameId): readonly (readonly [ConfigNumericFieldSpec, RegExp])[] {
+  const shared = CONFIG_FIELDS[game];
+  const first = CONFIG_FIELDS.poe1;
+  return [
+    [shared.bloodCharges, /blood charge|vaal reap|赤炼球|血腥球|收割/],
+    [shared.bannerValour, /banner|valour|[战戰]旗|[勇英]武/],
+    [shared.skillChainCount, /chain(?:ing|ed)?\b|[连連][锁鎖]/],
+    [shared.skillForkCount, /fork|分裂/],
+    [shared.enemyPresenceSeconds, /in your presence|presence seconds|在[场場]|存在[范範][围圍]/],
+    ...game === 'poe1' ? [
+      [first.trinityResonance, /trinity|三位一[体體]/],
+      [first.unholyResonance, /unholy trinity|邪[恶惡]共[鸣鳴]/],
+      [first.steelShardConsumed, /steel shard|[钢鋼][铁鐵]碎片/],
+      [first.intensity, /intensify|intensity|crackling lance|[强強]度/],
+      [first.cruelty, /cruelty|[残殘]暴/],
+    ] as const : [[poe2.purpleFlameStacks, /purple flame|紫焰/]] as const,
+  ];
+}
 
 export const configOptions = {
   elementalconflux: [
@@ -633,6 +654,12 @@ export function analyzeConfigRelevance(
   const searchQuery = options?.searchQuery ?? '';
   const cfg = build.config;
   const raw = cfg.rawInputs ?? {};
+  const numeric = CONFIG_FIELDS[build.game];
+  const customized = (spec: ConfigNumericFieldSpec) => {
+    const value = spec.storedValue(cfg);
+    return (value !== undefined && (spec.defaultToActorMaximum || spec.inherited || value !== spec.defaultValue))
+      || (spec.enabledKey !== undefined && raw[spec.enabledKey] !== undefined);
+  };
   const sig = extractBuildSignals(build, calc);
   const spiritRows = options?.spiritRows ?? buildSpiritSkillRows(build, calc);
   const martial = martialArtistControls(build);
@@ -675,6 +702,15 @@ export function analyzeConfigRelevance(
     });
   };
 
+  for (const [spec, signal] of additionalNumericControls(build.game)) {
+    const { zhCn, en, zhTw } = spec.labels;
+    pushControl({
+      id: spec.canonicalRawKey, section: 'buffsAndAilments', game: spec.game,
+      labelZhCn: zhCn, labelEn: en, labelZhTw: zhTw, keywords: spec.rawAliases,
+      mechanicallyRelevant: signal.test(sig.corpus), isCustomized: customized(spec),
+    });
+  }
+
   // 1. PoE 2 Spirit & Charge Skill Rows
   if (build.game === 'poe2') {
     for (const row of spiritRows) {
@@ -699,10 +735,10 @@ export function analyzeConfigRelevance(
           ...(row.specialKey === 'scavengedplating' || row.specialKey === 'demonform' ? ['层数', '層數', 'Stacks'] : []),
         ],
         mechanicallyRelevant: true,
-        isCustomized: row.active || (row.specialKey === 'trinity' &&
-          POE2_TRINITY_RESONANCE_CONFIG_SPEC.resolve(cfg).value !== POE2_TRINITY_RESONANCE_CONFIG_SPEC.defaultValue) ||
-          (row.specialKey === 'demonform' &&
-          (readConfigCount(raw.demonFormStacks) ?? poe2ConfigCounts.demonFormStacks.fallback) !== poe2ConfigCounts.demonFormStacks.fallback),
+        isCustomized: row.active || (row.specialKey === 'trinity' && customized(poe2.trinityResonance)) ||
+          (row.specialKey === 'demonform' && customized(poe2.demonFormStacks)) ||
+          (row.specialKey === 'winddancer' && customized(poe2.windDancerStacks)) ||
+          (row.specialKey === 'scavengedplating' && customized(poe2.scavengedPlatingStacks)),
       });
     }
   }
@@ -845,7 +881,7 @@ export function analyzeConfigRelevance(
     mechanicallyRelevant:
       (sig.isAttack || sig.hasAnyAttackSkill) &&
       /\brage\b|\bberserk\b|berserker|kaom's spirit|chainbreaker|warlord's mark|怒火|盛怒/.test(sig.corpus),
-    isCustomized: (cfg.rage ?? 0) > 0,
+    isCustomized: customized(numeric.rage),
   });
 
   pushControl({
@@ -1351,7 +1387,7 @@ export function analyzeConfigRelevance(
     labelZhTw: '連擊數（長杖 / 武術連擊）',
     keywords: ['Martial Skills', 'combo', 'tempest bell', 'quarterstaff', 'monk', '连击', '連擊'],
     mechanicallyRelevant: /\bcombo\b|tempest bell|culmination|连击|連擊/.test(sig.corpus),
-    isCustomized: Number(raw.multiplierCombo ?? 0) > 0,
+    isCustomized: customized(poe2.combo),
   });
 
   pushControl({
@@ -1399,7 +1435,7 @@ export function analyzeConfigRelevance(
       sig.dealsDamage.Chaos || sig.hasPoison ||
       (build.game === 'poe2' && (sig.hasIgnite || sig.hasBleed)) ||
       /\bwither|occultist|pathfinder|凋零|枯萎/.test(sig.corpus),
-    isCustomized: (cfg.witheredStacks ?? 0) > 0,
+    isCustomized: customized(numeric.witheredStacks),
   });
 
   pushControl({
@@ -1411,7 +1447,7 @@ export function analyzeConfigRelevance(
     labelZhTw: '由你施加的凋零層數',
     keywords: ['withered', 'WitheredAppliesToChaosHits', 'Withering Disintegration', '凋零'],
     mechanicallyRelevant: /witheredappliestochaoshits|withering disintegration|withered you inflict.*chaos hit|你施加的凋零.*混[沌浊濁].*击|你施加的凋零.*混沌.*擊/.test(sig.corpus),
-    isCustomized: cfg.witheredStacksFromYou !== undefined,
+    isCustomized: customized(poe2.witheredStacksFromYou),
   });
 
   if (supportsFesteringWounds(build.game, build.tree?.treeVersion)) {
@@ -1579,18 +1615,18 @@ export function analyzeConfigRelevance(
   });
 
   pushControl({
-    id: 'multiplierLifeSpentRecently', section: 'buffsAndAilments', game: 'poe2',
+    id: 'multiplierLifeSpentRecently', section: 'buffsAndAilments',
     labelEn: 'Life Spent Recently (past 4s)', labelZhCn: '近期消耗的生命（过去 4 秒）', labelZhTw: '近期消耗的生命（過去 4 秒）',
     keywords: ['LifeSpentRecently', 'life spent', 'sacrifice of blood', 'tecrod', 'undying hate', '鲜血牺牲', '鮮血犧牲', '特克罗德', '泰克羅德', '消耗生命', '不朽之恨'],
     mechanicallyRelevant: /life\s+spent\s+(?:recently|in\s+the\s+past\s+\d+\s+seconds?)|sacrifice\s+of\s+blood|tecrod|鲜血牺牲|鮮血犧牲|(?:近期|过去\s*\d+\s*秒|過去\s*\d+\s*秒)[^\n]*消耗[^\n]*生命/i.test(sig.corpus),
-    isCustomized: Number(raw.multiplierLifeSpentRecently ?? 0) > 0,
+    isCustomized: customized(numeric.lifeSpentRecently),
   });
   pushControl({
-    id: 'multiplierPiercedCount', section: 'buffsAndAilments', game: 'poe2',
+    id: 'multiplierPiercedCount', section: 'buffsAndAilments',
     labelEn: '# of Pierced Enemies', labelZhCn: '投射物已穿透敌人数', labelZhTw: '投射物已穿透敵人數',
     keywords: ['skillPierceCount', 'PiercedCount', 'pierce', 'pierced', 'drillneck', 'times pierced', '穿透', '穿透敌人', '穿透敵人', '穿透次数', '穿透次數', '穿心'],
     mechanicallyRelevant: /(?:for\s+each|per)\s+(?:pierced\s+enemy|enemy\s+pierced|time\s+they(?:'ve|\s+have)\s+pierced)|piercedcount|\bpierce\s+(?:i|iii|1|3)\b|穿透后|穿透後|每穿透|每次穿透|穿透敌人数|穿透敵人數|穿透次数|穿透次數/i.test(sig.corpus),
-    isCustomized: Number(raw.skillPierceCount ?? raw.multiplierPiercedCount ?? raw.multiplierEnemyPiercedCount ?? 0) > 0,
+    isCustomized: customized(numeric.skillPierceCount),
   });
   pushControl({
     id: 'enemyPinned', section: 'buffsAndAilments', game: 'poe2',
@@ -1663,7 +1699,7 @@ export function analyzeConfigRelevance(
     keywords: ['sacrificial flame', 'infernal step', 'oro', '献祭之焰', '地狱阔步', '歐羅', '欧罗'],
     mechanicallyRelevant: (calc?.offence.selfHitDamageTaken ?? 0) > 0 ||
       /sacrificial\s*flame|infernal\s*step|oro'?s\s*sacrifice|献祭之焰|地狱阔步|煉獄步伐/.test(sig.corpus),
-    isCustomized: (readConfigCount(raw.multiplierSacrificialFlame) ?? poe2ConfigCounts.multiplierSacrificialFlame.fallback) !== poe2ConfigCounts.multiplierSacrificialFlame.fallback,
+    isCustomized: customized(poe2.sacrificialFlame),
   });
   for (const [id, keywords, source] of [
     ['multiplierSatiated', ['Satiated', 'Sanguine Rite', 'Vampiric Embrace', '饱足', '飽足', '鲜血仪式', '鮮血儀式', '吸血之拥', '吸血之擁'],
@@ -1671,11 +1707,11 @@ export function analyzeConfigRelevance(
     ['multiplierEnemyFrozenPast8s', ['EnemyFrozenPast8s', "per Enemy you've Frozen in the past 8 seconds", 'Blessing of the Moon', '月之赐福', '月之賜福'],
       /enemyfrozenpast8s|frozen\s+in\s+the\s+past\s+8\s+seconds|blessing\s+of\s+the\s+moon|月之[赐賜]福|[过過]去\s*8\s*秒[内內].*冰[冻凍]/],
   ] as const) {
-    const { label: [labelZhCn, labelEn, labelZhTw], fallback } = poe2ConfigCounts[id];
+    const { label: [labelZhCn, labelEn, labelZhTw], spec } = poe2ConfigCounts[id];
     pushControl({
       id, section: 'buffsAndAilments', game: 'poe2', labelEn, labelZhCn, labelZhTw, keywords,
       mechanicallyRelevant: source.test(sig.corpus),
-      isCustomized: (readConfigCount(raw[id]) ?? fallback) !== fallback,
+      isCustomized: customized(spec),
     });
   }
   pushControl({
@@ -1683,7 +1719,7 @@ export function analyzeConfigRelevance(
     labelEn: '# of Leviathan Scales', labelZhCn: '利维坦鳞片层数', labelZhTw: '利維坦鱗片層數',
     keywords: ['leviathan', 'scale', '利维坦', '利維坦'],
     mechanicallyRelevant: /leviathan\s*scale|利维坦|利維坦/.test(sig.corpus),
-    isCustomized: raw.multiplierLeviathanScale !== undefined && Number(raw.multiplierLeviathanScale) !== 10,
+    isCustomized: customized(poe2.leviathanScale),
   });
   pushControl({
     id: 'multiplierDarkWhisper', section: 'buffsAndAilments', game: 'poe2',

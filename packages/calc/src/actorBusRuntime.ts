@@ -1,7 +1,7 @@
 /** Actor ModDB routing and canonical compiled gem modifier injection. */
 import { KeywordFlag, ModFlag, type GameId, type Mod, type ModTag } from '@webpob/core';
 import { clamp, type ActorTarget, type CompiledGemMod } from './actorRuntimeTypes.js';
-import { ModDB } from './modDb.js';
+import { MECHANIC_SOURCE, ModDB } from './modDb.js';
 import { applyPoe2FesteringWoundsToEnemyDb } from './poe2/festeringWoundsPoe2.js';
 
 export { applyPoe2FesteringWoundsToEnemyDb as applyFesteringWoundsToEnemyDb };
@@ -643,13 +643,13 @@ export function applyEnemyDebuffsToEnemyDb(enemyDb: ModDB, cfg: EnemyDebuffConfi
     enemyDb.addMod({ name: 'LightningResist', type: 'BASE', value: exposurePenalty, flags: 0, keywordFlags: 0, source: 'Lightning Exposure' });
   }
   if (cfg.enemyCoveredInAsh) {
-    if (game === 'poe2') {
-      enemyDb.setCondition('CoveredInAsh', true);
-      if (!enemyDb.calcStat('SelfIgniteChance').sources.some(mod => mod.source === 'Covered in Ash')) {
-        enemyDb.addMod({ name: 'SelfIgniteChance', type: 'INC', value: 100, flags: 0, keywordFlags: 0, source: 'Covered in Ash' });
-      }
-    } else {
-      enemyDb.addMod({ name: 'FireDamageTaken', type: 'INC', value: 20, flags: 0, keywordFlags: 0, source: 'Covered in Ash' });
+    if (game === 'poe2') enemyDb.setCondition('CoveredInAsh', true);
+    const name = game === 'poe2' ? 'SelfIgniteChance' : 'FireDamageTaken';
+    const sourceId = MECHANIC_SOURCE.coveredInAsh;
+    if (!enemyDb.calcStat(name).sources.some(mod => mod.type === 'INC' &&
+        (mod.sourceId === undefined ? mod.source === 'Covered in Ash' : mod.sourceId === sourceId))) {
+      enemyDb.addMod({ name, type: 'INC', value: game === 'poe2' ? 100 : 20, flags: 0, keywordFlags: 0,
+        source: 'Covered in Ash', sourceId });
     }
   }
   if (cfg.enemyCoveredInFrost) {
@@ -779,6 +779,7 @@ export function coalesceSameGemQualityMoreMod(targetDb: ModDB, mod: Mod): boolea
     for (let i = 0; i < bucket.length; i++) {
       const existing = bucket[i]!;
       if (existing.type !== 'MORE' || typeof existing.value !== 'number' || !Number.isInteger(existing.value)) continue;
+      if (existing.sourceId !== mod.sourceId) continue;
       if (existing.flags !== mod.flags || existing.keywordFlags !== mod.keywordFlags) continue;
       if ((existing.condition ?? '') !== modCond) continue;
       const existingSrc = existing.source ?? '';
@@ -824,6 +825,10 @@ export function injectCompiledGemMods(
   let minionCount = 0;
 
   for (const cm of compiledMods) {
+    // Reservation already combines Conflux level and quality and divides the average by three.
+    // The compact gem omits the inverted multiplier flag, so replaying it would multiply twice.
+    if (opts.game === 'poe2' && opts.effectMultiplier !== undefined && cm.target === 'player' && cm.type === 'MORE' &&
+        cm.tags?.some(tag => tag.type === 'Multiplier' && /^ElementalConflux(?:Fire|Cold|Lightning)Effect$/.test(tag.var))) continue;
     let val = cm.value;
     if (
       mult !== 1 &&
@@ -846,7 +851,8 @@ export function injectCompiledGemMods(
       cm.target !== 'minion';
     if (isUnconditionalPlayerMod && cm.name.startsWith('Condition:') && cm.type === 'FLAG' && val === true) {
       skillDb.setCondition(cm.name.slice('Condition:'.length), true);
-    } else if (isUnconditionalPlayerMod && cm.name.startsWith('Multiplier:') && cm.type === 'BASE' && typeof val === 'number') {
+    } else if (isUnconditionalPlayerMod && cm.name !== 'Multiplier:IntensityLimit' &&
+        cm.name !== 'Multiplier:DemonFlameMaximum' && cm.name.startsWith('Multiplier:') && cm.type === 'BASE' && typeof val === 'number') {
       const multKey = cm.name.slice('Multiplier:'.length);
       skillDb.setMultiplier(multKey, val);
       if (multKey === 'WindDancerStacksLimit') {

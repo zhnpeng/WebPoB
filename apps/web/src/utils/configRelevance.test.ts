@@ -172,8 +172,41 @@ describe('Smart Config combat signals', () => {
     drillneckBuild.equipped['Weapon 2'] = 'quiver';
     expect(analyzeConfigRelevance(drillneckBuild, null, { relevantOnly: true }).byId.multiplierPiercedCount?.visible).toBe(true);
     const poe1 = analyzeConfigRelevance({ ...build, game: 'poe1' }, null, { relevantOnly: false });
-    for (const id of ['multiplierLifeSpentRecently', 'multiplierPiercedCount', 'enemyPinned', 'enemyDazed']) {
+    for (const id of ['multiplierLifeSpentRecently', 'multiplierPiercedCount']) {
+      expect(poe1.byId[id]).toMatchObject({ isCustomized: true, visible: true });
+    }
+    for (const id of ['enemyPinned', 'enemyDazed']) {
       expect(poe1.byId[id], id).toBeUndefined();
+    }
+  });
+});
+
+describe.each(['poe1', 'poe2'] as const)('%s numeric controls', game => {
+  it('shows a disabled Blood Charges override and retains it on re-enable', () => {
+    const build = createEmptyBuild(game);
+    build.config.rawInputs = { overrideBloodCharges: 9, useBloodCharges: false };
+    mockStore.build = build;
+    mockStore.calc = calculateBuild(build);
+    mockStore.locale = 'en';
+    let rendered: ReactNode;
+    function Probe() { rendered = ConfigTab(); return rendered; }
+    renderToStaticMarkup(createElement(Probe));
+    expect(findInputByTestId(rendered, 'config-overrideBloodCharges')).toMatchObject({ disabled: true, value: 9 });
+    const toggle = findInputByTestId(rendered, 'config-useBloodCharges')!;
+    expect(toggle.checked).toBe(false);
+    (toggle.onChange as (event: unknown) => void)({ target: { checked: true } });
+    const transform = mockStore.transformBuild.mock.lastCall![0] as (cur: Build) => Build;
+    expect(transform(build).config.rawInputs).toEqual({ overrideBloodCharges: 9, useBloodCharges: true });
+  });
+
+  it('detects stored overrides through aliases, including disabled or zero values', () => {
+    const build = createEmptyBuild(game);
+    build.config.rawInputs = { multiplierBloodCharges: 0, useBloodCharges: false, multiplierEnemyPiercedCount: 3,
+      multiplierEnemyPresenceSeconds: 6, multiplierValourStacks: 7, rageCount: 9, multiplierWitheredStackCount: 4 };
+    const { byId } = analyzeConfigRelevance(build);
+    for (const id of ['overrideBloodCharges', 'multiplierPiercedCount', 'enemyMultiplierEnemyPresenceSeconds',
+      'bannerValour', 'rage', 'witheredStacks']) {
+      expect(byId[id], id).toMatchObject({ isCustomized: true, visible: true });
     }
   });
 });

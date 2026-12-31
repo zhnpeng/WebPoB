@@ -1,3 +1,4 @@
+import { MECHANIC_SOURCE } from './modDb.js';
 import { applySelfCurses } from './poe2/itemCurses.js';
 import { collectPoe2ExposureEffects } from './poe2/exposure.js';
 /** Combat configuration, charge limits, Rage and late actor aliases. */
@@ -5,6 +6,7 @@ import type { BuildConfig, GemDefinition, GemInstance, SkillGroup, WeaponBaseSta
 import type { AuraAndWatchersEyeResult } from './clusterAndReservation.js';
 import { collectEquippedPoe2Charms, type ActiveCharmEvaluation, type ActiveFlaskEvaluation } from './equipmentAndFlasks.js';
 import {
+  CONFIG_FIELDS,
   FESTERING_WOUNDS_CONFIG_SPEC,
   POE1_BLOOD_CHARGES_CONFIG_SPEC,
   getBaseWeaponSlotName,
@@ -626,25 +628,34 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   } = input;
   publishCombinedAttributes(db);
   db.setStat('ItemQuality', Math.max(0, activeWeapons.main?.quality ?? 0));
-  const piercedCount = Number(
-    cfg.rawInputs?.skillPierceCount ??
-      cfg.rawInputs?.multiplierPiercedCount ??
-      cfg.rawInputs?.multiplierEnemyPiercedCount ??
-      0,
-  );
-  db.setStat('PiercedCount', Math.max(0, Number.isFinite(piercedCount) ? piercedCount : 0));
-  if (build.game === 'poe2') {
-    for (const [input, stat] of [['skillChainCount', 'ChainCount'], ['skillForkCount', 'ForkedCount']] as const) {
-      const count = configCount(cfg, input);
-      if (count !== undefined) db.addMod({ name: stat, type: 'BASE', value: count, flags: 0, keywordFlags: 0, source: 'Config' });
+  const numeric = CONFIG_FIELDS[build.game];
+  const effective = db.getEvalContext().conditions.Effective !== false;
+  for (const [field, stat] of [[numeric.skillPierceCount, 'PiercedCount'], [numeric.skillChainCount, 'ChainCount'],
+    [numeric.skillForkCount, 'ForkedCount']] as const) {
+    const count = effective ? field.resolve(cfg).value : 0;
+    db.setStat(stat, count);
+    db.setMultiplier(stat, count);
+    // Offence already adds the raw pierce override to BASE when it applies the skill's pierce limit.
+    if (stat !== 'PiercedCount' && count > 0) {
+      db.addMod({ name: stat, type: 'BASE', value: count, flags: 0, keywordFlags: 0, source: 'Config' });
     }
-    const presence = configCount(cfg, 'enemyMultiplierEnemyPresenceSeconds') ?? configCount(cfg, 'multiplierEnemyPresenceSeconds') ?? 0;
-    db.setMultiplier('EnemyPresenceSeconds', presence);
-    auraEnemyDb.setMultiplier('EnemyPresenceSeconds', presence);
+  }
+  const presence = effective ? numeric.enemyPresenceSeconds.resolve(cfg).value : 0;
+  for (const actor of [db, auraEnemyDb]) {
+    for (const key of ['PresenceSeconds', 'EnemyPresenceSeconds'] as const) {
+      actor.setMultiplier(key, presence);
+      actor.setStat(key, presence);
+    }
+  }
+  if (build.game === 'poe2') {
+    const maxOverride = Math.max(0, Math.floor(db.sum('BASE', ['BloodChargesMax', 'MaxBloodCharges', 'MaximumBloodCharges'])));
+    const blood = numeric.bloodCharges.resolve(cfg, { maxOverride }).value;
+    db.setMultiplier('BloodCharge', blood);
+    db.setStat('BloodChargesMax', maxOverride);
+    db.setStat('BloodCharges', blood);
   } else {
     syncPoe1BloodCharges(cfg, db);
-    db.setMultiplier('SteelShardConsumed', Math.min(12,
-      configCount(cfg, 'multiplierSteelShardConsumed') ?? configCount(cfg, 'shardsConsumed') ?? 0));
+    db.setMultiplier('SteelShardConsumed', CONFIG_FIELDS.poe1.steelShardConsumed.resolve(cfg).value);
   }
   const configuredStats = db.getEvalContext().stats;
   db.setStat('Rampage', configCount(cfg, 'multiplierRampage') ?? configCount(cfg, 'multiplierRampageKills') ?? configuredStats.Rampage ?? 0);
@@ -989,7 +1000,8 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     build.game === 'poe1' &&
     db.flag('EnemyCoveredInAshAuto') &&
     !cfg.rawInputs?.conditionEnemyCoveredInAsh &&
-    !auraEnemyDb.calcStat('FireDamageTaken').sources.some((s) => /ash/i.test(s.source))
+    !auraEnemyDb.calcStat('FireDamageTaken').sources.some(s => s.type === 'INC' &&
+      (s.sourceId === undefined ? /ash/i.test(s.source) : s.sourceId === MECHANIC_SOURCE.coveredInAsh))
   ) {
     auraEnemyDb.addMod({
       name: 'FireDamageTaken',
@@ -997,7 +1009,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       value: 20,
       flags: 0,
       keywordFlags: 0,
-      source: 'Covered in Ash (Settling Ash)',
+      source: 'Covered in Ash (Settling Ash)', sourceId: MECHANIC_SOURCE.coveredInAsh,
     });
   }
   if (cfg.enemyUnnerved) {
@@ -1005,9 +1017,8 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     auraEnemyDb.setCondition('Unnerved', true);
     db.addMod({ name: 'EnemyDamageTaken', type: 'INC', value: 10, flags: ModFlag.Spell, keywordFlags: 0, source: 'Unnerved' });
   }
-  if (typeof cfg.witheredStacks === 'number' && cfg.witheredStacks > 0) {
-    const maxWither = build.game === 'poe2' ? 10 : 15;
-    const stacks = Math.min(maxWither, Math.max(0, Math.round(cfg.witheredStacks)));
+  const stacks = numeric.witheredStacks.resolve(cfg).value;
+  if (stacks > 0) {
     const alreadyApplied =
       build.game === 'poe2'
         ? Math.max(0, Number(auraEnemyDb.getEvalContext().multipliers.WitheredStack ?? 0))
@@ -1854,6 +1865,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   const extraMaxPowerVal = extraMaxCharges(db, 'Power');
   const extraMaxFrenzyVal = extraMaxCharges(db, 'Frenzy');
   const extraMaxEnduranceVal = extraMaxCharges(db, 'Endurance');
+  const explicitRage = numeric.rage.storedValue(cfg);
   const chargesAndRage = resolveEffectiveChargesAndRage({
     baseMaxPower: 3,
     extraMaxPower: extraMaxPowerVal,
@@ -1874,9 +1886,8 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     explicitEnduranceCharges: attackChargeOverride('Endurance', cfg.enduranceCharges),
     baseMaxRage,
     extraMaxRage: db.sum('BASE', 'MaximumRage'),
-    useRage: cfg.rawInputs?.useRage !== false && Boolean(cfg.rawInputs?.useRage || (cfg.rage ?? 0) > 0 ||
-      (configCount(cfg, 'multiplierRage') ?? configCount(cfg, 'rageCount') ?? 0) > 0),
-    explicitRage: (cfg.rage ?? 0) > 0 ? cfg.rage : configCount(cfg, 'multiplierRage') ?? configCount(cfg, 'rageCount'),
+    useRage: cfg.rawInputs?.useRage !== false && (cfg.rawInputs?.useRage === true || explicitRage !== undefined),
+    explicitRage,
   });
 
   const maxPower =
@@ -2292,9 +2303,8 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     }
   }
   // Crave the Slaughter: Every Rage also grants X% increased Attack Speed (scaled by RageEffect)
-  if (cfg.rage && cfg.rage > 0) {
-    const maxRage = Math.max(0, 30 + Math.round(db.sum('BASE', 'MaximumRage')));
-    const rageStacks = Math.min(maxRage, Math.max(0, Math.round(cfg.rage)));
+  if (chargesAndRage.rage > 0) {
+    const rageStacks = chargesAndRage.rage;
     const rageAsPerStack = db.sum('BASE', 'RageGrantsAttackSpeed');
     const rageEffMult = Math.max(0, 1 + db.sum('INC', 'RageEffect') / 100) * db.more('RageEffect');
     const effRageAs = Math.floor(rageStacks * rageAsPerStack * rageEffMult + 1e-9);

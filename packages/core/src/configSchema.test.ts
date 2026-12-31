@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CONFIG_NUMERIC_FIELDS,
+  CONFIG_NUMERIC_FIELDS, CONFIG_FIELDS, getOwnedRawConfigKeys, getConfigNumericFieldsForContext,
   derivePoe2TrinityStacksFromRaw,
   FESTERING_WOUNDS_CONFIG_SPEC as wounds,
   POE1_BLOOD_CHARGES_CONFIG_SPEC as blood,
@@ -21,9 +21,9 @@ describe.each(CONFIG_NUMERIC_FIELDS)('$id numeric contract', spec => {
     for (const raw of [true, false, null, undefined, NaN, Infinity, -Infinity, '', ' ', '3x', 'Infinity', [], [2], {}]) {
       expect(spec.parseValue(raw)).toBeUndefined();
     }
-    expect(spec.parseValue(' 3.9 ')).toBe(3);
+    expect(spec.parseValue(' 3.9 ')).toBe(Math[spec.rounding ?? 'trunc'](3.9));
     expect(spec.parseValue(-7)).toBe(spec.min);
-    expect(spec.parseValue(999)).toBe(spec.max);
+    expect(spec.parseValue(999)).toBe(Math.min(999, spec.storageMax));
     expect(spec.resolve(undefined)).toEqual({ state: 'absent', value: spec.defaultValue });
     const cfg = { rawInputs: { [spec.canonicalRawKey]: false } };
     expect(spec.resolve(cfg)).toMatchObject({ state: 'invalid', value: spec.defaultValue });
@@ -36,15 +36,16 @@ describe.each(CONFIG_NUMERIC_FIELDS)('$id numeric contract', spec => {
     expect(spec.isSupported(context)).toBe(false);
     expect(spec.resolve(cfg, context).state).toBe('unsupported');
     expect(spec.serializeXmlValue(cfg, context)).toBeUndefined();
-    expect(spec.writeEdit(cfg, 4, context).rawInputs).toEqual({});
+    expect(spec.writeEdit(cfg, 4, context)).toEqual({});
   });
 
   it('round-trips numeric XML inputs through the canonical key and preserves unrelated inputs', () => {
     for (const key of spec.rawAliases) {
       const cfg = { ...base, rawInputs: Object.freeze({ [key]: '4.7', other: true }) };
       const input = spec.serializeXmlValue(cfg)!;
-      expect(input).toEqual({ key: spec.canonicalRawKey, value: 4 });
-      expect(spec.resolve({ rawInputs: { [input.key]: String(input.value) } }).value).toBe(4);
+      const expected = Math[spec.rounding ?? 'trunc'](4.7);
+      expect(input).toEqual({ key: spec.canonicalRawKey, value: expected });
+      expect(spec.resolve({ rawInputs: { [input.key]: String(input.value) } }, { maxOverride: 10 }).value).toBe(expected);
       expect(spec.writeEdit(cfg, undefined).rawInputs).toEqual({ other: true });
       const zero = { ...cfg, ...spec.writeEdit(cfg, 0) };
       expect(spec.resolve(zero).value).toBe(0);
@@ -52,6 +53,25 @@ describe.each(CONFIG_NUMERIC_FIELDS)('$id numeric contract', spec => {
         ? { key: spec.canonicalRawKey, value: 0 } : undefined);
     }
   });
+});
+
+it('owns tree-disabled aliases separately from unmodeled inputs and foreign fields', () => {
+  const old = { game: 'poe2', treeVersion: '0_5' } as const;
+  expect(getConfigNumericFieldsForContext(old)).not.toContain(wounds);
+  expect(getOwnedRawConfigKeys(old).has(wounds.canonicalRawKey)).toBe(true);
+  expect(getOwnedRawConfigKeys(old).has('configUnholyResonanceCount')).toBe(false);
+  expect(getOwnedRawConfigKeys({ game: 'poe1' }).has(wounds.canonicalRawKey)).toBe(false);
+  for (const game of ['poe1', 'poe2'] as const) {
+    const keys = getConfigNumericFieldsForContext({ game }).flatMap(field => field.rawAliases);
+    expect(new Set(keys).size).toBe(keys.length);
+  }
+});
+
+it('resolves PoE 2 blood from the actor independently of the UI hint', () => {
+  const spec = CONFIG_FIELDS.poe2.bloodCharges;
+  expect(spec.resolve(undefined).value).toBe(0);
+  expect(spec.resolve(undefined, { maxOverride: 8 }).value).toBe(8);
+  expect(spec.resolve({ rawInputs: { overrideBloodCharges: 9 } }, { maxOverride: 6 }).value).toBe(6);
 });
 
 describe('Festering Wounds', () => {

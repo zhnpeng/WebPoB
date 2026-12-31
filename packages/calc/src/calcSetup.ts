@@ -1,5 +1,7 @@
 import { collectSetupEquipment } from './setupCollectionRuntime.js';
 import { extraMaxCharges, primeCombatStancesAndResources, primeSetupConfig } from './setupConfigAndCharges.js';
+import { primePoe1GemTags, waveExposure } from './poe1/gemTagProducersPoe1.js';
+import { confluxOption, primePoe2GemTags } from './poe2/gemTagProducersPoe2.js';
 import { collectSetupTree } from './setupTreeCollection.js';
 /**
  * Stage 1 — CalcSetup:
@@ -12,8 +14,8 @@ import {
   DAMAGE_TYPES,
   derivePoe2TrinityStacksFromRaw,
   FESTERING_WOUNDS_CONFIG_SPEC,
-  POE1_TRINITY_RESONANCE_CONFIG_SPEC,
-  POE2_TRINITY_RESONANCE_CONFIG_SPEC,
+  CONFIG_FIELDS,
+  CONFIG_NUMERIC_FIELDS,
   findBossSkillPreset,
   getBaseWeaponSlotName,
   isSlotActiveForWeaponSet,
@@ -43,7 +45,7 @@ import { applyPoolZeroingAndKeystoneRules, evaluateAurasAndWatchersEye } from '.
 import { collectEquippedPoe2Charms, type SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { countPoe2EquipmentAugments } from './localItem.js';
-import { ModDB, evaluateAttributesTwoPass } from './modDb.js';
+import { MECHANIC_SOURCE, ModDB, evaluateAttributesTwoPass } from './modDb.js';
 import { collectCleanItemLines } from './reservationHelpers.js';
 import {
   evaluatePersistentBuffAndStanceSkills,
@@ -59,6 +61,9 @@ import {
   resolveCrystallisedOmniscience,
   type PreStatUniqueResult,
 } from './uniqueMechanicsRuntime.js';
+
+// Foreign and tree-disabled aliases stay opaque. Never infer a multiplier from one.
+const numericAliases = new Set(CONFIG_NUMERIC_FIELDS.flatMap(spec => spec.rawAliases));
 
 export interface CalcSetupResult {
   attackShrines: boolean;
@@ -118,6 +123,19 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
     activeSocketedJewels, ruleset, activeWeapons, isDualWielding,
     warnings, nodeOverrides, timelessEval,
   } = collectSetupTree({ build });
+
+  // Assign identity to the legacy tree seed before equipment can contribute similar lines.
+  if (build.game === 'poe1' && isDualWielding) {
+    for (const [name, mods] of db.entriesByPrefix('BlockChance')) {
+      if (name !== 'BlockChance') continue;
+      for (const mod of mods) {
+        if (mod.type === 'BASE' && mod.sourceId === undefined &&
+            (mod.source === 'Dual Wielding' || mod.source === 'Dual Wielding (Doubled)')) {
+          mod.sourceId = MECHANIC_SOURCE.dualWieldBlock;
+        }
+      }
+    }
+  }
 
   // Unlock local Bonded rune modifiers when Wisdom of the Maji / global Bonded is allocated,
   // so both equipment setup and calcOffence receive bonded local weapon/armour runes.
@@ -210,7 +228,7 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
   const auraEnemyDb = new ModDB();
   if (build.game === 'poe2') {
     auraEnemyDb.addMod({ name: 'SelfIgniteChance', type: 'INC', value: 100, flags: 0, keywordFlags: 0,
-      source: 'Covered in Ash', tags: [{ type: 'Condition', var: 'CoveredInAsh' }] });
+      source: 'Covered in Ash', sourceId: MECHANIC_SOURCE.coveredInAsh, tags: [{ type: 'Condition', var: 'CoveredInAsh' }] });
   }
   const mainActiveDefs = initialMainGroup?.gems.filter((gem) => gem.enabled)
     .map((gem) => getGemById(build.game, gem.gemId))
@@ -351,13 +369,12 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
     db.setCondition('SandStance', true);
     auraEnemyDb.setCondition('SandStance', true);
   }
+  const numeric = CONFIG_FIELDS[build.game];
   if (cfg.rawInputs?.bannerPlanted) {
     db.setCondition('BannerPlanted', true);
     if (build.game === 'poe1') {
       const maxValour = 50 + db.sum('BASE', ['MaximumValour', 'MaxValour']);
-      const rawValour =
-        typeof cfg.rawInputs.bannerValour === 'number' ? cfg.rawInputs.bannerValour : maxValour;
-      const effValour = Math.max(0, Math.min(maxValour, rawValour));
+      const effValour = numeric.bannerValour.resolve(cfg, { maxOverride: maxValour }).value;
       db.setMultiplier('ValourStacks', effValour);
       db.setMultiplier('BannerValour', effValour);
     }
@@ -451,7 +468,7 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
   if (db.sum('BASE', 'FewerEnemiesToBeSurrounded') >= 5) {
     db.setCondition('Surrounded', true);
   }
-  const trinity = build.game === 'poe2' ? POE2_TRINITY_RESONANCE_CONFIG_SPEC : POE1_TRINITY_RESONANCE_CONFIG_SPEC;
+  const trinity = numeric.trinityResonance;
   function applyTrinityResonance() {
     const raw = trinity.resolve(cfg).value;
     const count = build.game === 'poe2' ? derivePoe2TrinityStacksFromRaw(raw) : raw;
@@ -468,27 +485,37 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
   if (cfg.rawInputs) {
     const rawInputs = cfg.rawInputs;
     let risingTempestCount = 0;
-    const comboInputs = ['Combo', 'ComboConsumed', 'ComboStacks'] as const;
-    // Fill missing aliases from the first supplied count, preferring the generic Config input.
-    const combo = comboInputs
-      .map(variant => rawInputs[`multiplier${variant}`])
-      .find(value => typeof value === 'number');
-    if (combo !== undefined) {
-      for (const variant of comboInputs) {
-        const explicit = rawInputs[`multiplier${variant}`];
-        const count = Math.max(0, typeof explicit === 'number' ? explicit : combo);
-        db.setMultiplier(variant, count);
-        db.setStat(variant, count);
+    if (rawInputs[trinity.canonicalRawKey] !== undefined) applyTrinityResonance();
+    const spent = numeric.lifeSpentRecently.storedValue(cfg);
+    if (spent !== undefined) {
+      db.setMultiplier('LifeSpentRecently', spent);
+      db.setStat('LifeSpentRecently', spent);
+    }
+    if (build.game === 'poe1') {
+      const { unholyResonance, cruelty } = CONFIG_FIELDS.poe1;
+      const unholy = unholyResonance.resolve(cfg).value;
+      db.setMultiplier('UnholyResonanceCount', unholy);
+      db.setStat('UnholyResonanceCount', unholy);
+      if (cruelty.storedValue(cfg) !== undefined) db.setMultiplier('Cruelty', cruelty.resolve(cfg).value);
+    } else {
+      const { combo, purpleFlameStacks } = CONFIG_FIELDS.poe2;
+      const consumed = combo.parseValue(rawInputs.multiplierComboConsumed);
+      const stacks = combo.parseValue(rawInputs.multiplierComboStacks);
+      const count = combo.storedValue(cfg) ?? consumed ?? stacks;
+      if (count !== undefined) {
+        for (const [name, value] of [['Combo', count], ['ComboCount', count], ['ComboConsumed', consumed ?? count],
+          ['ComboStacks', stacks ?? count]] as const) {
+          const active = rawInputs.conditionCombat === false ? 0 : value;
+          db.setMultiplier(name, active);
+          db.setStat(name, active);
+        }
       }
+      db.setMultiplier('PurpleFlamesCount', purpleFlameStacks.resolve(cfg).value);
     }
     const wounds = FESTERING_WOUNDS_CONFIG_SPEC.resolve(cfg, { game: build.game, treeVersion: build.tree?.treeVersion });
     if (wounds.state === 'valid' || wounds.state === 'explicit_zero') db.setMultiplier('FesteringWounds', wounds.value);
     for (const [rawKey, rawVal] of Object.entries(rawInputs)) {
-      if (FESTERING_WOUNDS_CONFIG_SPEC.rawAliases.some(key => key === rawKey)) continue;
-      if (rawKey === trinity.canonicalRawKey) {
-        applyTrinityResonance();
-        continue;
-      }
+      if (numericAliases.has(rawKey) || rawKey === 'multiplierComboConsumed' || rawKey === 'multiplierComboStacks') continue;
       if (typeof rawVal === 'boolean') {
         if (rawKey.startsWith('conditionEnemy') && rawKey.length > 'conditionEnemy'.length) {
           const enemyVar = rawKey.slice('conditionEnemy'.length);
@@ -534,14 +561,15 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
           } else if (build.game === 'poe1' && enemyVar === 'CoveredInAsh' && rawVal && !(
               initialMainGroup?.gems.some((gem) => gem.enabled &&
                 ((getGemById('poe1', gem.gemId)?.modFlags ?? 0) & ModFlag.Attack)) &&
-              auraEnemyDb.calcStat('FireDamageTaken').sources.some((source) => /covered in ash/i.test(source.source)))) {
+              auraEnemyDb.calcStat('FireDamageTaken').sources.some(source => source.type === 'INC' &&
+                (source.sourceId === undefined ? /covered in ash/i.test(source.source) : source.sourceId === MECHANIC_SOURCE.coveredInAsh)))) {
             auraEnemyDb.addMod({
               name: 'FireDamageTaken',
               type: 'INC',
               value: 20,
               flags: 0,
               keywordFlags: 0,
-              source: 'Covered in Ash',
+              source: 'Covered in Ash', sourceId: MECHANIC_SOURCE.coveredInAsh,
             });
           } else if (enemyVar === 'CoveredInFrost' && rawVal) {
             auraEnemyDb.addMod({
@@ -643,12 +671,7 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
           } else if (rawKey === 'conditionStationary' && rawVal && cfg.rawInputs.multiplierStationarySeconds === undefined) {
             db.setMultiplier('StationarySeconds', 1);
           }
-        } else if (build.game === 'poe2' && rawVal &&
-          (rawKey === 'whirlwindBuffFire' || rawKey === 'whirlwindBuffCold' || rawKey === 'whirlwindBuffLightning')) {
-          db.setCondition(rawKey[0]!.toUpperCase() + rawKey.slice(1), true);
-          const ailment = rawKey === 'whirlwindBuffFire' ? 'Ignited' : rawKey === 'whirlwindBuffCold' ? 'Chilled' : 'Shocked';
-          db.setCondition(`Enemy${ailment}`, true);
-          auraEnemyDb.setCondition(ailment, true);
+
         } else if (
           (rawKey === 'risingTempestLightning' ||
             rawKey === 'risingTempestCold' ||
@@ -721,7 +744,6 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
       } else if (typeof rawVal === 'number') {
         if (rawKey.startsWith('multiplier') && rawKey.length > 'multiplier'.length) {
           const multVar = rawKey.slice('multiplier'.length);
-          if (comboInputs.some(variant => variant === multVar)) continue;
           db.setMultiplier(multVar, rawVal);
           if (build.game === 'poe2' && rawVal > 0 && /^(Frozen|Chilled)ByYouSeconds$/.test(multVar)) {
             auraEnemyDb.setMultiplier(multVar, rawVal);
@@ -761,10 +783,6 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
           const secs = Math.max(0, rawVal);
           db.setMultiplier('StationarySeconds', secs);
           if (secs > 0) db.setCondition('Stationary', true);
-        } else if (rawKey === 'enemyMultiplierEnemyPresenceSeconds') {
-          db.setMultiplier('PresenceSeconds', rawVal);
-          db.setStat('PresenceSeconds', rawVal);
-          auraEnemyDb.setMultiplier('EnemyPresenceSeconds', rawVal);
         } else if (rawKey === 'conditionEnemyChilledEffect') {
           db.setMultiplier('EnemyChillEffect', rawVal);
         } else if (rawKey === 'aspectOfTheSpiderWebStacks') {
@@ -773,16 +791,6 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
           db.setMultiplier('FrostShieldStage', rawVal);
         } else if (rawKey === 'sigilOfPowerStages') {
           db.setMultiplier('SigilOfPowerStage', rawVal);
-        } else if (rawKey === 'intensifyIntensity') {
-          db.setMultiplier('Intensity', rawVal);
-        } else if (rawKey === 'overrideCruelty') {
-          db.setMultiplier('Cruelty', Math.min(40, Math.max(0, rawVal)));
-        } else if (rawKey === 'configUnholyResonanceCount') {
-          const effURes = Math.max(0, Math.min(50, rawVal));
-          db.setMultiplier('UnholyResonanceCount', effURes);
-          db.setStat('UnholyResonanceCount', effURes);
-          db.setMultiplier('ResonanceCount', effURes);
-          db.setStat('ResonanceCount', effURes);
         } else if (rawKey === 'BrandsAttachedToEnemy') {
           db.setMultiplier('BrandsAttachedToEnemy', rawVal);
           if (rawVal > 0) db.setCondition('TargetingBrandedEnemy', true);
@@ -794,10 +802,6 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
           }
         } else if (rawKey === 'incisionConsumedRecently') {
           db.setMultiplier('IncisionConsumedRecently', rawVal);
-        } else if (rawKey === 'windDancerStacks') {
-          db.setMultiplier('WindDancerStacks', rawVal);
-        } else if (rawKey === 'purpleFlameStacks') {
-          db.setMultiplier('PurpleFlamesCount', Math.min(10, Math.max(0, rawVal)));
         } else if (rawKey === 'TotemsSummoned') {
           db.setMultiplier('SummonedTotem', rawVal);
           db.setMultiplier('TotemsSummoned', rawVal);
@@ -838,6 +842,17 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
   ) {
     db.setCondition('TargetingBrandedEnemy', true);
   }
+  if (build.game === 'poe1') {
+    primePoe1GemTags(db, auraMinionDb, cfg.rawInputs);
+    const limit = db.getEvalContext().multipliers.IntensityLimit;
+    const intensity = CONFIG_FIELDS.poe1.intensity;
+    if (intensity.storedValue(cfg) !== undefined) {
+      db.setMultiplier('Intensity', intensity.resolve(cfg, { maxOverride: limit }).value);
+    }
+  } else {
+    primePoe2GemTags(db, auraEnemyDb, cfg.rawInputs);
+  }
+  let demonFormActive = false;
   // Pre-set stance & stage multipliers from enabled persistent skills before evaluateAurasAndWatchersEye
   for (const grp of build.skills) {
     if (!grp.enabled) continue;
@@ -859,35 +874,24 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
           }
         }
       } else if (gn === 'wind dancer' && build.game === 'poe2') {
-        const rawWd = Number(
-          cfg.rawInputs?.windDancerStacks ??
-            cfg.rawInputs?.multiplierWindDancerStacks ??
-            cfg.rawInputs?.multiplierWindDancerStage ??
-            (gm.count !== undefined ? gm.count : 0),
-        );
-        const wdStacks = Number.isFinite(rawWd) ? Math.min(6, Math.max(0, Math.round(rawWd))) : 0;
+        const spec = CONFIG_FIELDS.poe2.windDancerStacks;
+        const wdStacks = spec.storedValue(cfg) ?? spec.parseValue(gm.count) ?? spec.defaultValue;
         db.setMultiplier('WindDancerStage', wdStacks);
         db.setMultiplier('WindDancerStacks', wdStacks);
       } else if (gn === 'scavenged plating' && build.game === 'poe2') {
-        const rawSp = Number(
-          cfg.rawInputs?.scavengedPlatingStacks ??
-            cfg.rawInputs?.multiplierScavengedPlatingStacks ??
-            cfg.rawInputs?.multiplierScavengedPlatingStack ??
-            (gm.count !== undefined ? gm.count : 0),
-        );
-        const spStacks = Number.isFinite(rawSp) ? Math.min(12, Math.max(0, Math.round(rawSp))) : 0;
+        const spec = CONFIG_FIELDS.poe2.scavengedPlatingStacks;
+        const spStacks = spec.storedValue(cfg) ?? spec.parseValue(gm.count) ?? spec.defaultValue;
         db.setMultiplier('ScavengedPlatingStack', spStacks);
         db.setMultiplier('ScavengedPlatingStacks', spStacks);
       } else if (gn === 'trinity') {
         applyTrinityResonance();
-      } else if (gn === 'demon form' && build.game === 'poe2' && cfg.rawInputs?.inDemonForm !== false) {
+      } else if (gn === 'demon form' && build.game === 'poe2' && !demonFormActive &&
+          (!grp.weaponSets?.length || grp.weaponSets.includes(build.activeWeaponSet)) && cfg.rawInputs?.inDemonForm !== false) {
         db.setCondition('DemonForm', true);
         db.setCondition('Shapeshifted', true);
-        const rawStacks = cfg.rawInputs?.demonFormStacks;
-        const dfStacks = typeof rawStacks === 'number' || (typeof rawStacks === 'string' && rawStacks.trim())
-          ? Number(rawStacks) : 10;
-        const stacks = Number.isFinite(dfStacks) && dfStacks >= 0 ? dfStacks : 10;
-        db.setMultiplier('DemonFlameStacks', stacks);
+        demonFormActive = true;
+        // ModDB exposes BASE as a dynamic multiplier. Multiple sockets still represent one form.
+        const stacks = CONFIG_FIELDS.poe2.demonFormStacks.resolve(cfg).value;
         db.addMod({ name: 'Multiplier:DemonFlameStacks', type: 'BASE', value: stacks,
           flags: 0, keywordFlags: 0, source: 'Config' });
       } else if (build.game === 'poe1' && gn === 'ambush' && gm.enableGlobal1 !== false) {
@@ -1226,6 +1230,10 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
       if (gm.enabled) {
         const gd = getGemById(build.game, gm.gemId);
         if (gd && gd.category === 'active') {
+          // The legacy aura collector defaults Wave to Fire even when no exposure is selected.
+          if (gd.id === 'poe1_waveofconviction' && !waveExposure(cfg.rawInputs)) {
+            nextGm = { ...nextGm, enabled: false };
+          }
           if (build.game === 'poe2' && (gd.skillTypes?.includes('HasReservation') || gd.skillTypes?.includes('Persistent')) && spiritSkillAvailability(build, grp, gm, gd, db)) nextGm = { ...nextGm, enabled: false };
           const tagsLower = new Set(gd.tags.map((t) => t.toLowerCase()));
           if (tagsLower.has('curse') && !tagsLower.has('mark')) {
@@ -1289,10 +1297,8 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
     db.setMultiplier('SoulEater', combat && Number.isFinite(souls) ? Math.max(0, Math.min(maxSouls, Math.floor(souls))) : 0);
     db.addMod({ name: 'MaximumSatiated', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Base' });
     const maxSatiated = Math.max(0, Math.floor(db.calcStat('MaximumSatiated').total));
-    const rawSatiated = Number(cfg.rawInputs?.multiplierSatiated ?? 0);
     const canGainSatiated = combat && db.flag('Condition:CanGainSatiated');
-    const satiated = canGainSatiated && Number.isFinite(rawSatiated)
-      ? Math.max(0, Math.min(maxSatiated, Math.floor(rawSatiated))) : 0;
+    const satiated = canGainSatiated ? CONFIG_FIELDS.poe2.satiated.resolve(cfg, { maxOverride: maxSatiated }).value : 0;
     db.setMultiplier('SatiatedStack', satiated);
     db.setCondition('HaveMaximumSatiated', false);
     if (canGainSatiated && maxSatiated > 0 && satiated >= maxSatiated) {
@@ -1302,8 +1308,7 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
       db.addMod({ name: 'Life', type: 'INC', value: satiated, flags: 0, keywordFlags: 0, source: 'Satiated' });
       db.addMod({ name: 'DamageGainAsPhysical', type: 'BASE', value: 2 * satiated, flags: 0, keywordFlags: 0, source: 'Satiated' });
     }
-    const frozen = Number(cfg.rawInputs?.multiplierEnemyFrozenPast8s ?? 0);
-    db.setMultiplier('EnemyFrozenPast8s', combat && Number.isFinite(frozen) ? Math.max(0, Math.floor(frozen)) : 0);
+    db.setMultiplier('EnemyFrozenPast8s', combat ? CONFIG_FIELDS.poe2.enemyFrozenPast8s.resolve(cfg).value : 0);
     if (!combat) db.setMultiplier('IgniteAppliedRecently', 0);
     if (cfg.enemyChilled || cfg.rawInputs?.conditionEnemyChilled) auraEnemyDb.setCondition('Chilled', true);
     // Defence runs before the offence buses split. Publish enemy conditions
@@ -1337,8 +1342,8 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
   }
   if (build.game === 'poe2') {
     db.setCondition('BlazingCritical', cfg.conditionBlazingCritical ?? Boolean(cfg.rawInputs?.conditionBlazingCritical));
-    const valour = Number(cfg.rawInputs?.multiplierValourStacks ?? cfg.rawInputs?.bannerValour ??
-      db.getEvalContext().multipliers.ValourStacks ?? 0);
+    const valour = numeric.bannerValour.storedValue(cfg) ?? db.getEvalContext().multipliers.ValourStacks ?? 0;
+    db.setMultiplier('BannerValour', valour);
     db.setMultiplier('ValourStacks', Number.isFinite(valour) ? Math.max(0, valour) : 0);
   } else {
     const raw = cfg.rawInputs;
@@ -1351,8 +1356,16 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
     db.setMultiplier('EnemyAffectedBySiphoningTrap', Number.isFinite(siphoningTargets) ? Math.max(0, siphoningTargets) : 0);
     db.setCondition('SiphoningTrapSiphoning', Boolean(raw?.conditionSiphoningTrapSiphoning ?? siphoningTargets > 0));
   }
+  // Reservation consumes native PoB keys directly. Normalize aliases on a private copy.
+  const auraInputs = { ...cfg.rawInputs };
+  const bannerValour = numeric.bannerValour.storedValue(cfg);
+  if (bannerValour !== undefined) auraInputs.bannerValour = bannerValour;
+  if (build.game === 'poe2' && auraInputs.elementalConfluxElement !== undefined) {
+    auraInputs.elementalConfluxElement = confluxOption(auraInputs);
+  }
   const auraEval = evaluateAurasAndWatchersEye({
-    build: { ...build, skills: attackAuraSkills.filter((g) => g.source !== 'Mercenary') },
+    build: { ...build, skills: attackAuraSkills.filter((g) => g.source !== 'Mercenary'),
+      config: { ...cfg, rawInputs: auraInputs } },
     activeFlaskSlots: flaskEval.activeSlots,
     companionPresenceGroups: build.game === 'poe2' ? build.skills : undefined,
     playerDb: db,
@@ -1384,13 +1397,16 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
       for (const [name, mods] of db.entriesByPrefix('EnemyDamageTaken')) {
         if (name !== 'EnemyDamageTaken') continue;
         for (let i = mods.length - 1; i >= 0; i--) {
-          if (flaskSources.has(mods[i]!.source)) mods.splice(i, 1);
+          const mod = mods[i]!;
+          if (mod.type === 'INC' && (mod.sourceId === undefined ? flaskSources.has(mod.source)
+              : mod.sourceId === MECHANIC_SOURCE.malediction)) mods.splice(i, 1);
         }
       }
       for (const [name, value] of [['DamageTaken', 10], ['Damage', -10]] as const) {
         if (!auraEnemyDb.calcStat(name).sources.some((mod) => mod.type === 'INC' &&
-            (mod.source === 'Malediction' || flaskSources.has(mod.source)))) {
-          auraEnemyDb.addMod({ name, type: 'INC', value, flags: 0, keywordFlags: 0, source: 'Malediction' });
+            (mod.sourceId === undefined ? mod.source === 'Malediction' || flaskSources.has(mod.source)
+              : mod.sourceId === MECHANIC_SOURCE.malediction))) {
+          auraEnemyDb.addMod({ name, type: 'INC', value, flags: 0, keywordFlags: 0, source: 'Malediction', sourceId: MECHANIC_SOURCE.malediction });
         }
       }
     }
@@ -1991,9 +2007,10 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
     tree, uniqueGearResult,
   });
   if (build.game === 'poe1' && (cfg.rawInputs?.conditionOnlyMinion || attackAuraSkills.some(group =>
-    group.enabled && group.gems.some(gem => gem.enabled && gem.gemId === 'poe1_supportcompanionship')))) {
+    group.enabled && group.gems.some(gem => gem.enabled && (gem.gemId === 'poe1_supportcompanionship' ||
+      gem.gemId === 'poe1_supportdivinesentinel'))))) {
     const minionCounts = new Map<string, number>();
-    let companionship: { gem: GemDefinition; level: number } | undefined;
+    const playerBuffs = new Map<string, { gem: GemDefinition; level: number }>();
     for (const group of attackAuraSkills) {
       if (!group.enabled || (group.weaponSets?.length && !group.weaponSets.includes(build.activeWeaponSet)) ||
           !isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game)) continue;
@@ -2002,13 +2019,14 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
         return def && (def.minionBase || def.skillTypes?.includes('CreatesMinion')) ? [{ gem, def }] : [];
       });
       if (minionGems.length === 0) continue;
-      const linked = group.gems.find(gem => gem.enabled && gem.gemId === 'poe1_supportcompanionship');
-      const support = linked && getGemById('poe1', linked.gemId);
       const item = group.slot ? build.items[build.equipped[group.slot] ?? ''] : undefined;
       const socketed = item ? parseSocketedGemBonuses([...item.implicits, ...item.explicits]) : [];
-      if (support && linked && minionGems.some(({ def }) => canSupportActiveSkill(support, def))) {
+      for (const linked of group.gems) {
+        if (!linked.enabled || !['poe1_supportcompanionship', 'poe1_supportdivinesentinel'].includes(linked.gemId)) continue;
+        const support = getGemById('poe1', linked.gemId);
+        if (!support || !minionGems.some(({ def }) => canSupportActiveSkill(support, def))) continue;
         const level = linked.level + resolveGemBonuses(support, db, socketed).levelBonus;
-        if (!companionship || level > companionship.level) companionship = { gem: support, level };
+        if (level > (playerBuffs.get(support.id)?.level ?? 0)) playerBuffs.set(support.id, { gem: support, level });
       }
       for (const { gem, def } of minionGems) {
         const stat = def.minionBase?.limitStat;
@@ -2028,10 +2046,10 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
     const only = Boolean(cfg.rawInputs?.conditionOnlyMinion) || (configured > 0 ? configured : total) === 1;
     db.setCondition('OnlyMinion', only);
     auraMinionDb.setCondition('OnlyMinion', only);
-    if (companionship) {
-      const mods = resolveGemLevelEntry(companionship.gem, companionship.level)?.compiledMods ?? companionship.gem.compiledMods ?? [];
+    for (const { gem, level } of playerBuffs.values()) {
+      const mods = resolveGemLevelEntry(gem, level)?.compiledMods ?? gem.compiledMods ?? [];
       injectCompiledGemMods(db, auraEnemyDb, auraMinionDb, mods.filter(mod => mod.target === 'player'),
-        'Support Buff: Companionship', { game: 'poe1' });
+        `Support Buff: ${gem.name.en}`, { game: 'poe1' });
     }
   }
 

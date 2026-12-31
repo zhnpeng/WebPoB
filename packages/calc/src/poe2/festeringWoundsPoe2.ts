@@ -33,7 +33,7 @@ export function applyPoe2FesteringWoundsToEnemyDb(enemyDb: ModDB, rawStacks?: un
     ? normalizeFesteringWoundsStacks(rawStacks)
     : normalizeFesteringWoundsStacks(enemyDb.getEvalContext().multipliers.FesteringWounds ?? 0);
   const hasModifier = enemyDb.entriesByPrefix('PoisonDamageTaken').some(([name, mods]) =>
-    name === 'PoisonDamageTaken' && mods.some(mod => mod.type === 'MORE' && (mod.sourceId === SOURCE_ID || mod.source === 'Festering Wounds') &&
+    name === 'PoisonDamageTaken' && mods.some(mod => mod.type === 'MORE' && (mod.sourceId === undefined ? mod.source === 'Festering Wounds' : mod.sourceId === SOURCE_ID) &&
       mod.tags?.some(tag => tag.type === 'Multiplier' && tag.var === 'FesteringWounds')));
   if (!hasModifier && stacks > 0) {
     enemyDb.addMod({
