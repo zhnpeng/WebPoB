@@ -1,3 +1,7 @@
+## v0.9.98 - 2026-12-31
+
+- Calibrated PoE 1 and PoE 2 active/support gem and conditional stage calculations, completed Simplified and Traditional Chinese Calcs breakdown source localization, and unified bilingual in-game item clipboard paste, share-code round-trips, and cross-realm Trade search normalization.
+
 ## v0.9.97 - 2026-12-31
 
 - Close dual-game modifier scaling and unique calculation gaps, wire PoE 2 Smart Config combat controls and alternate weapon-set / Timeless conquest detection, and add 250+ official zh-CN and zh-TW item modifier templates
