@@ -195,17 +195,18 @@ describe('PoE 2 count inputs', () => {
     expect(render()).not.toMatch(/config-multiplier(?:Satiated|EnemyFrozenPast8s)/);
     store.build.config.customMods = `${satiated}\n${frozen}`;
     render();
-    for (const [key, text, max] of [
-      ['multiplierSatiated', satiatedLabel, 10],
-      ['multiplierEnemyFrozenPast8s', frozenLabel, 50],
+    for (const [key, text] of [
+      ['multiplierSatiated', satiatedLabel],
+      ['multiplierEnemyFrozenPast8s', frozenLabel],
     ] as const) {
       const id = `config-${key}`;
       const control = byId(id);
       const label = elements().find(element => element.type === 'label' && elements(element).includes(control))!;
       expect(renderToStaticMarkup(label).replace(/<[^>]*>/g, '')).toBe(text);
-      expect(control.props).toMatchObject({ min: 0, max, placeholder: '0' });
+      expect(control.props).toMatchObject({ min: 0, placeholder: '0' });
+      expect(control.props.max).toBeUndefined();
       change(id, { value: '70' });
-      expect(store.build.config.rawInputs).toMatchObject({ [key]: max, unrelatedFlag: true });
+      expect(store.build.config.rawInputs).toMatchObject({ [key]: 70, unrelatedFlag: true });
       change(id, { value: '0' });
       expect(store.build.config.rawInputs?.[key]).toBe(0);
       expect(byId(id).props.value).toBe(0);

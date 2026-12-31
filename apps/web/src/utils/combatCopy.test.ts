@@ -158,7 +158,8 @@ describe('combat and GitHub copy in all supported locales', () => {
     expect(config).toContain('max="300"');
     expect(config).toContain('max="6"');
     expect(config).toContain('max="12"');
-    expect(config).toContain('max="99"');
+    expect(config).toContain('id="config-demonFormStacks"');
+    expect(config).not.toContain('id="config-demonFormStacks" max="99"');
     const original = getGemsForGame('poe2');
     setRegisteredGems('poe2', [...original, { ...original[0]!, id: 'poe2_fallingthunder', category: 'active',
       name: { en: 'Falling Thunder', zh: '霹雳闪' }, parts: [{ index: 1, name: 'Melee' }, { index: 2, name: 'Projectiles' }] }]);

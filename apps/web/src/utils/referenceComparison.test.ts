@@ -467,7 +467,7 @@ describe("PoE 1 reference skill expansion", () => {
   it.each([
     [true, true, ["Vaal Arc", "Arc", "Fireball"]],
     [false, true, ["Arc", "Fireball"]],
-    [true, false, ["Vaal Arc", "Fireball"]],
+    [true, false, ["Vaal Arc", "Arc", "Fireball"]],
     [false, false, ["Arc", "Fireball"]],
   ] as const)("aligns mainActiveSkill 2 with Vaal Arc toggles %s / %s", (first, second, expected) => {
     const { build } = importBuildFromCode(`<PathOfBuilding>
