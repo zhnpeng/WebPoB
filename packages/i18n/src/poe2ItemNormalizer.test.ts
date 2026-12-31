@@ -19,7 +19,7 @@ describe('PoE 2 item normalizer overhaul (W1)', () => {
         'Invocated Spells deal 25% increased Damage',
       );
       expect(normalizer.normalizeStatLineToEn('你的击中无法被闪避\n无法造成暴击', 'poe2')).toBe(
-        "Your hits can't be Evaded Never deal Critical Strikes",
+        "Your Hits can't be Evaded\nNever deal Critical Hits",
       );
     } finally {
       vi.doUnmock('./officialItemTemplatesSource.js');
@@ -58,13 +58,30 @@ describe('PoE 2 item normalizer overhaul (W1)', () => {
     expect(normalizeStatLineToEn('加快 25% 生命偷取速度', 'poe2')).toBe('Leech Life 25% faster');
   });
 
+  it.each([
+    '你的击中无法被闪避，但无法造成暴击',
+    '你的击中无法被闪避\n无法造成暴击',
+    '你的擊中不能被閃避\n不能造成暴擊',
+    "Your hits can't be Evaded Never deal Critical Strikes",
+  ])('preserves two separate PoE 2 flags for %s', raw => {
+    for (const normalized of [
+      normalizeStatLineToEn(raw, 'poe2'),
+      normalizeStatLineToPoe2En(raw, { target: 'import', item: true }),
+    ]) {
+      expect(normalized.split('\n')).toEqual([
+        expect.stringMatching(/^Your Hits can't be Evaded$/i),
+        expect.stringMatching(/^Never deal Critical (Hits|Strikes)$/i),
+      ]);
+    }
+  });
+
   it('attempts full multi-line template match before splitting on newlines', () => {
     expect(
       normalizeStatLineToPoe2En('你的击中无法被闪避\n无法造成暴击', { target: 'import', item: true }),
-    ).toBe("Your hits can't be Evaded Never deal Critical Strikes");
+    ).toBe("Your Hits can't be Evaded\nNever deal Critical Hits");
     expect(
       normalizeStatLineToPoe2En('你的擊中不能被閃避\n不能造成暴擊', { target: 'import', item: true }),
-    ).toBe("Your hits can't be Evaded Never deal Critical Strikes");
+    ).toBe("Your Hits can't be Evaded\nNever deal Critical Hits");
     expect(
       normalizeStatLineToPoe2En(
         '攻击格挡率翻倍\n法术格挡率翻倍\n被格挡的击中对你造成 65% 伤害',

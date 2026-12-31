@@ -625,6 +625,17 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string?]> = {
   'unholy might': ['邪恶之力', 'Unholy Might', '邪惡之力'],
   'chaotic might': ['混沌之力', 'Chaotic Might', '混沌之力'],
   'minion configuration': ['召唤物配置', 'Minion Configuration', '召喚物配置'],
+  'cast on critical': ['暴击时施放', 'Cast on Critical', '暴擊時施放'],
+  'minion: ravenous swarm': ['召唤生物：饥渴虫群', 'Minion: Ravenous Swarm', '召喚物：飢餓蟲群'],
+  'dancing dervish': ['狂舞德尔维希', 'Dancing Dervish', '狂舞德爾維希'],
+  'minion: non-damaging command action': ['召唤生物：非伤害指令动作', 'Minion: Non-damaging command action', '召喚物：非傷害指令動作'],
+  'minion: bonegolemmultiattack': ['召唤生物：骨魔连击', 'Minion: BoneGolemMultiAttack', '召喚物：骸骨魔像連擊'],
+  'minion repeats (final)': ['召唤生物重复施放（终段）', 'Minion Repeats (Final)', '召喚物重複施放（最終）'],
+  'speed is 0 /s (no attack or cast time)': ['速率为 0 /秒（无攻击或施法时间）', 'Speed is 0 /s (no attack or cast time)', '速率為 0 /秒（無攻擊或施法時間）'],
+  'repeat damage': ['重复施放伤害', 'Repeat Damage', '重複施放傷害'],
+  'final repeat': ['终段重复', 'Final Repeat', '最終重複'],
+  'lucid dreaming': ['清明梦', 'Lucid Dreaming', '清晰夢境'],
+  "styrn's mountain": ['斯泰恩的山岳', "Styrn's Mountain", '斯塔恩的山巔'],
   'minion repeats (average)': ['召唤物重复施放 (平均)', 'Minion Repeats (Average)', '召喚物重複施放 (平均)'],
   'minion repeats (poison)': ['召唤物重复施放 (中毒)', 'Minion Repeats (Poison)', '召喚物重複施放 (中毒)'],
   'minion attacks always hit': ['召唤物攻击必中', 'Minion Attacks always hit', '召喚物攻擊必中'],
@@ -2340,6 +2351,17 @@ export function localizeBreakdownValue(value: number | string, locale: Locale): 
     );
 }
 
+// PoE 2 totem names must also be available before the gem catalog loads.
+const embankmentTotems: Record<string, [string, string, string]> = {
+  'Ancestral Warrior Totem': ['先祖战士图腾', 'Ancestral Warrior Totem', '先祖戰士圖騰'],
+  'Artillery Ballista': ['火力弩炮', 'Artillery Ballista', '火砲砲塔'],
+  'Dark Effigy': ['黑暗塑像', 'Dark Effigy', '黑暗雕像'],
+  'Mortar Cannon': ['迫击大炮', 'Mortar Cannon', '迫擊砲'],
+  'Shockwave Totem': ['震波图腾', 'Shockwave Totem', '震波圖騰'],
+  'Siege Ballista': ['攻城炮台', 'Siege Ballista', '攻城炮台'],
+  'Spell Totem': ['法术图腾', 'Spell Totem', '法術圖騰'],
+};
+
 /** Localizes calc breakdown provenance strings (`Support: ...`, `Item (Gloves): ...`,
  * `Socketed (Gloves): ...`, `Tree: ...`, `Ascendancy: ...`, `Anoint: ...`, `Config: ...`,
  * `Pantheon: ...`, `Spectre: ...`, `Hit Confirmation (...)`, trailing `[Physical]`..`[Chaos]`,
@@ -2354,6 +2376,13 @@ export function localizeBreakdownSource(
 ): string {
   const cleaned = stripPoe2Markup(rawSource).replace(/\bFourUnique\w+\b/gi, id => plannerUniqueLabel(id, locale, context));
   if (locale === 'en') return cleaned;
+  const embankment = cleaned.match(/^Embankment(?::\s*(.+)|\s+\((.+)\))$/);
+  if (embankment) {
+    const name = embankment[1] ?? embankment[2]!;
+    const label = ownLabel(embankmentTotems, name);
+    const totem = label ? uiText(locale, ...label) : localizeGemNameIfKnown(name, locale, 'poe2');
+    return uiText(locale, '壁垒光环', 'Embankment', '陣地光環') + (embankment[2] ? `（${totem}）` : `：${totem}`);
+  }
   const { core, suffix } = peelTrailingProvenanceSuffixes(cleaned, locale, game ?? context?.build?.game, context);
   return stripPoe2Markup(`${localizeCoreSource(core, locale, game, context)}${suffix}`);
 }

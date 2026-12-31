@@ -1983,7 +1983,11 @@ export function parseItemText(
     : explicitWeaponInHeader || explicitArmourInHeader;
   const officialBase = localStatsPrecomputed ? lookupBaseStats(quality) : rawOfficialBase;
 
-  if (officialBase?.weapon) {
+  if (game === 'poe2' && officialBase?.subType === 'Transcendent Arm') {
+    inferred = { slotType: 'Arm' };
+  } else if (game === 'poe2' && officialBase?.subType === 'Transcendent Leg') {
+    inferred = { slotType: 'Leg' };
+  } else if (officialBase?.weapon) {
     inferred = {
       slotType: inferred.slotType === 'Any' ? 'Weapon 1' : inferred.slotType,
       weaponType: officialBase.weapon.weaponType ?? inferred.weaponType,

@@ -77,6 +77,23 @@ describe('PoE 2 Timeless passives and jewel modifiers', () => {
   });
 });
 
+it.each([false, true])('distinguishes TW regeneration from recovery with item catalog loaded = %s', async loaded => {
+  vi.resetModules();
+  const normalizer = await import('../normalizer.js');
+  if (loaded) normalizer.registerOfficialItemTemplates(JSON.parse(readFileSync(new URL(
+    '../../../../apps/web/public/data/i18n-item-templates.json', import.meta.url,
+  ), 'utf8')));
+  expect(normalizer.hasOfficialItemTemplatesLoaded()).toBe(loaded);
+  for (const [line, stat] of [
+    ['增加 20% 魔力恢復率', 'Regeneration'], ['增加20%魔力回復率', 'Regeneration'],
+    ['增加 20% 魔力回復率', 'Regeneration'], ['增加 20% 魔力回復速度', 'Recovery'],
+  ] as const) {
+    const expected = '20% increased Mana ' + stat + ' Rate';
+    expect(normalizer.normalizeStatLineToEn(line, 'poe2')).toBe(expected);
+    expect(normalizer.normalizeStatLineToPoe2En(line, { target: 'import', item: true })).toBe(expected);
+  }
+});
+
 describe('PoE 2 Undying Hate desecrated overrides', () => {
   const overrides = data.poe2SolverByTree!['1_0']!.desecratedOverrides;
   const modifierEn = 'One Conquered Notable Passive Skill becomes ';

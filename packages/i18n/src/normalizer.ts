@@ -307,7 +307,7 @@ const CRAFT_ITEM_CLIENT_TEMPLATES: readonly OfficialItemTemplateTuple[] = [
   ["{0}% increased Mana Recovery rate", "魔力回复率提高 {0}%", "增加 {0}% 魔力回復速度"],
   ["{0}% chance to Defend with {1}% of Armour", "护甲值有 {0}% 的几率以 {1}% 进行防御", "有 {0}% 機率以 {1}% 護甲值防禦"],
   ["{0}% increased Critical Strike Chance against Blinded Enemies", "对致盲敌人的暴击率提高 {0}%", "對致盲的敵人增加 {0}% 暴擊率"],
-  ["Your hits can't be Evaded Never deal Critical Strikes", "你的击中无法被闪避\n无法造成暴击", "你的擊中不能被閃避\n不能造成暴擊"],
+  ["Your Hits can't be Evaded\nNever deal Critical Hits", "你的击中无法被闪避\n无法造成暴击", "你的擊中不能被閃避\n不能造成暴擊"],
   ["Chance to Block Attack Damage is doubled Chance to Block Spell Damage is doubled You take {0}% of Damage from Blocked Hits", "攻击格挡率翻倍\n法术格挡率翻倍\n被格挡的击中对你造成 {0}% 伤害", "格擋攻擊傷害率加倍\n格擋法術傷害率加倍\n你承受 {0}% 已格擋擊中的傷害"],
   ['Adds {0} to {1} Cold Damage to Attacks with this Weapon per {2} Dexterity', '每拥有 {2} 点敏捷，此武器的攻击附加 {0} 至 {1} 点冰霜伤害', '每有 {2} 點敏捷，此武器的攻擊附加 {0} 至 {1} 點冰冷傷害'],
   ['{0}% chance to Shock Attackers for {1} seconds on Block', '格挡时有 {0}% 几率使攻击者感电 {1} 秒'],
@@ -1207,6 +1207,19 @@ const poe1GemColours = [
 ] as const;
 
 const POE1_STAT_TEMPLATES: ReadonlyArray<readonly [en: string, cn: string, tw: string, ...importAliases: string[]]> = [
+  ...([
+    ['Power', '暴击', '暴擊'], ['Frenzy', '狂怒', '狂怒'], ['Endurance', '耐力', '耐力'],
+  ] as const).map(([en, cn, tw]) => [
+    `You can apply an additional Curse while at maximum ${en} Charges`,
+    `满${cn}球时，你能施加一个额外诅咒`, `滿${tw}球時，你可以套用一個額外詛咒`,
+    `满${cn}球时，你可以施加一个额外诅咒`,
+  ] as const),
+  ...([
+    ['Word', '语', '語'], ['Edict', '令', '令'], ['Decree', '敕', '敕'], ['Commandment', '诫', '誡'],
+  ] as const).map(([en, cn, tw]) => [
+    `Trigger ${en} of Inferno on Kill`, `击败敌人时触发炼狱之${cn}`, `擊殺時觸發煉獄之${tw}`,
+    `击杀时触发炼狱之${cn}`, `擊敗敵人時觸發煉獄之${tw}`,
+  ] as const),
   ['{0}% increased Damage Over Time with Bow Skills', '弓类技能的持续伤害效果提高 {0}%', '增加 {0}% 弓技能持續傷害'],
   ['Retaliation Skills deal {0}% increased Damage', '反击技能造成的伤害提高 {0}%', '復仇技能增加 {0}% 傷害'],
   ['{0}% increased Critical Strike Chance while wielding a Staff', '持握长杖时，暴击几率提高 {0}%', '持長杖時增加 {0}% 暴擊率'],
@@ -3010,11 +3023,11 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     },
   },
   {
-    zhPattern: /^(?:赞美|赞颂)\s*(\d[\d,，]*)\s*名被?(?:大圣堂武僧|大圣堂教宗|最高圣堂武僧|圣堂大主教|高阶圣堂|神主)\s*(多米纳斯|多明纳斯|玛萨留斯|马克萨留斯|麦萨留斯|阿瓦留斯|亚瓦留斯|维纳留斯|薇纳留斯|维纳瑞斯)?转化的新信徒(\s+范围[内中]的天赋被(?:圣堂武僧|圣堂教团)(?:征服|抑制))?[。.]?$/,
+    zhPattern: /^[赞讚][美颂]\s*(\d[\d,，]*)\s*名被?(?:大圣堂武僧|大圣堂教宗|最高圣堂武僧|圣堂大主教|高阶圣堂|神主)\s*(多米纳斯|多明纳斯|玛萨留斯|马克萨留斯|麦萨留斯|阿瓦留斯|亚瓦留斯|维纳留斯|薇纳留斯|维纳瑞斯)?转化的新信徒(\s+范围[内中]的天赋被(?:圣堂武僧|圣堂教团)(?:征服|抑制))?[。.]?$/,
     toEn: normalizeTemplarSeed,
   },
   {
-    zhPattern: /^雕刻以(?:赞颂|赞美|荣耀)(?:大圣堂武僧|大圣堂教宗|最高圣堂武僧|圣堂大主教|高阶圣堂|神主)\s*(多米纳斯|多明纳斯|玛萨留斯|马克萨留斯|麦萨留斯|阿瓦留斯|亚瓦留斯|维纳留斯|薇纳留斯|维纳瑞斯)?转化的\s*(\d[\d,，]*)\s*名新信徒(\s+范围[内中]的天赋被(?:圣堂武僧|圣堂教团)(?:征服|抑制))?[。.]?$/,
+    zhPattern: /^雕刻以(?:[赞讚][颂美]|荣耀)(?:大圣堂武僧|大圣堂教宗|最高圣堂武僧|圣堂大主教|高阶圣堂|神主)\s*(多米纳斯|多明纳斯|玛萨留斯|马克萨留斯|麦萨留斯|阿瓦留斯|亚瓦留斯|维纳留斯|薇纳留斯|维纳瑞斯)?转化的\s*(\d[\d,，]*)\s*名新信徒(\s+范围[内中]的天赋被(?:圣堂武僧|圣堂教团)(?:征服|抑制))?[。.]?$/,
     toEn: (_, name, seed, conquest) => normalizeTemplarSeed(_, seed, name, conquest),
   },
   {
@@ -7224,6 +7237,21 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   if (!cleaned) return '';
 
   const wrapBonded = (en: string) => (isBonded ? `Bonded: ${en}` : en);
+
+  if (game === 'poe2') {
+    // The TW passive display inserts spaces. Compact item text uses 恢復率
+    // for recovery and 回復率 for regeneration. Resolve before template folding.
+    const regen = cleaned.match(/^增加\s+(\d+(?:\.\d+)?)%\s+魔力恢復率$/);
+    if (regen) return wrapBonded(regen[1] + '% increased Mana Regeneration Rate');
+    const recovery = cleaned.match(/^增加\s*(\d+(?:\.\d+)?)%\s*魔力回復速度$/);
+    if (recovery) return wrapBonded(recovery[1] + '% increased Mana Recovery Rate');
+    if (/^你的[击擊]中不能被[闪閃]避$/.test(cleaned)) return wrapBonded("Your Hits can't be Evaded");
+    // The client can wrap two independent flags into one sentence.
+    if (/^你的[击擊]中(?:无法|無法|不能)被[闪閃]避[，,\s]*但?(?:无法|無法|不能)造成暴[击擊]$/.test(cleaned) ||
+        /^Your Hits can't be Evaded Never deal Critical (?:Hits|Strikes)$/i.test(cleaned)) {
+      return "Your Hits can't be Evaded\nNever deal Critical Hits";
+    }
+  }
 
   if (game && /[\u3400-\u9fff]/.test(cleaned)) {
     for (const rule of passiveImports[game].get(clientTemplateKey(cleaned)) ?? []) {

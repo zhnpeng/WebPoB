@@ -31,7 +31,7 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
     for (const imported of [build, xmlToBuild(xml)]) {
       const arm = imported.items[(imported.equipped as Record<string, string>)['Arm 2']!];
       expect(arm).toMatchObject({
-        baseName: 'Decrepifying Arm', itemLevel: 80,
+        baseName: 'Decrepifying Arm', itemLevel: 80, slotType: 'Arm 2',
         modLines: [{ bucket: 'implicit', line: '15% increased Curse Magnitudes', modTags: ['caster', 'curse'] }],
       });
     }
@@ -46,7 +46,9 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
     const build = parseCharacterJsonToBuild({ game: 'poe2', itemsJson: { items: [{
       id: 'limb', inventoryId, baseType: 'Example Limb',
     }] } });
-    expect(build.items[(build.equipped as Record<string, string>)[slot]!]?.slotType).toBe(slot);
+    for (const imported of [build, xmlToBuild(buildToPobXml(build))]) {
+      expect(imported.items[imported.equipped[slot]!]?.slotType).toBe(slot);
+    }
   });
 
   it('returns skipped-gem diagnostics through the character fetch API', async () => {

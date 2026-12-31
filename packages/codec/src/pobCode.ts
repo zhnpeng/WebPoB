@@ -91,6 +91,7 @@ import {
   interpolateModRanges,
   iterateXmlElements,
   matchXmlCloseTag,
+  MAX_TAG_HEADER_CHARS,
   parseAttributes,
   parseMasteryEffectsAttr,
   parseNodeOverrides,
@@ -152,6 +153,32 @@ function matchPassiveVariantEffectFromOverride(
     name: override.name,
     statLists: [override.stats],
   });
+}
+
+function normalizePoe1CustomMods(text: string): string {
+  // Keep comments, free text and unknown syntax intact. Try a wrapped
+  // description only if its first physical line is not a complete modifier.
+  const lines = text.split(/\r?\n/);
+  const result: string[] = [];
+  const isCandidate = (raw: string) => /\p{Script=Han}/u.test(raw) && !/^\s*(?:#|\/\/)/.test(raw);
+  const translate = (raw: string) => {
+    const en = normalizeStatLineToEn(raw, 'poe1');
+    return en && !/\p{Script=Han}/u.test(en) ? en : undefined;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]!;
+    let en: string | undefined;
+    if (isCandidate(raw)) {
+      en = translate(raw);
+      const next = lines[i + 1];
+      if (!en && next && isCandidate(next)) {
+        en = translate(raw + '\n' + next) ?? translate(raw.trimEnd() + next.trimStart());
+        if (en) i++;
+      }
+    }
+    result.push(en ?? raw);
+  }
+  return result.join('\n');
 }
 
 function itemSourceTagKey(line: string, game: GameId): string {
@@ -1577,7 +1604,7 @@ export function buildToPobXml(build: Build): string {
       }
     }
   }
-  let customMods = poe2 ? normalizeStatLineToPoe2En(cfg.customMods) : cfg.customMods;
+  let customMods = poe2 ? normalizeStatLineToPoe2En(cfg.customMods) : normalizePoe1CustomMods(cfg.customMods);
   if (poe2 && cfg.rawInputs) {
     // The original quest inputs above reproduce these lines on reimport.
     const lines = customMods.split(/\r?\n/);
@@ -1592,7 +1619,12 @@ export function buildToPobXml(build: Build): string {
   }
   const overrideMods = poe2 ? exportPoe2NodeOverrideMods(build) : [];
   if (customMods.trim() || overrideMods.length) {
-    lines.push(`      <Input name="customMods" string="${escapeXml([customMods, ...overrideMods].filter(Boolean).join('\n'))}" />`);
+    // Desktop reads plain English. Retain source annotations separately for
+    // WebPoB editing when normalization would discard them.
+    const input = `      <Input name="customMods" string="${escapeXml([customMods, ...overrideMods].filter(Boolean).join('\n'))}"`;
+    const original = !poe2 && customMods !== cfg.customMods && /\{[^}]+\}/.test(cfg.customMods)
+      ? ` webpobPoe1CustomMods="${escapeXml(cfg.customMods)}"` : '';
+    lines.push(input + (input.length + original.length + 3 <= MAX_TAG_HEADER_CHARS ? original : '') + ' />');
   }
   lines.push(`    </ConfigSet>`);
   lines.push(`  </Config>`);
@@ -2231,6 +2263,19 @@ export function xmlToBuild(xml: string): Build {
       Number.isFinite(numericIdx) && numericIdx >= 0 && numericIdx < itemSets.length ? numericIdx : 0;
   }
   const activeItemSet = itemSets[activeItemSetIndex];
+  // Limb sides are encoded by Slot, not by the item's base. Shared IDs take
+  // their active side first, then the first reference for inactive items.
+  const assignedLimbs = new Set<string>();
+  for (const set of itemSets) {
+    for (const [slot, id] of Object.entries(set.equipped)) {
+      if (!/^(Arm|Leg)( [12])?$/.test(slot) || !id) continue;
+      if (set !== activeItemSet && assignedLimbs.has(id)) continue;
+      const item = items[id];
+      if (!item) continue;
+      item.slotType = slot as EquipmentSlotId;
+      assignedLimbs.add(id);
+    }
+  }
   const activeItemSetJewels = itemSetJewelsList[activeItemSetIndex] ?? legacyItemSetJewels;
   const equipped: Partial<Record<EquipmentSlotId, string>> = activeItemSet ? { ...activeItemSet.equipped } : {};
   const activeFlaskSlots: Partial<Record<EquipmentSlotId, boolean>> = activeItemSet?.activeFlaskSlots
@@ -2565,6 +2610,7 @@ export function xmlToBuild(xml: string): Build {
     prefix: string,
   ): { groups: SkillGroup[]; byXmlOrdinal: Map<number, string>; groupMineCounts: Map<string, number> } => {
     const parsed: SkillGroup[] = [];
+    let hasGemEntry = false;
     const byXmlOrdinal = new Map<number, string>();
     const groupMineCounts = new Map<string, number>();
     let xmlOrdinal = 0;
@@ -2582,6 +2628,7 @@ export function xmlToBuild(xml: string): Build {
       let gemCounter = 1;
       let gemCount = 0;
       for (const gemEl of iterateXmlElements(inner, 'Gem')) {
+        hasGemEntry = true;
         gemCount++;
         if (gemCount > MAX_XML_GEMS_PER_GROUP) {
           throw new Error(`PoB XML exceeds maximum allowed <Gem> count per group (${MAX_XML_GEMS_PER_GROUP}).`);
@@ -2953,11 +3000,18 @@ export function xmlToBuild(xml: string): Build {
         }
       }
     }
+    // Recover only when actual gem entries failed to resolve. Empty groups,
+    // empty sets and builds with only virtual grants have no socketed skill.
+    if (!parsed.length && hasGemEntry) {
+      const fallback = makeFallbackSkillGroup(prefix);
+      if (fallback) parsed.push(fallback);
+    }
     return { groups: parsed, byXmlOrdinal, groupMineCounts };
   };
 
-  const makeFallbackSkillGroup = (prefix: string): SkillGroup => {
-    const fallbackGem = getGemsForGame(game)[0]!;
+  const makeFallbackSkillGroup = (prefix: string): SkillGroup | undefined => {
+    const fallbackGem = getGemsForGame(game)[0];
+    if (!fallbackGem) return;
     return {
       id: `${prefix}_sg_1`,
       label: 'Main Skill',
@@ -2970,7 +3024,7 @@ export function xmlToBuild(xml: string): Build {
 
   const skillsSectionMatch = findFirstXmlElement(xml, 'Skills');
   const skillsHeaderAttrs = skillsSectionMatch ? parseAttributes(skillsSectionMatch.attrText) : {};
-  const skillsSectionXml = skillsSectionMatch && !skillsSectionMatch.selfClosing ? skillsSectionMatch.innerXml : xml;
+  const skillsSectionXml = skillsSectionMatch?.innerXml ?? xml;
   const requestedSkillSetId = skillsHeaderAttrs.activeSkillSet || '1';
   const skillSets: SkillSetSpec[] = [];
   const skillSetMineCounts: Map<string, number>[] = [];
@@ -2982,15 +3036,14 @@ export function xmlToBuild(xml: string): Build {
     const ssInner = skillSetEl.innerXml;
     const setId = ssAttrs.id || String(skillSets.length + 1);
     const {
-      groups: parsedGroups,
+      groups: setSkills,
       byXmlOrdinal,
       groupMineCounts,
     } = parseSkillGroupsFromBlock(ssInner, `imp_ss${setId}`);
-    const setSkills = parsedGroups.length > 0 ? parsedGroups : [makeFallbackSkillGroup(`imp_ss${setId}`)];
     const resolvedMainId =
       byXmlOrdinal.get(mainSocketGroupIdx) ??
       setSkills[mainSocketGroupIdx - 1]?.id ??
-      setSkills[0]!.id;
+      setSkills[0]?.id ?? '';
     skillSets.push({
       id: setId,
       title: ssAttrs.title || (skillSets.length === 0 ? 'Default' : `Skill Set ${skillSets.length + 1}`),
@@ -3013,19 +3066,19 @@ export function xmlToBuild(xml: string): Build {
     }
     const activeSkillSet = skillSets[activeSkillSetIndex]!;
     skills = activeSkillSet.skills;
-    mainSkillGroupId = activeSkillSet.mainSkillGroupId ?? activeSkillSet.skills[0]!.id;
+    mainSkillGroupId = activeSkillSet.mainSkillGroupId ?? skills[0]?.id ?? '';
     activeGroupMineCounts = skillSetMineCounts[activeSkillSetIndex] ?? new Map<string, number>();
   } else {
     const {
       groups: parsedGroups,
       byXmlOrdinal,
       groupMineCounts,
-    } = parseSkillGroupsFromBlock(xml, 'imp');
-    skills = parsedGroups.length > 0 ? parsedGroups : [makeFallbackSkillGroup('imp')];
+    } = parseSkillGroupsFromBlock(skillsSectionXml, 'imp');
+    skills = parsedGroups;
     mainSkillGroupId =
       byXmlOrdinal.get(mainSocketGroupIdx) ??
       skills[mainSocketGroupIdx - 1]?.id ??
-      skills[0]!.id;
+      skills[0]?.id ?? '';
     activeGroupMineCounts = groupMineCounts;
   }
 
@@ -3434,7 +3487,10 @@ export function xmlToBuild(xml: string): Build {
       }
     }
     if (key === 'customMods' && attrs.string) {
-      const decoded = decodeCustomModString(attrs.string).trim();
+      const desktop = decodeCustomModString(attrs.string).trim();
+      const original = attrs.webpobPoe1CustomMods && decodeCustomModString(attrs.webpobPoe1CustomMods).trim();
+      // Never replace edits made by a desktop client with stale metadata.
+      const decoded = original && normalizePoe1CustomMods(original) === desktop ? original : desktop;
       if (decoded && !collectedCustomModInputs.includes(decoded)) {
         collectedCustomModInputs.push(decoded);
       }

@@ -17,6 +17,7 @@ import {
 import {
   buildPassiveNodeNameMap,
   localizeBreakdownSource,
+  resolveBreakdownSourceTarget,
   type BreakdownSourceContext,
 } from './breakdownSourceLabel';
 
@@ -119,6 +120,38 @@ function hydrateGame(game: GameId, version: string): BreakdownSourceContext {
   registerUniques(readData(`${game}-uniques.json`));
   return { build: createEmptyBuild(game), tree, nodeNameMap: buildPassiveNodeNameMap(tree) };
 }
+
+// Mirror the source and sourceId construction in applyEmbankmentAuras, including
+// gems whose condition is attached to individual level entries.
+const totems = readData<{ gems: { id: string; en: string; zh: string; zhTw: string }[] }>('poe2-gems.json')
+  .gems.filter(gem => JSON.stringify(gem).includes('"StrategicEmbankments"'));
+
+function checkDynamicSources(context?: BreakdownSourceContext) {
+  expect(totems.length).toBeGreaterThanOrEqual(7);
+  for (const gem of totems) {
+    const sourceId = 'mech:poe2.embankment:' + gem.id;
+    for (const source of ['Embankment: ' + gem.en, `Embankment (${gem.en})`, `Embankment: [${gem.id}|${gem.en}]`]) {
+      expect(findLeaks(source, sourceId, 'poe2', context)).toEqual([]);
+      for (const locale of locales) {
+        const text = localizeBreakdownSource(source, locale, 'poe2', context);
+        expect(text, sourceId).toContain(locale === 'zh-CN' ? '壁垒光环' : '陣地光環');
+        expect(text, sourceId).toContain(locale === 'zh-CN' ? gem.zh : gem.zhTw);
+      }
+    }
+  }
+  for (const source of [
+    'Lucid Dreaming', 'Ascendancy: Lucid Dreaming', 'Power Charges (3)', 'Affliction Charges (2)',
+    'Inner Conviction', 'Resonating Shrine', 'Life Gained as Extra Runic Ward', 'Berserk',
+    "Support Buff: Styrn's Mountain", 'Offering support effect', 'Triggered Offerings affect you',
+  ]) expect(findLeaks(source, 'dynamic', 'poe2', context)).toEqual([]);
+  expect(resolveBreakdownSourceTarget('Item (Gloves): Dancing Dervish', undefined, context))
+    .toEqual({ kind: 'items', slot: 'Gloves' });
+  expect(resolveBreakdownSourceTarget('Lucid Dreaming', 52395, context)).toEqual({ kind: 'tree', nodeId: 52395 });
+  if (context) expect(resolveBreakdownSourceTarget('Ascendancy: Lucid Dreaming', undefined, context))
+    .toEqual({ kind: 'tree', nodeId: 52395 });
+}
+
+it('localizes dynamic sources before the catalogs load', () => checkDynamicSources());
 
 it('localizes every literal source before the data catalogs are hydrated', () => {
   expect(literalSources.length).toBeGreaterThan(100);
@@ -286,6 +319,11 @@ describe('with official source catalogs', () => {
     contexts.set('poe2', hydrateGame('poe2', '1_0'));
     registerClusterNotables(readData('poe1-clusters.json'));
     registerPoe2SpectresData(readData('poe2-spectres.json'));
+  });
+
+  it('localizes dynamic sources after hydration with and without a tree', () => {
+    checkDynamicSources();
+    checkDynamicSources(contexts.get('poe2'));
   });
 
   it('localizes every literal source with and without the matching tree context', () => {
