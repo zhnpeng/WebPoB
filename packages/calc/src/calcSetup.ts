@@ -1325,7 +1325,7 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
           } else if (mod.target === 'minion') {
             // Affinity thresholds count the equipped items of the source actor.
             for (const tag of mod.tags ?? []) {
-              if (tag.type === 'MultiplierThreshold' && tag.var.startsWith('AffinityItem')) {
+              if (tag.type === 'MultiplierThreshold' && tag.var?.startsWith('AffinityItem')) {
                 auraMinionDb.setMultiplier(tag.var, db.getEvalContext().multipliers[tag.var] ?? 0);
               }
             }

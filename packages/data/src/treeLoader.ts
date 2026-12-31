@@ -1,4 +1,5 @@
 import { toTraditionalZh } from '@webpob/i18n';
+import { canonicalizeCompiledGemMod, type GemTagContext } from './modTagCanonicalizer.js';
 import {
   KeywordFlag,
   ModFlag,
@@ -1167,6 +1168,7 @@ function hydrateStringList(list?: string[]): string[] | undefined {
 }
 
 function hydrateCompiledMods(
+  context: GemTagContext,
   cmods?: CompactCompiledMod[],
   isQuality = false,
 ): CompiledGemMod[] | undefined {
@@ -1197,64 +1199,15 @@ function hydrateCompiledMods(
     ) {
       value = Math.round((m.v - 100) * 1000) / 1000;
     }
-    return {
+    return canonicalizeCompiledGemMod({
       name: m.n,
       type: m.t,
       value,
       flags: m.f ?? 0,
       keywordFlags: m.k ?? 0,
       ...(m.tg !== undefined ? { target: m.tg } : {}),
-      ...(Array.isArray(m.tags) && m.tags.length > 0
-        ? {
-            tags: m.tags.map((tag) => {
-              // Bridge compact `Multiplier` tags carrying `div` (e.g. Attrition `div: 2`, PoE 2 Trinity
-              // `div: 30`, Blood Sacrament `div: 10`, Dauntless `div: 0.25`) to `PerStat` so
-              // `evaluateModTags` applies `Math.floor(val / div)` while preserving `limit`/`limitVar`/`limitTotal`.
-              const rt = tag as {
-                type: string;
-                var?: string;
-                div?: number;
-                limit?: number;
-                limitVar?: string;
-                limitTotal?: boolean;
-              };
-              if (
-                rt.type === 'Multiplier' &&
-                typeof rt.div === 'number' &&
-                rt.div > 0 &&
-                rt.var
-              ) {
-                // engine.ts already pre-divides PoE 2 Trinity ResonanceCount (/30),
-                // Blood Sacrament ChannelledLifeReservedPerStage (/10), and ShockEffect (/5);
-                // strip `div` on the hydrated Multiplier tag so modTagEval does not double-divide
-                // until engine.ts removes pre-division (raw poe{1,2}-gems.json still preserves upstream `div`).
-                if (
-                  (rt.var === 'ResonanceCount' && rt.div === 30) ||
-                  (rt.var === 'ChannelledLifeReservedPerStage' && rt.div === 10) ||
-                  (rt.var === 'ShockEffect' && rt.div === 5)
-                ) {
-                  return {
-                    type: 'Multiplier' as const,
-                    var: rt.var,
-                    ...(rt.limit !== undefined ? { limit: rt.limit } : {}),
-                    ...(rt.limitVar !== undefined ? { limitVar: rt.limitVar } : {}),
-                    ...(rt.limitTotal !== undefined ? { limitTotal: rt.limitTotal } : {}),
-                  } as unknown as ModTag;
-                }
-                return {
-                  type: 'PerStat' as const,
-                  stat: rt.var,
-                  div: rt.div,
-                  ...(rt.limit !== undefined ? { limit: rt.limit } : {}),
-                  ...(rt.limitVar !== undefined ? { limitVar: rt.limitVar } : {}),
-                  ...(rt.limitTotal !== undefined ? { limitTotal: rt.limitTotal } : {}),
-                } as unknown as ModTag;
-              }
-              return tag;
-            }),
-          }
-        : {}),
-    };
+      ...(Array.isArray(m.tags) && m.tags.length > 0 ? { tags: m.tags } : {}),
+    }, context);
   });
 }
 
@@ -1303,6 +1256,7 @@ function mergeAltIds(
 }
 
 function hydrateLevelScaling(
+  context: GemTagContext,
   ls?: Record<string, CompactGemLevelEntry>,
   baseLevel?: NonNullable<GemDefinition['levelScaling']>[number],
   referenceLevel = 20,
@@ -1313,7 +1267,7 @@ function hydrateLevelScaling(
   for (const [lvStr, snap] of Object.entries(ls)) {
     const lv = Number(lvStr);
     if (!Number.isFinite(lv)) continue;
-    const compiledMods = hydrateCompiledMods(snap.cmods);
+    const compiledMods = hydrateCompiledMods(context, snap.cmods);
     const skillData = hydrateSkillData(snap.sdata);
     out[lv] = {
       ...(snap.bd ? { baseDamage: snap.bd } : {}),
@@ -1360,6 +1314,7 @@ function hydratePartSkillData(
 }
 
 function hydratePartLevels(
+  context: GemTagContext,
   ls?: Record<string, CompactGemLevelEntry>,
 ): Record<number, GemLevelStats> | undefined {
   if (!ls) return undefined;
@@ -1368,7 +1323,7 @@ function hydratePartLevels(
   for (const [lvStr, snap] of Object.entries(ls)) {
     const lv = Number(lvStr);
     if (!Number.isFinite(lv)) continue;
-    const compiledMods = hydrateCompiledMods(snap.cmods);
+    const compiledMods = hydrateCompiledMods(context, snap.cmods);
     const skillData = hydratePartSkillData(snap.sdata);
     out[lv] = {
       ...(snap.bd ? { baseDamage: snap.bd } : {}),
@@ -1387,13 +1342,14 @@ function hydratePartLevels(
 }
 
 function hydrateSkillParts(
+  context: GemTagContext,
   parts?: CompactSkillPartEntry[],
 ): SkillPartDefinition[] | undefined {
   if (!Array.isArray(parts) || parts.length === 0) return undefined;
   return parts.map((p) => {
-    const compiledMods = hydrateCompiledMods(p.cmods);
+    const compiledMods = hydrateCompiledMods(context, p.cmods);
     const skillData = hydratePartSkillData(p.sdata);
-    const levels = hydratePartLevels(p.ls);
+    const levels = hydratePartLevels(context, p.ls);
     return {
       index: p.idx,
       name: p.name,
@@ -1413,120 +1369,6 @@ function hydrateSkillParts(
       ...(levels ? { levels } : {}),
     };
   });
-}
-
-interface UpstreamMultiplierTagPatch {
-  varName: string;
-  limitTotal?: boolean;
-  divToPerStat?: number;
-}
-
-/**
- * Restores upstream PoB1/PoB2 `Multiplier` tag metadata (`limitTotal = true`, `div = N`) that was
- * omitted when compact `poe1-gems.json` / `poe2-gems.json` payloads were exported.
- */
-const UPSTREAM_MULTIPLIER_TAG_PATCHES: Readonly<
-  Record<GameId, Readonly<Record<string, readonly UpstreamMultiplierTagPatch[]>>>
-> = {
-  poe1: {
-    poe1_supportfocusedchannelling: [{ varName: 'ChannellingTime', limitTotal: true }],
-    poe1_supportexemplar: [{ varName: 'CritRecently', limitTotal: true }],
-    poe1_supportinvention: [{ varName: 'PlacedDuration', limitTotal: true }],
-    poe1_lightningconduit: [{ varName: 'ShockEffect', divToPerStat: 5 }],
-    poe1_galvanicfield: [{ varName: 'ShockEffect', divToPerStat: 5 }],
-    poe1_frostblinkaltx: [{ varName: 'ChillEffect', divToPerStat: 5 }],
-    poe1_supportbloodsoakedbanner: [{ varName: 'ValourStacks', divToPerStat: 8 }],
-    poe1_chainhook: [{ varName: 'Rage', divToPerStat: 5 }],
-    poe1_chainhookalty: [{ varName: 'Rage', divToPerStat: 5 }],
-    poe1_cleavealtx: [{ varName: 'Rage', divToPerStat: 5 }],
-  },
-  poe2: {
-    poe2_incisionsupport: [{ varName: 'IncisionConsumedRecently', limitTotal: true }],
-    poe2_lightningconduit: [{ varName: 'ShockEffect', divToPerStat: 5 }],
-  },
-};
-
-function patchCompiledModsWithUpstreamTags(
-  mods: CompiledGemMod[] | undefined,
-  patches: readonly UpstreamMultiplierTagPatch[] | undefined,
-): CompiledGemMod[] | undefined {
-  if (!mods || !patches || patches.length === 0) return mods;
-  return mods.map((m) => {
-    if (!m.tags || m.tags.length === 0) return m;
-    let changed = false;
-    const nextTags = m.tags.map((tag) => {
-      if (tag.type !== 'Multiplier') return tag;
-      const patch = patches.find((p) => p.varName === tag.var);
-      if (!patch) return tag;
-      if (patch.divToPerStat !== undefined) {
-        changed = true;
-        return {
-          type: 'PerStat' as const,
-          stat: tag.var,
-          div: patch.divToPerStat,
-          ...(tag.limit !== undefined ? { limit: tag.limit } : {}),
-        };
-      }
-      if (patch.limitTotal && tag.limit !== undefined) {
-        const cur = tag as { limitTotal?: boolean };
-        if (!cur.limitTotal) {
-          changed = true;
-          return { ...tag, limitTotal: true } as ModTag;
-        }
-      }
-      return tag;
-    });
-    return changed ? { ...m, tags: nextTags } : m;
-  });
-}
-
-function applyUpstreamTagPatchesToGem(
-  game: GameId,
-  gemId: string,
-  compiledMods: CompiledGemMod[] | undefined,
-  levelScaling: GemDefinition['levelScaling'] | undefined,
-  parts: SkillPartDefinition[] | undefined,
-): {
-  compiledMods: CompiledGemMod[] | undefined;
-  levelScaling: GemDefinition['levelScaling'] | undefined;
-  parts: SkillPartDefinition[] | undefined;
-} {
-  const patches = UPSTREAM_MULTIPLIER_TAG_PATCHES[game][gemId];
-  if (!patches || patches.length === 0) {
-    return { compiledMods, levelScaling, parts };
-  }
-  const patchedCompiled = patchCompiledModsWithUpstreamTags(compiledMods, patches);
-  let patchedLs = levelScaling;
-  if (levelScaling) {
-    patchedLs = {};
-    for (const [lv, snap] of Object.entries(levelScaling)) {
-      const lvNum = Number(lv);
-      patchedLs[lvNum] = snap.compiledMods
-        ? { ...snap, compiledMods: patchCompiledModsWithUpstreamTags(snap.compiledMods, patches) }
-        : snap;
-    }
-  }
-  let patchedParts = parts;
-  if (parts) {
-    patchedParts = parts.map((p) => {
-      let nextLevels = p.levels;
-      if (p.levels) {
-        nextLevels = {};
-        for (const [lv, snap] of Object.entries(p.levels)) {
-          const lvNum = Number(lv);
-          nextLevels[lvNum] = snap.compiledMods
-            ? { ...snap, compiledMods: patchCompiledModsWithUpstreamTags(snap.compiledMods, patches) }
-            : snap;
-        }
-      }
-      return {
-        ...p,
-        ...(p.compiledMods ? { compiledMods: patchCompiledModsWithUpstreamTags(p.compiledMods, patches) } : {}),
-        ...(nextLevels ? { levels: nextLevels } : {}),
-      };
-    });
-  }
-  return { compiledMods: patchedCompiled, levelScaling: patchedLs, parts: patchedParts };
 }
 
 const UPSTREAM_MISSING_SKILL_COMPILED_MODS: Readonly<
@@ -2041,7 +1883,8 @@ function synthesizeGemDefinition(
       ? mods?.map((mod) => mod.name === 'Damage' && mod.type === 'MORE' && mod.value === -20
         ? { ...mod, flags: ModFlag.Hit } : mod)
       : mods;
-  const rawCompiledMods = patchPoe1HitScope(hydrateCompiledMods(entry.cmods))?.map(mod =>
+  const tagContext = { game, gemId: entry.id };
+  const rawCompiledMods = patchPoe1HitScope(hydrateCompiledMods(tagContext, entry.cmods))?.map(mod =>
     game === 'poe1' && entry.id === 'poe1_manainfusedstaff' && /^Lightning(?:Min|Max)$/.test(mod.name)
       ? { ...mod, name: `SkillBase${mod.name}` } : mod);
   const extraSkillMods = UPSTREAM_MISSING_SKILL_COMPILED_MODS[game][entry.id];
@@ -2055,7 +1898,7 @@ function synthesizeGemDefinition(
     }
     return merged.length > 0 ? merged : undefined;
   })();
-  const rawQualityCompiledMods = hydrateCompiledMods(entry.qmods, true);
+  const rawQualityCompiledMods = hydrateCompiledMods(tagContext, entry.qmods, true);
   const qualityStats = hydrateQualityStats(entry.qs);
   const extraQualityMods = UPSTREAM_MISSING_QUALITY_COMPILED_MODS[game][entry.id];
   const qualityCompiledMods = (() => {
@@ -2091,7 +1934,7 @@ function synthesizeGemDefinition(
     return Object.keys(merged).length > 0 ? merged : undefined;
   })();
   const minionBase = hydrateMinionBase(entry.mb);
-  const rawLevelScaling = hydrateLevelScaling(entry.ls, game === 'poe1' ? {
+  const levelScaling = hydrateLevelScaling(tagContext, entry.ls, game === 'poe1' ? {
     baseDamage: entry.bd,
     attackDamageMultiplierPct: isAttack ? entry.am ?? 100 : entry.am,
     damageEffectivenessPct: isAttack ? entry.de ?? entry.am ?? 100 : entry.de,
@@ -2100,31 +1943,26 @@ function synthesizeGemDefinition(
     compiledMods,
     skillData,
   } : undefined, game === 'poe1' ? entry.baseLv ?? 20 : 20);
-  if (rawLevelScaling && game === 'poe1' && entry.id === 'poe1_corruptingfever') {
-    rawLevelScaling[34] = {
-      ...rawLevelScaling[34],
-      skillData: { ...rawLevelScaling[34]?.skillData, PhysicalDot: 1850.7666666667 },
+  if (levelScaling && game === 'poe1' && entry.id === 'poe1_corruptingfever') {
+    levelScaling[34] = {
+      ...levelScaling[34],
+      skillData: { ...levelScaling[34]?.skillData, PhysicalDot: 1850.7666666667 },
     };
   }
-  if (rawLevelScaling && game === 'poe1' && entry.id === 'poe1_viperstrikealtx') {
-    for (const level of Object.values(rawLevelScaling)) level.compiledMods = patchPoe1HitScope(level.compiledMods);
+  if (levelScaling && game === 'poe1' && entry.id === 'poe1_viperstrikealtx') {
+    for (const level of Object.values(levelScaling)) level.compiledMods = patchPoe1HitScope(level.compiledMods);
   }
-  if (rawLevelScaling && supportCost !== undefined && typeof supportCost !== 'number') {
-    for (const [level, stats] of Object.entries(rawLevelScaling)) {
+  if (levelScaling && supportCost !== undefined && typeof supportCost !== 'number') {
+    for (const [level, stats] of Object.entries(levelScaling)) {
       const cost = supportCost[Number(level)];
       if (cost !== undefined) stats.skillData = { ...stats.skillData, supportCostMultiplier: 1 + cost / 100 };
     }
   }
-  if (rawLevelScaling && game === 'poe1' && entry.id === 'poe1_manainfusedstaff') {
-    for (const level of Object.values(rawLevelScaling)) level.compiledMods = level.compiledMods?.map(mod =>
+  if (levelScaling && game === 'poe1' && entry.id === 'poe1_manainfusedstaff') {
+    for (const level of Object.values(levelScaling)) level.compiledMods = level.compiledMods?.map(mod =>
       /^Lightning(?:Min|Max)$/.test(mod.name) ? { ...mod, name: `SkillBase${mod.name}` } : mod);
   }
-  const rawParts = hydrateSkillParts(entry.parts);
-  const {
-    compiledMods: patchedCompiledMods,
-    levelScaling,
-    parts,
-  } = applyUpstreamTagPatchesToGem(game, entry.id, compiledMods, rawLevelScaling, rawParts);
+  const parts = hydrateSkillParts(tagContext, entry.parts);
 
   const structuredFields = {
     ...(entry.gid ? { gameId: entry.gid } : {}),
@@ -2139,7 +1977,7 @@ function synthesizeGemDefinition(
     ...(requireSkillTypes ? { requireSkillTypes } : {}),
     ...(addSkillTypes ? { addSkillTypes } : {}),
     ...(excludeSkillTypes ? { excludeSkillTypes } : {}),
-    ...(patchedCompiledMods ? { compiledMods: patchedCompiledMods } : {}),
+    ...(compiledMods ? { compiledMods } : {}),
     ...(qualityCompiledMods ? { qualityCompiledMods } : {}),
     ...(skillData ? { skillData } : {}),
     ...(minionBase ? { minionBase } : {}),

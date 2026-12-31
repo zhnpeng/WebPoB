@@ -156,15 +156,15 @@ export interface ModCondition {
 /** Upstream modifier predicates and numeric transforms; all fields are semantic data. */
 export type ModTag =
   | { type: 'Condition'; var: string; varList?: string[]; neg?: boolean }
-  | { type: 'Multiplier'; var: string; div?: number; noFloor?: boolean; limit?: number; limitVar?: string; base?: number; limitTotal?: boolean; limitNegTotal?: boolean }
+  | { type: 'Multiplier'; var: string; div?: number; noFloor?: boolean; limit?: number; limitVar?: string; base?: number; limitTotal?: boolean; limitNegTotal?: boolean; actor?: string }
   | { type: 'PerStat'; stat: string; statList?: string[]; div: number; divVar?: string; limit?: number; limitVar?: string; base?: number; actor?: string; limitTotal?: boolean; limitNegTotal?: boolean }
   | { type: 'SkillType'; skillType: string; skillTypeList?: string[]; neg?: boolean }
   | { type: 'SocketedIn'; slotName?: string; neg?: boolean }
-  | { type: 'DistanceRamp'; ramp: ReadonlyArray<readonly [number, number]> }
-  | { type: 'MultiplierThreshold'; var: string; threshold: number; upper?: boolean; neg?: boolean }
-  | { type: 'StatThreshold'; stat: string; threshold: number; upper?: boolean; neg?: boolean }
+  | { type: 'DistanceRamp'; ramp?: ReadonlyArray<readonly [number, number]> }
+  | { type: 'MultiplierThreshold'; var?: string; varList?: string[]; threshold?: number; thresholdVar?: string; upper?: boolean; actor?: string; neg?: boolean }
+  | { type: 'StatThreshold'; stat?: string; statList?: string[]; threshold?: number; thresholdVar?: string; upper?: boolean; actor?: string; neg?: boolean }
   | { type: 'Limit'; limit?: number; limitVar?: string; limitTotal?: boolean; limitNegTotal?: boolean }
-  | { type: 'PercentStat'; stat: string; statList?: string[]; percent?: number; percentVar?: string; floor?: boolean; base?: number; actor?: string; limit?: number; limitVar?: string; limitTotal?: boolean; limitNegTotal?: boolean }
+  | { type: 'PercentStat'; stat: string; statList?: string[]; percent?: number; percentVar?: string; floor?: boolean; continuous?: boolean; base?: number; actor?: string; limit?: number; limitVar?: string; limitTotal?: boolean; limitNegTotal?: boolean }
   | { type: 'SkillName'; skillName?: string; skillNameList?: string[]; summonSkill?: boolean; includeTransfigured?: boolean; neg?: boolean }
   | { type: 'SkillId'; skillId: string; neg?: boolean }
   | { type: 'SkillPart'; skillPart?: number | string; skillPartList?: Array<number | string>; neg?: boolean }

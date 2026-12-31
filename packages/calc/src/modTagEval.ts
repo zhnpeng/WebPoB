@@ -182,13 +182,9 @@ function evalSingleConditionVar(varExpr: string, ctx?: ModEvalContext): boolean 
   }
   if (!ctx) return false;
   if (varExpr.startsWith('SkillName:')) {
-    const wanted = varExpr.slice('SkillName:'.length).trim().toLowerCase();
-    return [ctx.skillName, ctx.summonSkillName, ...(ctx.skillNameAliases ?? [])].some(name => {
-      const actual = name?.toLowerCase();
-      const base = actual?.replace(/^vaal /, '');
-      return actual === wanted || base === wanted || Boolean(actual?.startsWith(`${wanted} of `) ||
-        base?.startsWith(`${wanted} of `));
-    });
+    const wanted = varExpr.slice('SkillName:'.length).trim();
+    return [ctx.skillName, ctx.summonSkillName, ...(ctx.skillNameAliases ?? [])]
+      .some(name => matchesSkillName(name, wanted, true));
   }
   if (varExpr.startsWith('SkillId:')) {
     return ctx.skillId?.toLowerCase() === varExpr.slice('SkillId:'.length).trim().toLowerCase();
@@ -585,6 +581,13 @@ function resolveMultiplierValue(varName: string, ctx?: ModEvalContext): number {
     return ctx.multipliers.EnemyKilledRecently ?? ctx.multipliers.KilledRecently ?? 0;
   }
   if (varName === 'enemyDistance') return ctx.stats.enemyDistance ?? resolveSkillDistance(ctx);
+  if (varName === 'EnemyPresenceSeconds') return ctx.multipliers.PresenceSeconds ?? 0;
+  // Refraction has no minimum Valour until a modifier or configuration supplies one.
+  if (varName === 'RefractionMinimumValour') return ctx.stats.RefractionMinimumValour ?? 0;
+  if (varName === 'ManaReserved') {
+    const { Mana, ManaUnreserved } = ctx.stats;
+    return Mana !== undefined && ManaUnreserved !== undefined ? Math.max(0, Mana - ManaUnreserved) : 0;
+  }
   if (varName === 'PowerCharge' || varName === 'PowerCharges') {
     return ctx.multipliers.PowerCharge ?? ctx.multipliers.PowerCharges ?? ctx.stats.PowerCharges ?? 0;
   }
@@ -771,6 +774,10 @@ const STAT_ALIASES: Record<string, string> = {
 
 function resolveThresholdValue(name: string, ctx: ModEvalContext, preferStat: boolean): number {
   const alias = STAT_ALIASES[name];
+  // PoE 2 setup stores divided stacks for per-30 scaling and raw Resonance for thresholds.
+  if (!preferStat && name === 'ResonanceCount' && ctx.stats.RawResonanceCount !== undefined) {
+    return ctx.stats.RawResonanceCount;
+  }
   if (preferStat) {
     if (ctx.stats[name] !== undefined) return ctx.stats[name];
     if (name === 'Chain') return 0;
@@ -786,6 +793,30 @@ function resolveThresholdValue(name: string, ctx: ModEvalContext, preferStat: bo
   if (ctx.stats[name] !== undefined) return ctx.stats[name];
   if (alias && ctx.stats[alias] !== undefined) return ctx.stats[alias];
   return 0;
+}
+
+function actorEvalContext(ctx: ModEvalContext | undefined, actor: string | undefined): ModEvalContext | undefined {
+  if (!ctx || !actor || actor === 'self') return ctx;
+  const stats = ctx.actorStats?.[actor];
+  const conditions = ctx.actorConditions?.[actor];
+  if (actor === ctx.actor && !stats && !conditions) return ctx;
+  return {
+    ...ctx,
+    conditions: conditions ?? (actor === ctx.actor ? ctx.conditions : {}),
+    stats: stats ?? (actor === ctx.actor ? ctx.stats : {}),
+    multipliers: actor === ctx.actor ? ctx.multipliers : {},
+    actor,
+  };
+}
+
+function matchesSkillName(actual: string | undefined, wanted: string, includeTransfigured?: boolean): boolean {
+  if (actual === undefined) return false;
+  const target = wanted.toLowerCase();
+  const name = actual.toLowerCase();
+  if (name === target) return true;
+  if (!includeTransfigured) return false;
+  const base = name.replace(/^vaal /, '');
+  return base === target || base.startsWith(target + ' of ');
 }
 
 function evalConditionVar(varExpr: string, ctx?: ModEvalContext): boolean {
@@ -821,54 +852,30 @@ export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResul
   let offset = 0;
 
   for (const tag of tags) {
-    // Support runtime PoB-style `{ type: 'DistanceRamp' | 'MultiplierThreshold' | 'StatThreshold', ... }`
-    // tags even if not yet present in the narrow `@webpob/core` ModTag union.
-    const runtimeTag = tag as unknown as {
-      type: string;
-      ramp?: ReadonlyArray<readonly [number, number]>;
-      var?: string;
-      stat?: string;
-      threshold?: number;
-      upper?: boolean;
-      neg?: boolean;
-    };
-    if (runtimeTag.type === 'DistanceRamp') {
-      const ramp =
-        Array.isArray(runtimeTag.ramp) && runtimeTag.ramp.length >= 2
-          ? runtimeTag.ramp
-          : inferDistanceRampFromSource(mod.source);
-      const factor = evaluateDistanceRamp(ramp, resolveSkillDistance(ctx));
-      if (factor === 0) {
-        return { active: false, scale: 0 };
-      }
-      scale *= factor;
-      if (offset !== 0) offset *= factor;
-      continue;
-    }
-    if (runtimeTag.type === 'MultiplierThreshold') {
-      const name = runtimeTag.var ?? '';
-      const thresh = runtimeTag.threshold ?? 0;
-      const val = ctx ? resolveThresholdValue(name, ctx, false) : 0;
-      let match = runtimeTag.upper ? val <= thresh : val >= thresh;
-      if (runtimeTag.neg) match = !match;
-      if (!match) {
-        return { active: false, scale: 0 };
-      }
-      continue;
-    }
-    if (runtimeTag.type === 'StatThreshold') {
-      const name = runtimeTag.stat ?? runtimeTag.var ?? '';
-      const thresh = runtimeTag.threshold ?? 0;
-      const val = ctx ? resolveThresholdValue(name, ctx, true) : 0;
-      let match = runtimeTag.upper ? val <= thresh : val >= thresh;
-      if (runtimeTag.neg) match = !match;
-      if (!match) {
-        return { active: false, scale: 0 };
-      }
-      continue;
-    }
-
     switch (tag.type) {
+      case 'DistanceRamp': {
+        const ramp = tag.ramp?.length ? tag.ramp : inferDistanceRampFromSource(mod.source);
+        const factor = evaluateDistanceRamp(ramp, resolveSkillDistance(ctx));
+        if (factor === 0) return { active: false, scale: 0 };
+        scale *= factor;
+        offset *= factor;
+        break;
+      }
+      case 'MultiplierThreshold':
+      case 'StatThreshold': {
+        const preferStat = tag.type === 'StatThreshold';
+        const name = preferStat ? tag.stat : tag.var;
+        const names = (preferStat ? tag.statList : tag.varList) ?? (name ? [name] : []);
+        const actorCtx = actorEvalContext(ctx, tag.actor);
+        const value = actorCtx ? names.reduce((sum, variable) =>
+          sum + resolveThresholdValue(variable, actorCtx, preferStat), 0) : 0;
+        const threshold = tag.thresholdVar && ctx
+          ? resolveThresholdValue(tag.thresholdVar, ctx, false)
+          : tag.threshold ?? 0;
+        const match = tag.upper ? value <= threshold : value >= threshold;
+        if (tag.neg ? match : !match) return { active: false, scale: 0 };
+        break;
+      }
       case 'Condition': {
         if (tag.varList) {
           const match = tag.varList.some(v => evalConditionVar(v, ctx));
@@ -945,35 +952,31 @@ export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResul
         break;
       }
       case 'Multiplier': {
-        const raw = resolveMultiplierValue(tag.var, ctx);
-        const runtimeLimit = tag as {
-          div?: number;
-          limit?: number;
-          limitVar?: string;
-          limitTotal?: boolean;
-          limitNegTotal?: boolean;
-          noFloor?: boolean;
-        };
-        const div = typeof runtimeLimit.div === 'number' && runtimeLimit.div > 0 ? runtimeLimit.div : 1;
+        // Some enemy multipliers (e.g. PoisonsConverted) are mirrored into the skill context.
+        const actorCtx = tag.actor && ctx?.actorStats?.[tag.actor] ? actorEvalContext(ctx, tag.actor) : undefined;
+        const raw = actorCtx
+          ? resolveThresholdValue(tag.var, actorCtx, false)
+          : resolveMultiplierValue(tag.var, ctx);
+        const div = tag.div && tag.div > 0 ? tag.div : 1;
         const scaledRaw = div !== 1 ? raw / div : raw;
         // PoB ModStore.lua:399-402: `noFloor` preserves fractional multipliers; also bridge
         // PoE 1 Focused Channelling (`ChannellingTime = 2.5`, `limit = 60, limitTotal = true`).
-        const useNoFloor = runtimeLimit.noFloor === true || tag.var === 'ChannellingTime';
+        const useNoFloor = tag.noFloor === true || tag.var === 'ChannellingTime';
         let mult = useNoFloor ? scaledRaw : Math.floor(scaledRaw + 0.0001);
         const resolvedLimitVar =
-          runtimeLimit.limitVar && ctx
-            ? resolveThresholdValue(runtimeLimit.limitVar, ctx, false)
+          tag.limitVar && ctx
+            ? resolveThresholdValue(tag.limitVar, ctx, false)
             : 0;
         const effLimit =
           tag.limit !== undefined
             ? tag.limit
-            : runtimeLimit.limitVar && resolvedLimitVar !== 0
+            : tag.limitVar && resolvedLimitVar !== 0
               ? resolvedLimitVar
               : undefined;
         // Bridge legacy PoE 1/2 cmods whose `limitTotal = true` was not yet exported in gems JSON
         const useLimitTotal =
-          runtimeLimit.limitTotal === true ||
-          (runtimeLimit.limitTotal === undefined &&
+          tag.limitTotal === true ||
+          (tag.limitTotal === undefined &&
             effLimit !== undefined &&
             (tag.var === 'IncisionConsumedRecently' ||
               tag.var === 'SuperchargedSlamStage' ||
@@ -981,7 +984,7 @@ export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResul
         // Negative limit / limitVar paired with a negative mod value (e.g. Controlled Blaze -3% capped at -78%,
         // Inexorable Critical II -10% capped at -50%) is a total-value floor, never a negative stack count cap.
         const isNegTotalLimit =
-          runtimeLimit.limitNegTotal === true ||
+          tag.limitNegTotal === true ||
           (effLimit !== undefined && effLimit < 0 && typeof mod.value === 'number' && mod.value < 0);
         if (effLimit !== undefined && effLimit >= 0 && !useLimitTotal && !isNegTotalLimit) {
           mult = Math.min(mult, effLimit);
@@ -1012,49 +1015,49 @@ export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResul
       }
       case 'PercentStat': {
         if (typeof mod.value !== 'number') return { active: false, scale: 0 };
-        const stats = tag.actor ? ctx?.actorStats?.[tag.actor] ?? ctx?.stats : ctx?.stats;
-        const value = (tag.statList ?? [tag.stat]).reduce((sum, name) => sum + (stats?.[name] ?? 0), 0);
+        const statCtx = tag.actor && ctx?.actorStats?.[tag.actor] ? actorEvalContext(ctx, tag.actor) : ctx;
+        const value = statCtx ? (tag.statList ?? [tag.stat]).reduce((sum, name) =>
+          sum + (tag.continuous ? resolveThresholdValue(name, statCtx, true) : statCtx.stats[name] ?? 0), 0) : 0;
         const percent = tag.percent ?? (tag.percentVar && ctx ? resolveThresholdValue(tag.percentVar, ctx, false) : 100);
         let factor = value * percent / 100;
         if (tag.floor) factor = Math.floor(factor);
         const limit = tag.limit ?? optionalLimit(tag.limitVar, ctx);
         if (limit !== undefined && !tag.limitTotal && !tag.limitNegTotal) factor = Math.min(factor, limit);
-        let result = Math.ceil((mod.value * scale + offset) * factor + (tag.base ?? 0));
+        if (tag.continuous && factor <= 0) return { active: false, scale: 0 };
+        let result = (mod.value * scale + offset) * factor + (tag.base ?? 0);
+        if (!tag.continuous) result = Math.ceil(result);
         if (limit !== undefined && tag.limitTotal) result = Math.min(result, limit);
         if (limit !== undefined && tag.limitNegTotal) result = Math.max(result, limit);
-        scale = 0; offset = result;
+        scale = 0;
+        offset = result;
         break;
       }
       case 'SkillName': {
-        const actual = tag.summonSkill ? ctx?.summonSkillName : ctx?.skillName;
         const names = tag.skillNameList ?? (tag.skillName ? [tag.skillName] : []);
-        const actualNames = [actual, ...(tag.includeTransfigured ? ctx?.skillNameAliases ?? [] : [])];
-        const match = actualNames.some(name => name !== undefined && names.some(wanted => wanted.toLowerCase() === name.toLowerCase()));
+        const actualNames = tag.summonSkill
+          ? [ctx?.summonSkillName]
+          : [ctx?.skillName, ...(tag.includeTransfigured ? [ctx?.summonSkillName] : [])];
+        if (tag.includeTransfigured) actualNames.push(...ctx?.skillNameAliases ?? []);
+        const match = actualNames.some(name => names.some(wanted => matchesSkillName(name, wanted, tag.includeTransfigured)));
         if (tag.neg ? match : !match) return { active: false, scale: 0 };
         break;
       }
-      case 'SkillId':
+      case 'SkillId': {
+        if (!ctx?.skillId) return { active: false, scale: 0 };
+        const match = ctx.skillId.toLowerCase() === tag.skillId.toLowerCase();
+        if (tag.neg ? match : !match) return { active: false, scale: 0 };
+        break;
+      }
       case 'SkillPart':
       case 'SlotName': {
         const rawSlot = ctx?.slotName ?? ctx?.socketedIn;
-        const actual =
-          tag.type === 'SkillId'
-            ? ctx?.skillId
-            : tag.type === 'SkillPart'
-              ? ctx?.skillPart
-              : rawSlot
-                ? getBaseWeaponSlotName(rawSlot)
-                : undefined;
+        const actual = tag.type === 'SkillPart' ? ctx?.skillPart : rawSlot && getBaseWeaponSlotName(rawSlot);
         const values =
-          tag.type === 'SkillId'
-            ? [tag.skillId]
-            : tag.type === 'SkillPart'
-              ? tag.skillPartList ?? [tag.skillPart]
-              : (tag.slotNameList ?? [tag.slotName]).map((v) =>
-                  typeof v === 'string' ? getBaseWeaponSlotName(v) : v,
-                );
+          tag.type === 'SkillPart'
+            ? tag.skillPartList ?? [tag.skillPart]
+            : (tag.slotNameList ?? [tag.slotName]).map(v => typeof v === 'string' ? getBaseWeaponSlotName(v) : v);
         if (actual === undefined) return { active: false, scale: 0 };
-        const match = values.some((value) => value === actual);
+        const match = values.some(value => value === actual);
         if (tag.neg ? match : !match) return { active: false, scale: 0 };
         break;
       }
@@ -1192,33 +1195,26 @@ export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResul
         break;
       }
       case 'PerStat': {
-        const actorStats = tag.actor ? ctx?.actorStats?.[tag.actor] : undefined;
-        const statContext = actorStats && ctx ? { ...ctx, conditions: ctx.conditions, multipliers: ctx.multipliers, stats: actorStats } : ctx;
-        const statVal = tag.statList ? tag.statList.reduce((sum, stat) => sum + (statContext ? resolveThresholdValue(stat, statContext, true) : 0), 0) :
-          tag.stat === 'ShieldArmourAndEvasion'
-            ? (ctx?.stats.ShieldArmourAndEvasion ??
-                (ctx?.stats.ShieldArmour ?? 0) + (ctx?.stats.ShieldEvasion ?? 0))
-            : statContext
-              ? resolveThresholdValue(tag.stat, statContext, true)
-              : 0;
+        const statContext = tag.actor && ctx?.actorStats?.[tag.actor] ? actorEvalContext(ctx, tag.actor) : ctx;
+        const statVal = !statContext ? 0 : tag.statList
+          ? tag.statList.reduce((sum, stat) => sum + resolveThresholdValue(stat, statContext, true), 0)
+          : tag.stat === 'ShieldArmourAndEvasion'
+            ? statContext.stats.ShieldArmourAndEvasion ??
+              (statContext.stats.ShieldArmour ?? 0) + (statContext.stats.ShieldEvasion ?? 0)
+            : resolveThresholdValue(tag.stat, statContext, true);
         const divisor = tag.divVar && ctx ? resolveThresholdValue(tag.divVar, ctx, false) : tag.div;
         const div = divisor > 0 ? divisor : 1;
         let mult = Math.floor(statVal / div + 0.0001);
         const limit = tag.limit ?? optionalLimit(tag.limitVar, ctx);
-        const runtimeLimit = tag as {
-          limit?: number;
-          limitTotal?: boolean;
-          limitNegTotal?: boolean;
-        };
         // Bridge legacy PoE 2 cmods (`Atalui's Bloodletting`, `Refraction III`) whose `limitTotal = true`
         // was not yet serialized into poe2-gems.json (PoB 2 ModStore.lua:629-653)
         const useLimitTotal =
-          runtimeLimit.limitTotal === true ||
-          (runtimeLimit.limitTotal === undefined &&
+          tag.limitTotal === true ||
+          (tag.limitTotal === undefined &&
             limit !== undefined &&
             ((tag.stat === 'LifeCost' && mod.name === 'DamageGainAsPhysical') ||
               (tag.stat === 'Armour' && /Exposure$/.test(mod.name))));
-        if (limit !== undefined && !useLimitTotal && !runtimeLimit.limitNegTotal) {
+        if (limit !== undefined && !useLimitTotal && !tag.limitNegTotal) {
           mult = Math.min(mult, limit);
         }
         scale *= mult;
@@ -1228,7 +1224,7 @@ export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResul
           if (useLimitTotal && curTotal > limit) {
             scale = 0;
             offset = limit;
-          } else if (runtimeLimit.limitNegTotal && curTotal < limit) {
+          } else if (tag.limitNegTotal && curTotal < limit) {
             scale = 0;
             offset = limit;
           }
@@ -1339,7 +1335,7 @@ const SUFFIX_RULES: readonly SuffixRule[] = [
         div: Number(m[1]),
         limit: Number(m[2]),
         limitTotal: true,
-      }) as unknown as ModTag,
+      }),
   },
   {
     regex: /\s*(?:,\s*)?(?:for every|per)\s+(\d+)\s+Accuracy\s+Rating\s*$/i,
@@ -1411,7 +1407,7 @@ const SUFFIX_RULES: readonly SuffixRule[] = [
         var: 'HazardTriggeredRecently',
         limit: Number(m[1]),
         limitTotal: true,
-      }) as unknown as ModTag,
+      }),
   },
   {
     regex: /\s*(?:,\s*)?for\s+each\s+type\s+of\s+Ammunition\s+fired\s+in\s+the\s+past\s+\d+\s+seconds\s*$/i,
@@ -1433,7 +1429,7 @@ const SUFFIX_RULES: readonly SuffixRule[] = [
         var: 'EnemyIgnitedRecently',
         limit: Number(m[1]),
         limitTotal: true,
-      }) as unknown as ModTag,
+      }),
   },
 
   // --- Conditions (negated first, then positive) ---

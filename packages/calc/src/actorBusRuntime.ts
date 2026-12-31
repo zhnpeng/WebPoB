@@ -802,7 +802,9 @@ export function coalesceSameGemQualityMoreMod(targetDb: ModDB, mod: Mod): boolea
 export function isReaperMinionPenalty(mod: CompiledGemMod): boolean {
   return mod.target === 'minion' && mod.type === 'MORE' && typeof mod.value === 'number' && mod.value < 0 &&
     (mod.name === 'Life' || mod.name === 'Damage') &&
-    Boolean(mod.tags?.some(tag => tag.type === 'Condition' && tag.var === 'SkillName:Summon Reaper'));
+    Boolean(mod.tags?.some(tag =>
+      (tag.type === 'SkillName' && tag.skillName === 'Summon Reaper' && tag.neg === true) ||
+      (tag.type === 'Condition' && tag.var === 'SkillName:Summon Reaper')));
 }
 
 export function injectCompiledGemMods(
@@ -828,13 +830,9 @@ export function injectCompiledGemMods(
       typeof val === 'number' &&
       (cm.type === 'BASE' || cm.type === 'INC' || (scaleMore && cm.type === 'MORE'))
     ) {
-      const hasMultiplierTag = Boolean(
-        cm.tags?.some(
-          (t) =>
-            t.type === 'Multiplier' ||
-            (t.type === 'Condition' && typeof t.var === 'string' && t.var.startsWith('PercentStat:')),
-        ),
-      );
+      const hasMultiplierTag = cm.tags?.some(tag =>
+        tag.type === 'Multiplier' || tag.type === 'PercentStat' ||
+        (tag.type === 'Condition' && tag.var.startsWith('PercentStat:')));
       val =
         Number.isInteger(val) && !hasMultiplierTag
           ? Math.trunc(val * mult + Math.sign(val) * 1e-9)
@@ -857,17 +855,11 @@ export function injectCompiledGemMods(
       }
     }
 
-    const tags = cm.tags?.map(tag => {
-      if (opts.game === 'poe1' && isReaperMinionPenalty(cm) && tag.type === 'Condition' && tag.var === 'SkillName:Summon Reaper') {
-        return { ...tag, neg: true };
-      }
-      if (opts.game === 'poe2' && /^Multiplier:(?:Life|Mana)FlaskChargeConsumed$/.test(cm.name) &&
-          tag.type === 'Condition' && tag.var.startsWith('PercentStat:')) {
-        const [, stat, percentVar] = tag.var.split(':');
-        if (stat && percentVar) return { type: 'PercentStat' as const, stat, percentVar, floor: true };
-      }
-      return tag;
-    });
+    const tags = isReaperMinionPenalty(cm)
+      ? cm.tags?.map(tag => tag.type === 'Condition' && tag.var === 'SkillName:Summon Reaper'
+        ? { type: 'SkillName' as const, skillName: 'Summon Reaper', includeTransfigured: true, neg: true }
+        : tag)
+      : cm.tags;
     const baseMod: Mod = {
       name: cm.name,
       type: cm.type,
