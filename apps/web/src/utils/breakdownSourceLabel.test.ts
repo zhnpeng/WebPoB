@@ -614,3 +614,34 @@ describe('Composite modifier sources', () => {
     expect(localizeBreakdownSource('Item (Belt): FourUniqueBelt21', 'en', 'poe2', { build })).not.toContain(name);
   });
 });
+
+describe('Bilingual calculator provenance', () => {
+  it.each([
+    ['Config', '配置', '配置'],
+    ['Unique Boss', '传奇首领', '傳奇頭目'],
+    ['PoE2 default', 'PoE 2 默认值', 'PoE 2 預設值'],
+    ['conquered', '永恒征服', '永恆征服'],
+    ['desecrated_override', '深渊亵渎词缀', '深淵褻瀆詞綴'],
+    ['Debuff: Bear Trap', '减益: 捕熊陷阱', '減益: 捕熊陷阱'],
+    ['Blood and Sand (Blood Stance)', '血与沙 (鲜血姿态)', '血腥沙戮 (鮮血姿態)'],
+    ['Trinity (Full Resonance)', '三位一体（辅） (满共鸣)', '三體輔助 (滿共鳴)'],
+    ['Summon Skitterbots (Bonechill)', '召唤飞掠者 (彻骨)', '召喚探測機獸 (刺骨)'],
+    ['Arc alternate quality', '电弧的替代品质效果', '電弧的替代品質效果'],
+    ['Arc DoT Multiplier', '电弧的持续伤害倍率', '電弧的持續傷害倍率'],
+    ['Arc (4 Remaining Chains)', '电弧 (4 次剩余连锁)', '電弧 (4 次剩餘連鎖)'],
+    ['PoE2 Curse Scaling (Temporal Chains)', '诅咒倍率（时空锁链）', '詛咒倍率（時空鎖鏈）'],
+    ['Skill: Arc (Precision Aura Effect)', '主动技能: 电弧 (精准的光环效果)', '主動技能: 電弧 (精準的光環效果)'],
+    ['Rage (19)', '盛怒 (19)', '盛怒 (19)'],
+  ])('localizes the source and its qualifier for %s', (source, cn, tw) => {
+    expect(localizeBreakdownSource(source, 'zh-CN')).toBe(cn);
+    expect(localizeBreakdownSource(source, 'zh-TW')).toBe(tw);
+    expect(localizeBreakdownSource(source, 'en')).toBe(source);
+  });
+
+  it('composes translated qualifications in their original order', () => {
+    const source = 'Skill: Arc (Spiritual Aid) (Enemy Res) [LUT]';
+    expect(localizeBreakdownSource(source, 'zh-CN')).toBe('主动技能: 电弧 (灵魂援助)（敌人抗性） [永恒星盘]');
+    expect(localizeBreakdownSource(source, 'zh-TW')).toBe('主動技能: 電弧 (靈魂援助)（敵人抗性） [永恆星盤]');
+    expect(localizeBreakdownSource(source, 'en')).toBe(source);
+  });
+});
