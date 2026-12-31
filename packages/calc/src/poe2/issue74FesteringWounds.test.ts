@@ -229,7 +229,12 @@ describe('PoE 2 1.0 Festering Wounds (#74)', () => {
     expect(wounded.offence.poisonDps - baseline.offence.poisonDps * 1.4).toBeCloseTo(0, 1);
     expect(wounded.allies?.[0]?.poisonDps).toBe(wounded.offence.poisonDps);
     const row = wounded.breakdowns.find(entry => entry.section === 'offence_ailment' && entry.label === 'Poison DPS');
-    expect(row?.sources).toContainEqual({ source: 'Festering Wounds (20)', type: 'FLAG', value: '+40%' });
+    expect(row?.sources).toContainEqual({
+      source: 'Festering Wounds (20)',
+      sourceId: 'mech:poe2.festering_wounds',
+      type: 'FLAG',
+      value: '+40%',
+    });
   });
 
   it('matches upstream PoB 2 LuaJIT Poison DPS at 20 stacks through config and XML', () => {

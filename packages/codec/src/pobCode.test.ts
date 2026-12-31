@@ -1141,14 +1141,13 @@ describe('PoE 2 Festering Wounds config', () => {
     }
   });
 
-  it('isolates the aliases and typed field from PoE 1', () => {
+  it('isolates the typed field from PoE 1 while preserving opaque foreign XML inputs', () => {
     const configXml = `<Config>${inputNames.map(name => `<Input name="${name}" number="12" />`).join('')}</Config>`;
     const build = xmlToBuild(`<PathOfBuilding><Build className="Witch" />${configXml}</PathOfBuilding>`);
     expect(build.game).toBe('poe1');
     expect(build.config.festeringWoundsStacks).toBeUndefined();
-    for (const name of inputNames) expect(build.config.rawInputs ?? {}).not.toHaveProperty(name);
-    build.config.rawInputs = rawAliases;
-    expect(buildToPobXml(build)).not.toContain('name="multiplierFesteringWound');
+    for (const name of inputNames) expect(build.config.rawInputs?.[name]).toBe(12);
+    build.config.rawInputs = {};
     build.config.festeringWoundsStacks = 15;
     expect(buildToPobXml(build)).not.toContain('name="multiplierFesteringWound');
   });

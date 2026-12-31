@@ -1372,15 +1372,19 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       });
     }
   }
-  db.setCondition('EnemyShocked', Boolean(cfg.enemyShocked));
-  db.setCondition('EnemyChilled', Boolean(cfg.enemyChilled));
-  db.setCondition('EnemyTaunted', Boolean(cfg.enemyTaunted));
+  const curConds = db.getEvalContext().conditions;
+  const enemyShocked = Boolean(cfg.enemyShocked || cfg.rawInputs?.conditionEnemyShocked || curConds.EnemyShocked);
+  const enemyChilled = Boolean(cfg.enemyChilled || cfg.rawInputs?.conditionEnemyChilled || curConds.EnemyChilled);
+  const enemyIgnited = Boolean(cfg.rawInputs?.conditionEnemyIgnited || curConds.EnemyIgnited);
+  const enemyTaunted = Boolean(cfg.enemyTaunted || cfg.rawInputs?.conditionEnemyTaunted || curConds.EnemyTaunted);
+  db.setCondition('EnemyShocked', enemyShocked);
+  db.setCondition('EnemyChilled', enemyChilled);
+  db.setCondition('EnemyIgnited', enemyIgnited);
+  db.setCondition('EnemyTaunted', enemyTaunted);
   const anyEleAilmentOnEnemy = Boolean(
-    cfg.enemyShocked ||
-      cfg.enemyChilled ||
-      cfg.rawInputs?.conditionEnemyShocked ||
-      cfg.rawInputs?.conditionEnemyChilled ||
-      cfg.rawInputs?.conditionEnemyIgnited ||
+    enemyShocked ||
+      enemyChilled ||
+      enemyIgnited ||
       cfg.rawInputs?.conditionEnemyFrozen ||
       treatAsFrozen ||
       cfg.rawInputs?.conditionEnemyBurning,

@@ -4340,6 +4340,7 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
         ...common,
         config: {
           ...common.config,
+          rage: undefined,
           rawInputs: { multiplierRage: 30 },
         },
       });

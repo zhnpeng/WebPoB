@@ -327,22 +327,17 @@ const externalTags = {
       'ChannellingCyclone', 'CombatRushActive', 'ConsumedCorpseRecently', 'Disgorged', 'Effective',
       'EnemyBleeding', 'EnemyInFrostGlobe', 'EnemySapped', 'EnemyStunned', 'Maimed', 'MeatShieldEnemyNearYou',
       'MistyReflection', 'RavenousCorpseConsumed', 'WardBrokenPast2Seconds', 'alwaysFinalRepeat',
-      ...['ChaosResistance', 'PhysAsFire', 'PhysAsLightning', 'RegenLife', 'RegenMana', 'SelfCurseEffect']
-        .map(effect => 'DivineSentinel' + effect),
-      ...['Cold', 'Fire', 'Lightning'].map(element => `WaveOfConviction${element}ExposureActive`),
       // Buff, debuff and conversion state without a dedicated runtime producer.
       'AffectedByVaalSmite', 'ExsanguinateDebuffIsFireDamage', 'InflictedAilmentRecently', 'PhantasmalMight',
       'ReapDebuffIsFireDamage', 'RejuvenationTotemManaRegen', 'enemyMalignantMadness',
     ],
     Multiplier: [
-      // Item-granted skills and ancestor tattoo counters.
+      // Item-granted skills and creature counters.
       'CinderflameStacks', 'CrabBarrier', 'LunarProtection', 'LunarResistance', 'NearbyBleedingEnemies',
       'RaisedSpider', 'SpectralWolfCount', 'SpiderWebApplyStack', 'SunscaldStack', 'WeepingBlackStacks',
-      ...['Arohongui', 'Hinekora', 'Kitava', 'Ngamahu', 'Ramako', 'Rongokurai', 'Tasalio', 'Tawhoa',
-        'Tukohama', 'Valako'].map(tribe => tribe + 'Tattoo'),
       // Configured counters and upstream-only skill limits and duration calculations.
       '100msFrostBombDuration', 'AdditionalMeleeRange', 'AllocatedKeystone', 'CorpseConsumedRecently',
-      'CritRecently', 'IntensityLimit', 'MomentumStacksRemoved', 'NearbyEnemies', 'NearbyNonGolemMinion',
+      'CritRecently', 'MomentumStacksRemoved', 'NearbyEnemies', 'NearbyNonGolemMinion',
       'OtherworldlyPressure', 'OverloadedIntensity', 'PerforateSpikeOverlap', 'PlacedDuration',
       'RageSacrificed', 'RuptureStack', 'SteelWardCount', 'VoltaxicWaitingStages',
     ],
@@ -354,14 +349,12 @@ const externalTags = {
       'AilmentConsumed', 'Bleeding', 'BlockedRecently', 'Effective', 'EnemyBleeding', 'EnemyCrushed',
       'EnemyHigherLifePercent', 'EnemyIsolated', 'FrozenEnemyRecently', 'HitMeleeRecently', 'HitProjectileRecently',
       'KilledShockedLast3Seconds', 'UsedLifeFlaskInPast8Sec', 'UsedManaFlaskInPast8Sec', 'UsedTravelSkillRecently',
-      ...['Cold', 'Fire', 'Lightning'].flatMap(element => ['EyeOfWinter' + element, 'WhirlwindBuff' + element]),
       // Projectile return and ancestral totem state still lack dedicated writers.
       'ReturningProjectile', 'StrategicEmbankments',
     ],
     Multiplier: [
-      // Skill caps, item-granted locust stacks and configured elemental rotation.
-      'DemonFlameMaximum', 'LocustStacks',
-      ...['Cold', 'Fire', 'Lightning'].map(element => `ElementalConflux${element}Effect`),
+      // Item-granted locust stacks.
+      'LocustStacks',
     ],
   },
 };

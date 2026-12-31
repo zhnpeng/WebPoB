@@ -222,7 +222,7 @@ describe('scoped test CLI', () => {
 
       writeFileSync(path.join(cwd, poe2), 'updated\n');
       git('add', '--', poe2);
-      expect(readScope(auto, cwd)).toMatchObject({ scope: 'poe2', counts: { poe1: 0, poe2: 1, shared: 2 } });
+      expect(readScope(auto, cwd)).toMatchObject({ scope: 'poe2', counts: { poe1: 0, poe2: 1, shared: MANDATORY_GUARD_TESTS.length } });
       git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-qm', 'Update', '--no-gpg-sign');
       expect(readScope(['--auto', '--base', 'HEAD^', '--json'], cwd)).toMatchObject({ scope: 'poe2' });
 
@@ -233,7 +233,7 @@ describe('scoped test CLI', () => {
         write(`packages/calc/${directory}/ignored.test.ts`);
       }
       expect(readScope(['--game', 'all', '--json'], cwd)).toMatchObject({
-        counts: { poe1: 0, poe2: 2, shared: 3 },
+        counts: { poe1: 0, poe2: 2, shared: MANDATORY_GUARD_TESTS.length + 1 },
       });
     } finally {
       rmSync(cwd, { recursive: true, force: true });
