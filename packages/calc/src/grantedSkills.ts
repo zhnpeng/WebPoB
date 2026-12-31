@@ -222,6 +222,11 @@ export function discoverGrantedSkills(
         const node = source?.match(/^(?:Tree|Node):(\d+)$/i);
         sameSource = Boolean(node && canonicalNodeId(Number(node[1])) === canonicalNodeId(sourceNodeId));
       }
+      if (sourceNodeId !== undefined && !sameSource) {
+        // Imported groups may use Tree:<name> for an ascendancy grant.
+        const name = sourceTag.slice(sourceTag.indexOf(':') + 1);
+        sameSource = source?.toLowerCase() === 'tree:' + name.toLowerCase();
+      }
       let itemSlotMatch = false;
       if (slot !== undefined) {
         if (grp.slot && grp.slot !== slot) continue;
@@ -425,7 +430,8 @@ export function discoverGrantedSkills(
     if (build.game === 'poe2' && node.variantEffects?.length &&
         ((node.ascendancyId && node.ascendancyId !== build.ascendancyId) || !variantReachable?.has(nodeId) ||
          !areNodeUnlockConstraintsMet(node, unlockSet, build.ascendancyId))) continue;
-    const grantStats = selectedVariant?.stats ?? node.stats;
+    const override = build.game === 'poe2' ? build.tree.nodeOverrides?.[nodeId] : undefined;
+    const grantStats = selectedVariant?.stats ?? override?.stats ?? node.stats;
     if (!grantStats?.length) continue;
     const grantStatsZh = selectedVariant ? selectedVariant.statsZh : node.statsZh;
     const grantStatsZhTw = selectedVariant ? selectedVariant.statsZhTw : node.statsZhTw;
@@ -813,6 +819,30 @@ export function reconcileGrantedSkillGroups(build: Build): Build {
  * `ExtraSkill` grants (e.g. `#50098 Waking Dream -> Into the Breach`, respecting
  * follow-up selections like `#52395 Lucid Dreaming`) when not yet mounted in `build.skills`.
  */
-export function synthesizeUnmountedTreeSkillGroups(_build: Build): SkillGroup[] {
-  return [];
+export function synthesizeUnmountedTreeSkillGroups(build: Build): SkillGroup[] {
+  if (build.game !== 'poe2' || isPoe2Pre1Tree(build.tree.treeVersion)) return [];
+  const tree = getTreeForGame(build.game, build.tree.treeVersion);
+  const weaponNodes = new Set(getAllWeaponSetNodeIds(build.tree).map(id => resolveCanonicalPassiveNodeId(tree, id)));
+  const current = new Set(getWeaponSetNodeIds(build.tree, build.activeWeaponSet).map(id => resolveCanonicalPassiveNodeId(tree, id)));
+  const groups = new Map<string, SkillGroup>();
+  for (const grant of discoverGrantedSkills(build)) {
+    const { sourceNodeId, gem } = grant;
+    if (sourceNodeId === undefined || !gem || grant.alreadyLinkedGroupId !== undefined) continue;
+    const node = tree.nodes[sourceNodeId];
+    if (!node || (node.ascendancyId && node.ascendancyId !== build.ascendancyId)) continue;
+    if (weaponNodes.has(sourceNodeId) && !current.has(sourceNodeId)) continue;
+    if (node.variantEffects?.length && !getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[sourceNodeId]) &&
+        !build.tree.nodeOverrides?.[sourceNodeId]?.stats) continue;
+    // Physical ownership survives translated names, slot aliases and repeated setup passes.
+    const id = `tree_${sourceNodeId}_${gem.id}`;
+    if (groups.has(id)) continue;
+    groups.set(id, {
+      id, label: grant.skillNameRaw, enabled: true, source: grant.sourceTag, weaponSets: grant.weaponSets,
+      gems: [{
+        instanceId: id + '_primary', gemId: gem.id, level: grant.level, quality: 0, enabled: true,
+        fromItem: true, skillIdAttr: grant.skillIdAttr,
+      }],
+    });
+  }
+  return [...groups.values()];
 }

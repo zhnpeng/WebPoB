@@ -1,3 +1,8 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { resolveLuaCacheDir } from './exportGuard.js';
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { mergeExportedLuaGems } from './exportFromLua.js';
@@ -41,4 +46,42 @@ it('keeps derived variants sharing both a game id and primary effect independent
       });
     }
   }
+});
+
+// Exercise the exporter itself without booting the upstream UI or writing catalogs.
+const cache = resolveLuaCacheDir(fileURLToPath(new URL('../../../', import.meta.url)));
+const lua = process.env.LUAJIT_BIN ?? join(cache, 'luajit-src/src/luajit');
+const exporter = readFileSync(new URL('../lua/export_pob_data.lua', import.meta.url), 'utf8');
+function runHelpers(test: string) {
+  const helpers = exporter.slice(exporter.indexOf('local function extractLevelSnapshot('),
+    exporter.indexOf('local function exportPoe2Compatibility('));
+  return execFileSync(lua, ['-e', `
+    local game, isPoe2 = "poe2", true
+    local SkillType = { OldHit = 1, Hit = 1, ZAlias = 2, Alias = 2, AND = 3, OldStrike = 4, Strike = 4 }
+    local data, calcLib = {}, {}
+    ${helpers}
+    ${test}
+  `], { encoding: 'utf8' }).trim();
+}
+
+it.skipIf(!existsSync(lua))('rejects unknown SkillTypes, resolves aliases and preserves repeated operands', () => {
+  expect(runHelpers(`
+    local ok, err = pcall(typeNames, { 999 }, true)
+    assert(not ok and err:find("Unknown poe2 SkillType: 999", 1, true))
+    print(table.concat(typeNames({ 1, 1, 3, 4, 3 }, true), ","))
+    print(table.concat(typeNames({ [2] = true, [4] = true, [1] = true }), ","))
+  `)).toBe('Hit,Hit,AND,Strike,AND\nAlias,Hit,Strike');
+});
+
+it.skipIf(!existsSync(lua))('appends always_ignite and independent compiled modifiers on the same level', () => {
+  expect(runHelpers(`
+    function calcLib.buildSkillInstanceStats()
+      return { always_ignite = 1, spell_cast_time_cannot_be_modified = 1,
+        action_attack_or_cast_time_uses_animation_length = 1,
+        ["support_stronger_ignites_hit_damage_+%_final"] = -20,
+        ["support_stronger_ignites_ignite_effect_+%_final"] = 40 }
+    end
+    local snapshot = extractLevelSnapshot({}, {}, 20)
+    for _, mod in ipairs(snapshot.cmods) do print(mod.n .. "=" .. tostring(mod.v)) end
+  `)).toBe('EnemyIgniteChance=100\nCooldownDoesNotLimitSkillSpeed=true\nDamage=-20\nAilmentMagnitude=40');
 });

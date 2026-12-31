@@ -1,4 +1,6 @@
-import { getGemById } from '@webpob/data';
+import { getGemById, getSelectedPassiveVariantEffect, getTreeForGame } from '@webpob/data';
+import { resolveActiveTreeReachability } from '../alternateClassStart.js';
+import { isSkillGroupValidForActiveWeaponSet } from '../skillGroupEligibility.js';
 import { resolveGemLevelEntry } from '../calcSharedHelpers.js';
 import { CONFIG_FIELDS, isSlotActiveForWeaponSet, type Build, type BuildConfig } from '@webpob/core';
 import { canSupportActiveSkill } from '../supportCompatibility.js';
@@ -19,13 +21,51 @@ export function confluxOption(raw: BuildConfig['rawInputs']): number {
   return [2, 3, 4].includes(Number(value)) ? Number(value) : 1;
 }
 
-export function primePoe2GemTags(db: ModDB, auraEnemyDb: ModDB, raw: BuildConfig['rawInputs']) {
+// ConfigOptions.lua defaults an active Into the Breach to ten flames.
+// Explicit zero and the red/blue Lucid Dreaming choices suppress purple gain.
+function primeBreachFlames(build: Build, db: ModDB) {
+  if (!build.skills.some(group => group.enabled && group.gems.some(gem =>
+    gem.gemId === 'poe2_intothebreach' && gem.enabled && (gem.enableGlobalSlots?.[1] ?? gem.enableGlobal1) !== false) &&
+    isSkillGroupValidForActiveWeaponSet(build, group))) return;
+  const configured = CONFIG_FIELDS.poe2.purpleFlameStacks.resolve(build.config);
+  db.setMultiplier('PurpleFlamesCount', configured.state === 'absent' ? 10 : configured.value);
+  const tree = getTreeForGame('poe2', build.tree.treeVersion);
+  const lucid = tree.nodes[52395];
+  if (!lucid || lucid.ascendancyId !== build.ascendancyId ||
+      !resolveActiveTreeReachability(build, tree, { mode: build.activeWeaponSet }).reachable.has(lucid.id)) return;
+  const choice = getSelectedPassiveVariantEffect(lucid, build.tree.masteryEffects?.[lucid.id]);
+  const stats = choice?.stats ?? build.tree.nodeOverrides?.[lucid.id]?.stats;
+  for (const line of stats ?? []) {
+    const colour = /^All Flames of Chayula (?:that you manifest )?are (Red|Blue|Purple)$/i.exec(line)?.[1];
+    if (colour) db.addMod({ name: 'BreachFlameOnly' + colour, type: 'FLAG', value: true,
+      flags: 0, keywordFlags: 0, source: lucid.name.en });
+  }
+}
+
+export function primePoe2GemTags(db: ModDB, auraEnemyDb: ModDB, raw: BuildConfig['rawInputs'], build?: Build) {
+  if (build) primeBreachFlames(build, db);
   db.addMod({ name: 'Multiplier:DemonFlameMaximum', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Base' });
   db.setCondition('EyeOfWinterCold', raw?.eyeOfWinterCold === true);
   db.setCondition('EyeOfWinterFire', raw?.eyeOfWinterFire === true);
   db.setCondition('EyeOfWinterLightning', raw?.eyeOfWinterLightning === true);
   const { Combat, Effective } = db.getEvalContext().conditions;
-  const combat = Combat !== false;
+  const combat = Combat !== false && raw?.conditionCombat !== false;
+  const effective = combat && Effective !== false && raw?.conditionEffective !== false;
+  db.setCondition('Effective', effective);
+  auraEnemyDb.setCondition('Effective', effective);
+  db.setCondition('EnemyHigherLifePercent', raw?.clashCondition === true);
+  db.setCondition('AilmentConsumed', effective && raw?.conditionAilmentConsumed === true);
+  db.setCondition('UsedLifeFlaskInPast8Sec', combat && raw?.conditionUsedLifeFlaskInPast8Sec === true);
+  db.setCondition('UsedManaFlaskInPast8Sec', combat && raw?.conditionUsedManaFlaskInPast8Sec === true);
+  db.setCondition('KilledShockedLast3Seconds', combat && raw?.conditionKilledShockedLast3Seconds === true);
+  db.setCondition('FrozenEnemyRecently', combat && raw?.conditionFrozenEnemyRecently === true);
+  // Reapply mode gates after generic conditionEnemy* import on both actors.
+  const isolated = effective && raw?.conditionEnemyIsolated === true;
+  const crushed = effective && raw?.conditionEnemyCrushed === true;
+  auraEnemyDb.setCondition('Isolated', isolated);
+  auraEnemyDb.setCondition('Crushed', crushed);
+  db.setCondition('EnemyIsolated', isolated);
+  db.setCondition('EnemyCrushed', crushed);
   db.setCondition('BlockedRecently', combat && (raw?.conditionBlockedRecently === true ||
     raw?.conditionActiveBlockedRecently === true || raw?.conditionBlockedAttackRecently === true ||
     raw?.conditionBlockedSpellRecently === true));
@@ -36,8 +76,8 @@ export function primePoe2GemTags(db: ModDB, auraEnemyDb: ModDB, raw: BuildConfig
   db.setMultiplier('LocustStacks', combat ? CONFIG_FIELDS.poe2.locustStacks.resolve({ rawInputs: raw }).value : 0);
   for (const [input, condition, ailment] of whirlwindOptions) {
     if (raw?.[input] !== true) continue;
-    if (Combat !== false) db.setCondition(condition, true);
-    if (Effective !== false) {
+    if (combat) db.setCondition(condition, true);
+    if (effective) {
       auraEnemyDb.setCondition(condition, true);
       auraEnemyDb.setCondition(ailment, true);
       db.setCondition(`Enemy${ailment}`, true);

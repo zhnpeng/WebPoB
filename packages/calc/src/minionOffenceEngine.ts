@@ -58,6 +58,7 @@ import {
   resolvePoe2MinionDpsMultiplier,
   SKITTERING_STONE,
   applyPoe2SpectreCombatMods,
+  selectedPoe2MinionAction,
   hasConfiguredPoe2Companion,
   resolvePoe2PersistentMinionTypes,
   resolvePoe2PersistentUndeadMinionTypes,
@@ -551,9 +552,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
   const { game, enemyDb, enemyConfig } = input;
   const effLevel = clamp(Math.floor(input.effLevel ?? input.gemInst?.level ?? 20), 1, 40);
   const definition = game === 'poe1' && input.gemInst?.gemId ? getGemById(game, input.gemInst.gemId) : undefined;
-  const poe2EffectId = game === 'poe2' && input.gemInst?.gemId
-    ? getGemById('poe2', input.gemInst.gemId)?.grants?.[0]?.effectId
-    : undefined;
+  const action = game === 'poe2' ? selectedPoe2MinionAction(input.gemInst) : undefined;
   const spider = game === 'poe1' && (input.gemInst?.gemId === 'poe1_raisespiders' || input.gemInst?.skillMinion === 'SpiderMinion');
   const poe2MinionBase = game === 'poe2'
     ? resolvePoe2MinionProfile(input.gemInst, input.minionBase, effLevel)
@@ -580,6 +579,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     };
   }
   const minionDb = input.minionDb.clone();
+  if (game === 'poe2') minionDb.setCondition('CommandableSkill', action?.commandable ?? false);
   const ruleset = getRuleset(game);
   const fixedLevel = input.gemInst?.fromItem && definition?.reqLevels &&
     definition.reqLevels[0] > 0 && definition.reqLevels[0] === definition.reqLevels[1];
@@ -738,9 +738,6 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
       const fixup = Math.round(poe2MinionDamageAtLevel(effLevel) / monsterDamage * 1.25 * 100) / 100;
       minionDb.addMod({ name: 'Damage', type: 'MORE', value: (fixup - 1) * 100, flags: 0, keywordFlags: 0, source: 'Monster: Allied Spectre and Beast damage fixup' });
     }
-    if (gemIdLower === 'poe2_ascendancysummonwaterdjinn' && input.gemInst?.skillMinionSkill !== 2) {
-      for (const dt of DAMAGE_TYPES) minionDb.addMod({ name: `DealNo${dt}`, type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Minion: Non-damaging water bubble' });
-    }
     if (minionBase.limitStat === SKITTERING_STONE.limit) {
       const source = 'Minion: Skittering Stone';
       minionDb.addMod({ name: 'Damage', type: 'INC', value: 1, flags: 0, keywordFlags: 0, source,
@@ -809,14 +806,13 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
         }
       }
     }
-    if (playerDb && (input.gemInst?.skillMinionSkill ?? 1) > 1) {
-      minionDb.setCondition('CommandableSkill', true);
+    if (action?.commandable) {
       // Muster explicitly reads the parent multiplier. At your Command has an
       // actor-local multiplier in upstream ModCache, which is zero on the minion.
       const commandDb = minionDb.clone();
       commandDb.setMultiplier('PersistentMinionTypes', 0);
       commandDb.setMultiplier('PersistentUndeadMinionTypes', 0);
-      minionDb.addMod({ name: 'Damage', type: 'INC', value: playerDb.sum('INC', 'MinionCommandDamage') + commandDb.sum('INC', 'CommandDamage', flags, kwFlags), flags: 0, keywordFlags: 0, source: 'Parent: Command skill damage' });
+      minionDb.addMod({ name: 'Damage', type: 'INC', value: (playerDb?.sum('INC', 'MinionCommandDamage') ?? 0) + commandDb.sum('INC', 'CommandDamage', flags, kwFlags), flags: 0, keywordFlags: 0, source: 'Parent: Command skill damage' });
       minionDb.addMod({ name: 'CooldownRecovery', type: 'INC', value: minionDb.sum('INC', 'CooldownRecoveryRateforCommandSkills', flags, kwFlags), flags: 0, keywordFlags: 0, source: 'Minion: Command skill cooldown recovery' });
     }
     // Rage belongs to the minion actor; player Rage must not supply this bonus.
@@ -838,13 +834,14 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
       }
     }
   }
-  const poe2Command = game === 'poe2' && poe2EffectId
+  const poe2Command = action
     ? resolvePoe2CommandCadence(
-        poe2EffectId,
+        action,
         Math.max(0.01, (1 + minionDb.sum('INC', 'CooldownRecovery', flags, kwFlags) / 100) * minionDb.more('CooldownRecovery', flags, kwFlags)),
       )
     : undefined;
-  if (poe2Command && !poe2Command.damaging) {
+  const nonDamaging = action?.damaging === false;
+  if (nonDamaging) {
     for (const dt of DAMAGE_TYPES) {
       minionDb.addMod({ name: `DealNo${dt}`, type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Minion: Non-damaging command action' });
     }
@@ -966,12 +963,14 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     hitChance = clamp(Math.round(rawHit), 5, 100);
   }
 
+  if (nonDamaging) hitChance = 0;
+
   // Step D: Minion Crit Chance & Crit Multiplier
-  const neverCrit = minionDb.flag('NeverCrit', flags, kwFlags);
+  const neverCrit = nonDamaging || minionDb.flag('NeverCrit', flags, kwFlags);
   const noCritExtra = minionDb.flag('NoCritExtraDamage', flags, kwFlags);
   const enemyCritBonus = enemyDb.sum('BASE', 'SelfCritChance', flags, kwFlags);
   const enemyCritMulti = enemyDb.sum('BASE', 'SelfCritMultiplier', flags, kwFlags);
-  const innateCrit = poe2Command && !poe2Command.damaging
+  const innateCrit = nonDamaging
     ? 0
     : isPoe1RangedAnimateWeapon && !animatedWeapon && minionBase.critChance === 5 ? 8 : minionBase.critChance;
   const baseCrit = Math.max(
@@ -1117,7 +1116,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     rawMin *= minMore;
     rawMax *= maxMore;
     if (isPoe1Guardian || animatedWeapon || spider ||
-      (game === 'poe2' && (minionBase.poe2MonsterDamage || minionBase.limitStat === SKITTERING_STONE.limit))) {
+      (game === 'poe2' && (action?.roundHitRolls || minionBase.poe2MonsterDamage || minionBase.limitStat === SKITTERING_STONE.limit))) {
       // CalcOffence.lua rounds final min/max hit rolls per type before mitigation.
       rawMin = Math.round(rawMin);
       rawMax = Math.round(rawMax);
@@ -1237,9 +1236,10 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     }
   }
 
-  if (minionBase.cooldown && minionBase.cooldown > 0) {
+  const actionCooldown = action?.cooldown ?? minionBase.cooldown;
+  if (!poe2Command && actionCooldown && actionCooldown > 0) {
     const recovery = Math.max(0.01, (1 + minionDb.sum('INC', 'CooldownRecovery', flags, kwFlags) / 100) * minionDb.more('CooldownRecovery', flags, kwFlags));
-    const cooldown = Math.ceil(minionBase.cooldown / recovery / POB_SERVER_TICK_SEC - 1e-9) * POB_SERVER_TICK_SEC;
+    const cooldown = Math.ceil(actionCooldown / recovery / POB_SERVER_TICK_SEC - 1e-9) * POB_SERVER_TICK_SEC;
     speedExact = Math.min(speedExact, 1 / cooldown);
   }
 
@@ -1249,12 +1249,11 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
       Math.max(0.01, 1 + minionDb.sum('INC', 'CooldownRecovery', flags, kwFlags) / 100) *
       minionDb.more('CooldownRecovery', flags, kwFlags) / selectedMinionCooldown);
   }
-  if (poe2Command) {
-    speedExact = poe2Command.speed;
-  }
+  if (nonDamaging) speedExact = 0;
+  else if (poe2Command) speedExact = poe2Command.speed;
   // Repeated hits use PoB's HitSpeed while Speed still reflects cooldown-limited use.
   const hitTimeOverride = poe2MinionBase?.hitTimeOverride;
-  const hitRate = (poe2Command ? poe2Command.speed * poe2Command.hits : hitTimeOverride !== undefined ? 1 / hitTimeOverride : speedExact) * (repeats?.rate ?? 1);
+  const hitRate = nonDamaging ? 0 : (poe2Command ? poe2Command.speed * poe2Command.hits : hitTimeOverride !== undefined ? 1 / hitTimeOverride : speedExact) * (repeats?.rate ?? 1);
   const avgHitWithCrit = totalAvgHit * effectiveCritMultiplier * doubleDamageMult;
   const minionDpsMultiplier =
     game === 'poe1'

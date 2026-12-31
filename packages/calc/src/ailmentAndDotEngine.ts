@@ -269,9 +269,10 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
   const kwFlags = input.keywordFlags ?? 0;
   const isAttack = input.isAttack ?? (flags & ModFlag.Attack) !== 0;
   const isMelee = (flags & ModFlag.Melee) !== 0;
-  const speed = Math.max(0, input.speed);
+  const singlePreview = game === 'poe2' && input.singleApplicationPreview === true;
+  const speed = singlePreview ? 0 : Math.max(0, input.speed);
   const hitChanceFrac = clamp(input.hitChancePct ?? 100, 0, 100) / 100;
-  const hitsPerUse = Math.max(1, input.hitsPerUse ?? 1);
+  const hitsPerUse = Math.max(singlePreview ? 0 : 1, input.hitsPerUse ?? 1);
   const effectiveHitRate = speed * hitChanceFrac * hitsPerUse;
 
   const critFrac = clamp(input.critChancePct ?? 0, 0, 100) / 100;
@@ -485,6 +486,10 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
     return (hitVal * cHit + critVal * cCrit) / cSum;
   };
 
+  // A hand without an attack clock only samples one roll, even if this use
+  // can fill several stacks. Cap before computing roll and critical uplift.
+  const previewStacks = (chance: number, cap: number) =>
+    Math.min(cap, hitChanceFrac * chance * hitsPerUse);
   const computeAppliedStacks = (ailmentChanceFrac: number, durationSec: number, perHitExtra = 1): number => {
     const base = hitChanceFrac * ailmentChanceFrac * perHitExtra * hitsPerUse;
     return speed > 0 ? base * speed * durationSec : base;
@@ -706,7 +711,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
             )
           : 0;
       const uncappedStacks =
-        gasCloud ? 1 : !necrotic && configPoisonStacks > 0
+        gasCloud ? 1 : singlePreview ? previewStacks(poisonChanceFrac, maxPoisonStacks) : !necrotic && configPoisonStacks > 0
           ? configPoisonStacks
           : computeAppliedStacks(
               poisonChanceFrac,
@@ -1060,7 +1065,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
         game === 'poe1' ? skillDb.getEvalContext().multipliers.BleedsOnEnemy ?? 0 : 0,
       );
       const bleedStacks =
-        configBleedStacks > 0
+        singlePreview ? previewStacks(bleedChanceFrac, maxBleedStacks) : configBleedStacks > 0
           ? configBleedStacks
           : computeAppliedStacks(bleedChanceFrac, effectiveBleedDurationSec);
       const bleedStackPotential = bleedStacks / maxBleedStacks;
@@ -1399,7 +1404,8 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
 
       // CalcOffence.lua:5776. Fixed animation speed is displayed independently of the
       // cooldown, but the strongest ignite only samples rolls from available uses.
-      let igniteStacks = computeAppliedStacks(effIgniteChanceFrac, effectiveIgniteDurationSec);
+      let igniteStacks = singlePreview ? previewStacks(effIgniteChanceFrac, maxIgniteStacks)
+        : computeAppliedStacks(effIgniteChanceFrac, effectiveIgniteDurationSec);
       if (game === 'poe2' && skillData?.fixedCastTime && skillData.cooldown && speed > 0) {
         const recovery = Math.max(0.01, (1 + skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags) / 100) *
           skillDb.more('CooldownRecovery', flags, kwFlags));

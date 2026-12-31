@@ -11,3 +11,8 @@ export function poe1AttachedBrands(limit: number, attached?: number): number {
   const count = attached !== undefined && Number.isFinite(attached) ? Math.trunc(attached) : 1;
   return Math.max(1, Math.min(Math.max(1, Math.trunc(limit)), count));
 }
+
+/** Glove enchants with base_skill_show_average_damage_instead_of_dps in glove.lua. */
+export function isInfernoOnKill(id: string): boolean {
+  return /^poe1_enchantmentofinfernoonkill[234]?$/.test(id);
+}

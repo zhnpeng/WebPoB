@@ -141,6 +141,12 @@ function selectedWeaponSet(build: Build, group: SkillGroup, gem: GemInstance, de
 }
 
 /** Item source groups follow their granting weapon, regardless of saved set checkboxes. */
+// Tree grants also mark their primary gem fromItem for support linking.
+function isEquipmentGrant(group: SkillGroup, gem: GemInstance) {
+  return group.source?.startsWith('Item:') ||
+    (gem.fromItem && !/^(?:Ascendancy|Tree|Node):/i.test(group.source ?? ''));
+}
+
 export function meetsPoe2SkillWeaponRequirement(
   build: Build,
   group: SkillGroup,
@@ -149,7 +155,7 @@ export function meetsPoe2SkillWeaponRequirement(
   weaponSet: WeaponSetId,
   db?: ModDB,
 ): boolean {
-  if (gem.fromItem || group.source?.startsWith('Item:')) {
+  if (isEquipmentGrant(group, gem)) {
     const sourceId = group.source?.match(/^Item:([^:]+)/)?.[1]?.trim();
     const itemId = group.slot ? build.equipped[group.slot] : undefined;
     // UI-created grants identify their equipped slot; imported PoB XML identifies
@@ -334,7 +340,7 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       const reservationData = reservationLevel(def, level);
       // Level tables and compiled modifiers describe the same free minions.
       if (reservationData.minionFreeSpiritCount === undefined) inject(baseMods?.filter(m => m.name === 'MinionFreeSpiritCount'));
-      const fromItem = gem.fromItem || group.source?.startsWith('Item:');
+      const fromItem = isEquipmentGrant(group, gem);
       const defaultCount = fromItem || skillData.requiresItemSource
         ? grantedMinionDefault(def, level) : undefined;
       // Older imports omitted both item-source fields for some grants.

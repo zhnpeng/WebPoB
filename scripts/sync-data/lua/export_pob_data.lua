@@ -560,6 +560,10 @@ local function extractLevelSnapshot(ge, ss, level)
   local lvl = (ge.levels and ge.levels[level]) or (ss and ss.levels and ss.levels[level]) or {}
   local ssLvl = (ss and ss.levels and ss.levels[level]) or lvl
   local out = {}
+  local function addMod(mod)
+    out.cmods = out.cmods or {}
+    table.insert(out.cmods, mod)
+  end
   if isPoe2 and type(lvl.levelRequirement) == "number" and lvl.levelRequirement >= 0 then
     out.rl = lvl.levelRequirement
   end
@@ -568,31 +572,28 @@ local function extractLevelSnapshot(ge, ss, level)
   end
   if isPoe2 then
     if stats.always_ignite and stats.always_ignite ~= 0 then
-      out.cmods = { { n = "EnemyIgniteChance", t = "BASE", v = 100 } }
+      addMod({ n = "EnemyIgniteChance", t = "BASE", v = 100 })
       if stats["global_chance_to_blind_on_hit_%"] then
-        table.insert(out.cmods, { n = "BlindChance", t = "BASE", v = stats["global_chance_to_blind_on_hit_%"] })
+        addMod({ n = "BlindChance", t = "BASE", v = stats["global_chance_to_blind_on_hit_%"] })
       end
       local conversion = stats["active_skill_base_physical_damage_%_to_convert_to_fire"]
       if conversion then
-        table.insert(out.cmods, { n = "SkillPhysicalDamageConvertToFire", t = "BASE", v = conversion })
+        addMod({ n = "SkillPhysicalDamageConvertToFire", t = "BASE", v = conversion })
       end
     end
     -- CalcOffence.lua handles fixed animation time before the cooldown-limited cast branch.
     if stats.spell_cast_time_cannot_be_modified and stats.action_attack_or_cast_time_uses_animation_length then
-      out.cmods = out.cmods or {}
-      table.insert(out.cmods, { n = "CooldownDoesNotLimitSkillSpeed", t = "FLAG", v = true })
+      addMod({ n = "CooldownDoesNotLimitSkillSpeed", t = "FLAG", v = true })
       if lvl.critChance and stats.secondary_minimum_base_physical_damage then
-        table.insert(out.cmods, { n = "CritChance", t = "OVERRIDE", v = lvl.critChance })
+        addMod({ n = "CritChance", t = "OVERRIDE", v = lvl.critChance })
       end
     end
     -- Compact flags use WebPoB's bit layout (Hit = 4, Ignite = 131072).
     local hit = stats["support_stronger_ignites_hit_damage_+%_final"]
     local ignite = stats["support_stronger_ignites_ignite_effect_+%_final"]
     if hit and ignite then
-      out.cmods = {
-        { n = "Damage", t = "MORE", f = 4, v = hit },
-        { n = "AilmentMagnitude", t = "MORE", k = 131072, v = ignite },
-      }
+      addMod({ n = "Damage", t = "MORE", f = 4, v = hit })
+      addMod({ n = "AilmentMagnitude", t = "MORE", k = 131072, v = ignite })
     end
     if stats["skill_buff_grants_maximum_jagged_edges_+"] then
       out.sdata = {
@@ -680,10 +681,6 @@ local function extractLevelSnapshot(ge, ss, level)
   if stats["base_deal_no_chaos_damage"] and stats["base_deal_no_chaos_damage"] ~= 0 then addLine("Deal no Chaos Damage") end
   if stats["global_always_hit"] and stats["global_always_hit"] ~= 0 then addLine("Your Hits can't be Evaded") end
   if isPoe2 and ge.fromItem then
-    local function addMod(mod)
-      out.cmods = out.cmods or {}
-      table.insert(out.cmods, mod)
-    end
     out.sdata = out.sdata or {}
     out.sdata.fromItem = true
     out.sdata.storedUses = lvl.storedUses
@@ -825,7 +822,9 @@ end
 -- PoE 2 reuses enum values for renamed types. The reverse lookup built by
 -- pairs() can return either alias, so prefer the 1.0 names on both sides.
 local canonicalTypes = {}
-for name, id in pairs(SkillType) do canonicalTypes[id] = name end
+for name, id in pairs(SkillType) do
+  if not canonicalTypes[id] or name < canonicalTypes[id] then canonicalTypes[id] = name end
+end
 if isPoe2 and type(SkillType) == "table" then
   for _, name in ipairs({ "Hit", "ShieldSkill", "Strike", "TriggersOtherSkill", "TriggeredByTrap" }) do
     if SkillType[name] then canonicalTypes[SkillType[name]] = name end

@@ -20,7 +20,17 @@ export function waveExposure(raw: BuildConfig['rawInputs']) {
 }
 
 export function primePoe1GemTags(db: ModDB, minionBaseDb: ModDB, raw: BuildConfig['rawInputs']) {
-  const combat = db.getEvalContext().conditions.Combat !== false;
+  const conditions = db.getEvalContext().conditions;
+  const combat = raw?.conditionCombat !== false && conditions.Combat !== false;
+  const effective = combat && raw?.conditionEffective !== false && conditions.Effective !== false;
+  db.setCondition('Effective', effective);
+  minionBaseDb.setCondition('Effective', effective);
+  db.setCondition('CombatRushActive', raw?.closeCombatCombatRush === true);
+  db.setCondition('ChannellingCyclone', raw?.channellingCycloneCheck === true);
+  db.setCondition('MeatShieldEnemyNearYou', raw?.meatShieldEnemyNearYou === true);
+  db.setCondition('ChangedStanceRecently', raw?.changedStance === true);
+  db.setCondition('WardBrokenPast2Seconds', combat && raw?.conditionWardBrokenPast2Seconds === true);
+  db.setCondition('RavenousCorpseConsumed', combat && raw?.conditionRavenousCorpseConsumed === true);
   const cfg = { rawInputs: raw };
   const fields = CONFIG_FIELDS.poe1;
   db.setCondition('BlockedRecently', combat && (raw?.conditionBlockedRecently === true ||
@@ -44,7 +54,7 @@ export function primePoe1GemTags(db: ModDB, minionBaseDb: ModDB, raw: BuildConfi
   const corpses = Number(raw?.multiplierCorpseConsumedRecently);
   const count = combat && Number.isFinite(corpses) ? Math.max(0, Math.trunc(corpses)) : 0;
   db.setMultiplier('CorpseConsumedRecently', count);
-  db.setCondition('ConsumedCorpseRecently', combat && (count > 0 ||
+  db.setCondition('ConsumedCorpseRecently', combat && (count > 0 || raw?.conditionRavenousCorpseConsumed === true ||
     raw?.conditionConsumedCorpseRecently === true || raw?.conditionConsumedCorpseInPast2Sec === true));
   for (const actor of [db, minionBaseDb]) {
     const mode = raw?.repeatMode ?? 'AVERAGE';

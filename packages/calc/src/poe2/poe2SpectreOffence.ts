@@ -24,6 +24,7 @@ import {
   clamp,
   POB_SERVER_TICK_SEC,
 } from '../actorRuntimeTypes.js';
+import { selectMinionAction, selectedSummonAction, type Poe2MinionAction } from './commandCadencePoe2.js';
 import type { ModDB } from '../modDb.js';
 import monsterReservations from './poe2MonsterReservations.json';
 
@@ -164,12 +165,22 @@ export function selectPoe2SpectreSkill(
 ): Poe2SpectreSkillData | undefined {
   const skills = catalogEntry.skills;
   if (!skills || skills.length === 0) return undefined;
-  const requested =
-    skillMinionSkill !== undefined && Number.isFinite(skillMinionSkill)
-      ? Math.floor(skillMinionSkill)
-      : 1;
-  const idx = clamp(requested - 1, 0, skills.length - 1);
-  return skills[idx];
+  return selectMinionAction(skills, skillMinionSkill);
+}
+
+export function selectedPoe2MinionAction(gem?: Poe2MinionGemHint): Poe2MinionAction | undefined {
+  if (!gem?.gemId) return undefined;
+  if (!isPoe2SpectreOrCompanionGemId(gem.gemId)) {
+    return selectedSummonAction(gem.gemId, gem.skillMinionSkill);
+  }
+  const monster = findSpectreCompanionEntry('poe2', gem.skillMinion, gem.nameSpec);
+  const skill = monster && selectPoe2SpectreSkill(monster, gem.skillMinionSkill);
+  return skill && {
+    id: skill.id,
+    commandable: skill.stats?.includes('is_commandable_skill') ?? false,
+    damaging: !isPoe2NonDamagingMonsterSkill(skill),
+    cooldown: undefined, // Profile resolution uses the selected level tier.
+  };
 }
 
 /**
@@ -482,13 +493,14 @@ export function resolvePoe2MinionProfile(
       modFlags: ModFlag.Attack | ModFlag.Hit | ModFlag.Melee,
     };
   }
+  const action = selectedSummonAction(stoneId, gem?.skillMinionSkill);
   const water = gem?.gemId === 'poe2_ascendancysummonwaterdjinn';
   const sand = gem?.gemId === 'poe2_ascendancysummonsanddjinn';
   const stormMage = gem?.gemId === 'poe2_skeletalstormmage';
-  if (water || (sand && gem?.skillMinionSkill === 2) || stormMage) {
+  if (water || (sand && action?.id === 'ExplosiveTeleportSandDjinn') || stormMage) {
     const table = water ? POE2_NAVIRA_DAMAGE : sand ? POE2_KELARI_DAMAGE : POE2_STORM_MAGE_DAMAGE;
     const range = table[level - 1]!;
-    const dealsDamage = !water || gem?.skillMinionSkill === 2;
+    const dealsDamage = !water || action?.id === 'ChilledGroundBurstWaterDjinn';
     const damage: [number, number] = dealsDamage ? [range[0], range[1]] : [0, 0];
     return {
       ...fallback,

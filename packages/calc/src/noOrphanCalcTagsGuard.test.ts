@@ -323,10 +323,8 @@ const externalTags = {
     version: '3_30',
     Condition: [
       // Upstream combat, enemy and skill configuration.
-      'BloodSacramentReservationEHP', 'ChangedStanceRecently',
-      'ChannellingCyclone', 'CombatRushActive', 'Disgorged', 'Effective',
-      'EnemyInFrostGlobe', 'EnemySapped', 'EnemyStunned', 'Maimed', 'MeatShieldEnemyNearYou',
-      'MistyReflection', 'RavenousCorpseConsumed', 'WardBrokenPast2Seconds',
+      'BloodSacramentReservationEHP', 'Disgorged', 'EnemyInFrostGlobe',
+      'EnemySapped', 'EnemyStunned', 'Maimed', 'MistyReflection',
       // Buff, debuff and conversion state without a dedicated runtime producer.
       'RejuvenationTotemManaRegen',
     ],
@@ -344,10 +342,6 @@ const externalTags = {
   poe2: {
     version: '1_0',
     Condition: [
-      // External combat history, target state and skill choices from ConfigOptions.
-      'AilmentConsumed', 'Effective', 'EnemyCrushed',
-      'EnemyHigherLifePercent', 'EnemyIsolated', 'FrozenEnemyRecently',
-      'KilledShockedLast3Seconds', 'UsedLifeFlaskInPast8Sec', 'UsedManaFlaskInPast8Sec',
       // Projectile return still lacks a dedicated writer.
       'ReturningProjectile',
     ],
