@@ -5,6 +5,7 @@ import type { Item } from '@webpob/core';
 import { filterPoe2LimitedJewels } from '../../../../packages/calc/src/poe2/jewelAndTreePoe2';
 import { poe2LimitedJewelKey } from './itemBuildTransition';
 import {
+  getTimelessJewelData,
   getUniquesForGame,
   registerBaseItems,
   registerGemsData,
@@ -49,12 +50,171 @@ function parseTradeQuery(url: string) {
         status: { option: string };
         name?: string;
         type?: string;
+        stats?: unknown[];
         filters?: { type_filters?: { filters?: { category?: { option?: string } } } };
       };
       sort: { price: string };
     },
   };
 }
+
+function exactSeedGroup(id: string, seed: number) {
+  return {
+    type: 'count',
+    value: { min: 1 },
+    filters: [{ id, value: { min: seed, max: seed }, disabled: false }],
+  };
+}
+
+describe('Timeless Jewel item Trade searches', () => {
+  it('builds both games’ URLs synchronously before any Timeless Jewel datasets are loaded', () => {
+    expect(getTimelessJewelData('poe1')).toBeNull();
+    expect(getTimelessJewelData('poe2')).toBeNull();
+
+    const pride = parseTradeQuery(buildItemTradeSearchUrl({
+      name: 'Lethal Pride', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      implicits: ['Commanded leadership over 12000 warriors under Kaom'],
+    }, 'poe1', { realm: 'tencent' }));
+    expect(pride.payload.query).toEqual({
+      status: { option: 'securable' }, name: '致命的骄傲', type: '永恒珠宝',
+      stats: [exactSeedGroup('explicit.pseudo_timeless_jewel_kaom', 12000)],
+    });
+
+    const tragedy = parseTradeQuery(buildItemTradeSearchUrl({
+      name: 'Heroic Tragedy', baseName: 'Timeless Jewel', rarity: 'UNIQUE', variant: 1,
+      rawText: [
+        '{variant:1}Remembrancing 1234 songworthy deeds by the line of Medved',
+        '{variant:2}Remembrancing 2345 songworthy deeds by the line of Vorana',
+      ].join('\n'),
+    }, 'poe2'));
+    expect(tragedy.payload.query).toEqual({
+      status: { option: 'any' }, name: 'Heroic Tragedy', type: 'Timeless Jewel',
+      stats: [exactSeedGroup('explicit.stat_3418580811|22', 1234)],
+    });
+  });
+
+  it.each<[string, string, string, number, number, string, string?]>([
+    ['Heroic Tragedy', 'Heroic Tragedy', '英雄的悲歌', 100, 21, 'Remembrancing 100 songworthy deeds by the line of Vorana'],
+    ['英雄的悲歌', 'Heroic Tragedy', '英雄的悲歌', 4321, 22, '纪念 4321 件梅德韦德世系值得传唱的事迹'],
+    ['英雄悲劇', 'Heroic Tragedy', '英雄的悲歌', 8000, 23, '紀念 8000 件歐羅什世系值得傳唱的事蹟'],
+    ['Undying Hate', 'Undying Hate', '不朽之恨', 79, 24, 'Honouring 79 souls desecrated in the name of Amanamu',
+      '{desecrated}One Conquered Notable Passive Skill becomes Certain Hand'],
+    ['不朽之恨', 'Undying Hate', '不朽之恨', 1987, 25, '赞颂以库勒马克之名亵渎的 1987 个灵魂',
+      '{desecrated}一个被征服的核心天赋技能变为稳握之手'],
+    ['Undying Hate', 'Undying Hate', '不朽之恨', 712, 26, 'Glorifying the defilement of 712 souls in tribute to Kurgal'],
+    ['不朽恨意', 'Undying Hate', '不朽之恨', 30977, 27, '贊頌以特克羅之名褻瀆的 30977 個靈魂',
+      '{desecrated}一個被征服的核心天賦技能變為 無疑之手'],
+    ['Undying Hate', 'Undying Hate', '不朽之恨', 425, 28, 'Honouring 425 souls desecrated in the name of Ulaman'],
+  ])('searches PoE 2 %s in both realms and leagues', (name, enName, zhName, seed, statOption, line, override) => {
+    const explicits = override ? [line, override] : [line];
+    const baseName = name === enName ? 'Timeless Jewel' : name === zhName ? '永恒珠宝' : '永恆珠寶';
+    const item = makeItem({ name, baseName, rarity: 'UNIQUE', explicits });
+    for (const [realm, root, standardSuffix, expectedName, type] of [
+      ['intl', 'https://www.pathofexile.com/trade2/search/poe2', '/Standard', enName, 'Timeless Jewel'],
+      ['tencent', 'https://poe.game.qq.com/trade2/search/poe2', '/%E6%B0%B8%E4%B9%85', zhName, '永恒珠宝'],
+    ] as const) {
+      for (const league of ['current', 'standard'] as const) {
+        const status = league === 'current' ? 'any' : 'online';
+        const { originAndPath, payload } = parseTradeQuery(buildItemTradeSearchUrl(item, 'poe2', { realm, league, status }));
+        expect(originAndPath).toBe(root + (league === 'standard' ? standardSuffix : ''));
+        expect(payload).toEqual({
+          query: {
+            status: { option: realm === 'tencent' ? 'securable' : status }, name: expectedName, type,
+            stats: [exactSeedGroup(`explicit.stat_3418580811|${statOption}`, seed)],
+          },
+          sort: { price: 'asc' },
+        });
+      }
+    }
+  });
+
+  it.each<[string, string, number, string, string, string?, string?]>([
+    ['Glorious Vanity', '光彩夺目', 4567, 'ahuana', 'Bathed in the blood of 4567 sacrificed in the name of Mazcotl'],
+    ['Lethal Pride', '致命的骄傲', 18000, 'kiloava', 'Commanded leadership over 18000 warriors under Kiloava'],
+    ['Brutal Restraint', '残酷的约束', 500, 'balbala', 'Denoted service of 500 dekhara in the akhara of Balbala'],
+    ['Militant Faith', '好战的信仰', 2000, 'venarius', 'Carved to glorify 2000 new faithful converted by High Templar Venarius'],
+    ['Elegant Hubris', '优雅的狂妄', 160000, 'chitus', 'Commissioned 160000 coins to commemorate Chitus'],
+    ['Heroic Tragedy', '英勇悲剧', 1337, 'uhtred', 'Remembrancing 1337 songworthy deeds by the line of Olroth'],
+    ['Heroic Tragedy', '英勇悲剧', 1338, 'uhtred', 'Remembrancing 1338 songworthy deeds by the line of Uhtred'],
+    ['Festering Vengeance', '溃烂复仇', 2468, 'tecrod', 'Subjugating 2468 souls in the thrall of Tecrod', 'Murderous Eye Jewel', '凶残之凝珠宝'],
+    ['Extinguishing Grasp', '熄灭之握', 100, 'ulaman', 'Subjugating 100 souls in the thrall of Ulaman', 'Searching Eye Jewel', '锐利之凝珠宝'],
+    ['Baleful Dominion', '噩兆统御', 8000, 'kurgal', 'Subjugating 8000 souls in the thrall of Kurgal', 'Hypnotic Eye Jewel', '安睡之凝珠宝'],
+    ['Destructive Aspiration', '毁灭渴望', 3456, 'amanamu', 'Subjugating 3456 souls in the thrall of Amanamu', 'Ghastly Eye Jewel', '苍白之凝珠宝'],
+    ['Reclaimed Malevolence', '再造恶意', 7654, 'zorath', 'Binding 7654 souls to phylacteries to sustain Zorath', 'Assembled Eye Jewel', '聚合之凝珠宝'],
+  ])('searches PoE 1 %s by seed and the official conqueror ID', (
+    name, zhName, seed, conqueror, line, baseName = 'Timeless Jewel', zhBase = '永恒珠宝',
+  ) => {
+    const item = makeItem({ name, baseName, rarity: 'UNIQUE', explicits: [line] });
+    const stats = [exactSeedGroup(`explicit.pseudo_timeless_jewel_${conqueror}`, seed)];
+    expect(parseTradeQuery(buildItemTradeSearchUrl(item, 'poe1', { league: 'standard', status: 'online' })))
+      .toEqual({
+        originAndPath: 'https://www.pathofexile.com/trade/search/Standard',
+        payload: { query: { status: { option: 'online' }, name, type: baseName, stats }, sort: { price: 'asc' } },
+      });
+    expect(parseTradeQuery(buildItemTradeSearchUrl(item, 'poe1', { realm: 'tencent', status: 'any' })))
+      .toEqual({
+        originAndPath: 'https://poe.game.qq.com/trade/search',
+        payload: { query: { status: { option: 'securable' }, name: zhName, type: zhBase, stats }, sort: { price: 'asc' } },
+      });
+  });
+
+  it.each([
+    ['en', 'Militant Faith', 'Timeless Jewel', 'Carved to glorify 6420 new faithful converted by High Templar Dominus',
+      '4% increased CHANNELLING Damage per 10 Devotion', '1% increased effect of Non-Curse Auras on you per 10 Devotion'],
+    ['zh-CN', '好战的信仰', '永恒珠宝', '赞颂 6420 名被大圣堂武僧多米纳斯转化的新信徒',
+      '每 10 点奉献使持续吟唱技能的伤害提高 4%', '每 10 点奉献使非诅咒类光环效果提高 1%'],
+  ] as const)('adds both Militant Faith Devotion filters for %s imports and deduplicates aliases', (
+    _locale, name, baseName, seedLine, channelling, aura,
+  ) => {
+    const item = makeItem({ name, baseName, rarity: 'UNIQUE', explicits: [
+      seedLine,
+      channelling,
+      '4% increased damage with Channelling Skills per 10 Devotion',
+      aura,
+      '99% increased Damage per 10 Devotion',
+    ] });
+    for (const realm of ['intl', 'tencent'] as const) {
+      const { payload } = parseTradeQuery(buildItemTradeSearchUrl(item, 'poe1', { realm }));
+      expect(payload.query.stats).toEqual([
+        exactSeedGroup('explicit.pseudo_timeless_jewel_dominus', 6420),
+        { type: 'and', filters: [
+          { id: 'explicit.stat_970844066', disabled: false },
+          { id: 'explicit.stat_2585926696', disabled: false },
+        ] },
+      ]);
+    }
+  });
+
+  it.each([
+    ['poe1', 'Lethal Pride', 'Commanded leadership over 9999 warriors under Kaom'],
+    ['poe1', 'Lethal Pride', 'Commanded leadership over 18001 warriors under Kaom'],
+    ['poe2', 'Heroic Tragedy', 'Remembrancing 99 songworthy deeds by the line of Vorana'],
+    ['poe2', 'Heroic Tragedy', 'Remembrancing 8001 songworthy deeds by the line of Vorana'],
+    ['poe2', 'Heroic Tragedy', 'Remembrancing 100 songworthy deeds by the line of Uhtred'],
+    ['poe2', 'Undying Hate', 'Honouring 78 souls desecrated in the name of Amanamu'],
+    ['poe2', 'Undying Hate', 'Honouring 30978 souls desecrated in the name of Amanamu'],
+  ] as const)('uses the generic %s %s query for an unsupported seed or conqueror', (game, name, line) => {
+    const item = makeItem({ name, baseName: 'Timeless Jewel', rarity: 'UNIQUE', explicits: [line] });
+    expect(parseTradeQuery(buildItemTradeSearchUrl(item, game)).payload.query).toEqual({
+      status: { option: 'any' }, name, type: 'Timeless Jewel',
+    });
+  });
+
+  it('uses the generic query for an unseeded catalog entry', () => {
+    const item = makeItem({ name: 'Lethal Pride', baseName: 'Timeless Jewel', rarity: 'UNIQUE', rawText: '  ' });
+    expect(parseTradeQuery(buildItemTradeSearchUrl(item, 'poe1')).payload.query).toEqual({
+      status: { option: 'any' }, name: 'Lethal Pride', type: 'Timeless Jewel',
+    });
+  });
+
+  it.each(['RARE', 'MAGIC', 'NORMAL'] as const)('uses the generic query for a %s jewel with old seed text', rarity => {
+    const item = makeItem({ name: 'Bricked Pride', baseName: 'Timeless Jewel', rarity, corrupted: true,
+      rawText: 'Commanded leadership over 12345 warriors under Kaom' });
+    expect(parseTradeQuery(buildItemTradeSearchUrl(item, 'poe1')).payload.query).toEqual({
+      status: { option: 'any' }, type: 'Timeless Jewel',
+    });
+  });
+});
 
 describe('Unified trilingual item & base localization and official Trade URL builder', () => {
   beforeAll(() => {

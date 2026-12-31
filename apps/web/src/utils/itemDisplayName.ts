@@ -1,3 +1,4 @@
+import { parseTimelessJewel, POE2_TIMELESS_SEED_BOUNDS, POE2_TIMELESS_TRADE_STAT_IDS } from '@webpob/calc';
 import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
 import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
 import {
@@ -38,7 +39,7 @@ type LocalizableItemFields = Pick<
   Item,
   'name' | 'nameZh' | 'nameZhTw' | 'baseName' | 'baseNameZh' | 'baseNameZhTw' | 'rarity'
 > &
-  Partial<Pick<Item, 'slotType' | 'armourStats' | 'weaponStats'>>;
+  Partial<Pick<Item, 'slotType' | 'armourStats' | 'weaponStats' | 'implicits' | 'explicits' | 'rawText' | 'corrupted' | 'variant'>>;
 
 export function getDefaultTradeStatus(realm: TradeRealm): TradeStatusOption {
   // Tencent CN Trade (PoE 1 & PoE 2) only accepts `securable` ("立即购买") in `/api/trade{,2}/data/filters`.
@@ -427,6 +428,133 @@ export function buildTradeSearchUrlWithPayload(
   return `${base}?q=${encodeURIComponent(JSON.stringify(payload))}`;
 }
 
+type TimelessJewelType = NonNullable<ReturnType<typeof parseTimelessJewel>>['jewelType'];
+
+interface TimelessTradeItem {
+  nameZh: string;
+  min: number;
+  max: number;
+  base?: { en: string; zh: string };
+}
+
+// Item links are rendered before the Timeless Jewel Finder datasets are loaded.
+const TIMELESS_TRADE_ITEMS: Record<GameId, Partial<Record<TimelessJewelType, TimelessTradeItem>>> = {
+  poe1: {
+    'Glorious Vanity': { nameZh: '光彩夺目', min: 100, max: 8000 },
+    'Lethal Pride': { nameZh: '致命的骄傲', min: 10000, max: 18000 },
+    'Brutal Restraint': { nameZh: '残酷的约束', min: 500, max: 8000 },
+    'Militant Faith': { nameZh: '好战的信仰', min: 2000, max: 10000 },
+    'Elegant Hubris': { nameZh: '优雅的狂妄', min: 2000, max: 160000 },
+    'Heroic Tragedy': { nameZh: '英勇悲剧', min: 100, max: 8000 },
+    'Festering Vengeance': { nameZh: '溃烂复仇', min: 100, max: 8000,
+      base: { en: 'Murderous Eye Jewel', zh: '凶残之凝珠宝' } },
+    'Extinguishing Grasp': { nameZh: '熄灭之握', min: 100, max: 8000,
+      base: { en: 'Searching Eye Jewel', zh: '锐利之凝珠宝' } },
+    'Baleful Dominion': { nameZh: '噩兆统御', min: 100, max: 8000,
+      base: { en: 'Hypnotic Eye Jewel', zh: '安睡之凝珠宝' } },
+    'Destructive Aspiration': { nameZh: '毁灭渴望', min: 100, max: 8000,
+      base: { en: 'Ghastly Eye Jewel', zh: '苍白之凝珠宝' } },
+    'Reclaimed Malevolence': { nameZh: '再造恶意', min: 100, max: 8000,
+      base: { en: 'Assembled Eye Jewel', zh: '聚合之凝珠宝' } },
+  },
+  poe2: {
+    'Heroic Tragedy': { nameZh: '英雄的悲歌', ...POE2_TIMELESS_SEED_BOUNDS['Heroic Tragedy'] },
+    'Undying Hate': { nameZh: '不朽之恨', ...POE2_TIMELESS_SEED_BOUNDS['Undying Hate'] },
+  },
+};
+
+const POE1_TIMELESS_CONQUERORS = new Set([
+  'doryani', 'xibaqua', 'ahuana', 'zerphi', 'kaom', 'rakiata', 'akoya', 'kiloava',
+  'balbala', 'asenath', 'nasima', 'deshret', 'dominus', 'maxarius', 'avarius', 'venarius',
+  'cadiro', 'victario', 'caspiro', 'chitus', 'vorana', 'uhtred', 'medved',
+  'tecrod', 'ulaman', 'kurgal', 'amanamu', 'zorath',
+]);
+
+function poe1TimelessTradeStatId(conqueror: string): string | undefined {
+  let key = conqueror.trim().toLowerCase();
+  if (key === 'mazcotl') key = 'ahuana';
+  if (key === 'olroth') key = 'uhtred';
+  return POE1_TIMELESS_CONQUERORS.has(key) ? `explicit.pseudo_timeless_jewel_${key}` : undefined;
+}
+
+const POE1_DEVOTION_TRADE_STAT_IDS: Partial<Record<string, string>> = {
+  '4% increased totem damage per 10 devotion': 'explicit.stat_2566390555',
+  '4% increased brand damage per 10 devotion': 'explicit.stat_2697019412',
+  'channelling skills deal 4% increased damage per 10 devotion': 'explicit.stat_970844066',
+  '4% increased channelling damage per 10 devotion': 'explicit.stat_970844066',
+  '4% increased damage with channelling skills per 10 devotion': 'explicit.stat_970844066',
+  '4% increased area damage per 10 devotion': 'explicit.stat_1724614884',
+  '4% increased elemental damage per 10 devotion': 'explicit.stat_3103189267',
+  '+2% to all elemental resistances per 10 devotion': 'explicit.stat_1910205563',
+  '3% increased effect of non-damaging ailments on enemies per 10 devotion': 'explicit.stat_1810368194',
+  '4% reduced elemental ailment duration on you per 10 devotion': 'explicit.stat_730530528',
+  '4% reduced duration of curses on you per 10 devotion': 'explicit.stat_4235333770',
+  '1% increased minion attack and cast speed per 10 devotion': 'explicit.stat_3808469650',
+  'minions have +60 to accuracy rating per 10 devotion': 'explicit.stat_2830135449',
+  'regenerate 0.6 mana per second per 10 devotion': 'explicit.stat_2042813020',
+  '1% reduced mana cost of skills per 10 devotion': 'explicit.stat_3293275880',
+  '3% increased mana cost efficiency per 10 devotion': 'explicit.stat_1355915086',
+  '1% increased effect of non-curse auras per 10 devotion': 'explicit.stat_2585926696',
+  '1% increased effect of non-curse auras on you per 10 devotion': 'explicit.stat_2585926696',
+  '3% increased defences from equipped shield per 10 devotion': 'explicit.stat_2803981661',
+};
+
+function buildTimelessItemTradeSearchUrl(
+  item: LocalizableItemFields,
+  game: GameId,
+  realm: TradeRealm,
+  league: TradeLeague,
+  status: TradeStatusOption,
+): string | undefined {
+  if (item.rarity === 'RARE' || item.rarity === 'MAGIC' || item.rarity === 'NORMAL') return;
+  if (!(item.implicits?.length || item.explicits?.length || item.rawText?.trim())) return;
+
+  const candidate: Item = {
+    id: 'trade',
+    quality: 0,
+    ...item,
+    // Passive jewel slots use the UI's Jewel label, outside the equipment slot IDs.
+    slotType: (item.slotType ?? 'Jewel') as Item['slotType'],
+    implicits: item.implicits ?? [],
+    explicits: item.explicits ?? [],
+  };
+  const parsed = parseTimelessJewel(candidate, game);
+  if (!parsed) return;
+
+  const { jewelType, seed, conqueror, devotionLines } = parsed;
+  const tradeItem = TIMELESS_TRADE_ITEMS[game][jewelType];
+  if (!tradeItem || !Number.isInteger(seed) || seed < tradeItem.min || seed > tradeItem.max) return;
+
+  const statId = game === 'poe2' ? POE2_TIMELESS_TRADE_STAT_IDS[conqueror] : poe1TimelessTradeStatId(conqueror);
+  if (!statId) return;
+
+  const devotionIds = new Set<string>();
+  if (game === 'poe1' && jewelType === 'Militant Faith') {
+    for (const line of devotionLines) {
+      const id = POE1_DEVOTION_TRADE_STAT_IDS[line.trim().toLowerCase()];
+      if (id) devotionIds.add(id);
+    }
+  }
+
+  const tencent = realm === 'tencent';
+  return buildTradeSearchUrlWithPayload(game, realm, {
+    query: {
+      status: { option: tencent ? 'securable' : status },
+      name: tencent ? tradeItem.nameZh : jewelType,
+      type: tencent ? (tradeItem.base?.zh ?? '永恒珠宝') : (tradeItem.base?.en ?? 'Timeless Jewel'),
+      stats: [{
+        type: 'count',
+        value: { min: 1 },
+        filters: [{ id: statId, value: { min: seed, max: seed }, disabled: false }],
+      }, ...(devotionIds.size ? [{
+        type: 'and',
+        filters: [...devotionIds].map(id => ({ id, disabled: false })),
+      }] : [])],
+    },
+    sort: { price: 'asc' },
+  }, league);
+}
+
 function inferFallbackTradeCategory(item: LocalizableItemFields, game: GameId): string | undefined {
   const slot = item.slotType as EquipmentSlotId | 'Any' | 'Jewel' | undefined;
   const hint = `${item.baseName ?? ''} ${item.baseNameZh ?? ''} ${item.baseNameZhTw ?? ''} ${item.name ?? ''}`;
@@ -463,6 +591,7 @@ function inferFallbackTradeCategory(item: LocalizableItemFields, game: GameId): 
  * - Omits `/Standard` by default so official Trade opens the player's current active league.
  * - Uses `status: { option: 'securable' }` on Tencent CN (PoE 1 & PoE 2, where `any` is rejected)
  *   and `status: { option: 'any' }` on Global.
+ * - Includes exact seed and conqueror filters for Timeless Jewels, plus recognized Militant Faith Devotion modifiers.
  * - For Tencent CN (`poe.game.qq.com`), always resolves Unique `name` and base `type`
  *   to official Simplified Chinese (`zh-CN`), verifies Unique `(name, type)` pairs against the
  *   synced catalog (omitting unverified `type` to avoid invalid-query errors), never leaks raw
@@ -480,6 +609,8 @@ export function buildItemTradeSearchUrl(
   const realm: TradeRealm = options?.realm ?? 'intl';
   const league: TradeLeague = options?.league ?? 'current';
   const status: TradeStatusOption = options?.status ?? getDefaultTradeStatus(realm);
+  const timelessUrl = buildTimelessItemTradeSearchUrl(item, game, realm, league, status);
+  if (timelessUrl) return timelessUrl;
 
   const queryFields: Record<string, string> = {};
   // An ambiguous planner ID can only be searched by base, never as a unique name.
