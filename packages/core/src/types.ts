@@ -178,15 +178,22 @@ export type ModTag =
   | { type: 'BaseFlag'; baseFlag: string; neg?: boolean }
   | { type: 'MonsterTag'; monsterTag?: string; monsterTagList?: string[]; neg?: boolean };
 
-export interface Mod {
+/** A source can contribute several independent lines and several stats per line. */
+export interface ModOrigin {
+  sourceId?: string;
+  sourceLine?: number;
+  sourceImplicit?: boolean;
+  sourceSlot?: string;
+  sourceWeaponSet?: WeaponSetId;
+}
+
+export interface Mod extends ModOrigin {
   name: string;
   type: ModType;
   value: number | boolean | string;
   flags: number;
   keywordFlags: number;
   source: string;
-  /** Stable mechanic identity for deduplication, independent of the displayed source. */
-  sourceId?: string;
   actor?: string;
   /** Original compiled line identity before actor-specific effect scaling. */
   grantLineKey?: string;
@@ -1124,7 +1131,7 @@ export interface StatBreakdownRow {
   incPct: number;
   moreMultiplier: number;
   total: number;
-  sources: Array<{ source: string; sourceId?: string; type: ModType; value: number | string; nodeId?: number }>;
+  sources: Array<ModOrigin & { source: string; type: ModType; value: number | string; nodeId?: number }>;
 }
 
 export interface ItemGrantedSupportSummary {
@@ -1361,7 +1368,7 @@ export interface MultiHitSimulationStep {
   survived: boolean;
 }
 
-export interface DefenceMitigationSourceEntry {
+export interface DefenceMitigationSourceEntry extends ModOrigin {
   source: string;
   nodeId?: number;
   value: number;
@@ -1369,7 +1376,7 @@ export interface DefenceMitigationSourceEntry {
   stat?: string;
 }
 
-export interface DefenceMultiplicativeFactor {
+export interface DefenceMultiplicativeFactor extends ModOrigin {
   id: string;
   labelEn: string;
   labelZh: string;
@@ -1670,6 +1677,8 @@ export interface CalcDefenceOutput {
   lightningResistOvercap: number;
   lightningMaxResist: number;
   chaosResist: number;
+  /** Resistance before immunity, for comparison with the character sheet. */
+  displayedChaosResist?: number;
   chaosResistOvercap: number;
   chaosMaxResist: number;
   movementSpeedPct: number;

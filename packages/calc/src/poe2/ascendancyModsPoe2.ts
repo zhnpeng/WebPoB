@@ -1,3 +1,4 @@
+import { derivedId, fireOnly, fromMechanic, hasRawSourceMod, hasSourceMod, hasPerStatMod } from '../modProvenance.js';
 import {
   MANIFOLD_MASTER_NODE_ID,
   KeywordFlag,
@@ -8,7 +9,6 @@ import {
   type PassiveNode,
 } from '@webpob/core';
 import type { ModDB } from '../modDb.js';
-import { parseModLines } from '../modParser.js';
 import type {
   AscendancyNotableDescriptor,
   AscendancyPostLifeContext,
@@ -69,67 +69,8 @@ function addMod(
   flags = 0,
   keywordFlags = 0,
 ): void {
-  db.addMod({ name, type, value, flags, keywordFlags, source });
-}
-
-function hasSourceMod(db: ModDB, statName: string, sourceSubstring: string): boolean {
-  const lower = sourceSubstring.toLowerCase();
-  return db
-    .calcStat(statName)
-    .sources.some((entry) => entry.source.toLowerCase().includes(lower));
-}
-
-function hasRawSourceMod(db: ModDB, statName: string, sourceSubstring: string): boolean {
-  const lower = sourceSubstring.toLowerCase();
-  for (const [key, list] of db.entriesByPrefix(statName)) {
-    if (key !== statName) continue;
-    for (const mod of list) {
-      if (mod.source.toLowerCase().includes(lower)) return true;
-    }
-  }
-  return false;
-}
-
-function hasRawSourceModMatching(
-  db: ModDB,
-  statName: string,
-  sourceSubstring: string,
-  type: ModType,
-  value: number,
-): boolean {
-  const lower = sourceSubstring.toLowerCase();
-  for (const [key, list] of db.entriesByPrefix(statName)) {
-    if (key !== statName) continue;
-    for (const mod of list) {
-      if (
-        mod.type === type &&
-        mod.value === value &&
-        mod.source.toLowerCase().includes(lower)
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-function hasPerStatMod(
-  db: ModDB,
-  statName: string,
-  perStat: string,
-  sourceSubstring?: string,
-): boolean {
-  const lower = sourceSubstring?.toLowerCase();
-  for (const [key, list] of db.entriesByPrefix(statName)) {
-    if (key !== statName) continue;
-    for (const mod of list) {
-      if (lower && !mod.source.toLowerCase().includes(lower)) continue;
-      if (mod.tags?.some((t) => t.type === 'PerStat' && t.stat === perStat)) {
-        return true;
-      }
-    }
-  }
-  return false;
+  db.addMod({ name, type, value, flags, keywordFlags, source,
+    sourceId: derivedId(source) });
 }
 
 function extractNumberFromStats(stats: readonly string[] | undefined, pattern: RegExp, fallback: number): number {
@@ -178,7 +119,7 @@ export function applyPoe2PreStatAscendancies(
     const esDivisor = extractNumberFromStats(leadMe.stats, /every (\d+) (?:Item )?Energy Shield/i, 8);
     const evaDivisor = extractNumberFromStats(leadMe.stats, /every (\d+) (?:Item )?Evasion Rating/i, 20);
     const bonusSpirit = Math.floor(bodyEs / esDivisor) + Math.floor(bodyEva / evaDivisor);
-    if (bonusSpirit > 0 && !hasRawSourceMod(db, 'Spirit', 'lead me through grace')) {
+    if (bonusSpirit > 0 && !hasRawSourceMod(db, 'Spirit', 'lead me through grace...')) {
       addMod(db, 'Spirit', 'BASE', bonusSpirit, src);
     }
     addMod(db, 'NoSpiritFromEquipment', 'FLAG', true, src);
@@ -186,7 +127,7 @@ export function applyPoe2PreStatAscendancies(
 
   if (nodes.has('...and protect me from harm')) {
     const src = 'Ascendancy: ...and Protect me from Harm';
-    if (!hasRawSourceMod(db, 'Evasion', 'protect me from harm')) {
+    if (!hasRawSourceMod(db, 'Evasion', '...and protect me from harm')) {
       addMod(db, 'Evasion', 'MORE', -35, src);
     }
     addMod(db, 'EvasionAppliesToArmourPdr', 'FLAG', true, src);
@@ -339,8 +280,9 @@ export function applyPoe2PreStatAscendancies(
   // --- PoE 2 Lich ---
   if (nodes.has('soulless form')) {
     const src = 'Ascendancy: Soulless Form';
-    addMod(db, 'NoInherentManaRegen', 'FLAG', true, src);
-    addMod(db, 'DamageBypassEs', 'BASE', 10, src);
+    if (!db.flag('NoInherentManaRegen')) addMod(db, 'NoInherentManaRegen', 'FLAG', true, src);
+    if (!hasRawSourceMod(db, 'DamageTakenBypassesES', 'soulless form') &&
+        !hasRawSourceMod(db, 'DamageBypassEs', 'soulless form')) addMod(db, 'DamageBypassEs', 'BASE', 10, src);
   }
 
   if (nodes.has('eldritch empowerment')) {
@@ -402,7 +344,7 @@ export function applyPoe2PreStatAscendancies(
     const src = 'Ascendancy: Gem Studded';
     addMod(db, 'GemStudded', 'FLAG', true, src);
     const parsedGemStuddedMods = db.entriesByPrefix('').some(([, mods]) => mods.some((mod) =>
-      /gem studded|30996/i.test(mod.source) && mod.tags?.some((tag) =>
+      (fromMechanic(mod, 'gem studded') || (mod.sourceId === undefined && /^Tree:\s*30996$/i.test(mod.source))) && mod.tags?.some((tag) =>
         tag.type === 'Condition' && /^MostNumerous(?:Red|Green|Blue)SocketedSupports$/.test(tag.var)),
     ));
     if (!parsedGemStuddedMods) {
@@ -499,32 +441,9 @@ export function applyPoe2PreStatAscendancies(
         const mGrant = rawLine.trim().match(/^Body Armour grants\s+(.+)$/i);
         if (!mGrant) continue;
         const inner = mGrant[1]!.trim();
-        const mArmApply = inner.match(
-          /^\+?(\d+)% of Armour also applies to (Elemental|Fire|Cold|Lightning|Chaos) Damage$/i,
-        );
-        if (mArmApply) {
-          const val = Number(mArmApply[1]);
-          const kind = mArmApply[2]!.toLowerCase();
-          if (kind === 'elemental') addMod(db, 'ArmourAppliesToEle', 'BASE', val, src);
-          else if (kind === 'chaos') addMod(db, 'ArmourAppliesToChaos', 'BASE', val, src);
-          else addMod(db, `ArmourAppliesTo${kind[0]!.toUpperCase()}${kind.slice(1)}DamageTaken`, 'BASE', val, src);
-          continue;
-        }
-        const mArmFull = inner.match(
-          /^Armour also applies to (Elemental|Fire|Cold|Lightning|Chaos) Damage taken from Hits$/i,
-        );
-        if (mArmFull) {
-          const kind = mArmFull[1]!.toLowerCase();
-          if (kind === 'elemental') addMod(db, 'ArmourAppliesToEle', 'BASE', 100, src);
-          else if (kind === 'chaos') addMod(db, 'ArmourAppliesToChaos', 'BASE', 100, src);
-          else addMod(db, `ArmourAppliesTo${kind[0]!.toUpperCase()}${kind.slice(1)}DamageTaken`, 'BASE', 100, src);
-          continue;
-        }
-        const normalizedInner = inner.replace(/^regenerate\b/i, 'Regenerate');
-        const parsed = parseModLines([normalizedInner], src, { game: 'poe2' });
-        if (parsed.length > 0) {
-          db.addMods(parsed);
-        }
+        // Only legacy single-element lines have no corresponding tree rule.
+        const single = inner.match(/^\+?(\d+)% of Armour also applies to (Fire|Cold|Lightning) Damage$/i);
+        if (single) addMod(db, 'ArmourAppliesTo' + single[2] + 'DamageTaken', 'BASE', Number(single[1]), src);
       }
     }
   }
@@ -645,7 +564,7 @@ export function applyPoe2PostLifeAscendancies(
 
   // --- Lich: Soulless Form (Mana regen = 6% of Max Life per second) ---
   const soullessForm = nodes.get('soulless form');
-  if (soullessForm && maxLife > 0) {
+  if (soullessForm && maxLife > 0 && !hasRawSourceMod(db, 'ManaRegen', 'soulless form')) {
     const pct = extractNumberFromStats(soullessForm.stats, /equal to (\d+(?:\.\d+)?)% of maximum Life/i, 6);
     const manaRegenBase = Math.round(maxLife * (pct / 100) * 10) / 10;
     if (manaRegenBase > 0) {
@@ -719,38 +638,8 @@ export function applyPoe2PostLifeAscendancies(
   }
 }
 
-function countSourceValuePairs(
-  list: ReadonlyArray<{ source: string; type: ModType; value: number | string }>,
-): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const entry of list) {
-    if (entry.type !== 'BASE' || typeof entry.value !== 'number') continue;
-    const key = `${entry.source}\0${entry.value}`;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  return counts;
-}
-
 function applyFireMaxResistConversion(db: ModDB, src: string): void {
-  const fireMaxSources = db.calcStat('FireResistMax').sources;
-  const coldCounts = countSourceValuePairs(db.calcStat('ColdResistMax').sources);
-  const lightCounts = countSourceValuePairs(db.calcStat('LightningResistMax').sources);
-
-  let nonSharedFireMaxMods = 0;
-  for (const entry of fireMaxSources) {
-    if (entry.type !== 'BASE' || typeof entry.value !== 'number') continue;
-    if (entry.source === 'Base') continue;
-    const key = `${entry.source}\0${entry.value}`;
-    const cRem = coldCounts.get(key) ?? 0;
-    const lRem = lightCounts.get(key) ?? 0;
-    if (cRem > 0 && lRem > 0) {
-      coldCounts.set(key, cRem - 1);
-      lightCounts.set(key, lRem - 1);
-      continue;
-    }
-    nonSharedFireMaxMods += entry.value;
-  }
-
+  const nonSharedFireMaxMods = fireOnly(db, 'ResistMax');
   if (nonSharedFireMaxMods !== 0) {
     addMod(db, 'ColdResistMax', 'BASE', nonSharedFireMaxMods, src);
     addMod(db, 'LightningResistMax', 'BASE', nonSharedFireMaxMods, src);
@@ -758,26 +647,7 @@ function applyFireMaxResistConversion(db: ModDB, src: string): void {
 }
 
 function applyFireResistHalfConversion(db: ModDB, src: string): void {
-  const fireSources = db.calcStat('FireResist').sources;
-  const coldCounts = countSourceValuePairs(db.calcStat('ColdResist').sources);
-  const lightCounts = countSourceValuePairs(db.calcStat('LightningResist').sources);
-
-  let nonAllEleFireMods = 0;
-  for (const entry of fireSources) {
-    if (entry.type !== 'BASE' || typeof entry.value !== 'number') continue;
-    if (entry.source === 'Campaign Penalty' || entry.source === 'Base') continue;
-    const key = `${entry.source}\0${entry.value}`;
-    const cRem = coldCounts.get(key) ?? 0;
-    const lRem = lightCounts.get(key) ?? 0;
-    if (cRem > 0 && lRem > 0) {
-      coldCounts.set(key, cRem - 1);
-      lightCounts.set(key, lRem - 1);
-      continue;
-    }
-    nonAllEleFireMods += entry.value;
-  }
-
-  const converted = Math.trunc(nonAllEleFireMods * 0.5);
+  const converted = Math.trunc(fireOnly(db, 'Resist') * 0.5);
   if (converted !== 0) {
     addMod(db, 'ColdResist', 'BASE', converted, src);
     addMod(db, 'LightningResist', 'BASE', converted, src);

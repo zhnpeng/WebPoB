@@ -1,10 +1,10 @@
+import { fromMechanic, hasRawSourceMod, sourceIds } from './modProvenance.js';
 /** Pool-zeroing uniques, reservation keystones and resource conversions. */
 import { type GameId, type Item, type PassiveNode } from '@webpob/core';
 import { resolveItemEffectiveStats } from './localItem.js';
 import { MECHANIC_SOURCE, ModDB } from './modDb.js';
 import {
   collectCleanItemLines,
-  hasStatSource,
   mkMod,
   normalizeName,
   stripPobTags,
@@ -71,14 +71,12 @@ export function applyPoe1VersatileCombatantCaps(db: ModDB, treeVersion?: string)
   const penalty = legacyTree ? -25 : -10;
   const source = 'Keystone: Versatile Combatant (Maximum Block)';
   for (const name of ['BlockChanceMax', 'SpellBlockChanceMax']) {
-    const fallback = db.entriesByPrefix(name).find(([key]) => key === name)?.[1]
-      .find(mod => mod.type === 'BASE' && mod.source === source);
-    if (fallback) {
-      // Setup can run without the build's tree version.
-      fallback.value = penalty;
-    } else if (!hasStatSource(db, name, 'BASE', 'versatile combatant')) {
-      db.addMod(mkMod(name, 'BASE', penalty, source));
-    }
+    // A parsed line already encodes that tree's cap. Only the synthetic
+    // maximum-block fallback needs to follow the selected version.
+    const compiled = db.rawMods(name).some(mod => mod.type === 'BASE' &&
+      (mod.sourceId !== undefined || mod.source !== source) && fromMechanic(mod, 'versatile combatant'));
+    db.setDerivedBase({ ...mkMod(name, 'BASE', penalty, source),
+      sourceId: sourceIds.versatileCaps, value: compiled ? 0 : penalty }, source);
   }
 }
 
@@ -180,7 +178,7 @@ export function applyPoolZeroingAndKeystoneRules(
     }
     if (game === 'poe1') {
       // PoE 1 3.25+/3.30 Blood Magic grants 10% more maximum Life — only add if not already parsed from tree
-      if (!hasStatSource(db, 'Life', 'MORE', 'blood magic')) {
+      if (!hasRawSourceMod(db, 'Life', 'blood magic', 'MORE')) {
         db.addMod(mkMod('Life', 'MORE', 10, src));
       }
       appliedRules.push('PoE1:BloodMagic');
@@ -250,7 +248,7 @@ export function applyPoolZeroingAndKeystoneRules(
     if (!db.flag('DamageInsteadReservesLife')) {
       db.addMod(mkMod('DamageInsteadReservesLife', 'FLAG', true, src));
     }
-    if (dissolutionJewel && !hasStatSource(db, 'Life', 'MORE', 'dissolution')) {
+    if (dissolutionJewel && !hasRawSourceMod(db, 'Life', 'dissolution of the flesh', 'MORE')) {
       for (const line of collectCleanItemLines(dissolutionJewel)) {
         const m = line.match(/^(\d+)% more Maximum Life$/i);
         if (m) {
@@ -318,7 +316,7 @@ export function applyPoolZeroingAndKeystoneRules(
       if (db.sum('BASE', 'EleTakenAsChaos') === 0) {
         db.addMod(mkMod('EleTakenAsChaos', 'BASE', 50, src));
       }
-      if (!hasStatSource(db, 'ChaosResistMax', 'BASE', 'mahuxotl') && !hasStatSource(db, 'ChaosResistMax', 'BASE', 'divine flesh')) {
+      if (!hasRawSourceMod(db, 'ChaosResistMax', "mahuxotl's machination", 'BASE') && !hasRawSourceMod(db, 'ChaosResistMax', 'divine flesh', 'BASE')) {
         db.addMod(mkMod('ChaosResistMax', 'BASE', 5, src));
       }
       if (!db.flag('EternalYouth')) {
@@ -376,7 +374,7 @@ export function applyPoolZeroingAndKeystoneRules(
       0,
       Math.min(100, Math.round(effectiveMinionChaosRes * 2)),
     );
-    if (fleshcrafterMinionLifeConvertToEsPct > 0 && !hasStatSource(db, 'MinionLifeConvertToES', 'BASE', 'fleshcrafter')) {
+    if (fleshcrafterMinionLifeConvertToEsPct > 0 && !hasRawSourceMod(db, 'MinionLifeConvertToES', 'fleshcrafter', 'BASE')) {
       db.addMod(mkMod('MinionLifeConvertToES', 'BASE', fleshcrafterMinionLifeConvertToEsPct, src));
     }
     if (fleshcrafterMinionLifeConvertToEsPct >= 100) {
@@ -464,7 +462,7 @@ export function applyPoolZeroingAndKeystoneRules(
     if (
       !deferToEngineConvert &&
       apostateConvertedArmourEs > 0 &&
-      !hasStatSource(db, 'Life', 'BASE', 'the apostate')
+      !hasRawSourceMod(db, 'Life', 'the apostate', 'BASE')
     ) {
       db.addMod(mkMod('Life', 'BASE', apostateConvertedArmourEs, src));
       db.addMod(mkMod('EnergyShield', 'BASE', -apostateConvertedArmourEs, src));
@@ -535,7 +533,7 @@ export function applyPoolZeroingAndKeystoneRules(
     if (!db.flag('SupremeEgoAuraEffectPer2PctMana')) {
       db.addMod(mkMod('SupremeEgoAuraEffectPer2PctMana', 'FLAG', true, src));
     }
-    if (!hasStatSource(db, 'AuraManaReservation', 'MORE', 'supreme ego')) {
+    if (!hasRawSourceMod(db, 'AuraManaReservation', 'supreme ego', 'MORE')) {
       db.addMod(mkMod('AuraManaReservation', 'MORE', 40, src));
     }
     appliedRules.push('SupremeEgo');
@@ -557,10 +555,10 @@ export function applyPoolZeroingAndKeystoneRules(
       db.addMod(mkMod('GlancingBlows', 'FLAG', true, src));
     }
     if (game === 'poe1' || hasExplicitDoubleBlockLine) {
-      if (!hasStatSource(db, 'BlockChance', 'MORE', 'glancing blows')) {
+      if (!hasRawSourceMod(db, 'BlockChance', 'glancing blows', 'MORE')) {
         db.addMod(mkMod('BlockChance', 'MORE', 100, src));
       }
-      if (!hasStatSource(db, 'SpellBlockChance', 'MORE', 'glancing blows')) {
+      if (!hasRawSourceMod(db, 'SpellBlockChance', 'glancing blows', 'MORE')) {
         db.addMod(mkMod('SpellBlockChance', 'MORE', 100, src));
       }
       if (db.override('DamageTakenFromBlockedHits') === null) {
@@ -617,10 +615,10 @@ export function applyPoolZeroingAndKeystoneRules(
     if (game === 'poe1') {
       applyPoe1VersatileCombatantCaps(db, ctx.treeVersion);
     } else {
-      if (!hasStatSource(db, 'BlockChanceMax', 'BASE', 'versatile combatant')) {
+      if (!hasRawSourceMod(db, 'BlockChanceMax', 'versatile combatant', 'BASE')) {
         db.addMod(mkMod('BlockChanceMax', 'BASE', -10, src));
       }
-      if (!hasStatSource(db, 'SpellBlockChanceMax', 'BASE', 'versatile combatant')) {
+      if (!hasRawSourceMod(db, 'SpellBlockChanceMax', 'versatile combatant', 'BASE')) {
         db.addMod(mkMod('SpellBlockChanceMax', 'BASE', -10, src));
       }
     }
@@ -632,7 +630,7 @@ export function applyPoolZeroingAndKeystoneRules(
     const overcap = Math.max(0, Math.floor(rawAttackBlock + 1e-6) - maxAttackBlock);
     if (overcap > 0) {
       const bonus = overcap * (game === 'poe1' ? db.max('VersatileCombatantRatio') || 2 : 2);
-      if (!hasStatSource(db, 'SpellBlockChance', 'BASE', 'versatile combatant')) {
+      if (!hasRawSourceMod(db, 'SpellBlockChance', 'versatile combatant', 'BASE')) {
         versatileCombatantSpellBlockBonus = bonus;
         db.addMod(mkMod('SpellBlockChance', 'BASE', versatileCombatantSpellBlockBonus, src));
       } else if (game === 'poe2') {

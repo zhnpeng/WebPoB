@@ -128,7 +128,7 @@ export function plan(game: GameId) {
     const control = route ? (anoint ? route : route.slice(0, -1)) : [];
     const branch = (route ?? []).map(id => nodes.get(id)!).find(n => n.vr);
     return {
-      id: node.id, type: node.k, name: node.en, kind, carrier: carrier(node),
+      id: node.id, type: node.k, name: node.en, kind, carrier: game === 'poe2' && node.id === 4086 ? 'embankment' : carrier(node),
       className: owner || nodes.get(control[0]!)?.cs, asc,
       control: game === 'poe2' && route ? [...control, ...campaign] : control,
       variant: branch?.vr, weaponSet: node.ows ? 1 : undefined,
@@ -169,11 +169,15 @@ function template(game: GameId, target: Target) {
     equip('Weapon 1', two);
     main = gem('Shockwave Totem', 'ShockwaveTotemPlayer');
   }
+  if (c === 'embankment') equip('Weapon 1', 'Alloy Crossbow');
+  if (second && c === 'reservation') equip('Weapon 1', one);
   const gems = [main];
   if (c === 'totem' && !second) gems.push(gem('Spell Totem', 'SupportSpellTotem'));
   const groups = [{ gems }];
+  if (c === 'embankment') groups.push({ gems: [gem('Artillery Ballista', 'ArtilleryBallistaPlayer')] });
   if (c === 'reservation') groups.push({ gems: [second ? gem('Herald of Thunder', 'HeraldOfThunderPlayer') : gem('Wrath', 'Wrath')] });
-  const config = c === 'lowLife' ? { conditionLowLife: true, conditionEnemyLowLife: true } : undefined;
+  const config = c === 'lowLife' ? { conditionLowLife: true, conditionEnemyLowLife: true }
+    : c === 'embankment' ? { totemsSummoned: 1 } : undefined;
   return buildProbeXml(game, groups, {}, { items, config });
 }
 
@@ -213,7 +217,7 @@ function web(xml: string, tree: PassiveTreeData): Sample {
   return { allocated: [...active, ...grants.map(n => n.id)], skill: o.mainSkillName.en, values: {
     Life: d.life, Mana: d.mana, EnergyShield: d.energyShield, LifeRegen: d.lifeRegen,
     Str: d.str, Dex: d.dex, Int: d.int, Armour: d.armour, Evasion: d.evasion,
-    FireResist: d.fireResist, ChaosResist: d.chaosResist, BlockChance: d.blockChance,
+    FireResist: d.fireResist, ChaosResist: d.displayedChaosResist ?? d.chaosResist, BlockChance: d.blockChance,
     ColdResist: d.coldResist, LightningResist: d.lightningResist, SpellBlockChance: d.spellBlockChance,
     ManaRegen: d.manaRegen, EnergyShieldRegen: d.esRegen, EffectiveMovementSpeedMod: d.movementSpeedPct / 100,
     ManaUnreserved: d.manaUnreserved, Spirit: d.spirit, SpiritReserved: d.spiritReserved,
@@ -224,22 +228,29 @@ function web(xml: string, tree: PassiveTreeData): Sample {
 
 export function compare(lua: [Metrics, Metrics], web: [Metrics, Metrics]) {
   const changes: Record<string, number[]> = {};
+  const rawChanges: Record<string, number[]> = {};
+  const fields: string[] = [];
   let zero = false, gap = false, compared = 0, controlGaps = 0;
   const different = (a: number, b: number) => Math.abs(a - b) > Math.max(0.05, 0.005 * Math.abs(a));
   for (const field of Object.keys(web[0])) {
-    const a = lua[0][field]!, b = lua[1][field]!, x = web[0][field]!, y = web[1][field]!;
+    // Some upstream outputs already use percentage points. Normalize each
+    // endpoint independently before checking either controls or deltas.
+    const points = (n: number) => field === 'CritMultiplier' && n <= 10 ? n * 100 : n;
+    const a = points(lua[0][field]!), b = points(lua[1][field]!), x = web[0][field]!, y = web[1][field]!;
     if (![a, b, x, y].every(Number.isFinite)) continue;
+    fields.push(field);
     compared++;
     if (different(a, x)) controlGaps++;
     const dl = b - a, dw = y - x;
     if (Math.max(Math.abs(dl), Math.abs(dw)) < 1e-8) continue;
+    rawChanges[field] = [lua[0][field]!, lua[1][field]!, x, y];
     changes[field] = [dl, dw].map(n => Number(n.toFixed(6)));
     if ((Math.abs(dl) < 1e-8) !== (Math.abs(dw) < 1e-8)) zero = true;
     if (different(dl, dw)) gap = true;
   }
   const status = !compared ? 'MISSING' : !Object.keys(changes).length ? 'NO_SIGNAL'
     : zero ? 'ZERO_MISMATCH' : gap ? 'DELTA_GAP' : 'PASS';
-  return { status, compared, controlGaps, changes };
+  return { status, compared, controlGaps, changes, fields, rawChanges };
 }
 
 export function isolated(target: Target, before: number[], after: number[]) {
@@ -277,6 +288,10 @@ export function available(game: GameId) {
     .some(dir => existsSync(path.join(dir, executable))));
 }
 
+export function inputDigests(files: string[]) {
+  return Object.fromEntries(files.map(file => [file, hash(readFileSync(path.join(data, file)))]));
+}
+
 export async function runGame(game: GameId, targets: Target[], concurrency: number) {
   if (![1, 2].includes(concurrency)) throw new Error('Use --concurrency 1 or 2');
   const upstream = upstreamPaths(game);
@@ -287,7 +302,7 @@ export async function runGame(game: GameId, targets: Target[], concurrency: numb
   registerGemsData(game, read(game + '-gems.json'));
   registerBaseItems(read(game + '-bases.json'));
   loaded.push(treeFile(game), game + '-gems.json', game + '-bases.json');
-  const digests = Object.fromEntries(loaded.map(file => [file, hash(readFileSync(path.join(data, file)))]));
+  const digests = inputDigests(loaded);
   const files = new Map<string, string>();
   const probes = targets.map(target => {
     const ids = target.control.length ? pair(game, target).map(xml => {
@@ -309,6 +324,7 @@ export async function runGame(game: GameId, targets: Target[], concurrency: numb
       for (const [key, row] of result.value) oracle.set(key, row);
     }
     const samples = new Map<string, Sample>();
+    const fieldSets: string[][] = [];
     const rows = probes.map(({ target, ids }) => {
       const base = { ...target, xmlSha256: ids };
       if (!ids.length) return { ...base, status: 'UPSTREAM_UNSUPPORTED', reason: 'No connected branch in compact tree' };
@@ -328,16 +344,21 @@ export async function runGame(game: GameId, targets: Target[], concurrency: numb
           !b.allocated.includes(target.id)) {
         return { ...base, ...identity, status: 'UPSTREAM_UNSUPPORTED', reason: 'Unselected Warband placeholder removed by Lua' };
       }
-      if (!upstreamOk || !webOk || a.skill !== b.skill || x.skill !== y.skill) {
+      if (!upstreamOk || !webOk || a.skill !== b.skill || x.skill !== y.skill || a.minion !== b.minion ||
+          JSON.stringify(a.supports) !== JSON.stringify(b.supports)) {
         if (process.env.DEBUG_PASSIVE) console.error(target.id, target.kind, target.control,
           a.allocated, b.allocated, x.allocated, y.allocated, files.get(ids[1]!)?.match(/<Spec[^>]+>/)?.[0]);
         return { ...base, ...identity, status: 'INVALID', upstreamOk, webOk };
       }
-      return { ...base, ...identity, ...compare([a.values, b.values], [x.values, y.values]) };
+      const { fields, rawChanges, ...score } = compare([a.values, b.values], [x.values, y.values]);
+      let fieldSet = fieldSets.findIndex(set => set.join() === fields.join());
+      if (fieldSet < 0) fieldSet = fieldSets.push(fields) - 1;
+      return { ...base, ...identity, ...score, fieldSet,
+        ...(Object.keys(score.changes).length && { rawChanges }) };
     });
     const counts: Record<string, number> = {};
     for (const row of rows) counts[row.status] = (counts[row.status] ?? 0) + 1;
-    return { game, version: versions[game], revision, digests, counts, rows };
+    return { game, version: versions[game], revision, digests, counts, fieldSets, rows };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

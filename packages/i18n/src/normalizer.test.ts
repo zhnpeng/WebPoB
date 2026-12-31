@@ -1340,3 +1340,19 @@ describe('PoE 2 1.0 skill, notable, and class-option localization', () => {
     expect(UI_MESSAGES['zh-TW']['config.powerCharges']).toBe('暴擊球');
   });
 });
+
+describe('passive translations preserve distinct units and conditions', () => {
+  it('does not apply versioned tree corrections to unrelated imports', () => {
+    expect(normalizeStatLineToEn('对低血状态敌人的暴击伤害加成 +100%', 'poe1')).not.toContain('not on Low Life');
+    expect(normalizeStatLineToPoe2En('满魔时魔力再生率提高 40%')).not.toContain('Full Life');
+    expect(normalizeStatLineToPoe2En('变形时，怒火上限 12%')).not.toBe('+12 to maximum Rage while Shapeshifted');
+  });
+
+  it('keeps roll and divisor order in both locales', () => {
+    for (const line of ['每有 2% 攻击格挡率，伤害提高 3%', '每有2%格擋率，增加3%傷害']) {
+      expect(normalizeStatLineToPoe2En(line)).toBe('3% increased Damage per 2% Chance to Block');
+    }
+    expect(normalizeStatLineToEn('敏捷不提供固有的閃避值加成 每 15 點敏捷 +2% 法術傷害壓抑率', 'poe1'))
+      .toContain('+2% Chance to Suppress Spell Damage per 15 Dexterity');
+  });
+});

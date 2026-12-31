@@ -1,12 +1,54 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { available, baselineFile, compare, isolated, plan, runGame, versions } from './passiveProbe.js';
+import { xmlToBuild } from '@webpob/codec';
+import { getGemById, registerBaseItems, registerGemsData } from '@webpob/data';
+import { spiritSkillAvailability } from '../../../packages/calc/src/poe2/spiritReservation.js';
+import { available, inputDigests, pair, baselineFile, compare, isolated, plan, runGame, versions } from './passiveProbe.js';
 
 const text = readFileSync(baselineFile, 'utf8');
 const reports: Awaited<ReturnType<typeof runGame>>[] = JSON.parse(text);
 const expected = { poe1: [48, 667], poe2: [38, 1332] };
 
 describe('primary passive differential probes', () => {
+  it('compares multiplier controls and deltas in percentage points, preserving raw readings', () => {
+    const metric = (CritMultiplier: number) => ({ CritMultiplier });
+    for (const end of [1.5, 150]) {
+      const score = compare([metric(2), metric(end)], [metric(200), metric(150)]);
+      expect(score).toMatchObject({ status: 'PASS', controlGaps: 0,
+        changes: { CritMultiplier: [-50, -50] }, rawChanges: { CritMultiplier: [2, end, 200, 150] } });
+    }
+  });
+
+  it('keeps the weaponless Herald counterexample and equips the reservation carrier', () => {
+    registerBaseItems(JSON.parse(readFileSync(
+      new URL('../../../apps/web/public/data/poe2-bases.json', import.meta.url), 'utf8')));
+    registerGemsData('poe2', JSON.parse(readFileSync(
+      new URL('../../../apps/web/public/data/poe2-gems.json', import.meta.url), 'utf8')));
+    const target = plan('poe2').find(n => n.id === 3921)!;
+    const build = xmlToBuild(pair('poe2', target)[0]);
+    const group = build.skills[1]!, gem = group.gems[0]!, def = getGemById('poe2', gem.gemId)!;
+    expect(build.items[build.equipped['Weapon 1']!]).toMatchObject({ rarity: 'NORMAL', baseName: 'Flanged Mace' });
+    expect(spiritSkillAvailability(build, group, gem, def)).toBeUndefined();
+    delete build.equipped['Weapon 1'];
+    expect(spiritSkillAvailability(build, group, gem, def)).toBe('weapon_requirement');
+  });
+
+  it('locks both input digests and the Lua probe signals for corrected mechanics', () => {
+    for (const report of reports) {
+      expect(report.digests).toEqual(inputDigests(Object.keys(report.digests)));
+      for (const row of report.rows) {
+        if ('fieldSet' in row) expect(report.fieldSets[row.fieldSet]).toHaveLength(row.compared);
+      }
+    }
+    const row = (game: number, id: number) => reports[game]!.rows.find(n => n.id === id)!;
+    for (const id of [570, 22702, 39761, 56094, 40510, 15616]) expect(row(0, id).status).toBe('NO_SIGNAL');
+    for (const id of [39728, 11455]) expect(row(0, id).status).toBe('PASS');
+    for (const id of [4086, 2745, 3921, 41753, 14793, 15044, 41861, 52971, 61942,
+      49340, 60913, 8525, 61039, 22908, 33570, 55375]) expect(row(1, id).status, String(id)).toBe('PASS');
+    expect(row(1, 57785).status).toBe('NO_SIGNAL');
+    expect(row(1, 33570)).toMatchObject({ changes: { ManaRegen: [74.8, 74.8] } });
+  });
+
   it('distinguishes missing data, double zero, one-sided zero, rounding and actual gaps', () => {
     const score = (a: number, b: number) =>
       compare([{ Life: 100 }, { Life: 100 + a }], [{ Life: 130 }, { Life: 130 + b }]).status;
@@ -71,6 +113,7 @@ describe('primary passive differential probes', () => {
       expect(Number.isInteger(shard) && shard >= 0 && shard < 37).toBe(true);
       const targets = plan(game).filter((n, i) => n.type === 'K' || i % 37 === shard || n.id === 20686);
       const live = await runGame(game, targets, 2);
+      expect(live.digests).toEqual(baseline.digests);
       expect(live.revision).toBe(baseline.revision);
       expect(live.rows).toHaveLength(targets.length);
       const old = new Map(baseline.rows.map(r => [r.id, r]));

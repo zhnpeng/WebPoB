@@ -1104,7 +1104,8 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^(\d+)% increased Critical Strike Chance while (wielding a Staff|Dual Wielding|holding a Shield)$/i,
-    build: (m, src) => [mkMod('CritChance', 'INC', Number(m[1]), src)],
+    build: (m, src) => [{ ...mkMod('CritChance', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: /staff/i.test(m[2]!) ? 'UsingStaff' : /shield/i.test(m[2]!) ? 'UsingShield' : 'DualWielding' }] }],
   },
   {
     pattern: /^(\d+)% increased Critical Strike Chance with (Fire|Cold|Lightning|Chaos|Physical|Elemental|Totem|Trap|Mine)s?(?: Skills)?$/i,
@@ -1112,7 +1113,7 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^(\d+)% increased Critical Strike Chance against Blinded Enemies$/i,
-    build: (m, src) => [mkMod('CritChance', 'INC', Number(m[1]), src)],
+    build: (m, src) => [{ ...mkMod('CritChance', 'INC', Number(m[1]), src), tags: [{ type: 'Condition', var: 'EnemyBlinded' }] }],
   },
   {
     pattern: /^Projectile Attack Skills have (\d+)% increased Critical Strike Chance$/i,
@@ -1150,7 +1151,8 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^\+(\d+)% to Critical Strike Multiplier while (wielding a Staff|Dual Wielding|holding a Shield)$/i,
-    build: (m, src) => [mkMod('CritMultiplier', 'BASE', Number(m[1]), src)],
+    build: (m, src) => [{ ...mkMod('CritMultiplier', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: /staff/i.test(m[2]!) ? 'UsingStaff' : /shield/i.test(m[2]!) ? 'UsingShield' : 'DualWielding' }] }],
   },
   {
     pattern: /^Adds (\d+) to (\d+) (Physical|Fire|Cold|Lightning|Chaos) Damage to (?:Spells and Attacks|Attacks and Spells)$/i,
@@ -1709,16 +1711,17 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
     pattern: /^Damage(?: with Weapons)? Penetrates (\d+)% (?:of Enemy )?(Elemental|Fire|Cold|Lightning|Chaos) Resistances?$/i,
     build: (m, src) => {
+      const flags = /with Weapons/i.test(m[0]) ? ModFlag.Attack : 0;
       const v = Number(m[1]);
       const el = capFirst(m[2]!);
       if (el === 'Elemental') {
         return [
-          mkMod('FirePenetration', 'BASE', v, src),
-          mkMod('ColdPenetration', 'BASE', v, src),
-          mkMod('LightningPenetration', 'BASE', v, src),
+          mkMod('FirePenetration', 'BASE', v, src, flags),
+          mkMod('ColdPenetration', 'BASE', v, src, flags),
+          mkMod('LightningPenetration', 'BASE', v, src, flags),
         ];
       }
-      return [mkMod(`${el}Penetration`, 'BASE', v, src)];
+      return [mkMod(`${el}Penetration`, 'BASE', v, src, flags)];
     },
   },
   {
@@ -4549,8 +4552,7 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
     pattern: /^Bleeding you inflict is Aggravated$/i,
     build: (_, src) => [
-      mkMod('CrimsonAssault', 'FLAG', true, src),
-      mkMod('AggravatedBleed', 'FLAG', true, src),
+      { ...mkMod('AggravatedBleed', 'FLAG', true, src), tags: [{ type: 'Condition', var: 'EnemyBleeding' }] },
     ],
   },
   {

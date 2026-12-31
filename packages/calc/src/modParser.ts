@@ -1,4 +1,5 @@
-import { KeywordFlag, ModFlag, type GameId, type Mod, type ModType } from '@webpob/core';
+import { parseOrigin } from './modProvenance.js';
+import { KeywordFlag, ModFlag, type GameId, type Mod, type ModOrigin, type ModType } from '@webpob/core';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { isEnemyRoutedMod } from './actorBusRuntime.js';
 import { normalizeGemFilterTokens } from './gemBonus.js';
@@ -2681,6 +2682,7 @@ const COMMON_POST_RULES: ParserRule[] = [
 ];
 
 export interface ParseModOptions {
+  origin?: ModOrigin;
   /** Enable PoE 2 Shaman-exclusive Bonded ("Bonded:" / "羁绊：") modifiers. Defaults to false. */
   allowBonded?: boolean;
   /** Target game ruleset ('poe1' | 'poe2') for gating game-exclusive mod phrasing. */
@@ -2900,7 +2902,7 @@ export function parseModLine(rawLine: string, source: string, opts: ParseModOpti
 
 const WILDSURGE_HEADER = /^(?:(?:Storm and Plant|Plant and Storm) Spells(?:\s+you cast yourself)?|风暴和植物法术|風暴[與和]植物法術)[:：]$/i;
 const HOLLOW_PALM_HEADER = /^(?:Unarmed Attacks that would use an Equipped Quarterstaff's damage have|会使用已装备节杖伤害的徒手攻击获得以下效果|會使用已裝備節杖傷害的徒手攻擊獲得以下效果)[:：]$/i;
-const RUNEFORGING_HEADER = /^(?:You infiltrated the forges of Kalguur, and returned with the secrets of Runeforging|你潜入卡古尔的锻炉，带回符文锻造的秘密|你潛入卡古爾的鍛爐，帶回符文鍛造的秘密)[:：]$/i;
+const RUNEFORGING_HEADER = /^(?:You infiltrated the forges of Kalguur, and returned with the secrets of Runeforging|你潜入卡古尔的锻炉，带回符文锻造的秘密|你潜入了卡古兰人的锻造厂，带着符文锻造的秘密归来|你潛入卡古爾的鍛爐，帶回符文鍛造的秘密)[:：]$/i;
 const CRYSTALLISED_IMMUNITIES_HEADER = /^Gain immunity to an Elemental Ailment if you have more socketed Support Gems of one colour than any other:$/i;
 const GEM_STUDDED_HEADER = /^For each colour of Socketed Support Gem that is most numerous, gain:$/i;
 const STRUCTURED_BULLET = /^(?:[•·●▪‣]\s*|-\s+)/;
@@ -2921,11 +2923,19 @@ export function parseModLines(
   requireGame(opts);
   if (!Array.isArray(lines)) return [];
   const result: Mod[] = [];
+  const origin = opts.origin ?? parseOrigin(opts.game, source);
+  const append = (mods: Mod[], sourceLine: number) => {
+    for (const mod of mods) result.push(origin ? { ...origin, sourceLine, ...mod } : mod);
+  };
   // Expand `\n`-packed entries (official PoB passive nodes pack multiple lines or mid-sentence wraps)
-  const flatLines: Array<{ text: string; indented: boolean }> = [];
-  for (const rawEntry of lines) {
+  const flatLines: Array<{ index: number; text: string; indented: boolean }> = [];
+  for (const [index, rawEntry] of lines.entries()) {
     if (typeof rawEntry !== 'string') continue;
-    const rawParts = rawEntry.split(/\r?\n/).filter(s => s.trim());
+    // Translate a complete localized block before splitting it. This retains
+    // parent headers, bullet ownership and the boundaries of wrapped clauses.
+    const block = /[\u3400-\u9fff]/.test(rawEntry) && /[\n•]/.test(rawEntry)
+      ? normalizeStatLineToEn(rawEntry.replace(/\r?\n/g, ' '), opts.game) : rawEntry;
+    const rawParts = (/[\u3400-\u9fff]/.test(block) ? rawEntry : block).split(/\r?\n/).filter(s => s.trim());
     const parts = rawParts.map(s => s.trim());
     if (parts.length === 0) continue;
     if (parts.length > 1) {
@@ -2935,7 +2945,7 @@ export function parseModLines(
         const joined = parts.join('');
         const translated = normalizeStatLineToEn(joined, opts.game);
         if (/^[\x00-\x7F]+$/.test(translated)) {
-          flatLines.push({ text: joined, indented: /^\s/.test(rawParts[0]!) });
+          flatLines.push({ index, text: joined, indented: /^\s/.test(rawParts[0]!) });
           continue;
         }
       }
@@ -2953,19 +2963,19 @@ export function parseModLines(
           const firstRaw = rawParts[0]!;
           const startsAsChild = STRUCTURED_BULLET.test(parts[0]!) || /^\s/.test(firstRaw);
           if (startsAsChild || parseModLine(joinedWhole, source, opts).length > 0) {
-            flatLines.push({ text: joinedWhole, indented: /^\s/.test(firstRaw) });
+            flatLines.push({ index, text: joinedWhole, indented: /^\s/.test(firstRaw) });
             continue;
           }
         } else {
           const wholeMods = parseModLine(joinedWhole, source, opts);
           if (wholeMods.length > 0) {
-            result.push(...wholeMods);
+            append(wholeMods, index);
             continue;
           }
         }
       }
     }
-    flatLines.push(...rawParts.map(text => ({ text: text.trim(), indented: /^\s/.test(text) })));
+    flatLines.push(...rawParts.map(text => ({ index, text: text.trim(), indented: /^\s/.test(text) })));
   }
 
   let activeHeader: 'wildsurge' | 'selfScoped' | 'overgrownTotems' | 'unknown' | undefined;
@@ -2995,7 +3005,7 @@ export function parseModLines(
     }
     const mods = parseModLine(line, source, opts);
     if (mods.length > 0) {
-      result.push(...mods);
+      append(mods, flatLines[i]!.index);
       continue;
     }
     // Wrapped two-line item/tree modifiers (e.g. The Taming, Master of Metal, Murderous Eye Jewel)
@@ -3006,7 +3016,7 @@ export function parseModLines(
         const joined = `${line} ${next}`;
         const joinedMods = parseModLine(joined, source, opts);
         if (joinedMods.length > 0) {
-          result.push(...joinedMods);
+          append(joinedMods, flatLines[i]!.index);
           i += 1;
           continue;
         }

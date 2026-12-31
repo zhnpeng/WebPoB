@@ -1,3 +1,5 @@
+import { skillSource, sourceIds, sourceIs } from './modProvenance.js';
+import { grantSourceId } from './grantedEffects.js';
 /** Skill stat context, costs, exertion and repeat scaling. */
 import { poe1RepeatPlan } from './poe1/gemTagProducersPoe1.js';
 import type { CompiledGemMod, SkillGroup, WeaponBaseStats } from '@webpob/core';
@@ -56,7 +58,7 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
     const dynamicPenetration = penetrationMods.some(mod => mod.tags?.some(tag =>
       tag.type === 'PerStat' && tag.stat === 'FireResistOverCap'));
     if (dynamicPenetration) {
-      const fallback = penetrationMods.filter(mod => mod.source === "Unique: Enmity's Embrace" &&
+      const fallback = penetrationMods.filter(mod => sourceIs(mod, sourceIds.enmity, "Unique: Enmity's Embrace") &&
         mod.type === 'BASE' && !mod.tags?.length).reduce((sum, mod) => sum + Number(mod.value), 0);
       if (fallback) skillDb.addMod({ name: 'FirePenetration', type: 'BASE', value: -fallback,
         flags: 0, keywordFlags: 0, source: 'Overcapped Resistance Penetration Deduplication' });
@@ -215,7 +217,7 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
       const desiredBerserkEff = rawBerserkRageEff + Math.floor(bQual * 0.5);
       const alreadyAppliedBerserkEff = skillDb
         .calcStat('RageEffect')
-        .sources.filter((s) => s.type === 'INC' && typeof s.value === 'number' && /\bberserk\b/i.test(s.source))
+        .sources.filter((s) => s.type === 'INC' && typeof s.value === 'number' && skillSource(s, build, 'Berserk', berserkGem, 1))
         .reduce((acc, s) => acc + (s.value as number), 0);
       const missingBerserkEff = desiredBerserkEff - alreadyAppliedBerserkEff;
       if (missingBerserkEff > 0) {
@@ -235,7 +237,7 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
             value: ((100 + newRageMore) / Math.max(1, 100 + prevRageMore) - 1) * 100,
             flags: ModFlag.Attack,
             keywordFlags: 0,
-            source: `Berserk (Rage Effect +${missingBerserkEff}%)`,
+            sourceId: grantSourceId(berserkGem), source: `Berserk (Rage Effect +${missingBerserkEff}%)`,
           });
         }
       }

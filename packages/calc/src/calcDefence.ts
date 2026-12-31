@@ -14,7 +14,7 @@ import {
  *   Resistances & Caps, Max Hit, EHP, and post-pool build-enabling unique effects.
  */
 import {
-  ENEMY_HIT_RAW_INPUT_KEYS, findBossSkillPreset, reconcileBossPresetRawInputs, resolvePresetDamageForRollMode,
+  getWeaponSlotsForSet, ENEMY_HIT_RAW_INPUT_KEYS, findBossSkillPreset, reconcileBossPresetRawInputs, resolvePresetDamageForRollMode,
   UPSTREAM_POB1_BOSS_SKILLS, evaluateUpstreamPoe1BossSkill, poe1MonsterPhysConversionMult,
   resolveDesktopBossSkillRolledIncomingDamage, resolveEffectivePoe1DesktopEnemyLevel,
   resolveNativeConvertedPresetBasePhysical, resolveUpstreamPoe1SkillForPresetId,
@@ -42,7 +42,7 @@ import { computeReservationAmounts, resolveConfiguredSigilOfPowerStages } from '
 import { calcActionSpeedMod, injectAttributeScaling, resolveGemLevelEntry } from './calcSharedHelpers.js';
 import { applyPoe1VersatileCombatantCaps } from './reservationAndPoolKeystones.js';
 import { resolveEffectiveBuffGemLevel } from './multiPartAndMetaRuntime.js';
-import { hasStatSource } from './reservationHelpers.js';
+import { equipmentSlot, equipmentSpirit, fromMechanic, skillSource, sourceIds, sourceIs } from './modProvenance.js';
 import { isEquippedSlotValidForActiveSet } from './skillGroupEligibility.js';
 import { round2 } from './actorRuntimeTypes.js';
 
@@ -118,9 +118,10 @@ function mitigationSources(db: ModDB, names: string[], kind: 'INC' | 'BASE' | 'M
   const entries: DefenceMitigationSourceEntry[] = [];
   for (const stat of names) {
     // calcStat evaluates conditions, per-stat scaling and charge counts just like sum/more.
-    for (const { source, nodeId, type, value } of db.calcStat(stat).sources) {
+    for (const entry of db.calcStat(stat).sources) {
+      const { type, value } = entry;
       if (type === kind && typeof value === 'number' && value !== 0) {
-        entries.push({ source, ...(nodeId != null ? { nodeId } : {}), type, value, stat });
+        entries.push({ ...entry, type, value, stat });
       }
     }
   }
@@ -174,17 +175,17 @@ export function computeRecharge(
 /** Scale only the negative self-Chill slow; reversed Chill remains a positive buff. */
 export function applyPoe2SelfChillSlowPotency(db: ModDB): void {
   const chill = db.calcStat('ActionSpeed').sources
-    .filter(mod => mod.type === 'INC' && mod.source === 'Chill' && Number(mod.value) < 0)
+    .filter(mod => mod.type === 'INC' && sourceIs(mod, sourceIds.chill, 'Chill') && Number(mod.value) < 0)
     .reduce((sum, mod) => sum + Number(mod.value), 0);
   const potency = Math.max(0, 1 + db.sum('INC', ['SlowEffectOnSelf', 'SlowPotencyOnSelf']) / 100) *
     db.more(['SlowEffectOnSelf', 'SlowPotencyOnSelf']);
   const source = 'Chill Slowing Potency';
   const previous = db.calcStat('ActionSpeed').sources
-    .filter(mod => mod.type === 'INC' && mod.source === source)
+    .filter(mod => mod.type === 'INC' && sourceIs(mod, sourceIds.chillCorrection, source))
     .reduce((sum, mod) => sum + Number(mod.value), 0);
   const correction = chill * (potency - 1) - previous;
   if (correction !== 0) {
-    db.addMod({ name: 'ActionSpeed', type: 'INC', value: correction,
+    db.addMod({ name: 'ActionSpeed', type: 'INC', value: correction, sourceId: sourceIds.chillCorrection,
       flags: 0, keywordFlags: 0, source });
   }
 }
@@ -309,19 +310,47 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   } = setup;
 
   const { shockMult, curseMult } = applyPlayerStress(build, db);
+  if (build.game === 'poe1') {
+    // CalcPerform derives recent use from the self-used main skill in combat.
+    const group = build.skills.find(g => g.id === build.mainSkillGroupId) ?? build.skills.find(g => g.enabled);
+    const defs = group?.enabled ? group.gems.filter(g => g.enabled).map(g => getGemById('poe1', g.gemId)) : [];
+    const main = defs.filter(def => def?.category === 'active')[(group?.mainActiveSkillIndex ?? 1) - 1];
+    const proxy = defs.some(def => def?.tags.some(tag => /^(?:trap|mine|totem|trigger)$/i.test(tag)));
+    if (main && !proxy) {
+      for (const [key, flag] of [['AttackedRecently', ModFlag.Attack], ['CastSpellRecently', ModFlag.Spell]] as const) {
+        const explicit = cfg.rawInputs?.['condition' + key] ?? db.getEvalContext().conditions[key];
+        db.setCondition(key, Boolean(explicit ?? (main.modFlags & flag)));
+      }
+    }
+  } else if (db.getEvalContext().multipliers.MinionPresenceCount === undefined &&
+      db.rawMods('ManaRegen').some(mod => mod.tags?.some(tag => tag.type === 'Multiplier' && tag.var === 'MinionPresenceCount'))) {
+    // Combat assumes each distinct summon limit once unless configured, including explicit zero.
+    const limits = new Map<string, number>();
+    for (const group of build.skills) {
+      if (!group.enabled || (group.weaponSets?.length && !group.weaponSets.includes(build.activeWeaponSet))) continue;
+      for (const gem of group.gems) {
+        const base = gem.enabled && getGemById('poe2', gem.gemId)?.minionBase;
+        if (!base || !base.limitStat || !base.baseLimit) continue;
+        const count = db.override(base.limitStat) ?? (base.baseLimit + db.sum('BASE', base.limitStat));
+        limits.set(base.limitStat, Math.max(limits.get(base.limitStat) ?? 0, count));
+      }
+    }
+    if (limits.size) db.setMultiplier('MinionPresenceCount', [...limits.values()].reduce((sum, n) => sum + n, 0));
+  }
 
   // Bare custom keystones use the legacy parser. On the 1.0 tree replace that
   // shorthand with the current trigger and incoming critical damage penalty.
   if (build.game === 'poe2' && build.tree.treeVersion === '1_0' && /^Pain Attunement\s*$/im.test(cfg.customMods ?? '')) {
     const source = 'Custom Modifiers';
     for (const name of ['CritDamageBonusLowLifeMore', 'CritDamageBonusFullLifeMore']) {
-      const legacy = db.calcStat(name).sources.find(s => s.source === source);
-      if (legacy) db.addMod({ name, type: 'BASE', value: -Number(legacy.value), flags: 0, keywordFlags: 0, source });
+      const legacy = db.calcStat(name).sources.find(s => s.type === 'BASE' && sourceIs(s, sourceIds.custom, source));
+      if (legacy) db.setDerivedBase({ name, type: 'BASE', value: -Number(legacy.value), flags: 0, keywordFlags: 0,
+        source, sourceId: sourceIds.derived('Pain Attunement correction') }, 'Pain Attunement correction');
     }
     if (!db.flag('PainAttunement')) {
-      db.addMod({ name: 'Damage', type: 'MORE', value: 20, source: 'Pain Attunement', flags: 0, keywordFlags: 0,
+      db.addMod({ name: 'Damage', type: 'MORE', value: 20, source: 'Pain Attunement', sourceId: sourceIds.derived('Pain Attunement'), flags: 0, keywordFlags: 0,
         tags: [{ type: 'Condition', var: 'HitByEnemyOnLowLifeInPast8Seconds' }] });
-      db.addMod({ name: 'CritExtraDamageTaken', type: 'MORE', value: 50, source: 'Pain Attunement', flags: 0, keywordFlags: 0 });
+      db.addMod({ name: 'CritExtraDamageTaken', type: 'MORE', value: 50, source: 'Pain Attunement', sourceId: sourceIds.derived('Pain Attunement'), flags: 0, keywordFlags: 0 });
     }
   }
   const charmEmpowerments = build.game === 'poe2' ? applyPoe2CharmEmpowerments(build, db) : undefined;
@@ -584,7 +613,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   });
   db.setStat('Accuracy', Math.round(db.calcStatTotal('Accuracy')));
   // Evaluate Arcane Surge AFTER post-life ascendancies so Stormweaver `Force of Will` scales `ArcaneSurgeEffect`
-  // Also auto-activate on PoE 1 when Arcane Surge Support is linked in any enabled group or Arcane Blessing is allocated
+  // Also auto-activate on PoE 1 when Arcane Surge Support is linked in any enabled group
   const hasEnabledArcaneSurgeSupport =
     build.game === 'poe1' &&
     build.skills.some(
@@ -996,7 +1025,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         value: 30,
         flags: ModFlag.Spell,
         keywordFlags: 0,
-        source: 'Pain Attunement (Low Life)',
+        source: 'Pain Attunement (Low Life)', sourceId: sourceIds.derived('Pain Attunement'),
       });
     }
   }
@@ -1114,7 +1143,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ] as const) {
       if (
         curMax < highestEleMax &&
-        !db.calcStat(statName).sources.some((s) => s.source === 'Melding of the Flesh')
+        !db.calcStat(statName).sources.some((s) => sourceIs(s, sourceIds.melding, 'Melding of the Flesh'))
       ) {
         db.addMod({
           name: statName,
@@ -1122,7 +1151,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           value: highestEleMax - curMax,
           flags: 0,
           keywordFlags: 0,
-          source: 'Melding of the Flesh',
+          source: 'Melding of the Flesh', sourceId: sourceIds.melding,
         });
       }
     }
@@ -1283,16 +1312,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       })
     : poolConvRes;
   if (ruleset.supportsSpirit && db.flag(['NoSpiritFromEquipment', 'CannotGainSpiritFromEquipment'])) {
-    const isEquipmentSpiritSource = (source: string): boolean =>
-      /^(?:Item\b|Per-Socket\b|PoE 2 Rune\b|Socketed \(|Amulet Effect \(|Quiver Effect \(|Focus Effect \(|Gloves Effect \(|Boots Effect \(|Ingenuity\b)/i.test(
-        source,
-      ) ||
-      /^Unique \((?!Jewel\b)/i.test(source) ||
-      /\((?:[+-]?\d+% )?Ring [123]:/i.test(source);
     const equipBaseSpirit = db
       .calcStat('Spirit')
       .sources.filter(
-        (s) => s.type === 'BASE' && typeof s.value === 'number' && isEquipmentSpiritSource(s.source),
+        (s) => s.type === 'BASE' && typeof s.value === 'number' && equipmentSpirit(s),
       )
       .reduce((sum, s) => sum + (s.value as number), 0);
     if (equipBaseSpirit !== 0) {
@@ -1328,7 +1351,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     if (shieldBlockOverride != null && shieldBlockOverride > 0) {
       const curShieldBlock = db
         .calcStat('BlockChance')
-        .sources.filter((s) => s.type === 'BASE' && /weapon 2/i.test(s.source))
+        .sources.filter((s) => s.type === 'BASE' && equipmentSlot(s) === getWeaponSlotsForSet(build.activeWeaponSet).off)
         .reduce((acc, s) => acc + (typeof s.value === 'number' ? s.value : 0), 0);
       const deltaBlock = shieldBlockOverride - curShieldBlock;
       if (deltaBlock !== 0) {
@@ -1387,11 +1410,11 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const blockForEs = esFromSpellBlock || esTaggedBySpellBlock ? resolveBlock() : undefined;
   if (esFromSpellBlock && blockForEs) {
     const priorConversion = db.calcStat('EnergyShield').sources.reduce((total, mod) =>
-      mod.type === 'INC' && mod.source === 'Ascendancy: Vile Bastion' ? total + Number(mod.value) : total, 0);
+      mod.type === 'INC' && fromMechanic(mod, 'Vile Bastion') ? total + Number(mod.value) : total, 0);
     const delta = blockForEs.spellBlockChance - priorConversion;
     if (delta !== 0) {
       db.addMod({ name: 'EnergyShield', type: 'INC', value: delta, flags: 0, keywordFlags: 0,
-        source: 'Spell Block Chance as Energy Shield' });
+        source: 'Spell Block Chance as Energy Shield', sourceId: sourceIds.derived('Vile Bastion') });
     }
   }
 
@@ -1472,7 +1495,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     computeSlotExtra(glovesLocalEvasion, 'Gloves', 'Evasion', evasionEval.incPct, evasionEval.moreMultiplier);
   const bodyArmourWard = build.game === 'poe1' ? wardEval.sources.reduce((total, mod) =>
     mod.type === 'BASE' && typeof mod.value === 'number' &&
-      (mod.source === "Unique: Ynda's Stand" || mod.source.startsWith('Item (Body Armour)')) ? total + mod.value : total, 0) : 0;
+      (fromMechanic(mod, "Ynda's Stand") || equipmentSlot(mod) === 'Body Armour') ? total + mod.value : total, 0) : 0;
   const extraSlotWard = computeSlotExtra(bodyArmourWard, 'BodyArmour', 'Ward', wardEval.incPct, wardEval.moreMultiplier);
 
   // Corrupted Soul / Replica Soul Tether / Presence of Chayula: Gain/Convert X% of Maximum Life to Maximum Energy Shield
@@ -1701,7 +1724,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     guardPool = Math.round(spentMana);
     const alreadyHasArcaneCloakLightning = db
       .calcStat('LightningMax', ModFlag.Hit)
-      .sources.some((s) => /arcane cloak/i.test(s.source));
+      .sources.some((s) => skillSource(s, build, 'Arcane Cloak'));
     const cloakLightning = Math.floor(spentMana * 0.10);
     if (!alreadyHasArcaneCloakLightning && cloakLightning > 0) {
       db.addMod({
@@ -1710,7 +1733,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         value: cloakLightning,
         flags: ModFlag.Hit,
         keywordFlags: 0,
-        source: 'Arcane Cloak',
+        source: 'Arcane Cloak', sourceId: sourceIds.derived('Arcane Cloak'),
       });
       db.addMod({
         name: 'LightningMax',
@@ -1718,7 +1741,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         value: cloakLightning,
         flags: ModFlag.Hit,
         keywordFlags: 0,
-        source: 'Arcane Cloak',
+        source: 'Arcane Cloak', sourceId: sourceIds.derived('Arcane Cloak'),
       });
     }
   }
@@ -2166,6 +2189,11 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     lightningResistOvercap: Math.max(0, lightningRaw - lightningMaxResist),
     lightningMaxResist,
     chaosResist,
+    // CI prevents damage independently of resistance. Keep the legacy effective
+    // resistance for mitigation clients and expose the sheet value separately.
+    displayedChaosResist: chaosImmune && build.game === 'poe1'
+      ? Math.min(chaosMaxResist, Math.round(db.sum('BASE', 'ChaosResist') *
+        Math.max(0, 1 + db.sum('INC', 'ChaosResist') / 100) * db.more('ChaosResist'))) : chaosResist,
     chaosResistOvercap: chaosImmune ? 0 : Math.max(0, chaosRaw - chaosMaxResist),
     chaosMaxResist,
     ...(build.game === 'poe2' || igniteAvoidChance > 0 || igniteImmune ? { igniteAvoidChance, igniteImmune } : {}),
@@ -2216,14 +2244,15 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     }
     // Enmity's Embrace: Damage Penetrates Fire Resistance equal to Overcapped Fire Resistance, up to cap (200%)
     const enmityCap = db.max('OvercappedFireResAsFirePenCap') ?? 0;
-    if (enmityCap > 0 && defence.fireResistOvercap > 0 && !(attackShrines && db.calcStat('FirePenetration').sources.some((source) => /enmity/i.test(source.source)))) {
+    if (enmityCap > 0 && defence.fireResistOvercap > 0 && !db.rawMods('FirePenetration').some(mod =>
+      mod.sourceId === sourceIds.enmity || (attackShrines && fromMechanic(mod, "Enmity's Embrace")))) {
       db.addMod({
         name: 'FirePenetration',
         type: 'BASE',
         value: Math.min(enmityCap, Math.floor(defence.fireResistOvercap)),
         flags: 0,
         keywordFlags: 0,
-        source: "Unique: Enmity's Embrace",
+        source: "Unique: Enmity's Embrace", sourceId: sourceIds.enmity,
       });
     }
   }
@@ -2235,7 +2264,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   ) {
     const alreadyHasPa = db
       .calcStat('Damage', ModFlag.Spell)
-      .sources.some((s) => s.type === 'MORE' && s.source.toLowerCase().includes('pain attunement'));
+      .sources.some((s) => s.type === 'MORE' && fromMechanic(s, 'Pain Attunement'));
     if (!alreadyHasPa) {
       db.addMod({
         name: 'Damage',
@@ -2243,7 +2272,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         value: 30,
         flags: ModFlag.Spell,
         keywordFlags: 0,
-        source: 'Keystone: Pain Attunement (Low Life)',
+        source: 'Keystone: Pain Attunement (Low Life)', sourceId: sourceIds.derived('Pain Attunement'),
       });
     }
   }
@@ -2299,9 +2328,14 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       const statKey = `${el}Exposure`;
       if (!cfgEnabled) {
         // Strip secondary-skill Support: *Exposure leaks when conditionEnemy<El>Exposure is not enabled
-        for (const [, mods] of auraEnemyDb.entriesByPrefix(statKey)) {
+        for (const [key, mods] of auraEnemyDb.entriesByPrefix(statKey)) {
+          if (key !== statKey) continue;
           for (let i = mods.length - 1; i >= 0; i--) {
-            if (/^Support:\s*.*Exposure/i.test(mods[i]!.source)) {
+            const mod = mods[i]!;
+            if ((mod.type === 'BASE' || mod.type === 'MAX') && (!mod.actor || mod.actor === 'enemy') &&
+                (mod.sourceId === undefined
+                  ? new RegExp('^Support:\\s*' + el + ' Exposure(?: \\(Lv\\.\\d+\\))?$', 'i').test(mod.source)
+                  : skillSource(mod, build, el + ' Exposure', undefined, undefined, 'enemy'))) {
               mods.splice(i, 1);
             }
           }
@@ -2491,7 +2525,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     row[i] = Math.max(0, 100 - shifted);
     return row.map(value => value / Math.max(100, shifted));
   });
-  const armourAppliesToElePct = db.sum('BASE', ['ArmourAppliesToEle', 'ArmourAppliesToElementalPct']);
+  const armourAppliesToElePct = db.sum('BASE', ['ArmourAppliesToEle', 'ArmourAppliesToElementalPct', 'ArmourAppliesToElementalDamage']);
   const evasionAsChaosArmour = !isPoe1 && !db.flag('EvasionDoesNotApplyToChaosDamageTaken')
     ? Math.max(0, evasion * db.sum('BASE', 'EvasionAppliesToChaosDamageTaken') / 100) : 0;
   const typeArmourPct = types.map(type => db.sum('BASE', 'ArmourAppliesTo' + type + 'DamageTaken'));
@@ -2533,15 +2567,18 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const guardValue = (name: string) => Number(guardMod(name)?.value ?? 0);
   let guardRate = isPoe1 ? (cfg.activeGuardSkill === 'Steelskin' ? 0.7 : 0.75) : 1;
   if (guardDefinition && guardMods.length > 0) {
-    const name = guardDefinition.name.en;
-    guardRate = (hasStatSource(db, 'GuardAbsorbRate', 'BASE', name)
-      ? db.sum('BASE', 'GuardAbsorbRate') : guardValue('GuardAbsorbRate')) / 100;
+    const guardSources = (stat: string) => db.calcStat(stat).sources.filter(mod => mod.type === 'BASE' &&
+      skillSource(mod, build, guardDefinition.name.en, guard?.gem,
+        guard?.gem.gemId === 'poe1_vaalmoltenshell' && !vaalShell ? 2 : 1));
+    const rate = guardSources('GuardAbsorbRate');
+    const limits = guardSources('GuardAbsorbLimit');
+    guardRate = (rate.length ? rate.reduce((sum, mod) => sum + Number(mod.value), 0) : guardValue('GuardAbsorbRate')) / 100;
     const guardLimit = guardValue('GuardAbsorbLimit');
     if (guardDefinition.id === 'poe1_arcanecloak') {
       // Reservation evaluates this buff before the final unreserved mana pool is available.
       guardPool = Math.ceil(defence.manaUnreserved * guardValue('Multiplier:ArcaneCloakConsumedMana'));
-    } else if (hasStatSource(db, 'GuardAbsorbLimit', 'BASE', name)) {
-      guardPool = db.sum('BASE', 'GuardAbsorbLimit');
+    } else if (limits.length) {
+      guardPool = limits.reduce((sum, mod) => sum + Number(mod.value), 0);
     } else if (guardMod('GuardAbsorbLimit')?.tags?.some(tag => tag.type === 'PerStat' && tag.stat === 'Armour')) {
       guardPool = Math.min(guardValue('Multiplier:GuardAbsorbMax'), armour * guardLimit);
     } else {
@@ -2553,7 +2590,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     defence.poe1GuardAbsorbPct = guardRate * 100;
   }
   const immortalCallMultiplier = (stat: 'PhysicalDamageTaken' | 'ElementalDamageTaken') => {
-    if (guardDefinition?.id !== 'poe1_immortalcall' || hasStatSource(db, stat, 'MORE', guardDefinition.name.en)) return 1;
+    if (guardDefinition?.id !== 'poe1_immortalcall' || db.calcStat(stat).sources.some(mod => mod.type === 'MORE' && skillSource(mod, build, guardDefinition.name.en, guard?.gem))) return 1;
     const effect = Math.max(0, 1 + db.sum('INC', ['BuffEffect', 'BuffEffectOnSelf', 'BuffEffectOnPlayer']) / 100) *
       db.more(['BuffEffect', 'BuffEffectOnSelf']);
     const removable = db.getEvalContext().multipliers.RemovableEnduranceCharge ?? 0;
@@ -2572,7 +2609,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const frostShield = poe1DefensiveGems.find(({ gem }) => gem.gemId === 'poe1_frostshield' && gem.enableGlobal1 !== false);
   let frostShieldPool = isPoe1 ? db.sum('BASE', 'FrostGlobeHealth') : 0;
   let frostShieldRate = isPoe1 ? db.sum('BASE', 'FrostGlobeDamageMitigation') / 100 : 0;
-  if (frostShield && !hasStatSource(db, 'FrostGlobeHealth', 'BASE', 'Frost Shield')) {
+  if (frostShield && !db.calcStat('FrostGlobeHealth').sources.some(mod => mod.type === 'BASE' && skillSource(mod, build, 'Frost Shield', frostShield.gem))) {
     const mods = skillMods(frostShield);
     const maxStages = Number(mods.find(mod => mod.name === 'Multiplier:FrostShieldMaxStages')?.value ?? 0);
     const stages = clamp(db.getEvalContext().multipliers.FrostShieldStage ?? inputNumber('frostShieldStages', 0), 0, maxStages);
@@ -2585,7 +2622,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
 
   const sigil = poe1DefensiveGems.find(({ gem }) => gem.gemId === 'poe1_sigilofpower' && gem.enableGlobal1 !== false);
   const sigilDamageSources = isPoe1 ? auraEnemyDb.calcStat('Damage').sources.filter(
-    mod => mod.type === 'MORE' && mod.source.includes('Sigil of Power') && typeof mod.value === 'number',
+    mod => mod.type === 'MORE' && skillSource(mod, build, 'Sigil of Power', sigil?.gem, undefined, 'enemy') && typeof mod.value === 'number',
   ) : [];
   // Older exported gem data encodes the stage threshold as zero. Undo any
   // early debuff in the incoming-hit calculation until the Sigil is at max stages.
@@ -3075,7 +3112,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           s.type === 'MORE' &&
           typeof s.value === 'number' &&
           s.value < 0 &&
-          /^Aura\/Buff:\s*Enfeeble(?:\s*\(Lv\.\d+\))?$/i.test(s.source),
+          skillSource(s, build, 'Enfeeble', undefined, undefined, 'enemy'),
       );
     if (enfeebleDamageSources.length > 0) {
       let effectiveCurseMult: number | undefined;
@@ -3441,9 +3478,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       shiftedOut.push({ to, pct: roundPct(pct), sources: mitigationSources(db, stats, 'BASE') });
     }
     const multiplicativeFactors: DefenceMultiplicativeFactor[] = mitigationSources(db, layer.names, 'MORE')
-      .map(({ source, nodeId, value, stat }, index) => ({
+      .map(({ source, sourceId, sourceLine, nodeId, value, stat }, index) => ({
         id: `more_${stat}_${index}`,
-        source,
+        source, sourceId, sourceLine,
         ...(nodeId != null ? { nodeId } : {}),
         ...(stat ? { stat } : {}),
         labelEn: 'Less / More Damage Taken',

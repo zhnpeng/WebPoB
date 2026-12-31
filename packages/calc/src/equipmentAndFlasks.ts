@@ -1,3 +1,4 @@
+import { itemOrigin } from './modProvenance.js';
 import { ModFlag, isShieldItemType, getCleanItemModLines, isOffHandWeaponSlot, getWeaponSlotsForSet } from '@webpob/core';
 import type { Build, EquipmentSlotId, GameId, Item, Mod } from '@webpob/core';
 import { getBaseItemStats, resolveBaseItemName } from '@webpob/data';
@@ -587,7 +588,7 @@ export function evaluateActiveFlasks(
     const src = `Flask (${slot}): ${item.name}`;
 
     const scaledMods = (line: string, source = src) =>
-      parseScaledItemMods([line], source, { ...parseOpts, slotName: slot }, effectMult);
+      parseScaledItemMods([line], source, { ...parseOpts, origin: itemOrigin(build.game, slot, item.name) }, effectMult);
     const addCandidate = (line: string, display: string) => {
       const parsed = scaledMods(line);
       const tpl = parsed.length ? JSON.stringify(parsed.map(buildBuffKey))
@@ -1953,7 +1954,7 @@ export function evaluateSpecialUniqueGearMechanics(
         db,
         item: quiverEntry.item,
         slotSrc: `Quiver Effect (${signLabel} Quiver: ${quiverEntry.item.name})`,
-        slotItemSourcePrefix: `Item (${quiverEntry.slot}): `,
+        slot: quiverEntry.slot,
         game,
         scale: quiverMult - 1,
         appliedSources,
@@ -1974,7 +1975,7 @@ export function evaluateSpecialUniqueGearMechanics(
         db,
         item: amuletEntry.item,
         slotSrc: `Amulet Effect (${signLabel} Amulet: ${amuletEntry.item.name})`,
-        slotItemSourcePrefix: 'Item (Amulet): ',
+        slot: 'Amulet',
         game,
         scale: amuletMult - 1,
         appliedSources,
@@ -2000,7 +2001,7 @@ export function evaluateSpecialUniqueGearMechanics(
         db,
         item: focusEntry.item,
         slotSrc: `Focus Effect (${signLabel} Focus: ${focusEntry.item.name})`,
-        slotItemSourcePrefix: `Item (${focusEntry.slot}): `,
+        slot: focusEntry.slot,
         game,
         scale: focusMult - 1,
         skipLocalDefences: true,
@@ -2215,14 +2216,14 @@ function applySlotBonusEffect(opts: {
   db: ModDB;
   item: Item;
   slotSrc: string;
-  slotItemSourcePrefix: string;
+  slot: string;
   game: GameId;
   scale: number;
   skipLocalDefences?: boolean;
   flagName?: string;
   appliedSources: string[];
 }): boolean {
-  const { db, item, slotSrc, slotItemSourcePrefix, game, scale, skipLocalDefences, flagName, appliedSources } = opts;
+  const { db, item, slotSrc, slot, game, scale, skipLocalDefences, flagName, appliedSources } = opts;
   if (Math.abs(scale) <= 1e-9) return false;
   const mergedMods = new Map<string, { mod: Mod; count: number }>();
   const resolved = resolveItemEffectiveStats(item, game);
@@ -2241,7 +2242,7 @@ function applySlotBonusEffect(opts: {
     ) {
       continue;
     }
-    const parsed = parseModLines([line], slotSrc, { game });
+    const parsed = parseModLines([line], slotSrc, { game, origin: itemOrigin(game, slot, item.name) });
     for (const mod of parsed) {
       if (
         typeof mod.value !== 'number' ||
@@ -2268,7 +2269,7 @@ function applySlotBonusEffect(opts: {
     if (mod.type === 'MORE') {
       if (delta === 0 && count <= 1) continue;
       const mergedVal = rawVal + delta;
-      if (db.mergeSlotMoreMod(slotItemSourcePrefix, mod, mergedVal, slotSrc)) {
+      if (db.mergeSlotMoreMod('Item (' + slot + '): ', mod, mergedVal, slotSrc)) {
         appliedAny = true;
       } else if (delta !== 0) {
         db.addMod({ ...mod, value: delta, source: slotSrc });
@@ -2323,7 +2324,7 @@ export function applyEquippedGlovesBootsBonusEffect(
       db,
       item: slotEntry.item,
       slotSrc: `${slotCfg.slot} Effect (${signLabel} ${slotCfg.slot}: ${slotEntry.item.name})`,
-      slotItemSourcePrefix: `Item (${slotCfg.slot}): `,
+      slot: slotCfg.slot,
       game: 'poe1',
       scale,
       skipLocalDefences: true,

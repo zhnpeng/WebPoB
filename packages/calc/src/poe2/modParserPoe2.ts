@@ -312,6 +312,29 @@ function exposureMods(src: string, element?: string, tags: ModTag[] = [], value 
 const firstPoison = { type: 'ActorCondition', actor: 'enemy', var: 'Poisoned', neg: true } as const;
 
 const rules: readonly Poe2ParserRule[] = [
+  {
+    pattern: /^\+(\d+) to (?:Limit of Storm Skills|Storm Limit)$/i,
+    build: (m, src) => [mkMod('ActiveStormLimit', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Enemies in your Storms have ([+-]?\d+)% to all Elemental Resistances$/i,
+    build: (m, src) => ['FireResist', 'ColdResist', 'LightningResist'].map(name => ({
+      ...mkMod(name, 'BASE', Number(m[1]), src), target: 'enemy',
+      tags: [{ type: 'Condition', var: 'EnemyInYourStorm' }],
+    })),
+  },
+  {
+    pattern: /^(\d+)% increased Ballista Critical Damage Bonus$/i,
+    build: (m, src) => [{ ...mkMod('CritDamageBonusInc', 'INC', Number(m[1]), src, 0, KeywordFlag.Totem),
+      tags: [{ type: 'SkillType', skillType: 'TotemsAreBallistae' }] }],
+  },
+  {
+    pattern: /^(\d+)% increased Life and Mana Regeneration Rate for each Minion in your Presence, up to a maximum of (\d+)%$/i,
+    build: (m, src) => ['LifeRegen', 'ManaRegen'].map(name => ({
+      ...mkMod(name, 'INC', Number(m[1]), src),
+      tags: [{ type: 'Multiplier', var: 'MinionPresenceCount', limit: Number(m[2]), limitTotal: true }],
+    })),
+  },
   { pattern: /^Totems you place grant Embankment Auras$/i,
     build: (_, src) => [mkMod('StrategicEmbankments', 'FLAG', true, src)] },
   { pattern: /^(?:Life and Mana Flasks can be equipped in (?:either slot|any Flask slot)|生命[和与與]魔力[药藥][剂劑](?:可[装裝][备備][于於]任意[药藥][剂劑][栏欄]位[内內]?|可以[装裝][备備]在任一[药藥][剂劑][栏欄]位[内內]?))$/i,
@@ -6023,12 +6046,14 @@ const rules: readonly Poe2ParserRule[] = [
     pattern: /^Body Armour grants \+(\d+)% of Armour also applies to (Chaos|Elemental) Damage$/i,
     build: (m, src) => {
       const dmgType = m[2]!.charAt(0).toUpperCase() + m[2]!.slice(1).toLowerCase();
-      return [mkMod(`ArmourAppliesTo${dmgType}Damage`, 'BASE', Number(m[1]), src)];
+      return [{ ...mkMod(`ArmourAppliesTo${dmgType}Damage`, 'BASE', Number(m[1]), src),
+        tags: [{ type: 'ItemCondition', itemSlot: 'Body Armour', rarityCond: 'NORMAL' }] }];
     },
   },
   {
     pattern: /^Body Armour grants Unaffected by Damaging Ailments$/i,
-    build: (_, src) => [mkMod('UnaffectedByDamagingAilments', 'FLAG', true, src)],
+    build: (_, src) => [{ ...mkMod('UnaffectedByDamagingAilments', 'FLAG', true, src),
+        tags: [{ type: 'ItemCondition', itemSlot: 'Body Armour', rarityCond: 'NORMAL' }] }],
   },
   // Wave 7D: Remaining PoE 2 Bonded rune modifiers
   {

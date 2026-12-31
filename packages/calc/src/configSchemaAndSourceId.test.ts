@@ -1,3 +1,5 @@
+import { grantSourceId } from './grantedEffects.js';
+import { skillSource } from './modProvenance.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { BuildConfig, GameId, Mod } from '@webpob/core';
 import { createEmptyBuild, getGemById } from '@webpob/data';
@@ -213,6 +215,20 @@ describe('hydrated gem conditions and multipliers', () => {
 });
 
 describe('stable source attribution', () => {
+  it('matches an active instance and receiver independently of a translated display name', () => {
+    const build = fixture('poe1', {}, 'poe1_arcanecloak', 'poe1_arcanecloak');
+    const [first, second] = build.skills.map(group => group.gems[0]!);
+    const source = { source: '奥术斗篷', sourceId: grantSourceId(first!) };
+    expect(skillSource(source, build, 'Arcane Cloak', first, 1)).toBe(true);
+    expect(skillSource(source, build, 'Arcane Cloak', second, 1)).toBe(false);
+    expect(skillSource(source, build, 'Arcane Cloak', first, 2)).toBe(false);
+    expect(skillSource({ ...source, actor: 'enemy' }, build, 'Arcane Cloak')).toBe(false);
+    expect(skillSource({ source: 'Skill: Arcane Cloak', sourceId: 'unrelated' }, build, 'Arcane Cloak')).toBe(false);
+    expect(skillSource({ source: 'Item (Gloves): Arcane Cloak' }, build, 'Arcane Cloak')).toBe(false);
+    build.skills[0]!.enabled = false;
+    expect(skillSource(source, build, 'Arcane Cloak')).toBe(false);
+  });
+
   it('preserves localized sources and IDs across parent snapshots, actor routing and slot merges', () => {
     const db = new ModDB();
     const mod = { ...base('Damage', 10, '手套', 'item:gloves:1'), type: 'MORE' as const };

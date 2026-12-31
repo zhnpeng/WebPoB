@@ -1,3 +1,4 @@
+import { derivedId, hasSourceMod } from './modProvenance.js';
 /** Shared item-line normalization and modifier scaling for reservation domains. */
 import { getCleanItemModLines, stripItemModTags, type Item, type Mod, type ModType } from '@webpob/core';
 import { normalizeStatLineToEn } from '@webpob/i18n';
@@ -15,7 +16,7 @@ export function mkMod(
   flags = 0,
   keywordFlags = 0,
 ): Mod {
-  return { name, type, value, flags, keywordFlags, source };
+  return { name, type, value, flags, keywordFlags, source, sourceId: derivedId(source) };
 }
 
 export function normalizeName(name: string): string {
@@ -26,12 +27,9 @@ export function hasStatSource(
   db: ModDB,
   statName: string,
   type: ModType,
-  sourceSubstr: string,
+  mechanic: string,
 ): boolean {
-  const needle = sourceSubstr.toLowerCase();
-  return db
-    .calcStat(statName)
-    .sources.some((s) => s.type === type && s.source.toLowerCase().includes(needle));
+  return hasSourceMod(db, statName, mechanic, type);
 }
 
 export function collectCleanItemLines(item: Item): string[] {

@@ -1,4 +1,4 @@
-import { KeywordFlag, ModFlag, type Mod, type ModType } from '@webpob/core';
+import { KeywordFlag, ModFlag, type Mod, type ModOrigin, type ModType } from '@webpob/core';
 import {
   applyModTagEval,
   createEmptyEvalContext,
@@ -19,7 +19,7 @@ export interface EvaluatedStat {
   incPct: number;
   moreMultiplier: number;
   total: number;
-  sources: Array<{ source: string; sourceId?: string; actor?: string; type: ModType; value: number | string; nodeId?: number }>;
+  sources: Array<ModOrigin & { source: string; actor?: string; target?: Mod['target']; grantLineKey?: string; type: ModType; value: number | string; nodeId?: number }>;
 }
 
 const KEYWORD_FLAG_MATCH_ALL = 0x40000000;
@@ -277,6 +277,23 @@ export class ModDB {
     } finally {
       this.activeDynamicKeys.delete(guardKey);
     }
+  }
+
+  /** Inspection includes inherited records without exposing a mutable parent bucket. */
+  rawMods(name: string): readonly Mod[] {
+    return [...(this.bucket(name) ?? [])];
+  }
+
+  /** Replace a synthetic BASE contribution locally, cancelling inherited values
+   * without changing the objects held by another DB or flattened clone. */
+  setDerivedBase(mod: Mod & { sourceId: string; value: number }, legacy: string): void {
+    const matches = (other: Mod) => other.type === 'BASE' &&
+      (other.sourceId === undefined ? other.source === legacy : other.sourceId === mod.sourceId);
+    const own = this.store.get(mod.name);
+    if (own) this.store.set(mod.name, own.filter(other => !matches(other)));
+    const inherited = this.parent?.rawMods(mod.name).filter(matches)
+      .reduce((sum, other) => sum + Number(other.value), 0) ?? 0;
+    if (mod.value !== inherited) this.addMod({ ...mod, value: mod.value - inherited });
   }
 
   addMod(mod: Mod): void {
@@ -716,7 +733,12 @@ export class ModDB {
           continue;
         }
         if (includeSources) {
-          sources.push({ source: mod.source, sourceId: mod.sourceId, ...(mod.actor ? { actor: mod.actor } : {}), type: mod.type, value: effectiveVal, nodeId: mod.sourceNodeId });
+          sources.push({ source: mod.source, sourceId: mod.sourceId, type: mod.type, value: effectiveVal, nodeId: mod.sourceNodeId,
+            ...(mod.actor && { actor: mod.actor }), ...(mod.target && { target: mod.target }),
+            ...(mod.sourceSlot && { sourceSlot: mod.sourceSlot }), ...(mod.sourceWeaponSet && { sourceWeaponSet: mod.sourceWeaponSet }),
+            ...(mod.sourceImplicit && { sourceImplicit: true }),
+            ...(mod.sourceLine !== undefined && { sourceLine: mod.sourceLine }),
+            ...(mod.grantLineKey && { grantLineKey: mod.grantLineKey }) });
         }
       }
       if (hasBucketMore) {

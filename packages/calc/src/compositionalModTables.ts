@@ -362,7 +362,7 @@ export const STAGE1_PREFIX_RULES: readonly Stage1Rule[] = [
   {
     regex: /^Body Armour grants /i,
     game: 'poe2',
-    apply: () => ({}),
+    apply: () => ({ tags: [{ type: 'ItemCondition', itemSlot: 'Body Armour', rarityCond: 'NORMAL' }] }),
   },
   {
     regex: /^(?:While|When) you are not on Low Mana,\s*/i,

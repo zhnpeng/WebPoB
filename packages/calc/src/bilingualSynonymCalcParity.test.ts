@@ -301,3 +301,26 @@ describe('paste counts use the same game as calculation', () => {
       ? ['PainAttunement'] : ['CritDamageBonusLowLifeMore', 'CritDamageBonusFullLifeMore']);
   });
 });
+
+describe('Storm limit and enemy presence', () => {
+  it.each(['风暴技能的上限 +1', '+1 風暴技能上限', '+1 to Limit of Storm Skills', '+1 to Storm Limit'])(
+    'preserves PoE 2 limits for %s', line => {
+      expect(parseModLine(line, 'Tree', { game: 'poe2' })).toMatchObject([{ name: 'ActiveStormLimit', type: 'BASE', value: 1 }]);
+      expect(parseModLine(line, 'Tree', { game: 'poe1' }).some(mod => mod.name === 'ActiveStormLimit')).toBe(false);
+    });
+
+  it.each(['Enemies in your Storms have -12% to all Elemental Resistances',
+    '你风暴中的敌人所有元素抗性 -12%', '位於你風暴中的敵人會-12%全元素抗性'])('gates %s on the enemy', line => {
+    const mods = parseModLine(line, 'Tree', { game: 'poe2' });
+    expect(mods.map(mod => mod.name)).toEqual(['FireResist', 'ColdResist', 'LightningResist']);
+    const db = new ModDB();
+    db.addMods(mods);
+    for (const mod of mods) {
+      expect(mod).toMatchObject({ type: 'BASE', value: -12, target: 'enemy' });
+      db.setCondition('EnemyInYourStorm', false);
+      expect(db.sum('BASE', mod.name)).toBe(0);
+      db.setCondition('EnemyInYourStorm', true);
+      expect(db.sum('BASE', mod.name)).toBe(-12);
+    }
+  });
+});

@@ -1774,6 +1774,28 @@ const POE1_STAT_TEMPLATES: ReadonlyArray<readonly [en: string, cn: string, tw: s
 // Import-only passive phrases. Match the entire qualified sentence, preserving
 // argument order even when the client puts a condition before the magnitude.
 const POE1_PASSIVE_IMPORTS: readonly (readonly [string, ...string[]])[] = [
+  ["With at least one corpse within 6 metres, you and Allies within 6 metres deal {0}% more Damage", "若 6 米内至少有一个灵柩，你和 6 米内的友军造成的伤害总增 {0}%", "若 6 公尺內至少有 1 個屍體，你和 6 公尺內的友方造成 {0}% 更多傷害"],
+  ["With at least one corpse within 6 metres, Enemies within 6 metres deal {0}% reduced Damage", "若 6 米内至少有一个灵柩，6 米内的敌人造成的伤害降低 {0}%", "若 6 公尺內至少有 1 個屍體，6 公尺內的敵人減少 {0}% 傷害"],
+  ["Attacks have {0}% chance to Ignite", "攻击有 {0}% 的几率点燃敌人"],
+  ["1% additional Physical Damage Reduction per Minion, up to 10%", "每有 1 个召唤生物，便获得 1% 额外物理伤害减免，最多 10%"],
+  ["You can inflict Bleeding on an Enemy up to 8 times\nYour Bleeding does not deal extra Damage while the Enemy is moving and cannot be Aggravated\n50% less Damage with Bleeding", "你可以对 1 个敌人造成最多 8 次流血 当敌人移动时，你的流血无法造成额外伤害，且无法被加剧 流血伤害总降 50%", "你可以對敵人造成流血，最多 8 層 當敵人移動時你的流血不能造成額外傷害，且無法被加劇 50% 更少流血傷害"],
+  ["1% increased Mana Regeneration Rate per 1% Chance to Block Spell Damage", "每 1% 的法术伤害格挡几率使魔力再生速度提高 1%", "每 1% 法術傷害格擋率，增加 1% 魔力恢復率"],
+  ["+{0}% to Critical Strike Multiplier against Enemies that are not on Low Life", "对非低血状态敌人的暴击伤害加成 +{0}%"],
+  ["Your hits can't be Evaded\nNever deal Critical Strikes", "你的击中无法被闪避 无法造成暴击"],
+  ["Chance to Block Attack Damage is doubled\nChance to Block Spell Damage is doubled\nYou take {0}% of Damage from Blocked Hits", "攻击格挡率翻倍 法术格挡率翻倍 被格挡的击中对你造成 {0}% 伤害"],
+  ["{0}% increased Effect of Arcane Surge on you per {1} Mana spent Recently, up to {2}%", "最近你每消耗 {1} 点魔力 你身上的秘术增强效果提高 {0}%，最多 {2}%"],
+  ["Every Rage also grants {0}% increased Armour", "每一点怒火还会使护甲提高 {0}%"],
+  ["1% increased Critical Strike Chance per point of Strength or Intelligence, whichever is lower", "取力量和智慧之间的较低者，每 1 点可使暴击率提高 1%"],
+  ["Every {0} seconds, gain {1}% of Physical Damage\nas Extra Fire Damage for {2} seconds", "每 {0} 秒，獲得 {1}% 物理傷害的額外火焰傷害 {2} 秒"],
+  ["Enemies Chilled by your Hits have Cold Damage taken increased by Chill Effect\nEnemies in your Chilling Areas have Cold Damage taken increased by Chill Effect\nCannot deal non-Cold Damage", "受到你擊中而冰緩的敵人會根據冰緩效果增加承受傷害 位於你冰緩區域內的敵人會根據冰緩效果增加承受傷害 無法造成非冰冷傷害"],
+  ["Projectiles Pierce 2 additional Targets", "投射物穿透兩個額外目標"],
+  ["{0}% less Life Regeneration Rate\n{1}% less maximum Total Life Recovery per Second from Leech\nEnergy Shield Recharge instead applies to Life", "{0}% 更少生命回復率 {1}% 更少來自偷取的每秒最大總恢復 能量護盾充能套用至生命"],
+  ["Your Warcries do not grant Buffs or Charges to You\n{0}% more Warcry Duration", "你的戰吼不會給予你增益效果或充能球 {0}% 更多戰吼持續時間"],
+  ["Cannot Recover Energy Shield to above Evasion Rating\nEvery 2 seconds, gain a Ghost Shroud, up to a maximum of 3\nWhen Hit, lose a Ghost Shroud to Recover Energy Shield equal to 3% of your Evasion Rating", "能量護盾不能回復超過閃避值 每 2 秒獲得 1 層幽魂屍布，最多 3 層。 被擊中時，失去 1 層幽魂屍布以回復 3% 等同你閃避值的能量護盾"],
+  ["You have Consecrated Ground around you while stationary", "你站立時，你 4 公尺內的會有奉獻地面"],
+  ["-1 to maximum number of Summoned Totems\nYou can have an additional Brand Attached to an Enemy", "-1 召喚圖騰的最大數量 你可以對敵人附著 1 個額外烙印"],
+  ["-{0}% to maximum Chance to Block Attack Damage\n-{1}% to maximum Chance to Block Spell Damage\n+{2}% Chance to Block Spell Damage for each {3}% Overcapped Chance to Block Attack Damage", "-{0}% 最大攻擊傷害格擋率 -{1}% 最大法術傷害格擋率 每 {3}% 超過上限的攻擊傷害格擋率 +{2}% 法術傷害格擋率"],
+  ["Dexterity provides no inherent bonus to Evasion Rating\n+{0}% Chance to Suppress Spell Damage per {1} Dexterity", "敏捷不提供固有的閃避值加成 每 {1} 點敏捷 +{0}% 法術傷害壓抑率"],
   ["{0}% chance to gain an Endurance Charge on Kill while holding a Shield", "持盾時有 {0}% 機率在擊殺時獲得 1 顆耐力球"],
   ["{0}% chance to gain a Power Charge on Non-Critical Strike", "非暴擊有 {0}% 機率獲得 1 顆暴擊球"],
   ["{0}% chance to gain a Frenzy Charge when your Trap is triggered by an Enemy", "當你的陷阱被敵人觸發時有 {0}% 機率獲得 1 顆狂怒球"],
@@ -5345,6 +5367,7 @@ const POE2_CN_FIXED_STATS: Record<string, string> = {
 /** PoE 2 Desktop PoB uses different critical-stat wording from PoE 1. */
 export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 'import' | 'export'; item?: boolean }): string {
   if (typeof rawLine !== 'string') return '';
+  rawLine = rawLine.replace(/^\+(\d+) to Storm Limit$/i, '+$1 to Limit of Storm Skills');
   if (/[\r\n]/.test(rawLine)) {
     // Attempt full multi-line template match before splitting on \r?\n
     // (so multi-line entries in CRAFT_ITEM_CLIENT_TEMPLATES and POE2_CN_FIXED_STATS match).

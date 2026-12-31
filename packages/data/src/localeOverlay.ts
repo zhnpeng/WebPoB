@@ -118,10 +118,60 @@ function traditionalStats(lines: string[], source: { stats: string[]; statsZh?: 
   ));
 }
 
+// These particular exports disagree with their English tree. Match the original
+// line too so a corrected export or a different variant is never rewritten.
+type TreeCorrection = readonly [number, number, string, string];
+const corrections: Record<string, TreeCorrection[]> = {
+  'poe1/3_30/zh-CN': [
+    ...[12415, 15727, 26365, 36945, 42161, 53630, 64695].map((id): TreeCorrection => {
+      const index = id === 12415 || id === 42161 ? 1 : 0;
+      const chance = index ? 10 : 15;
+      return [id, index, '火焰伤害击中时有 ' + chance + '% 的几率点燃敌人', '攻击有 ' + chance + '% 的几率点燃敌人'];
+    }),
+    [18335, 0, '对低血状态敌人的暴击伤害加成 +100%', '对非低血状态敌人的暴击伤害加成 +100%'],
+    [17818, 0, '当敌人移动时，你的流血无法造成额外伤害', '当敌人移动时，你的流血无法造成额外伤害，且无法被加剧'],
+    [53840, 0, '每一点怒火还会使护甲提高 1', '每一点怒火还会使护甲提高 1%'],
+  ],
+  'poe1/3_30/zh-TW': [
+    [17818, 0, '當敵人移動時你的流血不能造成額外傷害', '當敵人移動時你的流血不能造成額外傷害，且無法被加劇'],
+    [5430, 0, '每 10 秒，獲得 30% 物理傷害的額外火焰傷害 5 秒', '每 10 秒，獲得 30% 物理傷害的額外火焰傷害 4 秒'],
+    [23090, 0, '戰吼持續時間增加 100%', '100% 更多戰吼持續時間'],
+    [56116, 0, '每 15 點敏捷 +1 法術傷害壓抑率', '每 15 點敏捷 +1% 法術傷害壓抑率'],
+  ],
+  'poe2/1_0/zh-CN': [
+    [28892, 0, '变形时，怒火上限 12%', '变形时，怒火上限 +12'],
+    [37290, 0, '变形时，怒火上限 3%', '变形时，怒火上限 +3'],
+    [55925, 0, '变形时，怒火上限 3%', '变形时，怒火上限 +3'],
+    [29762, 1, '战吼使敌人疲惫1秒', '战吼使敌人疲惫'],
+    [52115, 0, '满魔时魔力再生率提高 40%', '满血时魔力再生率提高 40%'],
+    [54937, 1, '每一点怒火还会使护甲提高 1', '每一点怒火还会使护甲提高 1%'],
+    [58932, 1, '%\\完全献祭后', '%\n完全献祭后'],
+  ],
+  'poe2/1_0/zh-TW': [
+    [55375, 1, '你存在中的每隻召喚物都會增加你5%的生命和魔力回復率。', '你存在中的每隻召喚物都會增加你5%的生命和魔力回復率，最多40%。'],
+    [58591, 0, '減少20%能力值', '20% 更少能力值'],
+    [58932, 1, '%\\完全獻祭後', '%\n完全獻祭後'],
+  ],
+};
+
+function correctTreeStats(tree: PassiveTreeData, version: string, locale: 'zh-CN' | 'zh-TW') {
+  const field = locale === 'zh-CN' ? 'statsZh' : 'statsZhTw';
+  for (const [id, index, before, after] of corrections[[tree.game, version, locale].join('/')] ?? []) {
+    const lines = tree.nodes[id]?.[field];
+    const line = lines?.[index];
+    if (!lines || !line) continue;
+    if (line === before) lines[index] = after;
+    else if ([17818, 23090, 56116, 58932].includes(id) && line.includes(before) && !line.includes(after)) {
+      lines[index] = line.replace(before, after);
+    }
+  }
+}
+
 export function applyLocaleOverlayToTree(tree: PassiveTreeData): void {
+  const version = normalizeTreeVersion(tree.version);
+  correctTreeStats(tree, version, 'zh-CN');
   const pack = overlayCache[tree.game]['zh-TW'];
   if (!pack) return;
-  const version = normalizeTreeVersion(tree.version);
   const scoped = pack.treeOverlays?.[version] ??
     Object.entries(pack.treeOverlays ?? {}).find(([key]) => normalizeTreeVersion(key) === version)?.[1];
   // The unversioned PoE 2 pack was extracted from 0.5. Reused IDs in later trees
@@ -175,6 +225,7 @@ export function applyLocaleOverlayToTree(tree: PassiveTreeData): void {
       }
     }
   }
+  correctTreeStats(tree, version, 'zh-TW');
 }
 
 export function applyLocaleOverlayToGems(game: GameId, gems: GemDefinition[]): void {

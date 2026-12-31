@@ -362,3 +362,8 @@ describe('PoE 2 conditional stat wording shared with the passive tree', () => {
     expect(importItem(localizeStatLine(en, 'zh-CN', 'poe2'))).toBe(en);
   });
 });
+
+describe('storm limit wording', () => {
+  it.each(['风暴技能的上限 +2', '+2 風暴技能上限', '+2 to Limit of Storm Skills', '+2 to Storm Limit'])(
+    'normalizes %s', line => expect(importItem(line)).toBe('+2 to Limit of Storm Skills'));
+});

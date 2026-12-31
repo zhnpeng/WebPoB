@@ -1,3 +1,4 @@
+import { derivedId, fireOnly, fromMechanic, hasRawSourceMod, hasSourceMod } from './modProvenance.js';
 import {
   KeywordFlag,
   ModFlag,
@@ -155,67 +156,8 @@ function addMod(
   flags = 0,
   keywordFlags = 0,
 ): void {
-  db.addMod({ name, type, value, flags, keywordFlags, source });
-}
-
-function hasSourceMod(db: ModDB, statName: string, sourceSubstring: string): boolean {
-  const lower = sourceSubstring.toLowerCase();
-  return db
-    .calcStat(statName)
-    .sources.some((entry) => entry.source.toLowerCase().includes(lower));
-}
-
-function hasRawSourceMod(db: ModDB, statName: string, sourceSubstring: string): boolean {
-  const lower = sourceSubstring.toLowerCase();
-  for (const [key, list] of db.entriesByPrefix(statName)) {
-    if (key !== statName) continue;
-    for (const mod of list) {
-      if (mod.source.toLowerCase().includes(lower)) return true;
-    }
-  }
-  return false;
-}
-
-function hasRawSourceModMatching(
-  db: ModDB,
-  statName: string,
-  sourceSubstring: string,
-  type: ModType,
-  value: number,
-): boolean {
-  const lower = sourceSubstring.toLowerCase();
-  for (const [key, list] of db.entriesByPrefix(statName)) {
-    if (key !== statName) continue;
-    for (const mod of list) {
-      if (
-        mod.type === type &&
-        mod.value === value &&
-        mod.source.toLowerCase().includes(lower)
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-function hasPerStatMod(
-  db: ModDB,
-  statName: string,
-  perStat: string,
-  sourceSubstring?: string,
-): boolean {
-  const lower = sourceSubstring?.toLowerCase();
-  for (const [key, list] of db.entriesByPrefix(statName)) {
-    if (key !== statName) continue;
-    for (const mod of list) {
-      if (lower && !mod.source.toLowerCase().includes(lower)) continue;
-      if (mod.tags?.some((t) => t.type === 'PerStat' && t.stat === perStat)) {
-        return true;
-      }
-    }
-  }
-  return false;
+  db.addMod({ name, type, value, flags, keywordFlags, source,
+    sourceId: derivedId(source) });
 }
 
 function extractNumberFromStats(stats: readonly string[] | undefined, pattern: RegExp, fallback: number): number {
@@ -275,7 +217,7 @@ export function scaleSmallPassiveMods(mods: readonly Mod[], multiplier: number):
       (m) =>
         m.type === 'BASE' &&
         (m.name === 'Str' || m.name === 'Dex' || m.name === 'Int') &&
-        /^Tree:\s*Attribute$/i.test(m.source ?? ''),
+        fromMechanic(m, 'attribute'),
     );
   if (isAttributeTravelNode) return [...mods];
   return mods.map((mod) => {
@@ -384,7 +326,7 @@ function applyPoe1PreStatAscendancies(
   if (
     nodes.has('bane of legends') &&
     isBossOrUniqueContext(config) &&
-    !hasRawSourceModMatching(db, 'Damage', 'bane of legends', 'MORE', 20)
+    !hasRawSourceMod(db, 'Damage', 'bane of legends', 'MORE', 20)
   ) {
     addMod(db, 'Damage', 'MORE', 20, 'Ascendancy: Bane of Legends');
   }
@@ -855,7 +797,7 @@ function applyPoe1PreStatAscendancies(
     addMod(db, 'SpellBlockChanceIsLucky', 'FLAG', true, src);
   }
 
-  if (nodes.has('jagged technique')) {
+  if (nodes.has('jagged technique') && !hasRawSourceMod(db, 'AggravatedBleed', 'jagged technique')) {
     const src = 'Ascendancy: Jagged Technique';
     // skillActorRuntime already applies the 3x (210% vs 70%) Aggravated Bleeding rate via AggravatedBleeding;
     // do not inject an extra 100% MORE Bleed Damage mod on top.
@@ -949,9 +891,10 @@ function applyPoe1PreStatAscendancies(
     if (!hasRawSourceMod(db, 'ArcaneSurgeDamage', 'arcane blessing')) {
       addMod(db, 'ArcaneSurgeDamage', 'BASE', 20, src);
     }
-    if (!db.flag('Condition:ArcaneSurge')) {
-      addMod(db, 'Condition:ArcaneSurge', 'FLAG', true, src);
-    }
+    // Older trees with only the buff line represented permanent Arcane Surge.
+    // Current trees specify a spell-hit trigger, not an unconditional grant.
+    if (!nodes.get('arcane blessing')?.stats?.some(line => /gain Arcane Surge when/i.test(line)) &&
+        !db.flag('Condition:ArcaneSurge')) addMod(db, 'Condition:ArcaneSurge', 'FLAG', true, src);
   }
 
   // --- PoE 1 Warden (Raider): Avatar of the Wilds (Unbound Avatar) ---
@@ -1080,38 +1023,8 @@ export function applyPostLifeAscendancyMechanics(input: AscendancyPostLifeContex
   }
 }
 
-function countSourceValuePairs(
-  list: ReadonlyArray<{ source: string; type: ModType; value: number | string }>,
-): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const entry of list) {
-    if (entry.type !== 'BASE' || typeof entry.value !== 'number') continue;
-    const key = `${entry.source}\0${entry.value}`;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  return counts;
-}
-
 function applyFireMaxResistConversion(db: ModDB, src: string): void {
-  const fireMaxSources = db.calcStat('FireResistMax').sources;
-  const coldCounts = countSourceValuePairs(db.calcStat('ColdResistMax').sources);
-  const lightCounts = countSourceValuePairs(db.calcStat('LightningResistMax').sources);
-
-  let nonSharedFireMaxMods = 0;
-  for (const entry of fireMaxSources) {
-    if (entry.type !== 'BASE' || typeof entry.value !== 'number') continue;
-    if (entry.source === 'Base') continue;
-    const key = `${entry.source}\0${entry.value}`;
-    const cRem = coldCounts.get(key) ?? 0;
-    const lRem = lightCounts.get(key) ?? 0;
-    if (cRem > 0 && lRem > 0) {
-      coldCounts.set(key, cRem - 1);
-      lightCounts.set(key, lRem - 1);
-      continue;
-    }
-    nonSharedFireMaxMods += entry.value;
-  }
-
+  const nonSharedFireMaxMods = fireOnly(db, 'ResistMax');
   if (nonSharedFireMaxMods !== 0) {
     addMod(db, 'ColdResistMax', 'BASE', nonSharedFireMaxMods, src);
     addMod(db, 'LightningResistMax', 'BASE', nonSharedFireMaxMods, src);
@@ -1119,26 +1032,7 @@ function applyFireMaxResistConversion(db: ModDB, src: string): void {
 }
 
 function applyFireResistHalfConversion(db: ModDB, src: string): void {
-  const fireSources = db.calcStat('FireResist').sources;
-  const coldCounts = countSourceValuePairs(db.calcStat('ColdResist').sources);
-  const lightCounts = countSourceValuePairs(db.calcStat('LightningResist').sources);
-
-  let nonAllEleFireMods = 0;
-  for (const entry of fireSources) {
-    if (entry.type !== 'BASE' || typeof entry.value !== 'number') continue;
-    if (entry.source === 'Campaign Penalty' || entry.source === 'Base') continue;
-    const key = `${entry.source}\0${entry.value}`;
-    const cRem = coldCounts.get(key) ?? 0;
-    const lRem = lightCounts.get(key) ?? 0;
-    if (cRem > 0 && lRem > 0) {
-      coldCounts.set(key, cRem - 1);
-      lightCounts.set(key, lRem - 1);
-      continue;
-    }
-    nonAllEleFireMods += entry.value;
-  }
-
-  const converted = Math.trunc(nonAllEleFireMods * 0.5);
+  const converted = Math.trunc(fireOnly(db, 'Resist') * 0.5);
   if (converted !== 0) {
     addMod(db, 'ColdResist', 'BASE', converted, src);
     addMod(db, 'LightningResist', 'BASE', converted, src);
