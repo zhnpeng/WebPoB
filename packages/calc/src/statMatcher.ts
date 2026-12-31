@@ -139,8 +139,19 @@ const STAT_NAME_ALIASES: Record<string, string> = {
   DeflectionFromEvasion: 'DeflectionPerEvasionPct',
 };
 
-function canonicalizeStatName(name: string): string {
-  return STAT_NAME_ALIASES[name] ?? name;
+function canonicalizeCompiledEmit(emit: {
+  n: string;
+  f?: number;
+  k?: number;
+}): { name: string; flags: number; keywordFlags: number } {
+  const flags = emit.f ?? 0;
+  const keywordFlags = emit.k ?? 0;
+  // KeywordFlag.Minion (512) on generic Damage must emit MinionDamage (keywordFlags=0)
+  // so item/tree modifiers route exclusively to minions instead of boosting player skills carrying the Minion gem tag.
+  if (emit.n === 'Damage' && flags === 0 && keywordFlags === 512) {
+    return { name: 'MinionDamage', flags: 0, keywordFlags: 0 };
+  }
+  return { name: STAT_NAME_ALIASES[emit.n] ?? emit.n, flags, keywordFlags };
 }
 
 function matchAgainstBucket(
@@ -169,12 +180,13 @@ function matchAgainstBucket(
         emit.t === 'FLAG' || argIdx < 0
           ? true
           : (valuesByArg.get(argIdx) ?? 0) * mult;
+      const canonical = canonicalizeCompiledEmit(emit);
       mods.push({
-        name: canonicalizeStatName(emit.n),
+        name: canonical.name,
         type: emit.t,
         value,
-        flags: emit.f ?? 0,
-        keywordFlags: emit.k ?? 0,
+        flags: canonical.flags,
+        keywordFlags: canonical.keywordFlags,
         source,
       });
     }
@@ -258,12 +270,13 @@ export function getStructuredPassiveMods(
       const argIdx = emit.a ?? 0;
       const rawVal = argIdx >= 0 ? (tuple[argIdx + 1] ?? 0) : 0;
       const mult = emit.m ?? 1;
+      const canonical = canonicalizeCompiledEmit(emit);
       mods.push({
-        name: canonicalizeStatName(emit.n),
+        name: canonical.name,
         type: emit.t,
         value: emit.t === 'FLAG' || argIdx < 0 ? true : rawVal * mult,
-        flags: emit.f ?? 0,
-        keywordFlags: emit.k ?? 0,
+        flags: canonical.flags,
+        keywordFlags: canonical.keywordFlags,
         source,
       });
     }
