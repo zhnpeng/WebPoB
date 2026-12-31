@@ -127,8 +127,67 @@ it.each([
 
     change('seed', '');
     expect(field('trade-seed-link')).toBeUndefined();
+    expect(field('trade-realm-tencent')).toBeUndefined();
+    expect(field('trade-realm-intl')).toBeUndefined();
     field('open-timeless-finder')!.props.onClick();
     expect(onOpenTimelessFinder).toHaveBeenLastCalledWith(expect.objectContaining({ seed: undefined }));
+  } finally {
+    locale = 'en';
+  }
+});
+
+it.each([
+  ['zh-CN', 'tencent', 'intl', '国服', '国际服'],
+  ['en', 'intl', 'tencent', 'CN', 'Intl'],
+  ['zh-TW', 'intl', 'tencent', '國服', '國際服'],
+] as const)('defaults the Trade2 realm and switches the seed query independently of the %s locale', async (language, defaultRealm, otherRealm, cnLabel, intlLabel) => {
+  locale = language;
+  try {
+    const { render } = await openTimelessWorkshop('1_0', 38615);
+    render()('kind')!.props.onChange({ target: { value: 'Undying Hate' } });
+    const expectedTrade = {
+      tencent: { origin: 'https://poe.game.qq.com', status: { option: 'securable' }, name: '不朽之恨', type: '永恒珠宝' },
+      intl: { origin: 'https://www.pathofexile.com', status: { option: 'any' }, name: 'Undying Hate', type: 'Timeless Jewel' },
+    };
+    const expectTrade = (realm: keyof typeof expectedTrade) => {
+      const field = render();
+      expect(field('trade-realm-tencent')!.props).toMatchObject({ type: 'button', 'aria-pressed': realm === 'tencent', children: cnLabel });
+      expect(field('trade-realm-intl')!.props).toMatchObject({ type: 'button', 'aria-pressed': realm === 'intl', children: intlLabel });
+      const { origin, ...query } = expectedTrade[realm];
+      const url = new URL(field('trade-seed-link')!.props.href);
+      expect(`${url.origin}${url.pathname}`).toBe(`${origin}/trade2/search/poe2`);
+      expect(JSON.parse(url.searchParams.get('q')!).query).toMatchObject(query);
+    };
+
+    expectTrade(defaultRealm);
+    render()(`trade-realm-${otherRealm}`)!.props.onClick();
+    expectTrade(otherRealm);
+    render()(`trade-realm-${defaultRealm}`)!.props.onClick();
+    expectTrade(defaultRealm);
+  } finally {
+    locale = 'en';
+  }
+});
+
+it.each([
+  ['zh-CN', '仅限: 1 史实', '梅德韦德', '欧罗什', '阿曼娜姆', '古加尔'],
+  ['zh-TW', '僅限: 1 史實', '梅德韋德', '歐羅什', '阿姆納姆', '古加爾'],
+] as const)('renders official conqueror names and Historic terminology in %s', async (language, limit, medved, olroth, amanamu, kurgal) => {
+  locale = language;
+  try {
+    const { render } = await openTimelessWorkshop('1_0', 38615);
+    const expectLabels = (jewel: string, labels: Record<string, string>) => {
+      render()('kind')!.props.onChange({ target: { value: jewel } });
+      const field = render();
+      const options = workshopElements(field('conqueror')).filter(element => element.type === 'option');
+      for (const [conqueror, label] of Object.entries(labels)) {
+        expect(options.find(option => option.props.value === conqueror)?.props.children).toMatch(new RegExp(`^${label} — `));
+      }
+      expect(field('item-preview')!.props.children.split('\n')).toContain(limit);
+    };
+
+    expectLabels('Heroic Tragedy', { Medved: medved, Olroth: olroth });
+    expectLabels('Undying Hate', { Amanamu: amanamu, Kurgal: kurgal });
   } finally {
     locale = 'en';
   }

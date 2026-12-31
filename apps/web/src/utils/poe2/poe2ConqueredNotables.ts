@@ -4,7 +4,7 @@ import {
   prunePoe2OrphanAllocations, resolveActiveSocketedJewels, solvePoe2TimelessSocket,
 } from '@webpob/calc';
 import { getTimelessJewelData } from '@webpob/data';
-import { localizeStatLine, matchPoe2TimelessNotable, POE2_TIMELESS_DESECRATED_OVERRIDES, uiText } from '@webpob/i18n';
+import { localizeStatLine, matchPoe2TimelessNotable, POE2_TIMELESS_DESECRATED_OVERRIDES, toTraditionalZh, uiText } from '@webpob/i18n';
 import { isPoe2SinisterJewelSocketId } from './poe2JewelSockets';
 
 export interface Poe2TimelessPassive {
@@ -225,7 +225,22 @@ export function formatPoe2TimelessPassiveStats(passive: Pick<Poe2TimelessPassive
   return passive.stats.map(line => localizePoe2TimelessStat(line, locale));
 }
 
-export const conquerorZh: Record<string, string> = { Vorana: '沃拉娜', Medved: '梅德伟德', Olroth: '奥尔罗斯', Amanamu: '阿曼纳姆', Kulemak: '库勒马克', Kurgal: '库尔加尔', Tecrod: '特克罗德', Ulaman: '乌拉曼' };
+export const conquerorZh: Record<string, string> = {
+  Vorana: '沃拉娜', Medved: '梅德韦德', Olroth: '欧罗什', Amanamu: '阿曼娜姆',
+  Kulemak: '库勒马克', Kurgal: '古加尔', Tecrod: '特克罗德', Ulaman: '乌拉曼',
+};
+
+export const conquerorZhTw: Record<string, string> = {
+  Vorana: '沃拉娜', Medved: '梅德韋德', Olroth: '歐羅什', Amanamu: '阿姆納姆',
+  Kulemak: '庫勒馬克', Kurgal: '古加爾', Tecrod: '特克羅德', Ulaman: '烏拉曼',
+};
+
+export function poe2ConquerorLabel(conqueror: string, locale: Locale): string {
+  if (locale === 'en') return conqueror;
+  if (conqueror === 'Zorath') return '佐拉斯';
+  const zh = conquerorZh[conqueror] ?? conqueror;
+  return locale === 'zh-TW' ? conquerorZhTw[conqueror] ?? toTraditionalZh(zh) : zh;
+}
 
 const conquerorIds: Record<string, string> = {
   Vorana: 'kalguur_keystone_1', Medved: 'kalguur_keystone_2', Olroth: 'kalguur_keystone_3',

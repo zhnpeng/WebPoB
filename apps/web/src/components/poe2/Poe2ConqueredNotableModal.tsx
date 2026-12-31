@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { localizeText, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import {
-  conquerorZh, formatPoe2ConqueredByKey, formatPoe2TimelessPassiveStats, poe2TimelessJewelLabel,
+  formatPoe2ConqueredByKey, formatPoe2TimelessPassiveStats, poe2ConquerorLabel, poe2TimelessJewelLabel,
   type Poe2TimelessContext, type Poe2TimelessPassive,
 } from '../../utils/poe2/poe2ConqueredNotables';
 import type { TimelessNodeAnnotation } from '../../utils/timelessNodeTooltipTypes';
@@ -27,7 +27,6 @@ export function Poe2ConqueredNotableModal({ context, annotations, initialNodeId,
   const nodeId = notables.find(node => node.id === focusId)?.id ?? notables[0]?.id;
   const active = nodeId !== undefined ? annotations.get(nodeId) : undefined;
   const text = (cn: string, en: string, tw: string) => uiText(locale, cn, en, tw);
-  const leader = conquerorZh[parsed.conqueror]!;
   const label = (option: Poe2TimelessPassive) => text(option.zhCn, option.en, option.zhTw);
   const resultName = (ann: TimelessNodeAnnotation) =>
     text(ann.newNameZh ?? '', ann.newNameEn ?? '', ann.newNameZhTw ?? toTraditionalZh(ann.newNameZh ?? ''));
@@ -55,7 +54,7 @@ export function Poe2ConqueredNotableModal({ context, annotations, initialNodeId,
     title={text('永恒珠宝征服核心天赋', 'Timeless Conquered Notables', '永恆珠寶征服核心天賦')}>
     <div className="min-h-0 min-w-0 space-y-3 overflow-y-auto text-sm [overflow-wrap:anywhere]">
       <p className="text-xs text-purple-200">
-        {poe2TimelessJewelLabel(parsed.jewelType, locale)} · {text(leader, parsed.conqueror, toTraditionalZh(leader))}
+        {poe2TimelessJewelLabel(parsed.jewelType, locale)} · {poe2ConquerorLabel(parsed.conqueror, locale)}
         {' · '}{text('种子', 'Seed', '種子')} {parsed.seed} · {text('插槽', 'Socket', '插槽')} #{socketNodeId}
       </p>
       {nodeId === undefined ? <p>{text('范围内无核心天赋', 'No Notables in radius', '範圍內無核心天賦')}</p> : <>

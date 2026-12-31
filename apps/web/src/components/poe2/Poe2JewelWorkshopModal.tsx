@@ -12,7 +12,7 @@ import { useWebPobStore } from '../../store/useWebPobStore';
 import { calculateBatchInWorker } from '../../workers/calcWorkerClient';
 import { resolveJewelRadiusSpec } from '../../utils/jewelRadius';
 import { allocateAndSocketJewelInBuild, poe2LimitedJewelKey, resolveReusableSocketJewelId } from '../../utils/itemBuildTransition';
-import { conquerorZh, formatPoe2TimelessPassiveStats } from '../../utils/poe2/poe2ConqueredNotables';
+import { formatPoe2TimelessPassiveStats, poe2ConquerorLabel } from '../../utils/poe2/poe2ConqueredNotables';
 import { listDiscoverableJewelSockets } from '../../utils/jewelSocketDiscovery';
 import { getPoe2WorkshopSessionDraft, savePoe2WorkshopSessionDraft } from '../../utils/jewelWorkshopSession';
 import { isPoe2BasicOnlyJewelSocket, isPoe2SinisterJewelSocketId } from '../../utils/poe2/poe2JewelSockets';
@@ -34,6 +34,7 @@ export {
 } from '../../utils/poe2/poe2JewelWorkshopHydration';
 
 const bonuses = POE2_DARKNESS_MODS;
+const tradeRealmButton = 'rounded border border-slate-600 px-2 py-1.5 text-xs text-slate-300 hover:bg-slate-800 aria-pressed:border-cyan-500/50 aria-pressed:bg-cyan-500/10 aria-pressed:text-cyan-200';
 type Conqueror = { jewel: string; conqueror: string; name: string; nameZhTw?: string; stats: string[]; keystoneId: string };
 export const POE2_WORKSHOP_KEYSTONE_NAMES: Record<string, { zh: string; zhTw: string }> = {
   kalguur_keystone_1: { zh: '黑镰的训练', zhTw: toTraditionalZh('黑镰训练') },
@@ -130,6 +131,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
   const [preview, setPreview] = useState<{ dps: number; ehp: number } | null>(null);
   const [error, setError] = useState(false);
   const [metadataError, setMetadataError] = useState(false);
+  const [tradeRealmOverride, setTradeRealmOverride] = useState<'tencent' | 'intl' | null>(null);
   const dialog = useRef<HTMLElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -184,8 +186,9 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
   const jewelKey = kind === 'Undying Hate' ? 'undyingHate' : 'heroicTragedy';
   const openTimelessFinder = timeless && onOpenTimelessFinder && hasPoe2TimelessSolverSupport(tree.version, timelessData)
     ? onOpenTimelessFinder : undefined;
+  const effectiveTradeRealm = tradeRealmOverride ?? (locale === 'zh-CN' ? 'tencent' : 'intl');
   const tradeSeedUrl = timeless && seedValid && Object.hasOwn(POE2_TIMELESS_TRADE_STAT_IDS, leader)
-    ? buildPoe2TimelessTradeQueryJson({ jewelKey, seeds: [seed], conqueror: leader, realm: locale === 'zh-CN' ? 'tencent' : 'intl' }).tradeUrl
+    ? buildPoe2TimelessTradeQueryJson({ jewelKey, seeds: [seed], conqueror: leader, realm: effectiveTradeRealm }).tradeUrl
     : null;
   const solved = useMemo(() => timeless && seedValid && selectedSocketOption
     ? solvePoe2TimelessSocket({ jewelType: kind, seed, socketNodeId: socket, treeVersion: tree.version, jewel: effectiveItem, dataset: timelessData })
@@ -331,6 +334,8 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
           : item.explicits.map(line => {
           const clean = line.replace(/\{[^}]*\}/g, '');
           if (locale !== 'en') {
+            const historicMatch = clean.match(/^Limited to:\s*(\d+)\s*Historic$/i);
+            if (historicMatch) return text(`仅限: ${historicMatch[1]} 史实`, clean, `僅限: ${historicMatch[1]} 史實`);
             if (kind === 'From Nothing' && clean.startsWith('Passives in Radius of ')) {
               const target = localizeText(tree.nodes[keystone]!.name, locale);
               return text(`${target}范围内的天赋无需连接天赋树即可配置`, clean, `${target}範圍內的天賦無需連結天賦樹即可配置`);
@@ -374,8 +379,13 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
         </>}
         {timeless && <>
           <label>{text('征服者 / 替换基石', 'Conqueror / replacement keystone', '征服者 / 替換關鍵天賦')}<select data-testid="poe2-workshop-conqueror" className={control} value={leader} onChange={e => edit({ conqueror: e.target.value })}>
-            {leader && !selected && <option value={leader}>{text(leader === 'Zorath' ? '佐拉斯' : conquerorZh[leader]!, leader)}</option>}
-            {choices.map(entry => <option key={entry.conqueror} value={entry.conqueror}>{text(`${conquerorZh[entry.conqueror]} — ${POE2_WORKSHOP_KEYSTONE_NAMES[entry.keystoneId]?.zh}`, `${entry.conqueror} — ${entry.name}`, `${toTraditionalZh(conquerorZh[entry.conqueror]!)} — ${entry.nameZhTw ?? POE2_WORKSHOP_KEYSTONE_NAMES[entry.keystoneId]?.zhTw}`)}</option>)}</select></label>
+            {leader && !selected && <option value={leader}>{poe2ConquerorLabel(leader, locale)}</option>}
+            {choices.map(entry => {
+              const keystoneName = POE2_WORKSHOP_KEYSTONE_NAMES[entry.keystoneId];
+              return <option key={entry.conqueror} value={entry.conqueror}>
+                {`${poe2ConquerorLabel(entry.conqueror, locale)} — ${text(keystoneName?.zh ?? entry.name, entry.name, entry.nameZhTw ?? keystoneName?.zhTw)}`}
+              </option>;
+            })}</select></label>
           <label>{text('种子', 'Seed')}<input type="number" data-testid="poe2-workshop-seed" step={1} className={control} {...workshopSeedInput(seedText, seedText => edit({ seedText }), kind)} /></label>
           {kind === 'Undying Hate' && ([0, 1] as const).map(index => <label className="min-w-0" key={index}>
             {text('渎灵覆盖', 'Desecrated override', '褻瀆覆蓋')} {index + 1}
@@ -393,7 +403,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
             </select>
           </label>)}
           {(tradeSeedUrl || openTimelessFinder) && (
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {openTimelessFinder && (
                 <button type="button" data-testid="poe2-workshop-open-timeless-finder"
                   className="max-w-full rounded border border-purple-500/50 bg-purple-500/10 px-2 py-1.5 text-xs text-purple-200 hover:bg-purple-500/20"
@@ -404,12 +414,22 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
                   {text('查找理想种子', 'Find Ideal Seeds', '搜尋理想種子')}
                 </button>
               )}
-              {tradeSeedUrl && (
+              {tradeSeedUrl && <>
                 <a data-testid="poe2-workshop-trade-seed-link" target="_blank" rel="noopener noreferrer" href={tradeSeedUrl}
                   className="max-w-full rounded border border-cyan-500/50 bg-cyan-500/10 px-2 py-1.5 text-xs text-cyan-200 hover:bg-cyan-500/20">
                   {text('市集直查此种子', 'Search This Seed on Trade', '市集直查此種子')}
                 </a>
-              )}
+                <div role="group" aria-label={text('市集服务器', 'Trade realm', '市集伺服器')} className="flex flex-wrap items-center gap-2">
+                  <button type="button" data-testid="poe2-workshop-trade-realm-tencent" className={tradeRealmButton}
+                    aria-pressed={effectiveTradeRealm === 'tencent'} onClick={() => setTradeRealmOverride('tencent')}>
+                    {text('国服', 'CN', '國服')}
+                  </button>
+                  <button type="button" data-testid="poe2-workshop-trade-realm-intl" className={tradeRealmButton}
+                    aria-pressed={effectiveTradeRealm === 'intl'} onClick={() => setTradeRealmOverride('intl')}>
+                    {text('国际服', 'Intl', '國際服')}
+                  </button>
+                </div>
+              </>}
             </div>
           )}
           {selected && <div data-testid="poe2-workshop-keystone-preview" className="min-w-0 break-words [overflow-wrap:anywhere] rounded bg-purple-950/30 p-2 text-sm">{selected.stats.map(line => <p key={line}>{localizeStatLine(line, locale, 'poe2')}</p>)}
