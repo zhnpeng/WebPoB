@@ -27,6 +27,7 @@ import {
 } from '@webpob/i18n';
 import {
   getConfigNumericFieldsForContext,
+  getImportedChargeOverride,
   getOwnedRawConfigKeys,
   recordImportedChargeOverride,
   KeywordFlag,
@@ -1419,12 +1420,38 @@ export function buildToPobXml(build: Build): string {
       setNum(field, val);
     }
   }
+  const exportChargeInput = (charge: 'Power' | 'Frenzy' | 'Endurance', typedVal: number) => {
+    const plainKey = `${charge.toLowerCase()}Charges`;
+    const overrideKey = `override${charge}Charges`;
+    const imported = getImportedChargeOverride(cfg.rawInputs, charge);
+    const raw = Number(cfg.rawInputs?.[overrideKey]);
+    if (poe2) {
+      const val =
+        imported !== undefined && raw === imported && Number.isFinite(typedVal) && typedVal !== imported
+          ? typedVal
+          : Number.isFinite(raw) && imported === undefined && typedVal === 3
+            ? raw
+            : typedVal;
+      setNum(overrideKey, val);
+      return;
+    }
+    setNum(plainKey, typedVal);
+    if (cfg.rawInputs && Object.hasOwn(cfg.rawInputs, overrideKey)) {
+      const val =
+        imported !== undefined && raw === imported && Number.isFinite(typedVal) && typedVal !== imported
+          ? typedVal
+          : Number.isFinite(raw)
+            ? raw
+            : typedVal;
+      setNum(overrideKey, val);
+    }
+  };
   setBool('usePowerCharges', cfg.usePowerCharges);
-  setNum(poe2 ? 'overridePowerCharges' : 'powerCharges', cfg.powerCharges);
+  exportChargeInput('Power', cfg.powerCharges);
   setBool('useFrenzyCharges', cfg.useFrenzyCharges);
-  setNum(poe2 ? 'overrideFrenzyCharges' : 'frenzyCharges', cfg.frenzyCharges);
+  exportChargeInput('Frenzy', cfg.frenzyCharges);
   setBool('useEnduranceCharges', cfg.useEnduranceCharges);
-  setNum(poe2 ? 'overrideEnduranceCharges' : 'enduranceCharges', cfg.enduranceCharges);
+  exportChargeInput('Endurance', cfg.enduranceCharges);
   setBool('buffOnslaught', cfg.onslaught);
   if (poe2) {
     if (cfg.configBossFaceBroken !== undefined) {
@@ -3408,17 +3435,17 @@ export function xmlToBuild(xml: string): Build {
       }
     }
     if (key === 'usePowerCharges' && attrs.boolean) config.usePowerCharges = attrs.boolean === 'true';
-    if ((key === 'powerCharges' || (game === 'poe2' && key === 'overridePowerCharges')) && attrs.number !== undefined) {
+    if ((key === 'powerCharges' || key === 'overridePowerCharges') && attrs.number !== undefined) {
       config.powerCharges = Number(attrs.number);
       if (key === 'overridePowerCharges') recordImportedChargeOverride(rawInputs, 'Power', config.powerCharges);
     }
     if (key === 'useFrenzyCharges' && attrs.boolean) config.useFrenzyCharges = attrs.boolean === 'true';
-    if ((key === 'frenzyCharges' || (game === 'poe2' && key === 'overrideFrenzyCharges')) && attrs.number !== undefined) {
+    if ((key === 'frenzyCharges' || key === 'overrideFrenzyCharges') && attrs.number !== undefined) {
       config.frenzyCharges = Number(attrs.number);
       if (key === 'overrideFrenzyCharges') recordImportedChargeOverride(rawInputs, 'Frenzy', config.frenzyCharges);
     }
     if (key === 'useEnduranceCharges' && attrs.boolean) config.useEnduranceCharges = attrs.boolean === 'true';
-    if ((key === 'enduranceCharges' || (game === 'poe2' && key === 'overrideEnduranceCharges')) && attrs.number !== undefined) {
+    if ((key === 'enduranceCharges' || key === 'overrideEnduranceCharges') && attrs.number !== undefined) {
       config.enduranceCharges = Number(attrs.number);
       if (key === 'overrideEnduranceCharges') recordImportedChargeOverride(rawInputs, 'Endurance', config.enduranceCharges);
     }

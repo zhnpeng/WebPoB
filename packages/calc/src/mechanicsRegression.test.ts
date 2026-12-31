@@ -14434,5 +14434,12 @@ Implicits: 0
       config: { ...imported.config, rawInputs: { ...imported.config.rawInputs, conditionCombat: false } },
     };
     expect(calculateBuild(combatOff).offence.totalDps).toBeCloseTo(dps3, 2);
+
+    // PoE 1 desktop XML `overridePowerCharges` also round-trips losslessly and honors direct typed edits
+    const poe1Discharge = xmlToBuild(snapshots.find(s => s.id === 'poe1_r6_discharge_one_power_charge_intrinsic')!.xml);
+    expect(poe1Discharge.config.powerCharges).toBe(1);
+    expect(calculateBuild(poe1Discharge).offence.totalDps).toBeCloseTo(756.45, 1);
+    expect(calculateBuild(xmlToBuild(buildToPobXml(poe1Discharge))).offence.totalDps).toBeCloseTo(756.45, 1);
+    expect(calculateBuild({ ...poe1Discharge, config: { ...poe1Discharge.config, powerCharges: 0 } }).offence.totalDps).toBe(0);
   });
 });
