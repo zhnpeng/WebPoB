@@ -1,0 +1,150 @@
+import fs from 'node:fs';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { xmlToBuild } from '@webpob/codec';
+import {
+  getPassiveMods, getTreeForGame, registerPassiveMods, type PassiveStructuredModsPayload,
+} from '@webpob/data';
+import { calculateBuild, getStructuredPassiveMods, ModDB, parseModLine } from './index.js';
+import { evaluateSpecialUniqueGearMechanics } from './equipmentAndFlasks.js';
+import { registerOracleData, snapshots } from './oracleTestFixtures.js';
+
+const skyfall = 'poe2_1_0_issue75_skyfall_comet_hit_lv21';
+const arc = 'poe1_geared_spell_arc';
+const srs = 'poe1_minion_srs_necromancer';
+const readTable = (file: string): PassiveStructuredModsPayload => JSON.parse(fs.readFileSync(
+  new URL(`../../../apps/web/public/data/${file}`, import.meta.url), 'utf8'));
+
+beforeAll(() => {
+  registerOracleData();
+  registerPassiveMods(readTable('poe2-passive-mods.json'));
+  registerPassiveMods(readTable('poe2-passive-mods-1_0.json'));
+});
+
+function calculate(id: string, line?: string, paste = false) {
+  const build = xmlToBuild(snapshots.find(s => s.id === id)!.xml);
+  // Keep the fixture's existing mana modifier in both the control and treatment.
+  if (line && paste) build.items[build.equipped['Weapon 1']!]!.explicits.push(line);
+  else if (line) build.config.customMods = [build.config.customMods, line].filter(Boolean).join('\n');
+  const { defence: d, offence: o } = calculateBuild(build);
+  return {
+    life: d.life, mana: d.mana, energyShield: d.energyShield, armour: d.armour, evasion: d.evasion,
+    fireResist: d.fireResist, coldResist: d.coldResist, lightningResist: d.lightningResist,
+    totalDps: o.totalDps, minionDps: o.minionOffence?.totalDps ?? 0,
+  };
+}
+
+type Metric = keyof ReturnType<typeof calculate>;
+function assertParity(id: string, lines: readonly [string, string, string], gains: readonly Metric[], paste = false) {
+  const baseline = calculate(id);
+  const english = calculate(id, lines[0], paste);
+  for (const stat of gains) expect(english[stat], stat).toBeGreaterThan(baseline[stat]);
+  for (const line of lines.slice(1)) expect(calculate(id, line, paste), line).toEqual(english);
+  return { baseline, english };
+}
+
+describe('official tree lines through custom mods and pasted item modifiers', () => {
+  it.each([false, true])('Skyfall #3894 increases all three pools (paste=%s)', paste => {
+    const { baseline, english } = assertParity(skyfall, [
+      '3% increased maximum Life, Mana and Energy Shield',
+      '生命、魔力和能量护盾上限提高 3%', '增加3%最大生命、魔力和能量護盾',
+    ], ['life', 'mana', 'energyShield', 'totalDps', 'minionDps'], paste);
+    expect(baseline).toMatchObject({ life: 1250, mana: 3929, energyShield: 56 });
+    expect(english).toMatchObject({ life: 1285, mana: 4036, energyShield: 58 });
+  });
+
+  it.each([false, true])('Skyfall #1823 scales only helmet energy shield (paste=%s)', paste => {
+    const { baseline, english } = assertParity(skyfall, [
+      '70% increased Energy Shield from Equipped Helmet',
+      '装备头盔的能量护盾提高 70%', '增加70%來自已裝備頭盔的能量護盾',
+    ], ['energyShield'], paste);
+    expect(baseline.energyShield).toBe(56);
+    expect(english).toEqual({ ...baseline, energyShield: 95 });
+  });
+
+  it.each([
+    [skyfall, '+25 to all Attributes', '+25 全属性', '+25點全部能力值', 'life', true],
+    [skyfall, '30% increased Spell Damage', '法术伤害提高 30%', '增加30%法術傷害', 'totalDps', true],
+    [skyfall, '40% increased Critical Hit Chance', '暴击率提高 40%', '增加40%暴擊率', 'totalDps', false],
+    [skyfall, 'Minions deal 35% increased Damage', '召唤生物的伤害提高 35%', '召喚物增加35%傷害', 'minionDps', true],
+    [skyfall, 'Minions have 20% increased Attack and Cast Speed', '召唤生物的攻击和施法速度提高 20%', '召喚物增加20%攻擊與施放速度', 'minionDps', false],
+    [skyfall, 'Minions have 25% increased Critical Hit Chance', '召唤生物的暴击率提高 25%', '召喚物增加25%暴擊率', 'minionDps', false],
+    [skyfall, '10% increased maximum Mana and Energy Shield', '魔力和能量护盾上限提高 10%', '增加10%最大魔力與能量護盾', 'mana', false],
+    [arc, '12% increased maximum Life and Mana', '最大生命和最大魔力提高 12%', '增加 12% 最大生命與魔力', 'mana', false],
+    [arc, '10% increased maximum Life and Energy Shield', '生命上限和能量护盾上限提高 10%', '增加 10% 最大生命和能量護盾', 'energyShield', false],
+    [arc, '+20 to Strength and Intelligence', '+20 力量和智慧', '+20 點力量與智慧', 'life', true],
+    [arc, '25% increased Cast Speed', '施法速度加快 25%', '增加 25% 施放速度', 'totalDps', true],
+    [arc, '+30% to Critical Strike Multiplier', '暴击伤害加成 +30%', '+30% 暴擊加成', 'totalDps', false],
+    [arc, '40% increased Energy Shield from Equipped Body Armour', '装备胸甲的能量护盾提高 40%', '增加40%已裝備身體護甲的能量護盾', 'energyShield', false],
+    [srs, 'Minions have 25% increased Critical Strike Chance', '召唤生物的暴击率提高 25%', '召喚物增加 25% 暴擊率', 'totalDps', false],
+  ] as const)('%s — %s', (id, en, cn, tw, stat, paste) => {
+    assertParity(id, [en, cn, tw], [stat], paste);
+  });
+
+  it.each([arc, skyfall])('%s — elemental resistances on equipment', id => {
+    assertParity(id, ['+15% to all Elemental Resistances', '+15% 所有元素抗性', '+15% 全部元素抗性'],
+      ['fireResist', 'coldResist', 'lightningResist'], true);
+  });
+});
+
+describe('game and slot scope survive normalization', () => {
+  it.each([
+    ['Helmet', '头盔', '頭盔'], ['Body Armour', '身体护甲', '身體護甲'], ['Gloves', '手套', '手套'],
+    ['Boots', '鞋子', '長靴'], ['Shield', '盾牌', '盾牌'], ['Focus', '法器', '法器'],
+  ])('keeps %s defences scoped', (slot, cn, tw) => {
+    for (const [stat, zh, traditional] of [
+      ['Armour', '护甲', '護甲值'], ['Energy Shield', '能量护盾', '能量護盾'], ['Evasion Rating', '闪避值', '閃避值'],
+      ['Armour, Evasion and Energy Shield', '护甲，闪避与能量护盾', '護甲、閃避與能量護盾'],
+    ]) {
+      const parse = (line: string) => parseModLine(line, 'Test', { game: 'poe2' });
+      const expected = parse(`70% increased ${stat} from Equipped ${slot}`);
+      expect(expected.length).toBeGreaterThan(0);
+      expect(parse(`装备${cn}的${zh}提高 70%`)).toEqual(expected);
+      expect(parse(`增加70%來自已裝備${tw}的${traditional}`)).toEqual(expected);
+    }
+  });
+
+  it('passes the game into the influence wrapper before adding the threshold', () => {
+    const line = '+25% to Critical Strike Multiplier if 2 Shaper Items are Equipped';
+    expect(parseModLine(line, 'Test', { game: 'poe1' })).toMatchObject([
+      { name: 'CritMultiplier', value: 25, tags: [{ type: 'Condition', var: 'MultiplierThreshold:ShaperItem:2' }] },
+    ]);
+    expect(parseModLine(line, 'Test', { game: 'poe2' })).toEqual([]);
+  });
+
+  it.each(['poe1', 'poe2'] as const)('%s suffix magnitude preserves thresholds and game restrictions', game => {
+    const db = new ModDB();
+    evaluateSpecialUniqueGearMechanics([{ slot: 'Ring 1', item: {
+      id: 'ring', slotType: 'Ring 1', name: 'Test Ring', baseName: 'Helical Ring', rarity: 'RARE', quality: 0,
+      implicits: ['50% increased Suffix Modifier magnitudes'],
+      explicits: ['+21 to Strength if 2 Shaper Items are Equipped', '+20% to Critical Strike Multiplier'],
+    } }], db, game);
+    db.setMultiplier('ShaperItem', 1);
+    expect(db.sum('BASE', 'Str')).toBe(0);
+    db.setMultiplier('ShaperItem', 2);
+    expect(db.sum('BASE', 'Str')).toBe(10);
+    expect(db.sum('BASE', 'CritMultiplier')).toBe(game === 'poe1' ? 10 : 0);
+  });
+});
+
+describe('PoE 2 passive table integrity', () => {
+  it('keeps historical and current payloads and does not recover the old #20677', () => {
+    expect(getPassiveMods('poe2', '0_5')?.nodes[20677]).toBeDefined();
+    expect(getPassiveMods('poe2', '1.0')?.nodes[20677]).toBeUndefined();
+    expect(getStructuredPassiveMods('poe2', 3894, 'Tree', '1_0')?.mods.map(m => m.name))
+      .toEqual(expect.arrayContaining(['Life', 'Mana', 'EnergyShield']));
+    expect(getStructuredPassiveMods('poe2', 1823, 'Tree', '1_0')?.mods)
+      .toContainEqual(expect.objectContaining({ name: 'HelmetEnergyShieldInc', value: 70 }));
+  });
+
+  it('only emits exact, untagged modifiers from the current English tree', () => {
+    const table = getPassiveMods('poe2', '1_0')!;
+    const tree = getTreeForGame('poe2', '1_0');
+    expect(Object.keys(table.nodes).length).toBeGreaterThan(3000);
+    for (const key of Object.keys(table.nodes)) {
+      const node = tree.nodes[Number(key)]!;
+      const parsed = node.stats.flatMap(line => parseModLine(line, 'Tree', { game: 'poe2' }));
+      const recovered = getStructuredPassiveMods('poe2', node.id, 'Tree', '1_0')!;
+      for (const mod of recovered.mods) expect(parsed, key).toContainEqual(mod);
+    }
+  });
+});

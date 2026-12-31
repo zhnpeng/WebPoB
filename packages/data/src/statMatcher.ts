@@ -50,9 +50,10 @@ export interface PassiveStructuredModsPayload {
 }
 
 const statMatchers: Partial<Record<GameId, CompactStatMatcherPayload>> = {};
-const passiveModsMap: Partial<Record<GameId, PassiveStructuredModsPayload>> = {};
+const passiveVersions = new Map<string, PassiveStructuredModsPayload>();
+const latestPassiveMods: Partial<Record<GameId, PassiveStructuredModsPayload>> = {};
 const statMatcherPromises: Partial<Record<GameId, Promise<CompactStatMatcherPayload | null>>> = {};
-const passiveModsPromises: Partial<Record<GameId, Promise<PassiveStructuredModsPayload | null>>> = {};
+const passiveModsPromises = new Map<string, Promise<PassiveStructuredModsPayload | null>>();
 
 export const OFFICIAL_STAT_MATCHER_FILES: Record<GameId, string> = {
   poe1: 'poe1-stat-matcher.json',
@@ -63,6 +64,7 @@ export const OFFICIAL_PASSIVE_MODS_FILES: Record<GameId, string> = {
   poe1: 'poe1-passive-mods.json',
   poe2: 'poe2-passive-mods.json',
 };
+export const POE2_V1_PASSIVE_MODS_FILE = 'poe2-passive-mods-1_0.json';
 
 export function registerStatMatcher(payload: CompactStatMatcherPayload): void {
   statMatchers[payload.game] = payload;
@@ -73,18 +75,26 @@ export function getStatMatcher(game: GameId): CompactStatMatcherPayload | null {
   return statMatchers[game] ?? null;
 }
 
+function majorMinor(version?: string): string | undefined {
+  const match = version?.trim().match(/^v?(\d+)[._](\d+)(?:[._+-]|$)/i);
+  return match ? `${match[1]}_${match[2]}` : undefined;
+}
+
+function passiveVersion(payload: PassiveStructuredModsPayload): string | undefined {
+  return majorMinor(payload.treeVersion ?? payload.source?.match(/^ggg-cdn-(\d+\.\d+)(?:\.|$)/)?.[1]);
+}
+
 export function registerPassiveMods(payload: PassiveStructuredModsPayload): void {
-  passiveModsMap[payload.game] = payload;
-  passiveModsPromises[payload.game] = undefined;
+  latestPassiveMods[payload.game] = payload;
+  const version = passiveVersion(payload);
+  if (version) passiveVersions.set(`${payload.game}:${version}`, payload);
 }
 
 export function getPassiveMods(game: GameId, treeVersion?: string): PassiveStructuredModsPayload | null {
-  const payload = passiveModsMap[game] ?? null;
-  if (!payload || game !== 'poe2' || !treeVersion) return payload;
-  // Node IDs are reused between releases. Never recover old stats into a new tree.
-  const sourceVersion = payload.treeVersion ?? payload.source.match(/^ggg-cdn-(\d+\.\d+)(?:\.|$)/)?.[1];
-  const majorMinor = (version: string) => version.replace(/_/g, '.').split('.').slice(0, 2).join('.');
-  return sourceVersion && majorMinor(sourceVersion) === majorMinor(treeVersion) ? payload : null;
+  const latest = latestPassiveMods[game] ?? null;
+  if (!treeVersion) return latest;
+  // PoE 2 reuses node IDs across releases. PoE 1 retains its historical fallback.
+  return passiveVersions.get(`${game}:${majorMinor(treeVersion)}`) ?? (game === 'poe1' ? latest : null);
 }
 
 export async function loadOfficialStatMatcher(
@@ -118,27 +128,35 @@ export async function loadOfficialStatMatcher(
 export async function loadOfficialPassiveMods(
   game: GameId,
   basePath = '/data',
+  treeVersion?: string,
 ): Promise<PassiveStructuredModsPayload | null> {
-  if (passiveModsMap[game]) return passiveModsMap[game]!;
-  if (passiveModsPromises[game]) return passiveModsPromises[game]!;
+  const version = game === 'poe2' ? majorMinor(treeVersion ?? '0_5') : undefined;
+  const cached = getPassiveMods(game, treeVersion ?? version);
+  if (cached) return cached;
+  if (game === 'poe2' && version !== '0_5' && version !== '1_0') return null;
+  const key = `${game}:${version}`;
+  const pending = passiveModsPromises.get(key);
+  if (pending) return pending;
+  if (typeof fetch !== 'function') return null;
 
   const promise = (async () => {
     try {
-      if (typeof fetch !== 'function') return null;
       const manifest = await loadDataManifest(basePath);
-      const file = manifest?.games?.[game]?.passiveMods ?? OFFICIAL_PASSIVE_MODS_FILES[game];
+      const file = version === '1_0' ? POE2_V1_PASSIVE_MODS_FILE
+        : manifest?.games?.[game]?.passiveMods ?? OFFICIAL_PASSIVE_MODS_FILES[game];
       if (!file) return null;
       const payload = await fetchVersionedDataJson<PassiveStructuredModsPayload>(basePath, file, manifest);
       if (!payload || payload.game !== game || !Array.isArray(payload.defs) || !payload.nodes) return null;
-      passiveModsMap[game] = payload;
+      if (version && passiveVersion(payload) !== version) return null;
+      registerPassiveMods(payload);
       return payload;
     } catch {
       return null;
     } finally {
-      passiveModsPromises[game] = undefined;
+      passiveModsPromises.delete(key);
     }
   })();
 
-  passiveModsPromises[game] = promise;
+  passiveModsPromises.set(key, promise);
   return promise;
 }

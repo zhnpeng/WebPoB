@@ -1206,6 +1206,36 @@ const poe1GemColours = [
 ] as const;
 
 const POE1_STAT_TEMPLATES: ReadonlyArray<readonly [en: string, cn: string, tw: string, ...importAliases: string[]]> = [
+  ['{0}% increased Damage Over Time with Bow Skills', '弓类技能的持续伤害效果提高 {0}%', '增加 {0}% 弓技能持續傷害'],
+  ['Retaliation Skills deal {0}% increased Damage', '反击技能造成的伤害提高 {0}%', '復仇技能增加 {0}% 傷害'],
+  ['{0}% increased Critical Strike Chance while wielding a Staff', '持握长杖时，暴击几率提高 {0}%', '持長杖時增加 {0}% 暴擊率'],
+  ['+{0}% to Critical Strike Multiplier while wielding a Staff', '持握长杖时，暴击伤害加成 +{0}%', '持長杖時 +{0}% 暴擊加成'],
+  ['Projectile Attack Skills have {0}% increased Critical Strike Chance', '投射物攻击技能的暴击率提高 {0}%', '投射物攻擊技能增加 {0}% 暴擊率'],
+  ['{0}% increased Critical Strike Chance with Mines', '地雷暴击率提高 {0}%', '增加 {0}% 地雷暴擊率'],
+  ['{0}% increased Critical Strike Chance with Totem Skills', '图腾施放的技能暴击率提高 {0}%', '圖騰技能增加 {0}% 暴擊率'],
+  ['+{0}% to Critical Strike Multiplier with Mines', '+{0}% 地雷暴击伤害加成', '+{0}% 地雷暴擊加成'],
+  ['+{0}% to Critical Strike Multiplier with Totem Skills', '+{0}% 图腾技能暴击伤害加成', '+{0}% 圖騰技能暴擊加成'],
+  ['+{0}% Elemental Resistances while holding a Shield', '持盾牌时 +{0}% 元素抗性', '持盾時 +{0}% 元素抗性'],
+  ['+{0}% Chance to Block Attack Damage while Dual Wielding or holding a Shield', '双持或持盾牌时攻击伤害格挡几率 +{0}%', '雙持或持盾時 +{0}% 攻擊傷害格擋率'],
+  ['+{0}% chance to Block Spell Damage while holding a Staff or Shield', '法术伤害格挡率在持握长杖或盾牌时 +{0}%', '持長杖或盾牌時 +{0}% 法術傷害格擋率'],
+  ['{0}% increased Physical Attack Damage while holding a Shield', '持盾牌时攻击造成的物理伤害提高 {0}%', '持盾時增加 {0}% 攻擊物理傷害'],
+  ['Attack Skills deal {0}% increased Damage with Ailments while holding a Shield', '持盾牌时，攻击技能造成的异常状态伤害提高 {0}%', '持盾時攻擊技能增加 {0}% 異常狀態傷害'],
+  ['Link Skills have {0}% increased Cast Speed', '羁绊技能的施法速度加快 {0}%', '連結技能增加 {0}% 施放速度'],
+  ['{0}% increased Mana Cost Efficiency', '魔力消耗效率提高 {0}%', '增加 {0}% 魔力消耗效率'],
+  ['{0}% increased Warcry Cooldown Recovery Rate', '战吼冷却回复速度加快 {0}%', '增加 {0}% 戰吼冷卻時間恢復率'],
+  ['Attacks with Two Handed Melee Weapons deal {0}% increased Damage with Ailments', '双手近战武器攻击造成的异常状态伤害提高 {0}%', '雙手近戰武器攻擊增加 {0}% 異常狀態傷害'],
+  ['Attacks with One Handed Melee Weapons deal {0}% increased Damage with Ailments', '单手近战武器攻击造成的异常状态伤害提高 {0}%', '單手近戰武器攻擊增加 {0}% 異常狀態傷害'],
+  ...([
+    ['Axe', 'Axes', '斧类', '斧', '持斧時'], ['Sword', 'Swords', '剑类', '劍', '持劍時'],
+    ['Dagger', 'Daggers', '匕首', '匕首', '使用匕首類武器時'], ['Claw', 'Claws', '爪类', '爪', '使用爪類武器時'],
+    ['Staff', 'Staves', '长杖', '長杖', '長杖'], ['Wand', 'Wands', '法杖', '法杖', '法杖'],
+    ['Mace or Sceptre', 'Maces or Sceptres', '锤类或短杖', '錘或權杖', '錘和權杖'],
+  ] as const).flatMap(([weapon, plural, cn, tw, critTw]) => [
+    [`${weapon} Attacks deal {0}% increased Damage with Ailments`, `${cn}攻击造成的异常状态伤害提高 {0}%`, `${tw}攻擊增加 {0}% 異常狀態傷害`],
+    [`${weapon} Attacks deal {0}% increased Damage with Hits and Ailments`, `${cn}攻击造成的击中和异常状态伤害提高 {0}%`, `${tw}攻擊增加 {0}% 擊中和異常狀態傷害`],
+    [`{0}% increased Critical Strike Chance with ${plural}`, `${cn}攻击的暴击率提高 {0}%`, `${critTw}增加 {0}% 暴擊率`, `${cn}的暴击率提高 {0}%`],
+    [`+{0}% to Critical Strike Multiplier with ${plural}`, `+{0}% ${cn}暴击伤害加成`, `+{0}% ${tw}暴擊加成`],
+  ] as const),
   ['{0}% increased effect of Non-Curse Auras from your Skills',
     '你技能的非诅咒类光环效果提高 {0}%', '增加 {0}% 你技能的非詛咒光環效果',
     '光环效果提高 {0}%', '非诅咒光环效果提高 {0}%', '非诅咒类光环效果提高 {0}%',
@@ -2897,10 +2927,6 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     toEn: (_, per, val) => `+${val} to maximum Life per ${per} Armour on Equipped Helmet`,
   },
   {
-    zhPattern: /^装备法器的能量护盾(?:提高|增加)\s*(\d+)%$/,
-    toEn: (_, v) => `${v}% increased Energy Shield from Equipped Focus`,
-  },
-  {
     zhPattern: /^同时获得\s*(\d+)\s*防卫$/,
     toEn: (_, v) => `+${v} to Ward`,
   },
@@ -3821,17 +3847,6 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   {
     zhPattern: /^能量护盾充能时间提前\s*(\d+)%$/,
     toEn: (_, v) => `${v}% faster start of Energy Shield Recharge`,
-  },
-  {
-    zhPattern: /^装备身体护甲的(护甲|闪避值|能量护盾)(?:提高|增加)\s*(\d+)%$/,
-    toEn: (_, def, v) => {
-      const map: Record<string, string> = {
-        护甲: 'Armour',
-        闪避值: 'Evasion Rating',
-        能量护盾: 'Energy Shield',
-      };
-      return `${v}% increased ${map[def] ?? def} from Equipped Body Armour`;
-    },
   },
   {
     zhPattern: /^装备箭袋获得的加成(?:提高|增加)\s*(\d+)%$/,
@@ -6525,6 +6540,39 @@ function cleanBondedContinuation(body: string): string {
 
 const POE2_FLAT_RUNIC_WARD = /^(?:\+([\d.]+)\s*(?:最大)?符文(?:结界|保护|守护)(?:上限)?|(?:最大)?符文(?:结界|保护|守护)(?:上限)?\s*\+([\d.]+))$/;
 
+const defenceSlots: Record<string, string> = {
+  头盔: 'Helmet', 头部装备: 'Helmet', 胸甲: 'Body Armour', 身体护甲: 'Body Armour',
+  手套: 'Gloves', 鞋子: 'Boots', 靴子: 'Boots', 长靴: 'Boots', 盾牌: 'Shield', 法器: 'Focus',
+};
+const defenceStats: Record<string, string> = {
+  护甲: 'Armour', 闪避: 'Evasion Rating', 能量护盾: 'Energy Shield', 防御: 'Defences',
+  护甲和闪避: 'Armour and Evasion', 护甲和能量护盾: 'Armour and Energy Shield',
+  闪避和能量护盾: 'Evasion and Energy Shield', '护甲、闪避和能量护盾': 'Armour, Evasion and Energy Shield',
+};
+const maximumPools: Record<string, string> = {
+  生命和魔力: 'Life and Mana', 生命和能量护盾: 'Life and Energy Shield',
+  魔力和能量护盾: 'Mana and Energy Shield', '生命、魔力和能量护盾': 'Life, Mana and Energy Shield',
+};
+
+// TW prefix percentages also reach here via the existing prefix-to-suffix rewrite.
+// Match the whole subject so a condition or a different slot can never become a global increase.
+function normalizeDefenceOrPools(line: string): string | undefined {
+  const match = line.match(/^(.+?)(提高|增加|减少|降低|总增|总降)\s*(\d+)%$/);
+  if (!match) return;
+  const subject = match[1]!.replace(/\s/g, '').replace(/[，,]/g, '、').replace(/与/g, '和')
+    .replace(/、能量护盾(上限)?$/, '和能量护盾$1');
+  const direction = match[2] === '总增' ? 'more' : match[2] === '总降' ? 'less'
+    : /减少|降低/.test(match[2]!) ? 'reduced' : 'increased';
+  if (/(?:最大|上限)/.test(subject) && (direction === 'increased' || direction === 'reduced')) {
+    const pools = maximumPools[subject.replace(/最大|上限/g, '')];
+    if (pools) return `${match[3]}% ${direction} maximum ${pools}`;
+  }
+  const slot = subject.match(/^(?:来自你?|从)?(?:已?装备的?)?(头盔|头部装备|身体护甲|胸甲|手套|鞋子|靴子|长靴|盾牌|法器)(?:获得|获取|提供)?的(.+)$/);
+  if (!slot) return;
+  const stat = defenceStats[slot[2]!.replace(/值/g, '').replace(/^(?:最大能量护盾|能量护盾上限)$/, '能量护盾')];
+  if (stat) return `${match[3]}% ${direction} ${stat} from Equipped ${defenceSlots[slot[1]!]}`;
+}
+
 export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): string {
   if (typeof rawLine !== 'string') return '';
   if (rawLine.length > MAX_STAT_LINE_CHARS) return rawLine;
@@ -6633,6 +6681,30 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   const normalized = game === 'poe2'
     ? simplified.replace(/^((?:你)?每有\s*\d+\s*)点贡品/, '$1个贡品').replace(/^•\s*/, '')
     : simplified;
+  const scopedDefence = normalizeDefenceOrPools(normalized);
+  if (scopedDefence) return wrapBonded(scopedDefence);
+  const minionCritical = normalized.match(/^召唤生物(?:的?暴击(?:率|几率|机率)(?:提高|增加)\s*(\d+)%|增加\s*(\d+)%\s*暴击(?:率|几率|机率))$/);
+  if (minionCritical) return wrapBonded(`Minions have ${minionCritical[1] ?? minionCritical[2]}% increased Critical ${game === 'poe1' ? 'Strike' : 'Hit'} Chance`);
+  const minionDamage = normalized.match(/^召唤生物增加\s*(\d+)%\s*(?:所?造成的)?伤害$/);
+  if (minionDamage) return wrapBonded(`Minions deal ${minionDamage[1]}% increased Damage`);
+  const minionSpeed = normalized.match(/^召唤生物(?:增加\s*(\d+)%\s*攻击[与和]施法速度|的?攻击[与和]施法速度(?:加快|提高|增加)\s*(\d+)%)$/);
+  if (minionSpeed) return wrapBonded(`Minions have ${minionSpeed[1] ?? minionSpeed[2]}% increased Attack and Cast Speed`);
+  const passivePoints = normalized.match(/^获得\s*(\d+)\s*点天赋技能点$/);
+  if (passivePoints) return wrapBonded(`Grants ${passivePoints[1]} Passive Skill Point${passivePoints[1] === '1' ? '' : 's'}`);
+  const slowerRage = normalized.match(/^怒火固有损耗减慢\s*(\d+)%$/);
+  if (slowerRage) return wrapBonded(`Inherent loss of Rage is ${slowerRage[1]}% slower`);
+  if (game === 'poe1') {
+    const critMulti = normalized.match(/^(?:暴击(?:伤害)?加成\s*\+(\d+)%|\+(\d+)%\s*暴击(?:伤害)?加成)$/);
+    if (critMulti) return wrapBonded(`+${critMulti[1] ?? critMulti[2]}% to Critical Strike Multiplier`);
+    const attributes = normalized.match(/^\+(\d+)\s*点\s*(力量|敏捷|智慧)(?:和|与)(力量|敏捷|智慧)$/);
+    if (attributes) return wrapBonded(normalizeStatLineToEn(`+${attributes[1]} ${attributes[2]}和${attributes[3]}`, game));
+  }
+  const totemAttack = normalized.match(/^图腾所?使用的?攻击(?:的攻击速度(?:加快|提高)\s*(\d+)%|增加\s*(\d+)%\s*攻击速度)$/);
+  if (totemAttack) return wrapBonded(`Attacks used by Totems have ${totemAttack[1] ?? totemAttack[2]}% increased Attack Speed`);
+  const totemCast = normalized.match(/^图腾(?:所使用的?|施放)法术(?:的施法速度(?:加快|提高)\s*(\d+)%|增加\s*(\d+)%\s*施法速度)$/);
+  if (totemCast) return wrapBonded(`Spells Cast by Totems have ${totemCast[1] ?? totemCast[2]}% increased Cast Speed`);
+  const fasterAilment = normalized.match(/^你造成的(流血|中毒)(?:的伤害生效速度加快|伤害加速)\s*(\d+)%$/);
+  if (fasterAilment) return wrapBonded(`${fasterAilment[1] === '流血' ? 'Bleeding you inflict deals' : 'Poisons you inflict deal'} Damage ${fasterAilment[2]}% faster`);
   if (game !== 'poe2' && normalized.includes('奉献')) {
     for (const rule of POE1_DEVOTION_RULES) {
       const match = normalized.match(rule.zhPattern);
@@ -6733,8 +6805,6 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   if (lifeRecovery) return wrapBonded(`${lifeRecovery[1]}% increased Life Recovery`);
   const lessManaRecovery = normalized.match(/^魔力回复速度总降\s*(\d+)%$/);
   if (lessManaRecovery) return wrapBonded(`${lessManaRecovery[1]}% less Mana Recovery Rate`);
-  const minionCritical = normalized.match(/^召唤生物的?暴击(?:率|几率)(?:提高|增加)\s*(\d+)%$/);
-  if (minionCritical) return wrapBonded(`Minions have ${minionCritical[1]}% increased Critical Hit Chance`);
   const weaponSpeed = normalized.match(/^节杖(?:的)?攻击速度(?:提高|增加)\s*(\d+)%$/);
   if (weaponSpeed) return wrapBonded(`${weaponSpeed[1]}% increased Attack Speed with Quarterstaves`);
   if (/^暴击(?:具有|拥有)(?:终结|扑杀)(?:能力)?$/.test(normalized)) return wrapBonded('Critical Strikes have Culling Strike');

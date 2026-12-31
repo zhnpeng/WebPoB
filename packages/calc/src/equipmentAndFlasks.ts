@@ -163,27 +163,6 @@ export function scaleModLineByMultiplier(
 }
 
 /**
- * Computes a delta-only scaled line (i.e. `Math.trunc(val * totalMult) - val`) for adding
- * extra bonus magnitude on top of an item whose 1.0x base stats were already ingested.
- * Returns `null` if every numeric delta is 0.
- */
-function buildDeltaScaledLine(line: string, totalMult: number): string | null {
-  if (!Number.isFinite(totalMult) || totalMult <= 1) return null;
-  let anyNonZero = false;
-  const out = line.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (match, sign: string, numStr: string, offset: number) => {
-    if (isFixedConstantToken(line, offset, match.length)) {
-      return match;
-    }
-    const raw = Number(numStr);
-    const totalVal = truncPoB(raw * totalMult);
-    const delta = totalVal - raw;
-    if (delta !== 0) anyNonZero = true;
-    return `${sign}${delta}`;
-  });
-  return anyNonZero ? out : null;
-}
-
-/**
  * Matches ANY normal, magic (prefixed/suffixed), or unique flask item to its canonical
  * utility flask base name in `FULL_UTILITY_FLASK_BUFFS`.
  * Returns `null` for Life, Mana, Hybrid flasks, or non-flask items.
@@ -1093,7 +1072,7 @@ export function evaluateActiveCharms(
       if (isImplicit && canonicalBaseBuffLines.has(normalized.toLowerCase())) {
         continue;
       }
-      const parsed = parseModLines([normalized], src, { game: 'poe2' });
+      const parsed = parseModLines([normalized], src, { game: build.game });
       const immuneFlag = POE2_CHARM_IMMUNITY_FLAGS[normalized.toLowerCase()];
       if (immuneFlag && !parsed.some((m) => m.name === immuneFlag && m.type === 'FLAG')) {
         itemMods.push({
@@ -1132,7 +1111,7 @@ export function evaluateActiveCharms(
   // Emit deduplicated canonical base buffs (highest effectMult per charm base)
   for (const { effectMult, src, lines } of bestBaseByCanonical.values()) {
     for (const line of lines) {
-      const parsed = parseModLines([line], src, { game: 'poe2' });
+      const parsed = parseModLines([line], src, { game: build.game });
       const immuneFlag = POE2_CHARM_IMMUNITY_FLAGS[line.toLowerCase()];
       if (immuneFlag && !parsed.some((m) => m.name === immuneFlag && m.type === 'FLAG')) {
         mods.push({
@@ -1563,7 +1542,7 @@ export function evaluateSpecialUniqueGearMechanics(
         mod => mod.type === 'BASE' && /^(?:Tree|Keystone): Mind Over Matter$/i.test(mod.source),
       )) {
     const source = 'Keystone: Mind Over Matter';
-    db.addMods(parseModLines(['40% of Damage is taken from Mana before Life'], source, { game }));
+    db.addMod({ name: 'DamageTakenFromManaBeforeLife', type: 'BASE', value: 40, flags: 0, keywordFlags: 0, source });
     appliedSources.push(source);
   }
   const allItems: Array<{ slot: string; item: Item }> = [
@@ -1855,11 +1834,13 @@ export function evaluateSpecialUniqueGearMechanics(
         }
         if (extraPct <= 0) continue;
 
-        const deltaLine = buildDeltaScaledLine(cleanExp, 1 + extraPct / 100);
-        if (!deltaLine) continue;
-        const parsed = parseModLines([deltaLine], `${src} [+${extraPct}% Magnitude]`);
-        if (parsed.length > 0) {
-          db.addMods(parsed);
+        // Scale the parsed magnitude only. Divisors and condition thresholds stay intact.
+        const source = `${src} [+${extraPct}% Magnitude]`;
+        for (const mod of parseModLines([cleanExp], source, { game })) {
+          if (typeof mod.value !== 'number' || !Number.isFinite(mod.value) ||
+              (mod.type !== 'BASE' && mod.type !== 'INC' && mod.type !== 'MORE')) continue;
+          const delta = scaleModNumericValue(mod.name, mod.type, mod.value, 1 + extraPct / 100) - mod.value;
+          if (delta !== 0) db.addMod({ ...mod, value: delta });
         }
       }
       appliedSources.push(`${src} [Magnitude]`);

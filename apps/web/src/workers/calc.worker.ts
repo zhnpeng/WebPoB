@@ -16,6 +16,8 @@ import {
   hasRegisteredClasses,
   POE1_GEMS,
   POE2_GEMS,
+  POE2_V1_PASSIVE_MODS_FILE,
+  normalizeTreeVersion,
   loadDataManifest,
   loadLocaleOverlay,
   loadOfficialBaseItems,
@@ -331,9 +333,23 @@ async function ensureWorkerData(game: GameId, treeVersion?: string, locale?: Loc
     treePromises.set(treeKey, treeTask);
   }
 
-  const [core, gems] = await Promise.all([ensureWorkerCoreMetadata(game, locale), gemsTask, treeTask]);
+  const [core, gems, , current] = await Promise.all([
+    ensureWorkerCoreMetadata(game, locale), gemsTask, treeTask,
+    game === 'poe2' ? loadOfficialPassiveMods(game, '/data', '1_0') : null,
+  ]);
   const tree = getTreeForGame(game, treeVersion);
   if (treeVersion && tree.version.replace(/[.-]/g, '_') !== treeVersion.replace(/[.-]/g, '_')) treePromises.delete(treeKey);
+  // Report only the resolved tree's dependency. A missing 1.0 table must not
+  // invalidate historical builds, or a missing legacy table invalidate 1.0.
+  if (game === 'poe2' && /^1_0(?:_|$)/.test(normalizeTreeVersion(tree.version))) {
+    const manifest = core.manifest;
+    const games = manifest?.games;
+    const passives = Boolean(current?.defs?.length && current.nodes && Object.keys(current.nodes).length);
+    const resolved = manifest && games?.poe2 ? {
+      ...manifest, games: { ...games, poe2: { ...games.poe2, passiveMods: POE2_V1_PASSIVE_MODS_FILE } },
+    } : manifest;
+    return { core: { ...core, manifest: resolved, passives }, gems, tree };
+  }
   return { core, gems, tree };
 }
 

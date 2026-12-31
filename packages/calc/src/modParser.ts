@@ -946,11 +946,12 @@ const COMMON_PRE_RULES: ParserRule[] = [
     },
   },
   {
-    pattern: /^(\d+)% (increased|reduced) maximum Life and (Mana|Energy Shield)$/i,
+    pattern: /^(\d+)% (increased|reduced) maximum (Life and Mana|Life and Energy Shield|Mana and Energy Shield)$/i,
     build: (m, src) => {
       const val = m[2]!.toLowerCase() === 'reduced' ? -Number(m[1]) : Number(m[1]);
-      const second = m[3]!.toLowerCase() === 'energy shield' ? 'EnergyShield' : 'Mana';
-      return [mkMod('Life', 'INC', val, src), mkMod(second, 'INC', val, src)];
+      const first = /^Mana/i.test(m[3]!) ? 'Mana' : 'Life';
+      const second = /Energy Shield$/i.test(m[3]!) ? 'EnergyShield' : 'Mana';
+      return [mkMod(first, 'INC', val, src), mkMod(second, 'INC', val, src)];
     },
   },
   {
@@ -2656,8 +2657,8 @@ const COMMON_POST_RULES: ParserRule[] = [
   },
   {
     pattern: /^(.+?)\s+if\s+(\d+)\s+(Shaper|Elder|Crusader|Hunter|Redeemer|Warlord|Searing Exarch|Eater of Worlds)\s+Items?\s+(?:is|are)\s+Equipped$/i,
-    build: (m, src) => {
-      const inner = parseModLine(m[1]!.trim(), src);
+    build: (m, src, opts) => {
+      const inner = parseModLine(m[1]!.trim(), src, opts);
       if (inner.length === 0) return [];
       const rawInf = m[3]!.toLowerCase();
       const infKey =
