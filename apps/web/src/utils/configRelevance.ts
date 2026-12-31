@@ -1,4 +1,7 @@
-import { getAllWeaponSetNodeIds, getWeaponSetNodeIds } from '@webpob/core';
+import {
+  FESTERING_WOUNDS_CONFIG_SPEC, POE2_TRINITY_RESONANCE_CONFIG_SPEC,
+  getAllWeaponSetNodeIds, getWeaponSetNodeIds,
+} from '@webpob/core';
 import {
   KeywordFlag,
   ModFlag,
@@ -13,7 +16,6 @@ import {
   getSelectedPassiveVariantEffect,
   getTreeForGame,
   isPoe2Pre1Tree,
-  normalizeTreeVersion,
   resolveDefaultEnemyDefences,
   resolvePassiveNodeForClass,
 } from '@webpob/data';
@@ -604,32 +606,17 @@ function isEnemyElementalResistCustomized(
   return val !== 0 && val !== 30;
 }
 
-export const FESTERING_WOUNDS_RAW_ALIASES = [
-  'multiplierFesteringWounds',
-  'multiplierFesteringWoundStackCount',
-  'multiplierFesteringWoundStack',
-] as const;
+export const FESTERING_WOUNDS_RAW_ALIASES = FESTERING_WOUNDS_CONFIG_SPEC.rawAliases;
 
 export function supportsFesteringWounds(game: GameId, treeVersion?: string): boolean {
-  return game === 'poe2' && !/^0_/.test(normalizeTreeVersion(treeVersion ?? ''));
-}
-
-function normalizeFesteringWoundsStacks(value: unknown): number | undefined {
-  if (typeof value !== 'number' && (typeof value !== 'string' || value.trim() === '')) return undefined;
-  const stacks = Number(value);
-  return Number.isFinite(stacks) ? Math.max(0, Math.min(20, Math.trunc(stacks))) : undefined;
+  return FESTERING_WOUNDS_CONFIG_SPEC.isSupported({ game, treeVersion });
 }
 
 export function getEffectiveFesteringWoundsStacks(cfg: {
   festeringWoundsStacks?: unknown;
   rawInputs?: Record<string, unknown>;
 }): number {
-  if (cfg.festeringWoundsStacks !== undefined) return normalizeFesteringWoundsStacks(cfg.festeringWoundsStacks) ?? 0;
-  for (const key of FESTERING_WOUNDS_RAW_ALIASES) {
-    const stacks = normalizeFesteringWoundsStacks(cfg.rawInputs?.[key]);
-    if (stacks !== undefined) return stacks;
-  }
-  return 0;
+  return FESTERING_WOUNDS_CONFIG_SPEC.resolve(cfg).value;
 }
 
 /**
@@ -706,13 +693,15 @@ export function analyzeConfigRelevance(
         labelZhTw,
         keywords: ['spirit', '精魂', 'reservation', '保留', row.skillName.en, row.gemId,
           ...(row.specialKey ? configOptionKeywords(row.specialKey) : []),
-          ...(row.specialKey === 'trinity' ? ['共鸣总值', '共鳴總值', 'Resonance'] : []),
+          ...(row.specialKey === 'trinity' ? Object.values(POE2_TRINITY_RESONANCE_CONFIG_SPEC.labels) : []),
           ...(row.specialKey === 'elementalconflux' ? ['汇流元素', '匯流元素', 'Conflux Element'] : []),
           ...(row.specialKey === 'winddancer' ? ['层数', '層數', 'Stages'] : []),
           ...(row.specialKey === 'scavengedplating' || row.specialKey === 'demonform' ? ['层数', '層數', 'Stacks'] : []),
         ],
         mechanicallyRelevant: true,
-        isCustomized: row.active || (row.specialKey === 'demonform' &&
+        isCustomized: row.active || (row.specialKey === 'trinity' &&
+          POE2_TRINITY_RESONANCE_CONFIG_SPEC.resolve(cfg).value !== POE2_TRINITY_RESONANCE_CONFIG_SPEC.defaultValue) ||
+          (row.specialKey === 'demonform' &&
           (readConfigCount(raw.demonFormStacks) ?? poe2ConfigCounts.demonFormStacks.fallback) !== poe2ConfigCounts.demonFormStacks.fallback),
       });
     }
@@ -1426,13 +1415,14 @@ export function analyzeConfigRelevance(
   });
 
   if (supportsFesteringWounds(build.game, build.tree?.treeVersion)) {
+    const { typedField, min, max, labels } = FESTERING_WOUNDS_CONFIG_SPEC;
     pushControl({
-      id: 'festeringWoundsStacks',
+      id: typedField,
       section: 'buffsAndAilments',
       game: 'poe2',
-      labelEn: 'Festering Wounds on enemy (0–20, 2% more Poison Effect per stack)',
-      labelZhCn: '敌人溃烂伤口层数（0–20，每层中毒效果总增 2%）',
-      labelZhTw: '敵人潰爛傷口層數（0–20，每層中毒效果更多 2%）',
+      labelEn: `Festering Wounds on enemy (${min}–${max}, 2% more Poison Effect per stack)`,
+      labelZhCn: `${labels.zhCn}（${min}–${max}，每层中毒效果总增 2%）`,
+      labelZhTw: `${labels.zhTw}（${min}–${max}，每層中毒效果更多 2%）`,
       keywords: ['festering', 'festering wounds', 'poison', 'impale', 'extract', '溃烂伤口', '潰爛傷口', '穿刺', '中毒'],
       showOnSearch: true,
       mechanicallyRelevant: sig.hasPoison || /\bfestering\s*wounds?\b|溃烂伤口|潰爛傷口|extract.*impale|提取.*穿刺/i.test(sig.corpus),

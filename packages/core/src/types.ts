@@ -185,6 +185,8 @@ export interface Mod {
   flags: number;
   keywordFlags: number;
   source: string;
+  /** Stable mechanic identity for deduplication, independent of the displayed source. */
+  sourceId?: string;
   target?: 'skill' | 'player' | 'enemy' | 'minion';
   condition?: ModCondition;
   tags?: ModTag[];

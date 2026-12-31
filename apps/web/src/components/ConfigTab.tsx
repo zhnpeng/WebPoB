@@ -5,6 +5,8 @@ import {
   buildEnemyHitConfigPatchFromPreset,
   clearEnemyHitPresetOnEnemyTypeChange,
   ENEMY_HIT_RAW_INPUT_KEYS,
+  FESTERING_WOUNDS_CONFIG_SPEC as wounds,
+  POE2_TRINITY_RESONANCE_CONFIG_SPEC as trinity,
   findBossSkillPreset,
   getBossSkillPresetsForGame,
   reconcileBossPresetRawInputs,
@@ -36,13 +38,10 @@ import {
   clampPoe2CriticalWeaknessStacks,
   configOptions,
   configOptionKeywords,
-  FESTERING_WOUNDS_RAW_ALIASES,
-  getEffectiveFesteringWoundsStacks,
   isPoe2EnemyArmourBrokenChecked,
   matchesConfigSearchQuery,
   poe2ConfigCounts,
   readConfigCount,
-  supportsFesteringWounds,
 } from '../utils/configRelevance';
 import {
   getEffectivePoe1AnimateGuardianState,
@@ -400,14 +399,16 @@ export function ConfigTab() {
         ? 100
         : 0;
 
+  const configContext = { game: build.game, treeVersion: build.tree?.treeVersion };
+  const setResonance = (value: number | undefined) => updateConfig(trinity.writeEdit(cfg, value, configContext));
   const spiritInputs = {
     trinity: {
-      key: 'configResonanceCount',
-      min: 0,
-      max: 300,
+      key: trinity.canonicalRawKey,
+      min: trinity.min,
+      max: trinity.max,
       step: 1,
-      fallback: 0,
-      label: ['共鸣总值', 'Resonance', '共鳴總值'],
+      fallback: trinity.defaultValue,
+      label: [trinity.labels.zhCn, trinity.labels.en, trinity.labels.zhTw],
     },
     winddancer: {
       key: 'windDancerStacks',
@@ -763,8 +764,8 @@ export function ConfigTab() {
             const key = row.specialKey;
             const input =
               key && key in spiritInputs ? spiritInputs[key as keyof typeof spiritInputs] : undefined;
-            const inputValue = input?.key === 'demonFormStacks'
-              ? readConfigCount(raw.demonFormStacks) ?? ''
+            const inputValue = key === 'trinity' ? trinity.resolve(cfg, configContext).value
+              : input?.key === 'demonFormStacks' ? readConfigCount(raw.demonFormStacks) ?? ''
               : input && Number(raw[input.key] ?? input.fallback);
             return (
               <div
@@ -822,6 +823,10 @@ export function ConfigTab() {
                         placeholder={input.key === 'demonFormStacks' ? String(input.fallback) : undefined}
                         value={inputValue}
                         onChange={(e) => {
+                          if (key === 'trinity') {
+                            setResonance(trinity.parseValue(e.target.value));
+                            return;
+                          }
                           if (input.key === 'demonFormStacks' && e.target.value === '') {
                             setRawCount(input.key, undefined);
                             return;
@@ -836,9 +841,9 @@ export function ConfigTab() {
                     </label>
                     {key === 'trinity' && (
                       <div className="flex flex-wrap gap-1">
-                        {[0, 250, 300].map(value => (
+                        {[trinity.min, 250, trinity.max].map(value => (
                           <button key={value} type="button" data-testid={`config-resonance-preset-${value}`}
-                            aria-pressed={inputValue === value} onClick={() => setRawNum(input.key, value)}
+                            aria-pressed={inputValue === value} onClick={() => setResonance(value)}
                             className="pob-input rounded px-2 py-1 font-mono tabular-nums hover:text-amber-200 aria-pressed:border-amber-400/60 aria-pressed:text-amber-200">
                             {value}
                           </button>
@@ -2265,7 +2270,7 @@ export function ConfigTab() {
               </label>
             )}
 
-            {supportsFesteringWounds(build.game, build.tree?.treeVersion) && isVisible('festeringWoundsStacks') && (
+            {wounds.isSupported(configContext) && isVisible(wounds.typedField) && (
               <label className="flex min-w-0 items-center justify-between gap-2" title={uiText(
                 locale,
                 '从中毒目标提取穿刺时施加溃烂伤口；目标每层溃烂伤口使其中毒效果总增 2%，最多 20 层（最高总增 40%）。',
@@ -2275,19 +2280,10 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words text-purple-200">
                   {controlLabel('festeringWoundsStacks')}
                 </span>
-                <input type="number" min={0} max={20} step={1}
+                <input type="number" min={wounds.min} max={wounds.max} step={1}
                   data-testid="config-festeringWoundsStacks"
-                  value={getEffectiveFesteringWoundsStacks(cfg)}
-                  onChange={e => {
-                    const next = Math.max(0, Math.min(20, Math.trunc(Number(e.target.value) || 0)));
-                    const patch: Partial<BuildConfig> = { festeringWoundsStacks: next > 0 ? next : undefined };
-                    if (FESTERING_WOUNDS_RAW_ALIASES.some(key => Object.hasOwn(raw, key))) {
-                      const rawInputs = { ...raw };
-                      for (const key of FESTERING_WOUNDS_RAW_ALIASES) delete rawInputs[key];
-                      patch.rawInputs = rawInputs;
-                    }
-                    updateConfig(patch);
-                  }}
+                  value={wounds.resolve(cfg, configContext).value}
+                  onChange={e => updateConfig(wounds.writeEdit(cfg, wounds.parseValue(e.target.value), configContext))}
                   className="pob-input rounded w-16 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
               </label>
             )}

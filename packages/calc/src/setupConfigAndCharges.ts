@@ -5,6 +5,8 @@ import type { BuildConfig, GemDefinition, GemInstance, SkillGroup, WeaponBaseSta
 import type { AuraAndWatchersEyeResult } from './clusterAndReservation.js';
 import { collectEquippedPoe2Charms, type ActiveCharmEvaluation, type ActiveFlaskEvaluation } from './equipmentAndFlasks.js';
 import {
+  FESTERING_WOUNDS_CONFIG_SPEC,
+  POE1_BLOOD_CHARGES_CONFIG_SPEC,
   getBaseWeaponSlotName,
   isSlotActiveForWeaponSet,
   isOffHandWeaponSlot,
@@ -31,10 +33,7 @@ import { resolveEffectiveChargesAndRage } from './offenceUpgrade.js';
 import { isSingleLevelSkill, parseSocketedGemBonuses, resolveGemBonuses, resolveSupportGemLevelBonus } from './gemBonus.js';
 import { applyPoe1PlayerResistancesToMinions, poe1GolemType } from './poe1/poe1MinionRuntime.js';
 import { resolvePoe2LinkedGemBonuses } from './poe2/bannerSupports.js';
-import {
-  applyPoe2FesteringWoundsToEnemyDb, getRawFesteringWoundsStacks, isPoe2FesteringWoundsTreeSupported,
-  normalizeFesteringWoundsStacks,
-} from './poe2/festeringWoundsPoe2.js';
+import { applyPoe2FesteringWoundsToEnemyDb } from './poe2/festeringWoundsPoe2.js';
 
 // Combined ailment lines already emit SelfShockEffect alongside SelfAilmentEffect.
 export const SELF_SHOCK_EFFECT_STATS = ['SelfShockEffect', 'ShockEffectOnSelf', 'AilmentEffectOnSelf'] as const;
@@ -603,9 +602,9 @@ function primePoe1SummonedMinionCounts(
 }
 
 export function syncPoe1BloodCharges(cfg: BuildConfig, db: ModDB): void {
-  const bloodMax = Math.max(0, 5 + db.sum('BASE', 'BloodChargesMax'));
-  const blood = cfg.rawInputs?.useBloodCharges === false ? 0 : Math.min(bloodMax,
-    configCount(cfg, 'overrideBloodCharges') ?? configCount(cfg, 'multiplierBloodCharges') ?? bloodMax);
+  const spec = POE1_BLOOD_CHARGES_CONFIG_SPEC;
+  const bloodMax = Math.max(0, spec.max + db.sum('BASE', 'BloodChargesMax'));
+  const blood = spec.resolve(cfg, { maxOverride: bloodMax }).value;
   db.setMultiplier('BloodCharge', blood);
   db.setStat('BloodChargesMax', bloodMax);
 }
@@ -1033,12 +1032,11 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   }
   if (build.game === 'poe2') {
     const treeVersion = build.tree?.treeVersion;
-    if (isPoe2FesteringWoundsTreeSupported(treeVersion)) {
-      const rawCandidate = cfg.festeringWoundsStacks !== undefined
-        ? normalizeFesteringWoundsStacks(cfg.festeringWoundsStacks)
-        : getRawFesteringWoundsStacks(cfg.rawInputs) ??
-          auraEnemyDb.getEvalContext().multipliers.FesteringWounds ??
-          db.getEvalContext().multipliers.FesteringWounds;
+    const wounds = FESTERING_WOUNDS_CONFIG_SPEC.resolve(cfg, { game: build.game, treeVersion });
+    if (wounds.state !== 'unsupported') {
+      const rawCandidate = wounds.state === 'absent' || (wounds.state === 'invalid' && wounds.sourceKey !== FESTERING_WOUNDS_CONFIG_SPEC.typedField)
+        ? auraEnemyDb.getEvalContext().multipliers.FesteringWounds ?? db.getEvalContext().multipliers.FesteringWounds
+        : wounds.value;
       const appliedStacks = applyPoe2FesteringWoundsToEnemyDb(auraEnemyDb, rawCandidate, treeVersion);
       if (rawCandidate !== undefined) db.setMultiplier('FesteringWounds', appliedStacks);
     } else {

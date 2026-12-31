@@ -26,6 +26,7 @@ import {
   toSimplifiedZh,
 } from '@webpob/i18n';
 import {
+  CONFIG_NUMERIC_FIELDS,
   KeywordFlag,
   ModFlag,
   POE1_NESTED_EXPANSION_SOCKET_IDS,
@@ -68,7 +69,6 @@ import {
   getRuleset,
   getTreeForGame,
   hasOfficialPoe2SpectresLoaded,
-  normalizeTreeVersion,
   resolveCanonicalPassiveNodeId,
   getSelectedPassiveVariantEffect,
   inferPassiveVariantEffects,
@@ -531,31 +531,7 @@ function appendPartyMods(lines: string[], mods: readonly Mod[]): void {
   lines.push('    </ImportedBuffs>', '  </Party>');
 }
 
-const FESTERING_WOUNDS_RAW_ALIASES = [
-  'multiplierFesteringWounds',
-  'multiplierFesteringWoundStackCount',
-  'multiplierFesteringWoundStack',
-] as const;
-
-function supportsFesteringWounds(game: GameId, treeVersion?: string): boolean {
-  return game === 'poe2' && !/^0_/.test(normalizeTreeVersion(treeVersion ?? ''));
-}
-
-function normalizeFesteringWoundsStacks(value: unknown): number | undefined {
-  if (typeof value !== 'number' && (typeof value !== 'string' || value.trim() === '')) return undefined;
-  const stacks = Number(value);
-  return Number.isFinite(stacks) ? Math.max(0, Math.min(20, Math.trunc(stacks))) : undefined;
-}
-
-function getEffectiveFesteringWoundsStacks(cfg: Pick<BuildConfig, 'festeringWoundsStacks' | 'rawInputs'>): number {
-  if (cfg.festeringWoundsStacks !== undefined) return normalizeFesteringWoundsStacks(cfg.festeringWoundsStacks) ?? 0;
-  for (const key of FESTERING_WOUNDS_RAW_ALIASES) {
-    const stacks = normalizeFesteringWoundsStacks(cfg.rawInputs?.[key]);
-    if (stacks !== undefined) return stacks;
-  }
-  return 0;
-}
-
+const NUMERIC_CONFIG_KEYS = new Set(CONFIG_NUMERIC_FIELDS.flatMap(spec => spec.rawAliases));
 const POE2_COUNT_PLACEHOLDERS = ['demonFormStacks', 'multiplierSacrificialFlame'] as const;
 const POE2_RAW_COUNT_INPUTS = new Set<string>([
   ...POE2_COUNT_PLACEHOLDERS,
@@ -1341,7 +1317,7 @@ export function buildToPobXml(build: Build): string {
     'conditionEnemyTaunted',
     'multiplierWitheredStackCount',
     'witheredStacksFromYou',
-    ...FESTERING_WOUNDS_RAW_ALIASES,
+    ...NUMERIC_CONFIG_KEYS,
     'conditionEnemyFireExposure',
     'conditionEnemyColdExposure',
     'conditionEnemyLightningExposure',
@@ -1449,9 +1425,9 @@ export function buildToPobXml(build: Build): string {
   }
   if (cfg.witheredStacks) setNum('multiplierWitheredStackCount', cfg.witheredStacks);
   if (typeof cfg.witheredStacksFromYou === 'number') setNum('witheredStacksFromYou', cfg.witheredStacksFromYou);
-  if (supportsFesteringWounds(build.game, build.tree?.treeVersion)) {
-    const stacks = getEffectiveFesteringWoundsStacks(cfg);
-    if (stacks > 0) setNum(FESTERING_WOUNDS_RAW_ALIASES[0], stacks);
+  for (const spec of CONFIG_NUMERIC_FIELDS) {
+    const input = spec.serializeXmlValue(cfg, { game: build.game, treeVersion: build.tree?.treeVersion });
+    if (input) setNum(input.key, input.value);
   }
   if (cfg.enemyFireExposure) setBool('conditionEnemyFireExposure', true);
   if (cfg.enemyColdExposure) setBool('conditionEnemyColdExposure', true);
@@ -3196,7 +3172,7 @@ export function xmlToBuild(xml: string): Build {
           rawInputs.buffAdrenaline = true;
         }
       } else if (attrs.number !== undefined) {
-        const parsedNum = Number(attrs.number);
+        const parsedNum = NUMERIC_CONFIG_KEYS.has(key) && !attrs.number.trim() ? NaN : Number(attrs.number);
         if (Number.isFinite(parsedNum)) {
           if (key === 'conditionStationary') {
             // PoB 1 ConfigOptions.lua:158-170: numeric conditionStationary sets both StationarySeconds & Condition:Stationary
@@ -3434,11 +3410,21 @@ export function xmlToBuild(xml: string): Build {
     }
     if (config.reservedNightguard !== undefined) delete rawInputs.reservedDarkness;
   }
-  if (supportsFesteringWounds(game, activeTreeSpec.treeVersion)) {
-    const stacks = getEffectiveFesteringWoundsStacks({ rawInputs });
-    if (stacks > 0) config.festeringWoundsStacks = stacks;
+  // Consume all aliases once, then restore only canonical inputs supported by this build.
+  const numericInputs: NonNullable<BuildConfig['rawInputs']> = {};
+  for (const key of NUMERIC_CONFIG_KEYS) {
+    if (rawInputs[key] === undefined) continue;
+    numericInputs[key] = rawInputs[key];
+    delete rawInputs[key];
   }
-  for (const key of FESTERING_WOUNDS_RAW_ALIASES) delete rawInputs[key];
+  for (const spec of CONFIG_NUMERIC_FIELDS) {
+    const context = { game, treeVersion: activeTreeSpec.treeVersion };
+    const value = spec.storedValue({ rawInputs: numericInputs }, context);
+    if (value === undefined) continue;
+    const patch = spec.writeEdit(config, value, context);
+    if (patch.rawInputs) Object.assign(rawInputs, patch.rawInputs);
+    else Object.assign(config, patch);
+  }
   const customModifierBlocks = extractCustomModifierBlocks(activeConfigXml);
   const customModParts: string[] = [];
   for (const part of collectedCustomModInputs) {

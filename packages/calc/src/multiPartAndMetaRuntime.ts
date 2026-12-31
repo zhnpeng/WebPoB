@@ -2,6 +2,8 @@ import { explosiveConcoctionParts } from './poe2/acidicConcoction.js';
 import { damageRestrictionFlags } from './poe2/poe2V027Track3Mods.js';
 import { applyPoe2PartTiming } from './poe2/skillPartTiming.js';
 import {
+  derivePoe2TrinityStacksFromRaw,
+  POE2_TRINITY_RESONANCE_CONFIG_SPEC,
   getWeaponSetForSlot,
   isShieldItemType, SHIELD_ITEM_TYPES,
   isPoe2SquireGem,
@@ -1924,31 +1926,16 @@ export function evaluatePersistentBuffAndStanceSkills(
               : (POE2_TRINITY_PER_30[Math.min(40, Math.max(1, level)) - 1] ?? 6);
 
           const ctx = playerDb.getEvalContext();
-          const hasExplicitResonance =
-            ctx.multipliers.ResonanceCount !== undefined || ctx.stats.ResonanceCount !== undefined;
-          const rawResonance = ctx.multipliers.ResonanceCount ?? ctx.stats.ResonanceCount ?? 0;
-          // Handle both conventions cleanly:
-          // - Direct callers / unit tests omitting ResonanceCount default to max 300 (10 stacks)
-          // - `engine.ts` passes explicit `0` when PoE 2 `configResonanceCount` is unset (PoB 2 ConfigOptions.lua:689),
-          //   pre-divided stacks `1..10`, or raw resonance `11..300`
-          let resonanceStacks: number;
+          const spec = POE2_TRINITY_RESONANCE_CONFIG_SPEC;
           let effectiveResonance: number;
           if ((ctx.stats.HasExplicitRawResonance ?? 0) > 0) {
-            effectiveResonance = Math.max(0, Math.min(300, Math.floor(ctx.stats.RawResonanceCount ?? 0)));
-            resonanceStacks = Math.min(10, Math.floor(effectiveResonance / 30));
-          } else if (!hasExplicitResonance) {
-            resonanceStacks = 10;
-            effectiveResonance = 300;
-          } else if (rawResonance <= 0) {
-            resonanceStacks = 0;
-            effectiveResonance = 0;
-          } else if (rawResonance <= 10) {
-            resonanceStacks = Math.floor(rawResonance);
-            effectiveResonance = resonanceStacks * 30;
+            effectiveResonance = spec.parseValue(ctx.stats.RawResonanceCount) ?? spec.defaultValue;
           } else {
-            effectiveResonance = Math.min(300, rawResonance);
-            resonanceStacks = Math.min(10, Math.floor(effectiveResonance / 30));
+            // Legacy direct callers supplied 1–10 stacks, larger raw values, or nothing for full resonance.
+            const legacy = ctx.multipliers.ResonanceCount ?? ctx.stats.ResonanceCount ?? spec.max;
+            effectiveResonance = spec.parseValue(legacy <= 10 ? Math.floor(legacy) * 30 : legacy) ?? spec.defaultValue;
           }
+          const resonanceStacks = derivePoe2TrinityStacksFromRaw(effectiveResonance);
 
           const eleMorePct = resonanceStacks * per30;
           if (eleMorePct > 0) {

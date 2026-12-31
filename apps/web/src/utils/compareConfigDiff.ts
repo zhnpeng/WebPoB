@@ -1,12 +1,12 @@
+import {
+  CONFIG_NUMERIC_FIELDS, FESTERING_WOUNDS_CONFIG_SPEC as wounds, POE1_BLOOD_CHARGES_CONFIG_SPEC as blood,
+} from "@webpob/core";
 import type { BuildConfig, GameId, Locale, Mod, ModTag } from "@webpob/core";
 import { createDefaultConfig } from "@webpob/data";
 import { localizeStatLine, uiText } from "@webpob/i18n";
 import { formatPartyModSummary, stripPoEMarkup } from "./alliesWorkspace";
 import { semanticJson } from "./buildExperience";
-import {
-  configOptions, FESTERING_WOUNDS_RAW_ALIASES, getEffectiveFesteringWoundsStacks, poe2ConfigCounts,
-  readConfigCount, supportsFesteringWounds,
-} from "./configRelevance";
+import { configOptions, poe2ConfigCounts, readConfigCount } from "./configRelevance";
 
 export interface ConfigDiffRow {
   id: string;
@@ -36,7 +36,7 @@ const fields: Record<Field, Descriptor> = {
   enemyChilled: ["debuffs", "敌人冰缓", "Chilled", "敵人冰緩"],
   witheredStacks: ["debuffs", "凋零层数", "Withered stacks", "凋零層數"],
   witheredStacksFromYou: ["debuffs", "你施加的凋零层数", "Withered stacks from you", "你施加的凋零層數", "poe2"],
-  festeringWoundsStacks: ["debuffs", "敌人溃烂伤口层数", "Enemy Festering Wounds stacks", "敵人潰爛傷口層數", "poe2"],
+  [wounds.typedField]: ["debuffs", wounds.labels.zhCn, wounds.labels.en, wounds.labels.zhTw, wounds.game],
   enemyIntimidated: ["debuffs", "敌人被恐吓", "Intimidated", "敵人被威嚇"],
   enemyUnnerved: ["debuffs", "敌人被胆怯", "Unnerved", "敵人被膽怯"],
   enemyFireExposure: ["debuffs", "火焰曝露", "Fire exposure", "火焰曝曬"],
@@ -94,12 +94,13 @@ const rawAliases = new Map<string, Field>([
   ["overrideEnduranceCharges", "enduranceCharges"], ["reservedDarkness", "reservedNightguard"],
   ["conditionEnemyShocked", "enemyShocked"], ["conditionEnemyChilled", "enemyChilled"],
   ["multiplierWitheredStackCount", "witheredStacks"], ["conditionFortified", "fortified"],
-  ...FESTERING_WOUNDS_RAW_ALIASES.map(key => [key, "festeringWoundsStacks"] as const),
+  ...wounds.rawAliases.map(key => [key, wounds.typedField] as const),
   ["buffOnslaught", "onslaught"], ["conditionEnemyIntimidated", "enemyIntimidated"],
   ["conditionEnemyUnnerved", "enemyUnnerved"], ["conditionEnemyBlinded", "enemyBlinded"],
   ["conditionEnemyTaunted", "enemyTaunted"], ["multiplierRage", "rage"],
 ]);
 const rawLabels = new Map<string, [string, string, string]>([
+  [blood.enabledKey, ["使用赤炼球", "Use blood charges", "使用血腥球"]],
   ["conditionStationary", ["静止不动", "Stationary", "靜止不動"]],
   ["conditionEnemyIgnited", ["敌人被点燃", "Enemy ignited", "敵人被點燃"]],
   ["conditionEnemyBleeding", ["敌人流血", "Enemy bleeding", "敵人流血"]],
@@ -165,6 +166,7 @@ function eligible(key: string, game: GameId) {
   const only = Object.hasOwn(fields, canonical) ? fields[canonical as Field][4] : undefined;
   if (only) return only === game;
   if (/^(?:__)?quest|^override(?:Power|Frenzy|Endurance)Charges$/.test(key)) return game === "poe2";
+  if (key === blood.enabledKey || blood.rawAliases.some(alias => alias === key)) return game === blood.game;
   if (key === "bandit") return game === "poe1";
   return true;
 }
@@ -215,6 +217,7 @@ function validPartyMod(mod: unknown): mod is Mod {
       (condition.neg === undefined || typeof condition.neg === "boolean") &&
       (condition.threshold === undefined || Number.isFinite(condition.threshold)))) &&
     (tags === undefined || (Array.isArray(tags) && tags.every(validTag))) &&
+    (mod.sourceId === undefined || typeof mod.sourceId === "string") &&
     (mod.omniDiv === undefined || mod.omniDiv === 2 || mod.omniDiv === 3) &&
     (mod.omniGroupId === undefined || Number.isFinite(mod.omniGroupId)) &&
     (mod.sourceNodeId === undefined || Number.isFinite(mod.sourceNodeId));
@@ -236,7 +239,7 @@ export function isValidConfigForCopy(config: unknown): config is BuildConfig {
     if (key === "importedPartyMods") return Array.isArray(value);
     if (key === "customMods") return typeof value === "string";
     // Stack resolution treats non-finite numeric overrides as zero.
-    if (key === "festeringWoundsStacks") return typeof value === "number";
+    if (key === wounds.typedField) return typeof value === "number";
     // Imported spellings are display aliases only. Typed config must retain canonical IDs.
     if (Object.hasOwn(configOptions, key)) return typeof value === "string" && option(key, value)?.[0] === value;
     return numericOptions.has(key) || typeof required[key] === "number"
@@ -253,28 +256,20 @@ export function buildSafeReferenceConfigPatch(
   const patch = createDefaultConfig();
   for (const key of Object.keys(fields) as Field[]) {
     if (!eligible(key, game) || key === "importedPartyMods") continue;
-    if (key === "festeringWoundsStacks") {
-      const hasFestering = Object.hasOwn(referenceConfig, key) || Object.hasOwn(currentConfig, key) ||
-        FESTERING_WOUNDS_RAW_ALIASES.some(alias =>
-          Object.hasOwn(referenceConfig.rawInputs ?? {}, alias) || Object.hasOwn(currentConfig.rawInputs ?? {}, alias));
-      if (hasFestering) {
-        const refStacks = supportsFesteringWounds(game, context?.currentTreeVersion) &&
-          supportsFesteringWounds(context?.referenceGame ?? game, context?.referenceTreeVersion)
-          ? getEffectiveFesteringWoundsStacks(referenceConfig)
-          : 0;
-        patch.festeringWoundsStacks = refStacks > 0 ? refStacks : undefined;
-      }
-      continue;
-    }
+    if (key === wounds.typedField) continue;
     if (Object.hasOwn(referenceConfig, key) || Object.hasOwn(currentConfig, key))
       Object.assign(patch, { [key]: referenceConfig[key] });
   }
   if (currentConfig.rawInputs || referenceConfig.rawInputs) {
-    const cleanedRaw = safeRawInputs(referenceConfig.rawInputs, game);
-    if (cleanedRaw) {
-      for (const key of FESTERING_WOUNDS_RAW_ALIASES) delete cleanedRaw[key];
-    }
-    patch.rawInputs = cleanedRaw;
+    patch.rawInputs = safeRawInputs(referenceConfig.rawInputs, game);
+  }
+  const source = { game: context?.referenceGame ?? game, treeVersion: context?.referenceTreeVersion };
+  const target = { game, treeVersion: context?.currentTreeVersion };
+  for (const spec of CONFIG_NUMERIC_FIELDS) {
+    if (spec.game !== game) continue;
+    const hasTyped = spec.typedField && (Object.hasOwn(referenceConfig, spec.typedField) || Object.hasOwn(currentConfig, spec.typedField));
+    if (!hasTyped && !spec.rawAliases.some(key => Object.hasOwn(patch.rawInputs ?? {}, key))) continue;
+    Object.assign(patch, spec.writeEdit(patch, spec.storedValue(referenceConfig, source), target));
   }
   if (currentConfig.importedPartyMods || referenceConfig.importedPartyMods)
     patch.importedPartyMods = structuredClone(safePartyMods(referenceConfig.importedPartyMods, game));
@@ -358,23 +353,30 @@ export function diffBuildConfigs(
     const label = uiText(locale, cn, en, tw);
     if (key === "importedPartyMods")
       add(key, key, category, label, safePartyMods(currentConfig[key], game), safePartyMods(referenceConfig[key], game));
-    else if (key === "festeringWoundsStacks") {
-      const currentSupported = supportsFesteringWounds(game, context?.currentTreeVersion);
-      const referenceSupported = supportsFesteringWounds(context?.referenceGame ?? game, context?.referenceTreeVersion);
-      if (!currentSupported && !referenceSupported) continue;
-      const currentStacks = currentSupported ? getEffectiveFesteringWoundsStacks(currentConfig) : 0;
-      const referenceStacks = referenceSupported
-        ? getEffectiveFesteringWoundsStacks({
-          festeringWoundsStacks: referenceConfig.festeringWoundsStacks,
-          rawInputs: record(referenceConfig.rawInputs) ? referenceConfig.rawInputs : undefined,
-        }) : 0;
-      add(key, key, category, label, currentStacks, referenceStacks);
+    else if (key === wounds.typedField) {
+      const current = wounds.resolve(currentConfig, { game, treeVersion: context?.currentTreeVersion });
+      const reference = wounds.resolve({
+        festeringWoundsStacks: referenceConfig.festeringWoundsStacks,
+        rawInputs: record(referenceConfig.rawInputs) ? referenceConfig.rawInputs : undefined,
+      }, { game: context?.referenceGame ?? game, treeVersion: context?.referenceTreeVersion });
+      if (current.state === "unsupported" && reference.state === "unsupported") continue;
+      add(key, key, category, label, current.value, reference.value);
     } else add(key, key, category, label, currentConfig[key], referenceConfig[key] as Value);
   }
 
   const current = safeRawInputs(currentConfig.rawInputs, game) ?? {};
   const reference = safeRawInputs(referenceConfig.rawInputs, game) ?? {};
   const keys = new Set([...Object.keys(current), ...Object.keys(reference)]);
+  for (const spec of CONFIG_NUMERIC_FIELDS) {
+    if (spec.game !== game || spec.typedField) continue;
+    if (!spec.rawAliases.some(key => keys.has(key))) continue;
+    for (const alias of spec.rawAliases) keys.delete(alias);
+    // Compare configured overrides. A charge cap can depend on skills outside this config.
+    const a = spec.storedValue({ rawInputs: current }) ?? spec.defaultValue;
+    const b = spec.storedValue({ rawInputs: reference }, { game: context?.referenceGame ?? game }) ?? spec.defaultValue;
+    const { canonicalRawKey: key, labels } = spec;
+    if (a !== b) add(`rawInputs.${key}`, key, "buffs", uiText(locale, labels.zhCn, labels.en, labels.zhTw), a, b);
+  }
   let unknown = 0;
   for (const key of [...keys].sort()) {
     const a = Object.hasOwn(current, key) ? current[key] : undefined;
@@ -391,7 +393,7 @@ export function diffBuildConfigs(
       continue;
     }
     const canonical = rawAliases.get(key) ?? key;
-    if (canonical === "festeringWoundsStacks") continue;
+    if (canonical === wounds.typedField) continue;
     const field = Object.hasOwn(fields, canonical) ? fields[canonical as Field] : undefined;
     const known = rawLabels.get(key);
     const title = field ? uiText(locale, field[1], field[2], field[3])

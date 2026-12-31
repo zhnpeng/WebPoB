@@ -10,6 +10,10 @@ import { collectSetupTree } from './setupTreeCollection.js';
  */
 import {
   DAMAGE_TYPES,
+  derivePoe2TrinityStacksFromRaw,
+  FESTERING_WOUNDS_CONFIG_SPEC,
+  POE1_TRINITY_RESONANCE_CONFIG_SPEC,
+  POE2_TRINITY_RESONANCE_CONFIG_SPEC,
   findBossSkillPreset,
   getBaseWeaponSlotName,
   isSlotActiveForWeaponSet,
@@ -49,9 +53,6 @@ import {
 import { computePoe2BlasphemyCurseMultiplier } from './offenceUpgrade.js';
 import { injectCompiledGemMods } from './skillActorRuntime.js';
 import { canSupportActiveSkill } from './supportCompatibility.js';
-import {
-  FESTERING_WOUNDS_RAW_KEYS, getRawFesteringWoundsStacks, isPoe2FesteringWoundsTreeSupported, normalizeFesteringWoundsStacks,
-} from './poe2/festeringWoundsPoe2.js';
 import { spiritSkillAvailability } from './poe2/spiritReservation.js';
 import { evaluateTimelessJewels, resolvePoe2ItemLocalRuneLines } from './timelessAndTattooRuntime.js';
 import {
@@ -450,6 +451,20 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
   if (db.sum('BASE', 'FewerEnemiesToBeSurrounded') >= 5) {
     db.setCondition('Surrounded', true);
   }
+  const trinity = build.game === 'poe2' ? POE2_TRINITY_RESONANCE_CONFIG_SPEC : POE1_TRINITY_RESONANCE_CONFIG_SPEC;
+  function applyTrinityResonance() {
+    const raw = trinity.resolve(cfg).value;
+    const count = build.game === 'poe2' ? derivePoe2TrinityStacksFromRaw(raw) : raw;
+    if (build.game === 'poe2') {
+      db.setStat('HasExplicitRawResonance', 1);
+      db.setStat('RawResonanceCount', raw);
+      db.setStat('TrinityResonanceStacks', count);
+      db.setCondition('MultiplierThreshold:ResonanceCount:250', raw >= 250);
+    }
+    // Compiled PoE 2 tags already strip the divisor of 30, so this multiplier counts stacks.
+    db.setMultiplier('ResonanceCount', count);
+    db.setStat('ResonanceCount', count);
+  }
   if (cfg.rawInputs) {
     const rawInputs = cfg.rawInputs;
     let risingTempestCount = 0;
@@ -466,12 +481,14 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
         db.setStat(variant, count);
       }
     }
-    if (build.game === 'poe2' && isPoe2FesteringWoundsTreeSupported(build.tree?.treeVersion)) {
-      const rawStacks = getRawFesteringWoundsStacks(cfg.rawInputs);
-      if (rawStacks !== undefined) db.setMultiplier('FesteringWounds', normalizeFesteringWoundsStacks(rawStacks));
-    }
+    const wounds = FESTERING_WOUNDS_CONFIG_SPEC.resolve(cfg, { game: build.game, treeVersion: build.tree?.treeVersion });
+    if (wounds.state === 'valid' || wounds.state === 'explicit_zero') db.setMultiplier('FesteringWounds', wounds.value);
     for (const [rawKey, rawVal] of Object.entries(rawInputs)) {
-      if (FESTERING_WOUNDS_RAW_KEYS.some(key => key === rawKey)) continue;
+      if (FESTERING_WOUNDS_CONFIG_SPEC.rawAliases.some(key => key === rawKey)) continue;
+      if (rawKey === trinity.canonicalRawKey) {
+        applyTrinityResonance();
+        continue;
+      }
       if (typeof rawVal === 'boolean') {
         if (rawKey.startsWith('conditionEnemy') && rawKey.length > 'conditionEnemy'.length) {
           const enemyVar = rawKey.slice('conditionEnemy'.length);
@@ -760,18 +777,6 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
           db.setMultiplier('Intensity', rawVal);
         } else if (rawKey === 'overrideCruelty') {
           db.setMultiplier('Cruelty', Math.min(40, Math.max(0, rawVal)));
-        } else if (rawKey === 'configResonanceCount') {
-          const effRes =
-            build.game === 'poe2'
-              ? Math.floor(Math.max(0, Math.min(300, Number.isFinite(rawVal) ? rawVal : 0)) / 30)
-              : Math.max(0, Math.min(50, rawVal));
-          if (build.game === 'poe2') {
-            db.setStat('HasExplicitRawResonance', 1);
-            db.setStat('RawResonanceCount', Math.max(0, Math.min(300, Number.isFinite(rawVal) ? rawVal : 0)));
-            db.setCondition('MultiplierThreshold:ResonanceCount:250', Number.isFinite(rawVal) && rawVal >= 250);
-          }
-          db.setMultiplier('ResonanceCount', effRes);
-          db.setStat('ResonanceCount', effRes);
         } else if (rawKey === 'configUnholyResonanceCount') {
           const effURes = Math.max(0, Math.min(50, rawVal));
           db.setMultiplier('UnholyResonanceCount', effURes);
@@ -874,19 +879,7 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
         db.setMultiplier('ScavengedPlatingStack', spStacks);
         db.setMultiplier('ScavengedPlatingStacks', spStacks);
       } else if (gn === 'trinity') {
-        const defaultRes = build.game === 'poe2' ? 0 : 50;
-        const rawRes = Number(cfg.rawInputs?.configResonanceCount ?? defaultRes);
-        const effRes =
-          build.game === 'poe2'
-            ? Math.floor(Math.max(0, Math.min(300, Number.isFinite(rawRes) ? rawRes : 0)) / 30)
-            : Math.max(0, Math.min(50, Number.isFinite(rawRes) ? rawRes : defaultRes));
-        if (build.game === 'poe2') {
-          db.setStat('HasExplicitRawResonance', 1);
-          db.setStat('RawResonanceCount', Math.max(0, Math.min(300, Number.isFinite(rawRes) ? rawRes : 0)));
-          db.setCondition('MultiplierThreshold:ResonanceCount:250', Number.isFinite(rawRes) && rawRes >= 250);
-        }
-        db.setMultiplier('ResonanceCount', effRes);
-        db.setStat('ResonanceCount', effRes);
+        applyTrinityResonance();
       } else if (gn === 'demon form' && build.game === 'poe2' && cfg.rawInputs?.inDemonForm !== false) {
         db.setCondition('DemonForm', true);
         db.setCondition('Shapeshifted', true);
