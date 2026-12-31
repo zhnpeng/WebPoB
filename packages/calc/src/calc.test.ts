@@ -334,10 +334,10 @@ describe('@webpob/calc', () => {
 
     expect(enOut.offence.critChance).toBeGreaterThan(baseOut.offence.critChance);
     expect(zhOut.offence.critChance).toBe(enOut.offence.critChance);
-    expect(parseModLine('Hits have +1.5% to Critical Strike Chance', 'Test')).toEqual([
+    expect(parseModLine('Hits have +1.5% to Critical Strike Chance', 'Test', { game: 'poe1' })).toEqual([
       expect.objectContaining({ name: 'BaseCritChance', type: 'BASE', value: 1.5 }),
     ]);
-    expect(parseModLine('+1.5% to Critical Strike Chance', 'Test')).toEqual([
+    expect(parseModLine('+1.5% to Critical Strike Chance', 'Test', { game: 'poe1' })).toEqual([
       expect.objectContaining({ name: 'BaseCritChance', type: 'BASE', value: 1.5 }),
     ]);
   });
@@ -425,7 +425,7 @@ describe('@webpob/calc', () => {
       expect(normalizeStatLineToEn(zh)).toBe(en);
       expect(localizeStatLine(en, 'zh-CN')).toBe(officialZh);
     }
-    const maxCharges = parseModLine('最大暴击球数量 +1', 'Test');
+    const maxCharges = parseModLine('最大暴击球数量 +1', 'Test', { game: 'poe1' });
     expect(maxCharges).toEqual([
       expect.objectContaining({ name: 'MaxPowerCharges', type: 'BASE', value: 1 }),
     ]);
@@ -498,7 +498,7 @@ describe('@webpob/calc', () => {
     expect(enOut.offence.damageByType.Lightning.average).toBeGreaterThan(
       baseOut.offence.damageByType.Lightning.average,
     );
-    expect(parseModLine('50% increased Effect of your Curses', 'Test')).toEqual([
+    expect(parseModLine('50% increased Effect of your Curses', 'Test', { game: 'poe1' })).toEqual([
       expect.objectContaining({ name: 'CurseEffect', type: 'INC', value: 50 }),
     ]);
   });
@@ -576,10 +576,10 @@ describe('@webpob/calc', () => {
       expect(normalizeStatLineToEn(zh)).toBe(en);
       expect(localizeStatLine(en, 'zh-CN')).toBe(officialZh);
     }
-    expect(parseModLine('40% of Lightning Damage Converted to Cold Damage', 'Test')).toEqual([
+    expect(parseModLine('40% of Lightning Damage Converted to Cold Damage', 'Test', { game: 'poe1' })).toEqual([
       expect.objectContaining({ name: 'LightningDamageConvertToCold', type: 'BASE', value: 40 }),
     ]);
-    expect(parseModLine('30% of Fire Damage Converted to Chaos Damage', 'Test')).toEqual([
+    expect(parseModLine('30% of Fire Damage Converted to Chaos Damage', 'Test', { game: 'poe1' })).toEqual([
       expect.objectContaining({ name: 'FireDamageConvertToChaos', type: 'BASE', value: 30 }),
     ]);
   });
@@ -616,10 +616,10 @@ describe('@webpob/calc', () => {
     expect(chargeOut.offence.critMultiplier).toBe(sixChargeBase.offence.critMultiplier + 60);
     expect(zhChargeOut.offence.totalDps).toBe(chargeOut.offence.totalDps);
     expect(zhChargeOut.offence.critMultiplier).toBe(chargeOut.offence.critMultiplier);
-    expect(parseModLine('25% increased Spell Damage per Power Charge', 'Test')).toEqual([
+    expect(parseModLine('25% increased Spell Damage per Power Charge', 'Test', { game: 'poe1' })).toEqual([
       expect.objectContaining({ name: 'DamagePerPowerCharge', type: 'BASE', value: 25, flags: 2 }),
     ]);
-    expect(parseModLine('8% increased Attack Speed per Frenzy Charge', 'Test')).toEqual([
+    expect(parseModLine('8% increased Attack Speed per Frenzy Charge', 'Test', { game: 'poe1' })).toEqual([
       expect.objectContaining({ name: 'SpeedPerFrenzyCharge', type: 'BASE', value: 8, flags: 1 }),
     ]);
   });
@@ -645,7 +645,7 @@ describe('@webpob/calc', () => {
     expect(attrOut.offence.totalDps).toBeGreaterThan(baseOut.offence.totalDps);
     expect(attrOut.offence.totalDps).toBe(flatEquivalent.offence.totalDps);
     expect(zhAttrOut.offence.totalDps).toBe(attrOut.offence.totalDps);
-    expect(parseModLine('1% increased Spell Damage per 10 Intelligence', 'Test')).toEqual([
+    expect(parseModLine('1% increased Spell Damage per 10 Intelligence', 'Test', { game: 'poe1' })).toEqual([
       expect.objectContaining({
         name: 'DamagePerAttr:Intelligence:spell',
         type: 'BASE',
@@ -683,7 +683,7 @@ describe('@webpob/calc', () => {
       1,
     );
 
-    expect(parseModLine('+8% additional Physical Damage Reduction', 'Test')).toEqual([
+    expect(parseModLine('+8% additional Physical Damage Reduction', 'Test', { game: 'poe1' })).toEqual([
       expect.objectContaining({ name: 'PhysDamageReduction', type: 'BASE', value: 8 }),
     ]);
   });
@@ -719,7 +719,7 @@ describe('@webpob/calc', () => {
     const rawEs = esLeechOut.offence.hitDps * 0.01;
     const esCap = esLeechOut.defence.energyShield * 0.1;
     expect(esLeechOut.defence.esLeechRate).toBe(Math.round(Math.min(rawEs, esCap)));
-    expect(parseModLine('1% of Damage Leeched as Life', 'Test')).toEqual([
+    expect(parseModLine('1% of Damage Leeched as Life', 'Test', { game: 'poe1' })).toEqual([
       expect.objectContaining({ name: 'LifeLeech', type: 'BASE', value: 1 }),
     ]);
   });
@@ -797,7 +797,7 @@ describe('@webpob/calc', () => {
       },
     });
     expect(tauntOut.offence.hitDps).toBeGreaterThan(baseOut.offence.hitDps);
-    expect(parseModLine('15% increased Evasion Rating and Armour', 'Test')).toEqual([
+    expect(parseModLine('15% increased Evasion Rating and Armour', 'Test', { game: 'poe1' })).toEqual([
       expect.objectContaining({ name: 'Armour', type: 'INC', value: 15 }),
       expect.objectContaining({ name: 'Evasion', type: 'INC', value: 15 }),
     ]);

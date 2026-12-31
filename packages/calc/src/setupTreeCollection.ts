@@ -9,6 +9,7 @@ import type {
   WeaponBaseStats,
 } from '@webpob/core';
 import type { ActiveSocketedJewel } from './jewelAndTreeSetup.js';
+import { applyPoe1TribeTattooMultipliers } from './poe1/tattooAndRunegraftRuntime.js';
 import { hydratePoe1NodeOverrides } from './poe1/tattooPassivesData.js';
 import {
   type EquipmentSlotId,
@@ -67,7 +68,7 @@ import {
 } from './jewelAndTreeSetup.js';
 import { resolveItemEffectiveStats } from './localItem.js';
 import { ModDB } from './modDb.js';
-import { parseModLines } from './modParser.js';
+import { parseModLines, poe2PassiveMods } from './modParser.js';
 import { getStructuredPassiveMods } from './statMatcher.js';
 import { resolveActiveTreeReachability } from './alternateClassStart.js';
 import {
@@ -174,6 +175,30 @@ export function resolveActiveTreeNodes(build: Build, tree: PassiveTreeData): Set
     }
   }
   return activeTreeNodes;
+}
+
+function recoverPassiveMods(
+  parsed: Mod[], game: Build['game'], nodeId: number, source: string, version: string,
+): void {
+  const sameScope = (a: Mod, b: Mod) => a.name === b.name && a.type === b.type &&
+    a.flags === b.flags && a.keywordFlags === b.keywordFlags;
+  if (game !== 'poe2' || !/^1[._]0(?:$|[._])/.test(version)) {
+    // Historical tables have no condition evidence. Prefer a live grant in the same scope.
+    const legacy = getStructuredPassiveMods(game, nodeId, source, version)?.mods ?? [];
+    parsed.push(...legacy.filter(mod => !parsed.some(other => sameScope(mod, other))));
+    return;
+  }
+  const structured = poe2PassiveMods(nodeId, source, version);
+  // Subtract occurrences, not just names. A conditional grant and an unconditional
+  // grant can legitimately have the same name, value and flags on a single node.
+  const remaining = [...parsed];
+  for (const mod of structured) {
+    const index = remaining.findIndex(other => sameScope(mod, other) &&
+      other.value === mod.value && other.target === mod.target &&
+      JSON.stringify(other.tags ?? []) === JSON.stringify(mod.tags ?? []));
+    if (index < 0) parsed.push(mod);
+    else remaining.splice(index, 1);
+  }
 }
 
 function splitTreeStatLines(
@@ -372,12 +397,15 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
 
   // PoE 1 Bandit bonuses
   if (build.game === 'poe1' && build.bandit) {
+    const source = `Bandit: ${build.bandit}`;
+    const bonus = (name: string, type: 'BASE' | 'INC', value: number): Mod =>
+      ({ name, type, value, flags: 0, keywordFlags: 0, source });
     if (build.bandit === 'Alira') {
-      db.addMods(parseModLines(['+15% to all Elemental Resistances'], 'Bandit: Alira', { game: build.game }));
+      db.addMods(['FireResist', 'ColdResist', 'LightningResist'].map(name => bonus(name, 'BASE', 15)));
     } else if (build.bandit === 'Oak') {
-      db.addMods(parseModLines(['+40 to maximum Life'], 'Bandit: Oak', { game: build.game }));
+      db.addMod(bonus('Life', 'BASE', 40));
     } else if (build.bandit === 'Kraityn') {
-      db.addMods(parseModLines(['8% increased Movement Speed'], 'Bandit: Kraityn', { game: build.game }));
+      db.addMod(bonus('MovementSpeed', 'INC', 8));
     }
   }
 
@@ -641,15 +669,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     const parsedNodeMods = parseModLines(effectiveStats, nodeSource, parserOptions);
     if (!selectedVariant && !tattooOverride && !poe2ClassOpt && !chosenAttr && !replacedRadiusStats &&
         effectiveStats.some(line => parseModLines([line], nodeSource, parserOptions).length === 0)) {
-      const structured = getStructuredPassiveMods(build.game, nodeId, nodeSource, tree.version);
-      if (structured) {
-        // The structured payload lacks per-line provenance and conditions.
-        // Prefer any text-derived modifier with the same stat and scope.
-        const recovered = structured.mods.filter(mod => !parsedNodeMods.some(parsed =>
-          parsed.name === mod.name && parsed.type === mod.type &&
-          parsed.flags === mod.flags && parsed.keywordFlags === mod.keywordFlags));
-        parsedNodeMods.push(...recovered);
-      }
+      recoverPassiveMods(parsedNodeMods, build.game, nodeId, nodeSource, tree.version);
     }
     if (
       build.game === 'poe1' &&
@@ -678,7 +698,9 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     const treeMods = isRegularSmall && !replacedRadiusStats && smallPassiveMult !== 1
         ? scaleSmallPassiveMods(parsedNodeMods, smallPassiveMult)
         : parsedNodeMods;
-    db.addMods(treeMods.map(mod => ({ ...mod, sourceNodeId })));
+    const commander = build.game === 'poe1' && node.name.en === 'Commander of Darkness' && !tattooOverride;
+    db.addMods(treeMods.map(mod => ({ ...mod, sourceNodeId,
+      ...(commander && !mod.sourceId && { sourceId: 'mech:poe1.commander_of_darkness_tree' }) })));
     if (build.game === 'poe1') {
       const nodeSrc = `Tree: ${tattooOverride?.name ?? node.name.en}`;
       applyPoe1SpecialPassiveLines(effectiveStats, parsedNodeMods, nodeSrc, node.id);
@@ -783,10 +805,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
       ...parseModLines(gameAwareAnointStats, anointSource, { game: build.game }),
     ];
     if (splitAnointStats.some(line => parseModLines([line], anointSource, { game: build.game }).length === 0)) {
-      const structured = getStructuredPassiveMods(build.game, anointNode.id, anointSource, tree.version);
-      if (structured && structured.mods.length > 0) {
-        parsedAnointMods.push(...structured.mods.filter(mod => !parsedAnointMods.some(parsed => parsed.name === mod.name && parsed.type === mod.type && parsed.flags === mod.flags && parsed.keywordFlags === mod.keywordFlags)));
-      }
+      recoverPassiveMods(parsedAnointMods, build.game, anointNode.id, anointSource, tree.version);
     }
     db.addMods(parsedAnointMods.map(mod => ({ ...mod, sourceNodeId: anointNode.id })));
     if (build.game === 'poe1') {
@@ -1053,10 +1072,8 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   if (build.game === 'poe2') {
     db.setStat('Tribute', Math.floor(db.calcStat('Tribute').total));
   }
-  for (const entry of tattooEval.addedStatLines) {
-    db.addMods(parseModLines(entry.lines, entry.source, { game: build.game }));
-  }
-  if (tattooEval.addedMods.length > 0) {
+  if (build.game === 'poe1') {
+    applyPoe1TribeTattooMultipliers(db, tattooEval.counts.byTribe);
     db.addMods(tattooEval.addedMods);
   }
 

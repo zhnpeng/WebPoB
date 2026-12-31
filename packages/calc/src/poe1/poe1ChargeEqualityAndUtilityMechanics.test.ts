@@ -71,7 +71,7 @@ describe('Wave 6 Worker 4 — charge equality, utility effects and historical ch
     build.skills[0]!.gems[0]!.quality = 0;
     const playerDb = new ModDB();
     const minionDb = new ModDB();
-    playerDb.addMods(parseModLine('25% increased Effect of Offerings', 'Synthetic'));
+    playerDb.addMods(parseModLine('25% increased Effect of Offerings', 'Synthetic', { game: 'poe1' }));
     evaluateAurasAndWatchersEye({ build, playerDb, minionDb, maxMana: 1000 });
     expect(minionDb.sum('INC', 'Speed', ModFlag.Attack)).toBe(37);
     expect(playerDb.sum('INC', 'Speed', ModFlag.Attack)).toBe(0);
@@ -109,7 +109,7 @@ describe('Wave 6 Worker 4 — charge equality, utility effects and historical ch
       const db = new ModDB();
       db.setStat('ChainRemaining', 7);
       db.setEvalContext({ ...db.getEvalContext(), skillTypes: { Projectile: true } });
-      db.addMods(parseModLines(def.st, 'Synthetic'));
+      db.addMods(parseModLines(def.st, 'Synthetic', { game: 'poe1' }));
       return db.sum('INC', 'Damage', flags);
     };
     expect(evaluate('3_27', ModFlag.Hit)).toBe(105);

@@ -1,26 +1,33 @@
 /** PoE 1 Tattoo and Runegraft passive overrides and tribe scaling. */
 import { ModFlag, type Build, type Item, type Mod, type PassiveTreeData } from '@webpob/core';
-import { getJewelRadiusPx, resolveActiveSocketedJewels, scaleStatLineNumeric } from '../jewelAndTreeSetup.js';
+import { getJewelRadiusPx, resolveActiveSocketedJewels } from '../jewelAndTreeSetup.js';
+import type { ModDB } from '../modDb.js';
+import { scaleParsedMods } from '../equipmentAndFlasks.js';
 import { parseModLines } from '../modParser.js';
 import {
   getAllocatedNodesInRadius,
   mkMod,
   resolveRadiusLabelFromItem,
-  scaleStatLineDelta,
   stripPobTags,
 } from '../timelessRuntimeHelpers.js';
 import { canonicalCapitalize } from '../timelessTreeRuntime.js';
 import { hydratePoe1NodeOverrides } from './tattooPassivesData.js';
+const TRIBE_MULTIPLIERS = {
+  Arohongui: 'ArohonguiTattoo', Hinekora: 'HinekoraTattoo', Kitava: 'KitavaTattoo',
+  Ngamahu: 'NgamahuTattoo', Ramako: 'RamakoTattoo', Rongokurai: 'RongokuraiTattoo',
+  Tasalio: 'TasalioTattoo', Tawhoa: 'TawhoaTattoo', Tukohama: 'TukohamaTattoo', Valako: 'ValakoTattoo',
+} as const;
+
+export function applyPoe1TribeTattooMultipliers(
+  db: ModDB, byTribe: Readonly<Record<string, number>> | undefined,
+): void {
+  for (const [tribe, multiplier] of Object.entries(TRIBE_MULTIPLIERS)) {
+    db.setMultiplier(multiplier, byTribe?.[tribe] ?? 0);
+  }
+}
+
 const KNOWN_KARUI_TRIBES: readonly string[] = [
-  'Ramako',
-  'Hinekora',
-  'Tasalio',
-  'Tukohama',
-  'Valako',
-  'Arohongui',
-  'Rongokurai',
-  'Ngamahu',
-  'Kitava',
+  ...Object.keys(TRIBE_MULTIPLIERS),
   'Makanui',
   'Maata',
   'Tuahu',
@@ -33,7 +40,7 @@ export interface TattooTribeCounts {
 }
 
 export interface TattooAndRunegraftResult {
-  /** Synthetic stat lines (Warrior's Tale delta copies & expanded Journey Tattoo lines). */
+  /** Retained for callers sharing the Timeless result shape. Tattoo effects live in addedMods. */
   addedStatLines: Array<{ source: string; lines: string[] }>;
   /** Direct Mod objects for translated Runegraft / Tattoo modifiers. */
   addedMods: Mod[];
@@ -176,19 +183,10 @@ export function evaluateTattoosAndRunegrafts(
     const override = nodeOverrides[nodeId];
     if (!override) continue;
     const mult = 1 + pct / 100;
-    const deltaLines: string[] = [];
-    for (const rawLine of override.stats) {
-      const clean = stripPobTags(rawLine);
-      if (!clean || isPerAllocatedTattooLine(clean)) continue;
-      const delta = scaleStatLineDelta(clean, mult);
-      if (delta) deltaLines.push(delta);
-    }
-    if (deltaLines.length > 0) {
-      addedStatLines.push({
-        source: `Warrior's Tale (${jewelNodeId}): ${override.name ?? `Tattoo ${nodeId}`}`,
-        lines: deltaLines,
-      });
-    }
+    const source = `Warrior's Tale (${jewelNodeId}): ${override.name ?? `Tattoo ${nodeId}`}`;
+    const lines = override.stats.map(stripPobTags).filter(line => line && !isPerAllocatedTattooLine(line));
+    const unit = parseModLines(lines, source, { game: 'poe1' });
+    addedMods.push(...scaleParsedMods(unit, mult, 'delta').map(mod => ({ ...mod, sourceNodeId: nodeId })));
   }
 
   // 3. Journey Tattoos (`per Allocated Journey Tattoo of <Name>` / `per Allocated <Tribe> Tattoo` / `per Allocated Tattoo`)
@@ -226,11 +224,8 @@ export function evaluateTattoosAndRunegrafts(
         if (count > 0) {
           const wtBoostPct = warriorsTaleBoostPctByNode.get(nodeId)?.pct ?? 0;
           const totalScale = count * (1 + wtBoostPct / 100);
-          const expanded = scaleStatLineNumeric(baseClause, totalScale);
-          addedStatLines.push({
-            source: `${src} (${count} ${targetName})`,
-            lines: [expanded],
-          });
+          const unit = parseModLines([baseClause], `${src} (${count} ${targetName})`, { game: 'poe1' });
+          addedMods.push(...scaleParsedMods(unit, totalScale).map(mod => ({ ...mod, sourceNodeId: nodeId })));
         }
         continue;
       }
@@ -248,11 +243,8 @@ export function evaluateTattoosAndRunegrafts(
         if (count > 0) {
           const wtBoostPct = warriorsTaleBoostPctByNode.get(nodeId)?.pct ?? 0;
           const totalScale = count * (1 + wtBoostPct / 100);
-          const expanded = scaleStatLineNumeric(baseClause, totalScale);
-          addedStatLines.push({
-            source: `${src} (${count} ${canonicalTribe ?? 'Total'} Tattoos)`,
-            lines: [expanded],
-          });
+          const unit = parseModLines([baseClause], `${src} (${count} ${canonicalTribe ?? 'Total'} Tattoos)`, { game: 'poe1' });
+          addedMods.push(...scaleParsedMods(unit, totalScale).map(mod => ({ ...mod, sourceNodeId: nodeId })));
         }
         continue;
       }
@@ -277,7 +269,7 @@ export function evaluateTattoosAndRunegrafts(
           mAttrPct[2]!.toLowerCase() === 'reduced'
             ? -Number(mAttrPct[1])
             : Number(mAttrPct[1]);
-        const alreadyNative = skipNative && parseModLines([line], src).length > 0;
+        const alreadyNative = skipNative && parseModLines([line], src, { game: 'poe1' }).length > 0;
         if (!alreadyNative) {
           addedMods.push(
             { ...mkMod('Str', 'INC', val, src), omniDiv: 3 },
@@ -294,7 +286,7 @@ export function evaluateTattoosAndRunegrafts(
         /^(\d+)% (increased|reduced) (?:Global )?Defences$/i,
       );
       if (mGlobalDef) {
-        const alreadyNative = skipNative && parseModLines([line], src).length > 0;
+        const alreadyNative = skipNative && parseModLines([line], src, { game: 'poe1' }).length > 0;
         if (!alreadyNative) {
           const val =
             mGlobalDef[2]!.toLowerCase() === 'reduced'
@@ -316,7 +308,7 @@ export function evaluateTattoosAndRunegrafts(
         /^(\d+)% (increased|reduced) (Mana |Life |Spirit )?Reservation Efficiency(?: of Skills)?$/i,
       );
       if (mResEff) {
-        const alreadyNative = skipNative && parseModLines([line], src).length > 0;
+        const alreadyNative = skipNative && parseModLines([line], src, { game: 'poe1' }).length > 0;
         if (!alreadyNative) {
           const val =
             mResEff[2]!.toLowerCase() === 'reduced'
@@ -352,7 +344,7 @@ export function evaluateTattoosAndRunegrafts(
         // Runegraft of the Sinistral: "10% more Attack speed with Offhand" (PoB 1 Speed MORE 10, ModFlag.Attack, OffHandAttack)
         const mOffhandSpeed = line.match(/^(\d+)% more Attack speed with Offhand$/i);
         if (mOffhandSpeed) {
-          const alreadyNative = skipNative && parseModLines([line], src).length > 0;
+          const alreadyNative = skipNative && parseModLines([line], src, { game: 'poe1' }).length > 0;
           if (!alreadyNative) {
             addedMods.push({
               ...mkMod('Speed', 'MORE', Number(mOffhandSpeed[1]), src, ModFlag.Attack),
@@ -364,14 +356,14 @@ export function evaluateTattoosAndRunegrafts(
         // Runegraft of Refraction: "Skills Chain +1 times" / "Projectiles Fork"
         const mChain = line.match(/^Skills Chain \+(\d+) times?$/i);
         if (mChain) {
-          const alreadyNative = skipNative && parseModLines([line], src).length > 0;
+          const alreadyNative = skipNative && parseModLines([line], src, { game: 'poe1' }).length > 0;
           if (!alreadyNative) {
             addedMods.push(mkMod('ChainCountMax', 'BASE', Number(mChain[1]), src));
           }
           continue;
         }
         if (/^Projectiles Fork$/i.test(line)) {
-          const alreadyNative = skipNative && parseModLines([line], src).length > 0;
+          const alreadyNative = skipNative && parseModLines([line], src, { game: 'poe1' }).length > 0;
           if (!alreadyNative) {
             addedMods.push(mkMod('ForkCountMax', 'BASE', 1, src));
           }

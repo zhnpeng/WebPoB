@@ -40,16 +40,17 @@ import {
   isKalandrasTouch,
   resolveItemWeaponHandedness,
   weaponTypeToModFlags,
+  matchesModSource,
 } from './calcSharedHelpers.js';
 import {
   applyEquippedGlovesBootsBonusEffect,
   collectExtraSocketedEquipment,
   evaluateActiveCharms,
   evaluateActiveFlasks,
-  evaluatePoe2MagebloodLegacies,
+  poe2MagebloodLegacyMods,
   evaluateSpecialUniqueGearMechanics,
   resolveActiveFlaskSlots,
-  scaleModLineByMultiplier,
+  parseScaledItemMods,
   scaleModNumericValue,
   type SpecialUniqueGearResult,
 } from './equipmentAndFlasks.js';
@@ -259,11 +260,11 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     }
     let item = rawItem;
     let mirroredLabel = '';
-    if ((slot === 'Ring 1' || slot === 'Ring 2') && isKalandrasTouch(rawItem)) {
+    if ((slot === 'Ring 1' || slot === 'Ring 2') && isKalandrasTouch(rawItem, build.game)) {
       const oppositeSlot: EquipmentSlotId = slot === 'Ring 1' ? 'Ring 2' : 'Ring 1';
       const oppositeId = build.equipped[oppositeSlot];
       const oppositeItem = oppositeId ? build.items[oppositeId] : undefined;
-      if (oppositeItem && !isKalandrasTouch(oppositeItem)) {
+      if (oppositeItem && !isKalandrasTouch(oppositeItem, build.game)) {
         item = oppositeItem;
         mirroredLabel = ` → ${oppositeItem.name}`;
       }
@@ -1026,10 +1027,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       }
     }
     if (build.game === 'poe2') {
-      const legacyLines = evaluatePoe2MagebloodLegacies(item);
-      if (legacyLines.length > 0) {
-        db.addMods(parseModLines(legacyLines, `${src} [Mage's Legacy]`, itemModOpts));
-      }
+      db.addMods(poe2MagebloodLegacyMods(item, `${src} [Mage's Legacy]`));
     }
   }
 
@@ -1067,16 +1065,8 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     }
     activeExtraAbyssItems.push(extraItem);
     const src = `Socketed (${slot}): ${extraItem.name}`;
-    const imps =
-      effectMult !== 1
-        ? extraItem.implicits.map((l) => scaleModLineByMultiplier(l, effectMult))
-        : extraItem.implicits;
-    const exps =
-      effectMult !== 1
-        ? extraItem.explicits.map((l) => scaleModLineByMultiplier(l, effectMult))
-        : extraItem.explicits;
-    db.addMods(parseModLines(imps, `${src} [Implicit]`, itemModOpts));
-    db.addMods(parseModLines(exps, src, itemModOpts));
+    db.addMods(parseScaledItemMods(extraItem.implicits, `${src} [Implicit]`, itemModOpts, effectMult));
+    db.addMods(parseScaledItemMods(extraItem.explicits, src, itemModOpts, effectMult));
   }
   if (build.game === 'poe1') {
     let abyssCount = 0;
@@ -1147,7 +1137,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   }
 
   // PoE 2 Morior Invictus / per-Socket / per-Empty-Socket & Ingenuity / Ritualist Mystic Attunement Ring+Amulet scaling
-  evaluatePerSocketItemModifiers(nonFlaskEquippedForUniques, db, itemModOpts);
+  if (build.game === 'poe2') evaluatePerSocketItemModifiers(nonFlaskEquippedForUniques, db, itemModOpts);
   // PoE 2 counts each equipped slot once per resistance granted by its active implicit or explicit affixes.
   if (build.game === 'poe2') {
     const counts = { Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 };
@@ -1172,59 +1162,11 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   const hasMysticAttunement =
     build.game === 'poe2' &&
     allAllocatedNodeDefs.some((n) => n.name.en.trim().toLowerCase() === 'mystic attunement');
-  const ringBonusEvalInput = hasMysticAttunement
-    ? [
-        ...nonFlaskEquippedForUniques,
-        {
-          slot: 'Ascendancy',
-          item: {
-            id: '__mystic_attunement__',
-            name: 'Mystic Attunement',
-            baseName: 'Ascendancy',
-            rarity: 'UNIQUE' as const,
-            slotType: 'Any' as const,
-            quality: 0,
-            implicits: [],
-            explicits: ['25% increased bonuses gained from Equipped Rings'],
-          },
-        },
-      ]
-    : nonFlaskEquippedForUniques;
-  const ingenuityRes = evaluateIngenuityAndRingBonuses(ringBonusEvalInput, db, itemModOpts);
-  // Also apply all-ring bonus (e.g. Mystic Attunement +25%) to Ring 3 without leaking Left Ring (`Ring1Effect`) bonuses
-  const ring3Entry = nonFlaskEquippedForUniques.find((e) => e.slot === 'Ring 3');
-  if (ring3Entry && ingenuityRes.allRingsBonusPct !== 0) {
-    const ring3Db = new ModDB();
-    const ring3Res = evaluateIngenuityAndRingBonuses(
-      [
-        { slot: 'Ring 1', item: ring3Entry.item },
-        {
-          slot: 'Belt',
-          item: {
-            id: '__ring3_scaler__',
-            name: 'Ring Bonus Scaler',
-            baseName: 'Belt',
-            rarity: 'UNIQUE',
-            slotType: 'Belt',
-            quality: 0,
-            implicits: [],
-            explicits: [
-              `${Math.abs(ingenuityRes.allRingsBonusPct)}% ${ingenuityRes.allRingsBonusPct >= 0 ? 'increased' : 'reduced'} bonuses gained from Equipped Left Ring`,
-            ],
-          },
-        },
-      ],
-      ring3Db,
-      itemModOpts,
-    );
-    if (ring3Res.mods.length > 0) {
-      db.addMods(
-        ring3Res.mods.map((m) => ({
-          ...m,
-          source: m.source.replace(' Ring 1:', ' Ring 3:'),
-        })),
-      );
-    }
+  if (build.game === 'poe2') {
+    evaluateIngenuityAndRingBonuses(nonFlaskEquippedForUniques, db, {
+      ...itemModOpts,
+      allRingsBonusPct: hasMysticAttunement ? 25 : 0,
+    });
   }
   // PoE 1 4-Slot Armour / Evasion Mastery conditions (Helmet, Body Armour, Gloves, and Boots)
   if (build.game === 'poe1') {
@@ -1356,8 +1298,9 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     // fallback only when a tree version does not supply the corresponding mod.
     for (const [, mods] of db.entriesByPrefix('')) {
       for (const mod of mods) {
-        if (mod.source === 'Ascendancy: Commander of Darkness' &&
-            mods.some(other => other.source === 'Tree: Commander of Darkness' &&
+        if (matchesModSource(mod, 'mech:poe1.commander_of_darkness', 'Ascendancy: Commander of Darkness') &&
+            mods.some(other => matchesModSource(other, 'mech:poe1.commander_of_darkness_tree', 'Tree: Commander of Darkness') &&
+              other.flags === mod.flags && other.keywordFlags === mod.keywordFlags && other.target === mod.target &&
               other.type === mod.type && other.value === mod.value)) mod.value = 0;
       }
     }
@@ -1454,6 +1397,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   }
   const flaskEval = evaluateActiveFlasks(build, db.sum('INC', 'FlaskEffect'), {
     ...flaskActivationOptions,
+    allowBonded,
     magicUtilityFlaskEffectPct: db.sum('INC', 'MagicUtilityFlaskEffect'),
     ironFlaskEffectPct: db.sum('INC', 'IronFlaskEffect'),
     tinctureEffectPct: db.sum('INC', 'TinctureEffect'),
@@ -1470,11 +1414,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     if (cfg.rawInputs?.conditionUsingFlask === true) db.setCondition('UsingFlask', true);
     if (activeTincture) db.setCondition('ActiveTincture', true);
   }
-  if (flaskEval.modLines.length > 0) {
-    for (let index = 0; index < flaskEval.modLines.length; index++) {
-      db.addMods(parseModLines([flaskEval.modLines[index]!], flaskEval.sources[index] ?? 'Active Flask', itemModOpts));
-    }
-  }
+  db.addMods(flaskEval.mods);
 
   // Special Meta Unique Mechanics (Widowhail, Melding of the Flesh, Ralakesh, Prism of Belief, Sacred Flame, Aegis, Svalinn)
   const uniqueGearResult = evaluateSpecialUniqueGearMechanics(

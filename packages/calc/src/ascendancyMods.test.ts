@@ -165,7 +165,7 @@ describe('ascendancyMods', () => {
       // Also verify PoE 2 Gore Spike deduplicates when tree stat line already parsed into CritDamageBonusInc
       const dbGoreParsed = new ModDB();
       const goreNode04 = mkNode('Gore Spike', ['1% increased Critical Damage Bonus per 40 Life'], 'Blood Mage', 52703);
-      dbGoreParsed.addMods(parseModLines(goreNode04.stats, 'Passive: Gore Spike'));
+      dbGoreParsed.addMods(parseModLines(goreNode04.stats, 'Passive: Gore Spike', { game: 'poe2' }));
       applyPostLifeAscendancyMechanics({
         game: 'poe2',
         db: dbGoreParsed,
@@ -181,7 +181,7 @@ describe('ascendancyMods', () => {
       expect(dbGoreParsed.sum('BASE', 'CritMultiplier')).toBe(0);
 
       // Verify PoE 2 Herald-of-X conditional parsing (Coming Calamity)
-      expect(parseModLine('30% increased Lightning Damage while affected by Herald of Thunder', 'item')).toEqual([
+      expect(parseModLine('30% increased Lightning Damage while affected by Herald of Thunder', 'item', { game: 'poe2' })).toEqual([
         expect.objectContaining({
           name: 'LightningDamage',
           type: 'INC',
@@ -189,7 +189,7 @@ describe('ascendancyMods', () => {
           tags: [{ type: 'Condition', var: 'AffectedByHeraldOfThunder' }],
         }),
       ]);
-      expect(parseModLine('While affected by Herald of Ice, 25% increased Cold Damage', 'item')).toEqual([
+      expect(parseModLine('While affected by Herald of Ice, 25% increased Cold Damage', 'item', { game: 'poe2' })).toEqual([
         expect.objectContaining({
           name: 'ColdDamage',
           type: 'INC',
@@ -199,7 +199,7 @@ describe('ascendancyMods', () => {
       ]);
 
       // Verify PoE 2 Disciple of Varashta Instruments of Power (-50% Focus bonus scaling & deduplication)
-      expect(parseModLine('50% reduced bonuses gained from Equipped Focus', 'Passive: Instruments of Power')).toEqual([
+      expect(parseModLine('50% reduced bonuses gained from Equipped Focus', 'Passive: Instruments of Power', { game: 'poe2' })).toEqual([
         expect.objectContaining({ name: 'EffectOfBonusesFromFocus', type: 'INC', value: -50 }),
       ]);
       const dbVarashtaFallback = new ModDB();
@@ -217,7 +217,7 @@ describe('ascendancyMods', () => {
         'Disciple of Varashta',
         1,
       );
-      dbVarashtaParsed.addMods(parseModLines(instNode.stats, 'Passive: Instruments of Power'));
+      dbVarashtaParsed.addMods(parseModLines(instNode.stats, 'Passive: Instruments of Power', { game: 'poe2' }));
       applyPreStatAscendancyMechanics({
         game: 'poe2',
         db: dbVarashtaParsed,
@@ -711,7 +711,7 @@ describe('ascendancyMods', () => {
         'Critical Strikes have Culling Strike',
       ];
       for (const s of ftjStats) {
-        dbDedup.addMods(parseModLine(s, 'Tree: For the Jugular'));
+        dbDedup.addMods(parseModLine(s, 'Tree: For the Jugular', { game: 'poe1' }));
       }
       applyPreStatAscendancyMechanics({
         game: 'poe1',
@@ -747,7 +747,7 @@ describe('ascendancyMods', () => {
 
       // Berserker Rite of Ruin dedup + Crave the Slaughter 3.25+ does NOT inject phantom +10 Max Rage
       const dbZerk = new ModDB();
-      dbZerk.addMods(parseModLine('50% increased Rage Effect', 'Tree: Rite of Ruin'));
+      dbZerk.addMods(parseModLine('50% increased Rage Effect', 'Tree: Rite of Ruin', { game: 'poe1' }));
       applyPreStatAscendancyMechanics({
         game: 'poe1',
         db: dbZerk,
@@ -864,7 +864,7 @@ describe('ascendancyMods', () => {
       expect(dbEm.sum('BASE', 'ProjectileCount')).toBe(2);
       // Deduplicate when tree already parsed it
       const dbEmDup = new ModDB();
-      dbEmDup.addMods(parseModLine('Skills fire 2 additional Projectiles', 'Tree: Endless Munitions'));
+      dbEmDup.addMods(parseModLine('Skills fire 2 additional Projectiles', 'Tree: Endless Munitions', { game: 'poe1' }));
       applyPreStatAscendancyMechanics({
         game: 'poe1',
         db: dbEmDup,
@@ -981,7 +981,7 @@ describe('ascendancyMods', () => {
         'Juggernaut',
         44297,
       );
-      dbJug.addMods(parseModLines(undeniableNode.stats, 'Passive: Undeniable'));
+      dbJug.addMods(parseModLines(undeniableNode.stats, 'Passive: Undeniable', { game: 'poe1' }));
       applyPreStatAscendancyMechanics({ game: 'poe1', db: dbJug, allocatedNodes: [undeniableNode] });
       applyPostLifeAscendancyMechanics({
         game: 'poe1',
@@ -1007,7 +1007,7 @@ describe('ascendancyMods', () => {
         'Inquisitor',
         40059,
       );
-      dbInq.addMods(parseModLines(auguryNode.stats, 'Passive: Augury of Penitence'));
+      dbInq.addMods(parseModLines(auguryNode.stats, 'Passive: Augury of Penitence', { game: 'poe1' }));
       applyPreStatAscendancyMechanics({ game: 'poe1', db: dbInq, allocatedNodes: [auguryNode] });
       expect(dbInq.sum('INC', 'EnemyElementalDamageTaken')).toBe(16);
 
@@ -1019,7 +1019,7 @@ describe('ascendancyMods', () => {
         'Assassin',
         10,
       );
-      dbAss.addMods(parseModLines(deadlyNode.stats, 'Passive: Deadly Infusion'));
+      dbAss.addMods(parseModLines(deadlyNode.stats, 'Passive: Deadly Infusion', { game: 'poe1' }));
       applyPostLifeAscendancyMechanics({
         game: 'poe1',
         db: dbAss,
@@ -1060,7 +1060,7 @@ describe('ascendancyMods', () => {
 
       // Focal Point deduplicates when node stats are already parsed into db
       const dbFocalParsed = new ModDB();
-      dbFocalParsed.addMods(parseModLines(focalPoint.stats, 'Passive: Focal Point'));
+      dbFocalParsed.addMods(parseModLines(focalPoint.stats, 'Passive: Focal Point', { game: 'poe1' }));
       applyPreStatAscendancyMechanics({ game: 'poe1', db: dbFocalParsed, allocatedNodes: [focalPoint] });
       expect(dbFocalParsed.sum('INC', 'MarkEffect')).toBe(75);
 
@@ -1089,7 +1089,7 @@ describe('ascendancyMods', () => {
         'Assassin',
         19598,
       );
-      dbAss2.addMods(parseModLines(oppNode.stats, 'Tree: Opportunistic'));
+      dbAss2.addMods(parseModLines(oppNode.stats, 'Tree: Opportunistic', { game: 'poe1' }));
       applyPreStatAscendancyMechanics({
         game: 'poe1',
         db: dbAss2,
@@ -1112,9 +1112,9 @@ describe('ascendancyMods', () => {
         40510,
       );
       const pursuitNode = mkNode('Pursuit of Faith', ['+1 to maximum number of Summoned Totems'], 'Hierophant', 1105);
-      dbHiero.addMods(parseModLines(ritualNode.stats, 'Passive: Ritual of Awakening'));
-      dbHiero.addMods(parseModLines(blessingNode.stats, 'Passive: Arcane Blessing'));
-      dbHiero.addMods(parseModLines(pursuitNode.stats, 'Passive: Pursuit of Faith'));
+      dbHiero.addMods(parseModLines(ritualNode.stats, 'Passive: Ritual of Awakening', { game: 'poe1' }));
+      dbHiero.addMods(parseModLines(blessingNode.stats, 'Passive: Arcane Blessing', { game: 'poe1' }));
+      dbHiero.addMods(parseModLines(pursuitNode.stats, 'Passive: Pursuit of Faith', { game: 'poe1' }));
       applyPreStatAscendancyMechanics({ game: 'poe1', db: dbHiero, allocatedNodes: [ritualNode, blessingNode, pursuitNode] });
       dbHiero.setMultiplier('SummonedTotem', 5);
       // 3% * 5 = 15% MORE
@@ -1137,7 +1137,7 @@ describe('ascendancyMods', () => {
         55509,
       );
       const dbWardenOn = new ModDB();
-      dbWardenOn.addMods(parseModLines(avatarNode.stats, 'Passive: Avatar of the Wilds'));
+      dbWardenOn.addMods(parseModLines(avatarNode.stats, 'Passive: Avatar of the Wilds', { game: 'poe1' }));
       applyPreStatAscendancyMechanics({
         game: 'poe1',
         db: dbWardenOn,
@@ -1147,7 +1147,7 @@ describe('ascendancyMods', () => {
       expect(dbWardenOn.more('ElementalDamage')).toBeCloseTo(2.0, 5);
 
       const dbWardenOff = new ModDB();
-      dbWardenOff.addMods(parseModLines(avatarNode.stats, 'Passive: Avatar of the Wilds'));
+      dbWardenOff.addMods(parseModLines(avatarNode.stats, 'Passive: Avatar of the Wilds', { game: 'poe1' }));
       applyPreStatAscendancyMechanics({
         game: 'poe1',
         db: dbWardenOff,
@@ -1158,7 +1158,7 @@ describe('ascendancyMods', () => {
 
       // Champion First to Strike + Fortitude + The Celestial Brace
       const dbChamp = new ModDB();
-      dbChamp.addMods(parseModLines(['1% increased Attack Speed per Fortification', '+10 to maximum Fortification'], 'Item: The Celestial Brace'));
+      dbChamp.addMods(parseModLines(['1% increased Attack Speed per Fortification', '+10 to maximum Fortification'], 'Item: The Celestial Brace', { game: 'poe1' }));
       applyPreStatAscendancyMechanics({
         game: 'poe1',
         db: dbChamp,
@@ -1175,28 +1175,28 @@ describe('ascendancyMods', () => {
     });
 
     it('parses PoE 1 high-impact modParser rules (BifurcateCrit, Ryslatha, Echoes, ExertIncrease, Socketed Gems, Cull, Yoke, Consecrated Ground, MarkEffect)', () => {
-      expect(parseModLine('Spell Critical Strike Chance Bifurcates', 'tree')).toEqual([
+      expect(parseModLine('Spell Critical Strike Chance Bifurcates', 'tree', { game: 'poe1' })).toEqual([
         expect.objectContaining({ name: 'BifurcateCrit', type: 'FLAG', value: true, flags: ModFlag.Spell }),
       ]);
-      expect(parseModLine('Critical Strike Chance Bifurcates', 'item')).toEqual([
+      expect(parseModLine('Critical Strike Chance Bifurcates', 'item', { game: 'poe1' })).toEqual([
         expect.objectContaining({ name: 'BifurcateCrit', type: 'FLAG', value: true, flags: 0 }),
       ]);
-      expect(parseModLine('40% more Maximum Physical Attack Damage', 'item')).toEqual([
+      expect(parseModLine('40% more Maximum Physical Attack Damage', 'item', { game: 'poe1' })).toEqual([
         expect.objectContaining({ name: 'PhysicalMaxDamage', type: 'MORE', value: 40, flags: ModFlag.Attack }),
       ]);
-      expect(parseModLine('30% less Minimum Physical Attack Damage', 'item')).toEqual([
+      expect(parseModLine('30% less Minimum Physical Attack Damage', 'item', { game: 'poe1' })).toEqual([
         expect.objectContaining({ name: 'PhysicalMinDamage', type: 'MORE', value: -30, flags: ModFlag.Attack }),
       ]);
-      expect(parseModLine('25% more Maximum Physical Damage', 'item')).toEqual([
+      expect(parseModLine('25% more Maximum Physical Damage', 'item', { game: 'poe1' })).toEqual([
         expect.objectContaining({ name: 'PhysicalMaxDamage', type: 'MORE', value: 25, flags: 0 }),
       ]);
-      expect(parseModLine('Skills deal 15% more Damage for each Warcry Exerting them', 'item')).toEqual([
+      expect(parseModLine('Skills deal 15% more Damage for each Warcry Exerting them', 'item', { game: 'poe1' })).toEqual([
         expect.objectContaining({ name: 'EchoesExertAverageIncrease', type: 'MORE', value: 15, flags: ModFlag.Attack }),
       ]);
-      expect(parseModLine('Exerted Attacks deal 35% increased Damage', 'tree')).toEqual([
+      expect(parseModLine('Exerted Attacks deal 35% increased Damage', 'tree', { game: 'poe1' })).toEqual([
         expect.objectContaining({ name: 'ExertIncrease', type: 'INC', value: 35, flags: ModFlag.Attack }),
       ]);
-      expect(parseModLine('Socketed Gems deal 30% more Elemental Damage', 'item')).toEqual([
+      expect(parseModLine('Socketed Gems deal 30% more Elemental Damage', 'item', { game: 'poe1' })).toEqual([
         expect.objectContaining({
           name: 'ElementalDamage',
           type: 'MORE',
@@ -1204,7 +1204,7 @@ describe('ascendancyMods', () => {
           tags: [{ type: 'SocketedIn' }],
         }),
       ]);
-      expect(parseModLine('Socketed Gems deal 30% more Damage over Time', 'item')).toEqual([
+      expect(parseModLine('Socketed Gems deal 30% more Damage over Time', 'item', { game: 'poe1' })).toEqual([
         expect.objectContaining({
           name: 'Damage',
           type: 'MORE',
@@ -1213,33 +1213,33 @@ describe('ascendancyMods', () => {
           tags: [{ type: 'SocketedIn' }],
         }),
       ]);
-      expect(parseModLine('Kill Enemies that have 15% or lower Life', 'item')).toEqual([
+      expect(parseModLine('Kill Enemies that have 15% or lower Life', 'item', { game: 'poe1' })).toEqual([
         expect.objectContaining({ name: 'CullPercent', type: 'MAX', value: 15 }),
       ]);
       expect(
-        parseModLine('Enemies take 10% increased Damage for each type of Ailment you have inflicted on them', 'item'),
+        parseModLine('Enemies take 10% increased Damage for each type of Ailment you have inflicted on them', 'item', { game: 'poe1' }),
       ).toEqual([
         expect.objectContaining({ name: 'EnemyDamageTakenPerAilmentType', type: 'BASE', value: 10 }),
       ]);
-      expect(parseModLine('Enemies on Consecrated Ground you create take 15% increased Damage', 'item')).toEqual([
+      expect(parseModLine('Enemies on Consecrated Ground you create take 15% increased Damage', 'item', { game: 'poe1' })).toEqual([
         expect.objectContaining({ name: 'DamageTakenConsecratedGround', type: 'INC', value: 15, target: 'enemy' }),
       ]);
-      expect(parseModLine('Consecrated Ground you create applies 15% increased Damage taken to Enemies', 'tree')).toEqual([
+      expect(parseModLine('Consecrated Ground you create applies 15% increased Damage taken to Enemies', 'tree', { game: 'poe1' })).toEqual([
         expect.objectContaining({ name: 'DamageTakenConsecratedGround', type: 'INC', value: 15, target: 'enemy' }),
       ]);
-      expect(parseModLine('75% increased Effect of your Marks', 'tree')).toEqual([
+      expect(parseModLine('75% increased Effect of your Marks', 'tree', { game: 'poe1' })).toEqual([
         expect.objectContaining({ name: 'MarkEffect', type: 'INC', value: 75 }),
       ]);
-      expect(parseModLine('20% increased Effect of your Mark Skills', 'tree')).toEqual([
+      expect(parseModLine('20% increased Effect of your Mark Skills', 'tree', { game: 'poe1' })).toEqual([
         expect.objectContaining({ name: 'MarkEffect', type: 'INC', value: 20 }),
       ]);
-      expect(parseModLine('50% increased Effect of Arcane Surge on you', 'tree')).toEqual([
+      expect(parseModLine('50% increased Effect of Arcane Surge on you', 'tree', { game: 'poe1' })).toEqual([
         expect.objectContaining({ name: 'ArcaneSurgeEffect', type: 'INC', value: 50 }),
       ]);
-      expect(parseModLine('Ignites you inflict with Attacks deal Damage 35% faster', 'item')).toEqual([
+      expect(parseModLine('Ignites you inflict with Attacks deal Damage 35% faster', 'item', { game: 'poe1' })).toEqual([
         expect.objectContaining({ name: 'IgniteFaster', type: 'INC', value: 35, flags: ModFlag.Attack }),
       ]);
-      expect(parseModLine('+25% to Damage over Time Multiplier with Melee Weapon Attacks', 'item')).toEqual([
+      expect(parseModLine('+25% to Damage over Time Multiplier with Melee Weapon Attacks', 'item', { game: 'poe1' })).toEqual([
         expect.objectContaining({
           name: 'DotMultiplier',
           type: 'BASE',
@@ -1247,7 +1247,7 @@ describe('ascendancyMods', () => {
           flags: ModFlag.Attack | ModFlag.Melee,
         }),
       ]);
-      expect(parseModLine('60% increased Damage with Ignite from Melee Weapons', 'item')).toEqual([
+      expect(parseModLine('60% increased Damage with Ignite from Melee Weapons', 'item', { game: 'poe1' })).toEqual([
         expect.objectContaining({
           name: 'Damage',
           type: 'INC',
@@ -1256,7 +1256,7 @@ describe('ascendancyMods', () => {
           keywordFlags: KeywordFlag.Ignite,
         }),
       ]);
-      expect(parseModLine('45% increased Damage with Ailments from Melee Weapons', 'item')).toEqual([
+      expect(parseModLine('45% increased Damage with Ailments from Melee Weapons', 'item', { game: 'poe1' })).toEqual([
         expect.objectContaining({
           name: 'Damage',
           type: 'INC',
@@ -1288,9 +1288,9 @@ describe('ascendancyMods', () => {
         'Slayer',
         3184,
       );
-      dbSlayer.addMods(parseModLines(baneNode.stats, 'Tree: Bane of Legends'));
-      dbSlayer.addMods(parseModLines(impactNode.stats, 'Tree: Impact'));
-      dbSlayer.addMods(parseModLines(headsmanNode.stats, 'Tree: Headsman'));
+      dbSlayer.addMods(parseModLines(baneNode.stats, 'Tree: Bane of Legends', { game: 'poe1' }));
+      dbSlayer.addMods(parseModLines(impactNode.stats, 'Tree: Impact', { game: 'poe1' }));
+      dbSlayer.addMods(parseModLines(headsmanNode.stats, 'Tree: Headsman', { game: 'poe1' }));
       applyPreStatAscendancyMechanics({
         game: 'poe1',
         db: dbSlayer,

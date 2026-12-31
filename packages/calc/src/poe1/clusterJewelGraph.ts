@@ -1,3 +1,4 @@
+import { scaleParsedMods } from '../equipmentAndFlasks.js';
 /** PoE 1 cluster jewel parsing, subgraph synthesis and passive placement geometry. */
 import {
   CLUSTER_NODE_SIGNAL_BIT,
@@ -889,12 +890,11 @@ export function evaluateAllocatedClusterJewels(
         jewelMods[m] = { ...jewelMods[m]!, sourceNodeId: notableIds[index] ?? nodeId };
       }
     }
-    if (grantedSmallCount > 0 && scaledSmallGrants.length > 0) {
+    if (grantedSmallCount > 0 && meta.smallGrants.length > 0) {
+      const unit = parseModLines(meta.smallGrants, `Cluster Small (${nodeId}): ${jewel.name}`, { game: 'poe1' });
+      const grants = scaleParsedMods(unit, 1 + meta.smallEffectPct / 100);
       for (let s = 0; s < grantedSmallCount; s++) {
-        jewelMods.push(
-          ...parseModLines(scaledSmallGrants, `Cluster Small (${nodeId}): ${jewel.name}`, { game: 'poe1' })
-            .map(mod => ({ ...mod, sourceNodeId: smallIds[s] ?? nodeId })),
-        );
+        jewelMods.push(...grants.map(mod => ({ ...mod, sourceNodeId: smallIds[s] ?? nodeId })));
       }
     }
 

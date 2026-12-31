@@ -929,7 +929,7 @@ describe('Real-World Corpus Coverage (parseModLine + parseModCompositional fallb
       let baseMatched = 0;
       let combinedMatched = 0;
       for (const line of lines) {
-        const legacy = parseModLine(line, ds.name);
+        const legacy = parseModLine(line, ds.name, { game: ds.game });
         if (legacy.length > 0) {
           baseMatched++;
           combinedMatched++;

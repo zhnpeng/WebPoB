@@ -110,7 +110,7 @@ describe('PoE 1 Timeless Jewel Finder — real LUT reverse search and calculatio
       for (const [i, line] of mod.statLines.entries()) {
         expect(line).toMatch(/[\u3400-\u9fff]/);
         // The normalizer's established Spell Critical Chance aliases have identical parsed modifiers.
-        expect(parseModLine(normalizeStatLineToEn(line), 'test')).toEqual(parseModLine(original.statLines[i]!, 'test'));
+        expect(parseModLine(normalizeStatLineToEn(line), 'test', { game: 'poe1' })).toEqual(parseModLine(original.statLines[i]!, 'test', { game: 'poe1' }));
       }
       if (mod.id >= 0) expect(mod.rawId).toMatch(/_notable(?:_|$)/);
     }

@@ -979,7 +979,7 @@ describe('Exhaustive Dual-Game Timeless Jewel Contract & Trilingual Invariants',
     });
 
     // 1. `50% increased Effect of Blind from Melee Weapons` -> unconditional EnemyBlindEffect INC 50
-    expect(parseModLines(['50% increased Effect of Blind from Melee Weapons'], 'Gloves')).toEqual([
+    expect(parseModLines(['50% increased Effect of Blind from Melee Weapons'], 'Gloves', { game: 'poe1' })).toEqual([
       expect.objectContaining({ name: 'EnemyBlindEffect', type: 'INC', value: 50, flags: 0 }),
     ]);
 

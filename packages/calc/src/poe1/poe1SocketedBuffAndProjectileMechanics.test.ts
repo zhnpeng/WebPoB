@@ -20,8 +20,8 @@ const item = (explicits: string[]): Item => ({ id: 'ring', name: 'Synthetic Sock
 describe('Wave 11 Worker 2 — PoE 1 spell and projectile regressions', () => {
   it.each([[0, 0], [1, 0], [25, 12], [50, 25]])('Replica Heatshiver scales from %s%% enemy Shock, yielding %s%% extra cold', (shock, expected) => {
     const db = new ModDB();
-    db.addMods(parseModLines(['Gain 1% of Lightning Damage as Extra Cold Damage per 2% Shock Effect on Enemy'], 'Synthetic Helmet'));
-    db.addMods(parseModLines(['200% increased Effect of Shock'], 'Synthetic Ailment Effect'));
+    db.addMods(parseModLines(['Gain 1% of Lightning Damage as Extra Cold Damage per 2% Shock Effect on Enemy'], 'Synthetic Helmet', { game: 'poe1' }));
+    db.addMods(parseModLines(['200% increased Effect of Shock'], 'Synthetic Ailment Effect', { game: 'poe1' }));
     db.setMultiplier('EnemyShockEffect', shock);
     expect(db.sum('BASE', 'LightningDamageGainAsCold')).toBe(expected);
     expect(db.sum('BASE', 'PhysicalDamageGainAsCold')).toBe(0);

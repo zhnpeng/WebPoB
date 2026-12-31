@@ -36,7 +36,7 @@ import {
 import type { CalcSetupResult } from './calcSetup.js';
 import type { CalcDefenceResult } from './calcDefence.js';
 import { calculateBuild, prepareBuildOffenceRunner, arePreparedNodeModsSafe, canReusePassiveNodeStats } from './engine.js';
-import { calcActionSpeedMod } from './calcSharedHelpers.js';
+import { calcActionSpeedMod, matchesModSource } from './calcSharedHelpers.js';
 import { formulaStep as step, scalingSteps } from './offenceBreakdown.js';
 import { round2 } from './actorRuntimeTypes.js';
 import type { EvaluatedStat, ModDB } from './modDb.js';
@@ -138,7 +138,7 @@ function stagedSources(stat: EvaluatedStat, qualifierTag?: string): Sources {
 
 function poisonTakenSources(taken: EvaluatedStat, activeEnemyDb: ModDB, qualifyEnemyTaken = false): Sources {
   const sources = taken.sources.map(s => {
-    if (s.source !== 'Festering Wounds') return s;
+    if (!matchesModSource(s, 'mech:poe2.festering_wounds', 'Festering Wounds')) return s;
     const festeringStacks = activeEnemyDb.getEvalContext().multipliers.FesteringWounds ?? Math.round(Number(s.value) / 2);
     return { ...s, source: `Festering Wounds (${festeringStacks})` };
   });
@@ -607,18 +607,23 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
           : []),
     ]);
   const fmtSignedPct = (n: number) => (n > 0 ? '+' : '') + +n.toFixed(2) + '%';
+  const identity = (entry: object) => {
+    const { sourceId, actor } = entry as { sourceId?: string; actor?: string };
+    return { ...(sourceId != null && { sourceId }), ...(actor != null && { actor }) };
+  };
   type TaggedSource = Sources[number] & { dedupKey: string };
   const tagSources = (
-    raw: ReadonlyArray<{ source: string; nodeId?: number; type: Sources[number]['type']; value: number | string; stat?: string }>,
+    raw: ReadonlyArray<{ source: string; sourceId?: string; actor?: string; nodeId?: number; type: Sources[number]['type']; value: number | string; stat?: string }>,
     bucket: string,
   ): TaggedSource[] => {
     const occ = new Map<string, number>();
     return raw.map(s => {
-      const statKey = s.source.startsWith('Endurance Charges') ? 'EnduranceCharges' : (s.stat ?? bucket);
-      const baseKey = JSON.stringify([statKey, s.source, s.nodeId ?? null, s.type, s.value]);
+      const statKey = !s.sourceId && s.source.startsWith('Endurance Charges') ? 'EnduranceCharges' : (s.stat ?? bucket);
+      const baseKey = JSON.stringify([statKey, s.sourceId ?? s.source, s.actor ?? 'player', s.nodeId ?? null, s.type, s.value]);
       const idx = occ.get(baseKey) ?? 0;
       occ.set(baseKey, idx + 1);
       return {
+        ...identity(s),
         source: s.source,
         ...(s.nodeId != null ? { nodeId: s.nodeId } : {}),
         type: s.type,
@@ -631,6 +636,7 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
     .filter(b => ['guard', 'mom', 'ward', 'prevented_life_loss'].includes(b.kind))
     .flatMap(b => tagSources(
       (b.sources ?? []).map(s => ({
+        ...identity(s),
         source: s.source,
         ...(s.nodeId != null ? { nodeId: s.nodeId } : {}),
         type: 'BASE' as const,
@@ -647,6 +653,7 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
     db.calcStat('NonCriticalStrikeDamageTaken').sources
       .filter(s => s.type === 'MORE' && typeof s.value === 'number' && s.value !== 0)
       .map(s => ({
+        ...identity(s),
         source: s.source,
         ...(s.nodeId != null ? { nodeId: s.nodeId } : {}),
         type: 'MORE' as const,
@@ -679,6 +686,7 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
       db.calcStat(stat).sources
         .filter(s => s.type !== 'MAX' && s.type !== 'LIST' && (s.type === 'OVERRIDE' || Number(s.value) !== 0))
         .map(s => ({
+          ...identity(s),
           source: s.source,
           ...(s.nodeId != null ? { nodeId: s.nodeId } : {}),
           type: (s.type === 'OVERRIDE' ? 'OVERRIDE' : 'BASE') as Sources[number]['type'],
@@ -687,6 +695,7 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
         })),
     );
     const addDrEntries = dest.additionalDrSources.map(s => ({
+      ...identity(s),
       source: s.source,
       ...(s.nodeId != null ? { nodeId: s.nodeId } : {}),
       type: 'BASE' as const,
@@ -694,6 +703,7 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
       stat: s.stat ?? 'AdditionalDR',
     }));
     const incEntries = dest.additiveTakenSources.map(s => ({
+      ...identity(s),
       source: s.source,
       ...(s.nodeId != null ? { nodeId: s.nodeId } : {}),
       type: 'INC' as const,
@@ -703,6 +713,7 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
     const moreEntries = dest.multiplicativeFactors
       .filter(f => f.id !== 'crit_branch_taken' && f.id !== 'non_crit_branch_taken' && f.id !== 'companion_redirect')
       .map(factor => ({
+        ...identity(factor),
         source: factor.source ?? 'Config: ' + factor.labelEn,
         ...(factor.nodeId != null ? { nodeId: factor.nodeId } : {}),
         type: 'MORE' as const,
@@ -725,6 +736,7 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
     const destinations = mb ? mb.splits.filter(s => s.sharePct > 0).map(s => s.toType) : [name];
     const shiftEntries = tagSources(
       row.shiftedOut.flatMap(shift => shift.sources.map(s => ({
+        ...identity(s),
         source: s.source,
         ...(s.nodeId != null ? { nodeId: s.nodeId } : {}),
         type: 'BASE' as const,
@@ -1602,7 +1614,7 @@ export function computeNodePowerBatch(
     let mods: Mod[] | null = null;
     if (canReusePassiveNodeStats(node)) {
       // Match CalcSetup's legacy passive parser context; speed/reservation clauses are excluded by the allowlist.
-      const candidate = parseModLines(node.stats, `Tree: ${node.name.en}`);
+      const candidate = parseModLines(node.stats, `Tree: ${node.name.en}`, { game: build.game });
       if (arePreparedNodeModsSafe(candidate)) mods = candidate;
     }
     parsed.set(id, mods);

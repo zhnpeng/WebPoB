@@ -388,20 +388,20 @@ describe('PoE 1 offence P90 mechanism regressions', () => {
   });
 
   it('parses fixed nearby resistance as an enemy override', () => {
-    expect(parseModLine("Nearby Enemies' Chaos Resistance is -20%", 'Synthetic modifier')).toEqual([
+    expect(parseModLine("Nearby Enemies' Chaos Resistance is -20%", 'Synthetic modifier', { game: 'poe1' })).toEqual([
       expect.objectContaining({ name: 'EnemyChaosResist', type: 'OVERRIDE', value: -20 }),
     ]);
   });
 
   it('hydrates the upstream Lifetap cost multiplier and base life cost modifier', () => {
     expect(getGemById('poe1', 'poe1_supportlifetap')?.skillData?.supportCostMultiplier).toBe(3);
-    const mods = parseModLine('Spells Cost +8% of Life', 'Synthetic modifier');
+    const mods = parseModLine('Spells Cost +8% of Life', 'Synthetic modifier', { game: 'poe1' });
     expect(mods).toEqual([expect.objectContaining({ name: 'LifeCostBase', type: 'BASE', value: 0.08,
       flags: ModFlag.Spell, tags: [{ type: 'PerStat', stat: 'Life', div: 1 }] })]);
   });
 
   it('keeps chain damage available to projectile ailments', () => {
-    const [mod] = parseModLine('Projectiles deal 20% increased Damage with Hits and Ailments for each time they have Chained', 'Synthetic mastery');
+    const [mod] = parseModLine('Projectiles deal 20% increased Damage with Hits and Ailments for each time they have Chained', 'Synthetic mastery', { game: 'poe1' });
     expect(mod).toMatchObject({ name: 'Damage', type: 'INC', value: 20, flags: 0 });
     expect(mod!.tags).toContainEqual({ type: 'PerStat', stat: 'Chain', div: 1 });
     expect(mod!.tags).toContainEqual({ type: 'SkillType', skillType: 'Projectile' });
@@ -444,15 +444,15 @@ describe('PoE 1 offence P90 mechanism regressions', () => {
   });
 
   it('parses Arcane Might as late spell-to-attack scaling', () => {
-    expect(parseModLine('Attacks have 150% Arcane Might', 'Synthetic modifier')).toEqual([
+    expect(parseModLine('Attacks have 150% Arcane Might', 'Synthetic modifier', { game: 'poe1' })).toEqual([
       expect.objectContaining({ name: 'SpellDamageAppliesToAttacks', type: 'FLAG', value: true }),
       expect.objectContaining({ name: 'ImprovedSpellDamageAppliesToAttacks', type: 'MAX', value: 150 }),
     ]);
   });
   it('keeps Herald hit damage and generic shock caps semantic', () => {
-    expect(parseModLine('100% more Damage with Hits from Herald Skills', 'Synthetic modifier'))
+    expect(parseModLine('100% more Damage with Hits from Herald Skills', 'Synthetic modifier', { game: 'poe1' }))
       .toEqual(expect.arrayContaining([expect.objectContaining({ name: 'Damage', type: 'MORE', value: 100 })]));
-    expect(parseModLine('Your Shocks can increase Damage taken by up to a maximum of 65%', 'Synthetic modifier'))
+    expect(parseModLine('Your Shocks can increase Damage taken by up to a maximum of 65%', 'Synthetic modifier', { game: 'poe1' }))
       .toEqual(expect.arrayContaining([expect.objectContaining({ name: 'ShockMax', type: 'BASE', value: 15 })]));
   });
 
@@ -568,7 +568,7 @@ describe('PoE 1 offence P90 mechanism regressions', () => {
     ['20% increased Damage with Hits and Ailments against Marked Enemy', 'EnemyMarked'],
   ])('keeps the combat condition on %s', (line, condition) => {
     const db = new ModDB();
-    db.addMods(parseModLine(line, 'Synthetic passive'));
+    db.addMods(parseModLine(line, 'Synthetic passive', { game: 'poe1' }));
     expect(db.sum('INC', 'Damage')).toBe(0);
     db.setCondition(condition, true);
     expect(db.sum('INC', 'Damage')).toBeGreaterThan(0);
@@ -576,7 +576,7 @@ describe('PoE 1 offence P90 mechanism regressions', () => {
 
   it('requires a marked enemy for Mark the Prey damage taken', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('Marked Enemy takes 10% increased Damage', 'Synthetic passive'));
+    db.addMods(parseModLine('Marked Enemy takes 10% increased Damage', 'Synthetic passive', { game: 'poe1' }));
     expect(db.sum('INC', 'EnemyDamageTaken')).toBe(0);
     db.setCondition('EnemyMarked', true);
     expect(db.sum('INC', 'EnemyDamageTaken')).toBe(10);
@@ -584,7 +584,7 @@ describe('PoE 1 offence P90 mechanism regressions', () => {
 
   it('activates item-granted Diamond Shrine only without a flask', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('You have Diamond Shrine Buff while affected by no Flasks', 'Synthetic item'));
+    db.addMods(parseModLine('You have Diamond Shrine Buff while affected by no Flasks', 'Synthetic item', { game: 'poe1' }));
     expect(db.flag('DiamondShrineCrit')).toBe(true);
     db.setCondition('UsingFlask', true);
     expect(db.flag('DiamondShrineCrit')).toBe(false);
@@ -592,7 +592,7 @@ describe('PoE 1 offence P90 mechanism regressions', () => {
 
   it('gates lucky critical strike chance on low life', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('Your Critical Strike Chance is Lucky while on Low Life', 'Synthetic item'));
+    db.addMods(parseModLine('Your Critical Strike Chance is Lucky while on Low Life', 'Synthetic item', { game: 'poe1' }));
     expect(db.flag('CritChanceIsLucky')).toBe(false);
     db.setCondition('LowLife', true);
     expect(db.flag('CritChanceIsLucky')).toBe(true);
@@ -600,7 +600,7 @@ describe('PoE 1 offence P90 mechanism regressions', () => {
 
   it('allows Pride to extend spell impales', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('Impales you inflict last 2 additional Hits while using Pride', 'Synthetic jewel'));
+    db.addMods(parseModLine('Impales you inflict last 2 additional Hits while using Pride', 'Synthetic jewel', { game: 'poe1' }));
     expect(db.sum('BASE', 'ImpaleStacksMax', ModFlag.Spell)).toBe(0);
     db.setCondition('AffectedByPride', true);
     expect(db.sum('BASE', 'ImpaleStacksMax', ModFlag.Spell)).toBe(2);
@@ -608,7 +608,7 @@ describe('PoE 1 offence P90 mechanism regressions', () => {
 
   it('keeps periodic physical gain conditional on its configured buff', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('Every 10 seconds, gain 30% of Physical Damage as Extra Fire Damage for 4 seconds', 'Synthetic passive'));
+    db.addMods(parseModLine('Every 10 seconds, gain 30% of Physical Damage as Extra Fire Damage for 4 seconds', 'Synthetic passive', { game: 'poe1' }));
     expect(db.sum('BASE', 'PhysicalDamageGainAsFire')).toBe(0);
     db.setCondition('NgamahuFlamesAdvance', true);
     expect(db.sum('BASE', 'PhysicalDamageGainAsFire')).toBe(30);
@@ -629,14 +629,14 @@ describe('PoE 1 offence P90 mechanism regressions', () => {
 
   it('scales Grasping Vines double damage by the configured stack count', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('2% chance to deal Double Damage per Grasping Vine', 'Synthetic passive'));
+    db.addMods(parseModLine('2% chance to deal Double Damage per Grasping Vine', 'Synthetic passive', { game: 'poe1' }));
     expect(db.sum('BASE', 'DoubleDamageChance')).toBe(0);
     db.setMultiplier('GraspingVinesCount', 6);
     expect(db.sum('BASE', 'DoubleDamageChance')).toBe(12);
   });
 
   it('recognizes a granted Solaris buff separately from ordinary modifiers', () => {
-    expect(parseModLine('Grants Level 20 Aspect of Solaris Skill', 'Synthetic item'))
+    expect(parseModLine('Grants Level 20 Aspect of Solaris Skill', 'Synthetic item', { game: 'poe1' }))
       .toEqual([expect.objectContaining({ name: 'HasAspectOfSolaris', type: 'FLAG', value: true })]);
   });
 

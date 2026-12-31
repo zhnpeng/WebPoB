@@ -294,6 +294,7 @@ describe('Mechanism-Layer Regression Suite — Round 2 (Upstream PoB spec/System
           'You can inflict Bleeding on an Enemy up to 8 times\nYour Bleeding does not deal extra Damage while the Enemy is moving and cannot be Aggravated\n50% less Damage with Bleeding',
         ],
         'Keystone: Crimson Dance',
+        { game: 'poe1' },
       )) {
         cdTreeDb.addMod(m);
       }
@@ -651,8 +652,8 @@ describe('Mechanism-Layer Regression Suite — Round 2 (Upstream PoB spec/System
   // =========================================================================
   describe('4. PoE 2 Socketables & Bilingual Parity', () => {
     it('PoE 2 Bonded: rune lines stay gated behind allowBonded', () => {
-      const blocked = parseModLine('Bonded: +20 to Spirit', 'Rune', { allowBonded: false });
-      const allowed = parseModLine('Bonded: +20 to Spirit', 'Rune', { allowBonded: true });
+      const blocked = parseModLine('Bonded: +20 to Spirit', 'Rune', { game: 'poe2', allowBonded: false });
+      const allowed = parseModLine('Bonded: +20 to Spirit', 'Rune', { game: 'poe2', allowBonded: true });
       expect(blocked).toHaveLength(0);
       expect(allowed).toEqual(
         expect.arrayContaining([expect.objectContaining({ name: 'Spirit', type: 'BASE', value: 20 })]),
@@ -1298,9 +1299,9 @@ describe('Mechanism-Layer Regression Suite — Round 2 (Upstream PoB spec/System
 
     it('parses PoE 1 Tincture Melee Weapon mods and evaluates them in ModDB (Wave 4R)', () => {
       const db = new ModDB();
-      db.addMods(parseModLine('+23% to Melee Weapon Critical Strike Multiplier', 'Tincture'));
-      db.addMods(parseModLine('100% increased Melee Weapon Critical Strike Chance', 'Tincture'));
-      db.addMods(parseModLine('90% Increased Damage with Bleed From Melee Weapons', 'Tincture'));
+      db.addMods(parseModLine('+23% to Melee Weapon Critical Strike Multiplier', 'Tincture', { game: 'poe1' }));
+      db.addMods(parseModLine('100% increased Melee Weapon Critical Strike Chance', 'Tincture', { game: 'poe1' }));
+      db.addMods(parseModLine('90% Increased Damage with Bleed From Melee Weapons', 'Tincture', { game: 'poe1' }));
       expect(db.sum('BASE', 'CritMultiplier', ModFlag.Attack | ModFlag.Melee)).toBe(23);
       expect(db.sum('BASE', 'CritMultiplier', ModFlag.Spell)).toBe(0);
       expect(db.sum('INC', 'CritChance', ModFlag.Attack | ModFlag.Melee)).toBe(100);
@@ -2095,7 +2096,7 @@ Implicits: 1
         'poe1',
       );
       expect(wrathJack?.implicits).toContain('Flasks applied to you have 13% increased Effect');
-      expect(parseModLine('Flasks applied to you have 13% increased Effect', 'Body Armour')).toEqual([
+      expect(parseModLine('Flasks applied to you have 13% increased Effect', 'Body Armour', { game: 'poe1' })).toEqual([
         expect.objectContaining({ name: 'FlaskEffect', type: 'INC', value: 13 }),
       ]);
 

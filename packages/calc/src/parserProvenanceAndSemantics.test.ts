@@ -52,14 +52,11 @@ describe('Parser provenance and semantic modifier ownership', () => {
       [POE1_EXTRA_MOD_RULES, 'handwritten-poe1', '10% increased Damage while wielding two different Weapon Types', 'poe1'],
       [POE2_EXTRA_MOD_RULES, 'handwritten-poe2', 'Ignore Attribute Requirements to equip Gloves', 'poe2'],
     ] as const) {
-      const legacy = parseModLineWithProvenance(line, 'Synthetic');
-      expect(legacy.status, line).toBe('matched'); expect(legacy.layer, line).toBe(layer);
-      expect(rules[legacy.ruleIndex!]?.pattern.test(legacy.normalizedLine)).toBe(true);
       const scoped = parseModLineWithProvenance(line, 'Synthetic', { game });
       expect(scoped.status, line).toBe('matched'); expect(scoped.layer, line).toBe(layer);
       expect(rules[scoped.ruleIndex!]?.pattern.test(scoped.normalizedLine)).toBe(true);
     }
-    const compositional = parseModLineWithProvenance('4% increased Spell Damage per Power Charge while on Low Life', 'Synthetic');
+    const compositional = parseModLineWithProvenance('4% increased Spell Damage per Power Charge while on Low Life', 'Synthetic', { game: 'poe1' });
     expect(compositional.status).toBe('matched'); expect(compositional.layer).toBe('compositional');
   });
 
@@ -177,12 +174,12 @@ describe('Parser provenance and semantic modifier ownership', () => {
     }
   });
 
-  it('distinguishes ignored metadata/flavour from unsupported stat text in all locales', () => {
+  it.each(['poe1', 'poe2'] as const)('%s distinguishes ignored metadata/flavour from unsupported stat text in all locales', game => {
     for (const line of ['', 'Rarity: Rare', '稀有度: 稀有', '品質: +20%', '"A forgotten promise."', 'Flavour: A forgotten promise.']) {
-      expect(parseModLineWithProvenance(line, 'Synthetic').status, line).toBe('ignored');
+      expect(parseModLineWithProvenance(line, 'Synthetic', { game }).status, line).toBe('ignored');
     }
     for (const line of ['17% increased Quantum Damage', '量子伤害提高 17%', '增加 17% 量子傷害', 'Cannot perform quantum leaps']) {
-      expect(parseModLineWithProvenance(line, 'Synthetic').status, line).toBe('unsupported');
+      expect(parseModLineWithProvenance(line, 'Synthetic', { game }).status, line).toBe('unsupported');
     }
   });
 
@@ -214,14 +211,14 @@ describe('Parser provenance and semantic modifier ownership', () => {
 
   it('retains empty-stat legacy fallback, but parsed nodes work independently of their display name', () => {
     for (const stats of [[], undeniableLines]) {
-      const db = new ModDB(); db.addMods(parseModLines(stats, 'Passive grant'));
+      const db = new ModDB(); db.addMods(parseModLines(stats, 'Passive grant', { game: 'poe1' }));
       applyPreStatAscendancyMechanics({ game: 'poe1', db, allocatedNodes: [node(stats)] });
       applyPostLifeAscendancyMechanics({ game: 'poe1', db, allocatedNodes: [node(stats)], str: 500, dex: 0, int: 0, maxLife: 1000, maxMana: 500 });
       expect(db.calcStat('Accuracy').total).toBe(1500);
       expect(db.sum('INC', 'Speed', ModFlag.Attack)).toBe(10);
     }
     for (const line of ['获得等同于力量 2 倍的命中值', '獲得等同於力量 2 倍的命中值']) {
-      expect(parseModLine(line, 'Passive grant')[0]).toMatchObject({ name: 'Accuracy', value: 2, tags: [{ type: 'PerStat', stat: 'Str', div: 1 }] });
+      expect(parseModLine(line, 'Passive grant', { game: 'poe1' })[0]).toMatchObject({ name: 'Accuracy', value: 2, tags: [{ type: 'PerStat', stat: 'Str', div: 1 }] });
     }
   });
 
@@ -240,7 +237,7 @@ describe('Parser provenance and semantic modifier ownership', () => {
 
   it('reflects a ring through semantic text on Mirror Band, including CN/TW wording', () => {
     for (const line of ['Reflects your other Ring', 'Reflects your opposite Ring', 'Reflects opposite Ring', '镜像反映你的另一枚戒指', '映照你的另一枚戒指', '鏡像反映你的另一枚戒指']) {
-      expect(parseModLineWithProvenance(line, 'Synthetic').status).toBe('matched');
+      expect(parseModLineWithProvenance(line, 'Synthetic', { game: 'poe1' }).status).toBe('matched');
       const build = bare(); build.items.left = item('left', 'Ruby Band', 'Ring 1', ['+40% to Fire Resistance']);
       build.items.mirror = item('mirror', 'Mirror Band', 'Ring 2', [line]); build.equipped['Ring 1'] = 'left'; build.equipped['Ring 2'] = 'mirror';
       const mirrored = calculateBuild(build).defence.fireResist;

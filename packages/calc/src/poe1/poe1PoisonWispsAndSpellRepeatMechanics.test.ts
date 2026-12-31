@@ -87,7 +87,7 @@ describe('Wave 3 Worker 4 — poison states and Sacred Wisps', () => {
   });
 
   it('additional Wisps summoned affect ramp-up, independently of the sustained maximum', () => {
-    expect(parseModLine('+1 to number of Sacred Wisps Summoned', 'Synthetic')).toEqual([
+    expect(parseModLine('+1 to number of Sacred Wisps Summoned', 'Synthetic', { game: 'poe1' })).toEqual([
       expect.objectContaining({ name: 'SacredWispsAdditionalSummonedCount', value: 1 }),
     ]);
     expect(wispsDps('+1 to number of Sacred Wisps Summoned').totalDps).toBe(wispsDps().totalDps);

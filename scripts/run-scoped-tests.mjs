@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 export const MANDATORY_GUARD_TESTS = [
   'packages/calc/src/domainBoundary.test.ts',
   'apps/web/src/utils/noAutoReloadGuard.test.ts',
+  'packages/calc/src/noUnscopedParseModLineGuard.test.ts',
 ];
 
 // Legacy suites outside game directories that exercise PoE 1 mechanics exclusively.

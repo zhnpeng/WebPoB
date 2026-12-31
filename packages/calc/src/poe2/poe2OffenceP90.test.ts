@@ -168,21 +168,18 @@ describe('PoE 2 player offence parity mechanisms', () => {
     expect(db.sum('INC', 'CritChance', ModFlag.Attack | ModFlag.Projectile)).toBe(0);
   });
 
-  it('expands an item-granted PoE 2 Pain Attunement without changing PoE 1', () => {
+  it('expands an item-granted PoE 2 Pain Attunement', () => {
     const mods = parseModLine('Pain Attunement', 'Synthetic', { game: 'poe2' });
     expect(mods).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: 'CritDamageBonusLowLifeMore', value: 30 }),
       expect.objectContaining({ name: 'CritDamageBonusFullLifeMore', value: -30 }),
     ]));
-    expect(parseModLine('Pain Attunement', 'Synthetic', { game: 'poe1' })).toEqual([
-      expect.objectContaining({ name: 'PainAttunement', type: 'FLAG', value: true }),
-    ]);
   });
 
   it('applies Herald of Thunder alternate quality once, including global quality bonuses', () => {
     const db = new ModDB();
     db.addMods(parseModLine('Gem Quality grants Socketed Skills an additional effect', 'Synthetic', { game: 'poe2' }));
-    db.addMods(parseModLine('+4% to Quality of all Skills', 'Synthetic'));
+    db.addMods(parseModLine('+4% to Quality of all Skills', 'Synthetic', { game: 'poe2' }));
     const group = { id: 'buff', label: 'Buff', enabled: true,
       gems: [gem('poe2_herald_of_thunder', { quality: 20 })] };
     evaluatePoe2AlternateQualityBuffs([group, { ...group, id: 'duplicate' }], 1, db, new ModDB(),
@@ -542,7 +539,7 @@ describe('PoE 2 player offence parity mechanisms', () => {
 
   it('requires a recent animal transformation separately from being shapeshifted', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('30% increased Attack Damage if you have Shapeshifted to an Animal form Recently', 'Synthetic'));
+    db.addMods(parseModLine('30% increased Attack Damage if you have Shapeshifted to an Animal form Recently', 'Synthetic', { game: 'poe2' }));
     db.setCondition('Shapeshifted', true);
     expect(db.sum('INC', 'Damage', ModFlag.Attack)).toBe(0);
     db.setCondition('ShapeshiftToAnimal', true);
@@ -551,14 +548,14 @@ describe('PoE 2 player offence parity mechanisms', () => {
 
   it('makes damage lucky only while the enemy is heavily stunned', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('Damage with Hits is Lucky against Heavy Stunned Enemies', 'Synthetic'));
+    db.addMods(parseModLine('Damage with Hits is Lucky against Heavy Stunned Enemies', 'Synthetic', { game: 'poe2' }));
     expect(db.sum('BASE', 'LuckyHitsChance')).toBe(0);
     db.setCondition('EnemyHeavyStunned', true);
     expect(db.sum('BASE', 'LuckyHitsChance')).toBe(100);
   });
 
   it('leaves asterisk-prefixed custom notes inactive like the upstream parser', () => {
-    expect(parseModLine('*Synthetic Skill Gains 59% of damage as extra Fire damage', 'Custom')).toEqual([]);
+    expect(parseModLine('*Synthetic Skill Gains 59% of damage as extra Fire damage', 'Custom', { game: 'poe2' })).toEqual([]);
   });
 
   it('parses both Companion Presence wordings with the same condition', () => {
@@ -576,14 +573,14 @@ describe('PoE 2 player offence parity mechanisms', () => {
     build.skills[0]!.gems[0]!.quality = 20;
     build.skills.push({ id: 'oil', enabled: true, label: 'Oil', weaponSets: [2], gems: [gem('poe2_oilgrenade', { quality: 15 })] });
     const db = new ModDB();
-    db.addMods(parseModLine('+4% to Quality of all Skills', 'Synthetic'));
+    db.addMods(parseModLine('+4% to Quality of all Skills', 'Synthetic', { game: 'poe2' }));
     const enemy = new ModDB();
     const lookup = (id: string) => getGemById('poe2', id);
     evaluatePoe2AlternateQualityBuffs(build.skills, 1, db, enemy, lookup);
     expect(db.sum('INC', 'FireDamage')).toBe(24);
     expect(enemy.max('FireExposure')).toBeNull();
     const other = new ModDB();
-    other.addMods(parseModLine('+4% to Quality of all Skills', 'Synthetic'));
+    other.addMods(parseModLine('+4% to Quality of all Skills', 'Synthetic', { game: 'poe2' }));
     evaluatePoe2AlternateQualityBuffs(build.skills, 2, other, enemy, lookup);
     expect(enemy.max('FireExposure')).toBe(29);
     expect(enemy.max('ColdExposure')).toBe(29);

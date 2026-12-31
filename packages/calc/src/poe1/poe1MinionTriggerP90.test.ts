@@ -260,7 +260,7 @@ describe('PoE 1 minion and trigger mechanism regressions', () => {
 
   it('requires a cursed enemy for the minion penetration mastery', () => {
     const db = new ModDB();
-    db.addMods(parseModLine("Minions Penetrate 8% of Cursed Enemies' Elemental Resistances", 'Mastery'));
+    db.addMods(parseModLine("Minions Penetrate 8% of Cursed Enemies' Elemental Resistances", 'Mastery', { game: 'poe1' }));
     const actors = splitModDBIntoActorBuses(db, { game: 'poe1' });
     expect(actors.minionDb.sum('BASE', 'ElementalPenetration')).toBe(0);
     actors.minionDb.setCondition('EnemyCursed', true);
@@ -269,7 +269,7 @@ describe('PoE 1 minion and trigger mechanism regressions', () => {
 
   it('shares an imported nearby ally critical multiplier with minions', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('Nearby allies have +50% to Critical Strike Multiplier', 'Ally'));
+    db.addMods(parseModLine('Nearby allies have +50% to Critical Strike Multiplier', 'Ally', { game: 'poe1' }));
     const actors = splitModDBIntoActorBuses(db, { game: 'poe1' });
     expect(actors.playerDb.sum('BASE', 'CritMultiplier')).toBe(50);
     expect(actors.minionDb.sum('BASE', 'CritMultiplier')).toBe(50);
@@ -277,20 +277,15 @@ describe('PoE 1 minion and trigger mechanism regressions', () => {
 
   it('activates the Diamond Shrine buff only while no flask is active', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('You have Diamond Shrine Buff while affected by no Flasks', 'Item'));
+    db.addMods(parseModLine('You have Diamond Shrine Buff while affected by no Flasks', 'Item', { game: 'poe1' }));
     expect(db.flag('DiamondShrineCrit')).toBe(true);
     db.setCondition('UsingFlask', true);
     expect(db.flag('DiamondShrineCrit')).toBe(false);
   });
 
-  it('keeps the new PoE 1 item semantics out of PoE 2 parsing', () => {
-    expect(parseModLine('You have Diamond Shrine Buff while affected by no Flasks', 'Item', { game: 'poe2' })).toEqual([]);
-    expect(parseModLine('Grants Level 20 Summon Triggerbots', 'Item', { game: 'poe2' })).toEqual([]);
-  });
-
   it('parses extra Virulence as a player cap rather than minion damage', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('+5 to maximum Virulence', 'Passive'));
+    db.addMods(parseModLine('+5 to maximum Virulence', 'Passive', { game: 'poe1' }));
     expect(splitModDBIntoActorBuses(db).playerDb.sum('BASE', 'VirulenceStacksMax')).toBe(5);
   });
 

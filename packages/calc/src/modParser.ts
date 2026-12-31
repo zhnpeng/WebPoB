@@ -5,6 +5,7 @@ import { normalizeGemFilterTokens } from './gemBonus.js';
 import { parseModCompositional } from './compositionalModParser.js';
 import { matchCompiledStatLine } from './statMatcher.js';
 import { POE1_EXTRA_MOD_RULES } from './poe1/modParserPoe1.js';
+export { poe2PassiveMods } from './poe2/modParserPoe2.js';
 import { POE2_EXTRA_MOD_RULES, POE2_NO_OP_STAT } from './poe2/modParserPoe2.js';
 
 function mkMod(
@@ -25,7 +26,7 @@ function capWord(s: string): string {
 interface ParserRule {
   pattern: RegExp;
   poe1Only?: boolean;
-  build: (match: RegExpMatchArray, source: string, opts?: ParseModOptions) => Mod[];
+  build: (match: RegExpMatchArray, source: string, opts: ParseModOptions) => Mod[];
 }
 
 function mapSlotTokens(rawSlots: string): Array<'BodyArmour' | 'Shield' | 'Helmet' | 'Focus' | 'Boots' | 'Gloves'> {
@@ -277,7 +278,7 @@ const COMMON_PRE_RULES: ParserRule[] = [
   {
     pattern: /^(Melee Weapon|Attack) Damage Penetrates (\d+)% Elemental Resistances per Mana Burn, up to a maximum of (\d+)%$/i,
     build: (m, src, opts) => {
-      if (m[1]!.toLowerCase() === 'attack' && opts?.game !== 'poe1') return [];
+      if (m[1]!.toLowerCase() === 'attack' && opts.game !== 'poe1') return [];
       const perBurn = Number(m[2]);
       const maxPen = Number(m[3]);
       const maxStacks = Math.floor(maxPen / Math.max(1, perBurn));
@@ -627,7 +628,7 @@ const COMMON_PRE_RULES: ParserRule[] = [
     pattern: /^Enemies (?:nearby|within \d+(?:\.\d+)? metres) are Covered in Ash if you haven't moved in the past \d+ seconds$/i,
     build: (_, src, opts) => [
       {
-        ...(opts?.game === 'poe2' ? mkMod('CoveredInAsh', 'FLAG', true, src) : mkMod('FireDamageTaken', 'INC', 20, src)),
+        ...(opts.game === 'poe2' ? mkMod('CoveredInAsh', 'FLAG', true, src) : mkMod('FireDamageTaken', 'INC', 20, src)),
         target: 'enemy' as const,
         tags: [{ type: 'Condition', var: 'Stationary' }],
       },
@@ -681,7 +682,7 @@ const COMMON_PRE_RULES: ParserRule[] = [
         ...mkMod('Damage', 'MORE', Number(m[1]), src),
         tags: [{ type: 'Condition', var: 'CorpseNearby' }],
       },
-      ...(opts?.game === 'poe2' ? [] : [{
+      ...(opts.game === 'poe2' ? [] : [{
         ...mkMod('MinionDamage', 'MORE', Number(m[1]), src),
         tags: [{ type: 'Condition' as const, var: 'CorpseNearby' }],
       }]),
@@ -832,7 +833,7 @@ const COMMON_PRE_RULES: ParserRule[] = [
   {
     pattern: /^(?:Gain|Adds) (?:Added )?Chaos Damage equal to (\d+)% of Ward$/i,
     build: (m, src, opts) =>
-      opts?.game === 'poe1'
+      opts.game === 'poe1'
         ? ['ChaosMin', 'ChaosMax'].map((name) => ({
             ...mkMod(name, 'BASE', 1, src),
             tags: [{ type: 'PercentStat' as const, stat: 'Ward', percent: Number(m[1]) }],
@@ -1211,9 +1212,9 @@ const COMMON_PRE_RULES: ParserRule[] = [
     pattern: /^Adds (\d+) to (\d+) (Physical|Fire|Cold|Lightning|Chaos) Damage to Attacks$/i,
     build: (m, src, opts) => [
       mkMod(`${capWord(m[3]!)}Min`, 'BASE', Number(m[1]), src,
-        opts?.game === 'poe2' ? 0 : ModFlag.Attack, opts?.game === 'poe2' ? KeywordFlag.Attack : 0),
+        opts.game === 'poe2' ? 0 : ModFlag.Attack, opts.game === 'poe2' ? KeywordFlag.Attack : 0),
       mkMod(`${capWord(m[3]!)}Max`, 'BASE', Number(m[2]), src,
-        opts?.game === 'poe2' ? 0 : ModFlag.Attack, opts?.game === 'poe2' ? KeywordFlag.Attack : 0),
+        opts.game === 'poe2' ? 0 : ModFlag.Attack, opts.game === 'poe2' ? KeywordFlag.Attack : 0),
     ],
   },
   {
@@ -1308,7 +1309,7 @@ const COMMON_PRE_RULES: ParserRule[] = [
   {
     pattern: /^(\d+(?:\.\d+)?)% of (?:Physical |Attack |Spell |Elemental |Fire |Cold |Lightning |Chaos )?Damage Leeched as (Life|Energy Shield|Mana)$/i,
     // PoE 2 needs the damage type and attack/spell scope from the compositional parser.
-    build: (m, src, opts) => opts?.game === 'poe2' ? [] : [
+    build: (m, src, opts) => opts.game === 'poe2' ? [] : [
       mkMod(`${m[2]!.toLowerCase() === 'energy shield' ? 'Es' : capWord(m[2]!)}Leech`, 'BASE', Number(m[1]), src),
     ],
   },
@@ -1433,7 +1434,7 @@ const COMMON_PRE_RULES: ParserRule[] = [
     build: (m, src, opts) => {
       const val = m[2]!.toLowerCase() === 'less' ? -Number(m[1]) : Number(m[1]);
       const type: ModType = m[2]!.toLowerCase() === 'increased' ? 'INC' : 'MORE';
-      if (opts?.game !== 'poe1') return [
+      if (opts.game !== 'poe1') return [
         mkMod('Speed', type, val, src, ModFlag.Attack),
         mkMod('Speed', type, val, src, ModFlag.Spell),
       ];
@@ -1607,7 +1608,7 @@ const COMMON_PRE_RULES: ParserRule[] = [
     build: (m, src, opts) => {
       const val = m[2]!.toLowerCase() === 'less' ? -Number(m[1]) : Number(m[1]);
       const type = m[2]!.toLowerCase() === 'increased' ? 'INC' : 'MORE';
-      if (m[3]!.toLowerCase() === 'burning' && opts?.game !== 'poe2') {
+      if (m[3]!.toLowerCase() === 'burning' && opts.game !== 'poe2') {
         return [mkMod('FireDamage', type, val, src, ModFlag.Dot)];
       }
       return [mkMod('IgniteDamage', type, val, src)];
@@ -1848,7 +1849,7 @@ const COMMON_PRE_RULES: ParserRule[] = [
     pattern: /^Critical Strikes(?: with (Daggers|Claws|Swords|Axes|Maces|Bows|Wands|Staves|Attacks|Spells))? have Culling Strike$/i,
     build: (m, src, opts) => {
       // PoE 2's unqualified wording refers specifically to Strike skills.
-      if (opts?.game === 'poe2' && !m[1]) return [];
+      if (opts.game === 'poe2' && !m[1]) return [];
       const scope = (m[1] ?? '').toLowerCase();
       const fl =
         scope === 'daggers'
@@ -2035,7 +2036,7 @@ const COMMON_PRE_RULES: ParserRule[] = [
   },
   {
     pattern: /^(?:Strength's Damage bonus applies to all Spell Damage as well|Iron Will)$/i,
-    build: (m, src, opts) => opts?.game === 'poe2' && /^Iron Will$/i.test(m[0]!)
+    build: (m, src, opts) => opts.game === 'poe2' && /^Iron Will$/i.test(m[0]!)
       ? [
           { ...mkMod('Damage', 'INC', 1, src, ModFlag.Spell), tags: [{ type: 'PerStat', stat: 'Str', div: 2 }] },
           mkMod('NoStrLifeBonus', 'FLAG', true, src),
@@ -2044,7 +2045,7 @@ const COMMON_PRE_RULES: ParserRule[] = [
   },
   {
     pattern: /^(?:Strength's Damage bonus applies to Projectile Attack Damage as well|Iron Grip)$/i,
-    build: (m, src, opts) => opts?.game === 'poe2' && /^Iron Grip$/i.test(m[0]!)
+    build: (m, src, opts) => opts.game === 'poe2' && /^Iron Grip$/i.test(m[0]!)
       ? [
           { ...mkMod('Damage', 'INC', 1, src, ModFlag.Attack | ModFlag.Projectile), tags: [{ type: 'PerStat', stat: 'Str', div: 2 }] },
           mkMod('NoStrLifeBonus', 'FLAG', true, src),
@@ -2683,7 +2684,7 @@ export interface ParseModOptions {
   /** Enable PoE 2 Shaman-exclusive Bonded ("Bonded:" / "羁绊：") modifiers. Defaults to false. */
   allowBonded?: boolean;
   /** Target game ruleset ('poe1' | 'poe2') for gating game-exclusive mod phrasing. */
-  game?: GameId;
+  game: GameId;
 }
 
 export type ModParserLayer = 'stat-matcher' | 'handwritten-common' | 'handwritten-poe1' | 'handwritten-poe2' | 'compositional';
@@ -2708,12 +2709,11 @@ const POE2_PARSER_RULES: readonly ParserRule[] = [
   ...COMMON_POST_RULES,
 ];
 
-const ALL_PARSER_RULES: readonly ParserRule[] = [
-  ...COMMON_PRE_RULES,
-  ...POE1_EXTRA_MOD_RULES,
-  ...POE2_EXTRA_MOD_RULES,
-  ...COMMON_POST_RULES,
-];
+function requireGame(opts: ParseModOptions): void {
+  if (opts?.game !== 'poe1' && opts?.game !== 'poe2') {
+    throw new Error('parseModLine requires explicit opts.game ("poe1" | "poe2")');
+  }
+}
 
 const RULE_PROVENANCE = new Map<ParserRule, { layer: ModParserLayer; ruleIndex: number }>([
   ...COMMON_PRE_RULES.map((rule, ruleIndex) => [rule, { layer: 'handwritten-common' as const, ruleIndex }] as const),
@@ -2743,14 +2743,15 @@ function canonicalModNames(mods: Mod[]): Mod[] {
 const IGNORED_LINE = /^(?:-{3,}|(?:Item Class|Item Category|Rarity|Quality|Item Level|稀有度|品质|品質|物品等级|物品等級|物品种类|物品種類|物品类别|物品類別|插槽|需求|Sockets?|Requirements?|Requires|Radius|Limited to|Note|Flavor|Flavour)\s*:.*|Corrupted|Mirrored|Unidentified|Split|Foil|Relic|Historic|["“].*["”])$/i;
 
 /** The parser executes once; the legacy API simply returns this result's modifiers. */
-export function parseModLineWithProvenance(rawLine: string, source: string, opts?: ParseModOptions): ModParseProvenance {
+export function parseModLineWithProvenance(rawLine: string, source: string, opts: ParseModOptions): ModParseProvenance {
+  requireGame(opts);
   if (typeof rawLine !== 'string') {
     return { mods: [], status: 'ignored', normalizedLine: '' };
   }
   let canonical =
-    opts?.game === 'poe2' && /[\u4e00-\u9fff]/.test(rawLine)
+    opts.game === 'poe2' && /[\u4e00-\u9fff]/.test(rawLine)
       ? normalizeStatLineToPoe2En(rawLine, { target: 'import' })
-      : normalizeStatLineToEn(rawLine, opts?.game);
+      : normalizeStatLineToEn(rawLine, opts.game);
   // Legacy clipboard phrasings are normalized here because these effects now have semantic owners.
   if (/^(?:获得|獲得)等同[于於]力量\s*2\s*倍的命中[值率]$/u.test(canonical)) canonical = 'Gain Accuracy Rating equal to twice your Strength';
   if (/^(?:镜像|鏡像)?(?:反映|反射|映照|映射)(?:你的)?(?:另一枚|对侧|對側)戒指$/u.test(canonical)) canonical = 'Reflects your other Ring';
@@ -2765,25 +2766,25 @@ export function parseModLineWithProvenance(rawLine: string, source: string, opts
     mods: canonicalModNames(mods), status, normalizedLine: canonical, ...(layer ? { layer } : {}), ...(ruleIndex !== undefined ? { ruleIndex } : {}),
   });
   if (!canonical || IGNORED_LINE.test(canonical)) return result([], 'ignored');
-  if (/[^\x00-\x7F]/.test(rawLine) && opts?.game) {
+  if (/[^\x00-\x7F]/.test(rawLine)) {
     const compiled = matchCompiledStatLine(rawLine, opts.game, 'global', source, { allowBonded: opts.allowBonded });
     if (compiled.length) return result(compiled, 'matched', 'stat-matcher');
   }
-  if (opts?.game === 'poe2' && POE2_NO_OP_STAT.test(canonical)) return result([], 'ignored');
+  if (opts.game === 'poe2' && POE2_NO_OP_STAT.test(canonical)) return result([], 'ignored');
   // Keep passive text in parity with PoB 2, which ignores these legacy descriptions.
-  if (opts?.game !== 'poe1' && /^(?:Tree|Anoint): /.test(source) &&
+  if (opts.game !== 'poe1' && /^(?:Tree|Anoint): /.test(source) &&
       (/^\d+% increased Effect of your Mark Skills$/i.test(canonical) ||
         /while in the Presence of your Companion$/i.test(canonical))) return result([], 'unsupported');
-  if (opts?.game === 'poe2' && /^Pain Attunement$/i.test(canonical)) {
+  if (opts.game === 'poe2' && /^Pain Attunement$/i.test(canonical)) {
     return result([mkMod('CritDamageBonusLowLifeMore', 'BASE', 30, source), mkMod('CritDamageBonusFullLifeMore', 'BASE', -30, source)], 'matched', 'handwritten-common');
   }
   const bondedMatch = canonical.match(/^Bonded:\s*(.+)$/i);
   if (bondedMatch) {
-    if (!opts?.allowBonded) return result([], 'ignored');
+    if (!opts.allowBonded) return result([], 'ignored');
     canonical = bondedMatch[1]!.trim();
     if (!canonical) return result([], 'ignored');
   }
-  if (opts?.game === 'poe1') {
+  if (opts.game === 'poe1') {
     // PoE 1 Eldritch Presence compositional wrapper:
     // Unwraps "While a Pinnacle Atlas Boss is in your Presence, <INNER>" and
     // "While a Unique Enemy is in your Presence, <INNER>" before rule dispatch so all
@@ -2852,26 +2853,19 @@ export function parseModLineWithProvenance(rawLine: string, source: string, opts
       }
     }
   }
-  const activeRules =
-    opts?.game === 'poe1'
-      ? POE1_PARSER_RULES
-      : opts?.game === 'poe2'
-        ? POE2_PARSER_RULES
-        : ALL_PARSER_RULES;
+  const activeRules = opts.game === 'poe1' ? POE1_PARSER_RULES : POE2_PARSER_RULES;
   for (const rule of activeRules) {
     const match = canonical.match(rule.pattern);
     if (!match) continue;
-    if (rule.poe1Only && opts?.game === 'poe2') return result([], 'ignored');
+    if (rule.poe1Only && opts.game === 'poe2') return result([], 'ignored');
     const built = rule.build(match, source, opts);
     if (built.length) {
       const provenance = RULE_PROVENANCE.get(rule)!;
       return result(built, 'matched', provenance.layer, provenance.ruleIndex);
     }
   }
-  if (opts?.game) {
-    const compiled = matchCompiledStatLine(rawLine, opts.game, 'global', source, { allowBonded: opts.allowBonded });
-    if (compiled.length) return result(compiled, 'matched', 'stat-matcher');
-  }
+  const compiled = matchCompiledStatLine(rawLine, opts.game, 'global', source, { allowBonded: opts.allowBonded });
+  if (compiled.length) return result(compiled, 'matched', 'stat-matcher');
   // Unconditional player+allies aura-radius prefix (e.g. That Which Was Taken:
   // "You and Allies within 6 metres have +19% to Elemental Resistances")
   const mAlliesHave = canonical.match(
@@ -2886,12 +2880,12 @@ export function parseModLineWithProvenance(rawLine: string, source: string, opts
       }
     }
   }
-  let mods = parseModCompositional(canonical, source, { allowBonded: opts?.allowBonded, game: opts?.game });
+  let mods = parseModCompositional(canonical, source, { allowBonded: opts.allowBonded, game: opts.game });
   if (/\bfrom Equipped\b/i.test(canonical)) mods = mods.filter(m => !['Armour', 'Evasion', 'EnergyShield'].includes(m.name));
   return result(mods, mods.length ? 'matched' : 'unsupported', mods.length ? 'compositional' : undefined);
 }
 
-export function parseModLine(rawLine: string, source: string, opts?: ParseModOptions): Mod[] {
+export function parseModLine(rawLine: string, source: string, opts: ParseModOptions): Mod[] {
   return parseModLineWithProvenance(rawLine, source, opts).mods;
 }
 
@@ -2913,8 +2907,9 @@ function wildsurgeClause(line: string): string {
 export function parseModLines(
   lines: readonly string[],
   source: string,
-  opts?: ParseModOptions,
+  opts: ParseModOptions,
 ): Mod[] {
+  requireGame(opts);
   if (!Array.isArray(lines)) return [];
   const result: Mod[] = [];
   // Expand `\n`-packed entries (official PoB passive nodes pack multiple lines or mid-sentence wraps)
@@ -2931,9 +2926,9 @@ export function parseModLines(
       const hasLowercaseWrap =
         parts.slice(1).some((p) => /^[a-z]/.test(p)) ||
         (/\b(?:per|for|of|to|by|at|with|in|on|up)$/i.test(parts[0]!) && /^\d/.test(parts[1]!));
-      if (hasLowercaseWrap && !(opts?.game === 'poe2' && /[:：]$/.test(parts[0]!))) {
+      if (hasLowercaseWrap && !(opts.game === 'poe2' && /[:：]$/.test(parts[0]!))) {
         const joinedWhole = parts.join(' ');
-        if (opts?.game === 'poe2') {
+        if (opts.game === 'poe2') {
           // Defer PoE 2 joined clauses to the scoped-header loop so an unknown parent header
           // in an earlier array entry cannot be bypassed by wrapped bullet/indented children.
           const firstRaw = rawParts[0]!;
@@ -2958,7 +2953,7 @@ export function parseModLines(
   for (let i = 0; i < flatLines.length; i++) {
     const { text: raw, indented } = flatLines[i]!;
     let line = raw;
-    if (opts?.game === 'poe2') {
+    if (opts.game === 'poe2') {
       if (/[:：]$/.test(raw)) {
         activeHeader = WILDSURGE_HEADER.test(raw) ? 'wildsurge'
           : /^n?Skills used by Overgrown Totems have:$/i.test(raw) ? 'overgrownTotems'

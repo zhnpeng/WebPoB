@@ -1,6 +1,6 @@
 import { KeywordFlag, isOffHandWeaponSlot } from '@webpob/core';
 import type { Build, Item, Mod, ModType, PassiveNode } from '@webpob/core';
-import { normalizeStatLineToEn } from '@webpob/i18n';
+import { cleanModLine as cleanItemLine, scaleParsedMods } from '../equipmentAndFlasks.js';
 import { isKalandrasTouch } from '../calcSharedHelpers.js';
 import type { ModDB } from '../modDb.js';
 import { parseModLines, type ParseModOptions } from '../modParser.js';
@@ -22,8 +22,7 @@ function mkMod(
  * and normalizes localized lines to canonical English.
  */
 function cleanModLine(raw: string): string {
-  const stripped = raw.replace(/\{[^}]*\}/g, '').trim();
-  return normalizeStatLineToEn(stripped).trim();
+  return cleanItemLine(raw, 'poe2');
 }
 
 function collectCleanItemLines(item: Item): string[] {
@@ -35,14 +34,6 @@ function collectCleanItemLines(item: Item): string[] {
     }
   }
   return out;
-}
-
-/**
- * PoB-authentic integer truncation with IEEE-754 epsilon guard
- * (prevents e.g. `1.5 * 1.2 * 100 = 179.99999999999997` truncating to `179` instead of `180`).
- */
-function truncPoB(n: number): number {
-  return Math.trunc(n + Math.sign(n) * 1e-9);
 }
 
 function normalizeName(name: string): string {
@@ -111,61 +102,6 @@ function extractEquippedEntries(
   return out;
 }
 
-function formatNumberTrimmed(val: number, decimals: number): string {
-  if (decimals <= 0) return String(Math.round(val));
-  const fixed = val.toFixed(decimals);
-  return fixed.replace(/\.?0+$/, '');
-}
-
-/**
- * Computes a signed delta-scaled modifier line for a target multiplier `totalMult` on top of
- * an already-ingested 1.0x item line. Preserves integer vs decimal precision and `+`/`-` signs.
- *
- * When `totalMult < 1` (e.g. `reduced bonuses gained from Equipped Rings`), returns
- * `negateParsed = true` with positive magnitude deltas so `parseModLines` parses them cleanly
- * and the caller negates the resulting numeric mod values.
- */
-function buildSignedDeltaLine(
-  line: string,
-  totalMult: number,
-): { line: string; negateParsed: boolean } | null {
-  if (!Number.isFinite(totalMult) || Math.abs(totalMult - 1) < 1e-9) return null;
-  const isReduction = totalMult < 1;
-  let anyNonZero = false;
-
-  const out = line.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (_match, sign: string, numStr: string) => {
-    const raw = Number(numStr);
-    const dotIdx = numStr.indexOf('.');
-    const decimals = dotIdx === -1 ? 0 : numStr.length - dotIdx - 1;
-
-    let totalVal: number;
-    let delta: number;
-    if (decimals === 0) {
-      totalVal = truncPoB(raw * totalMult);
-      delta = totalVal - raw;
-    } else {
-      const factor = Math.pow(10, decimals);
-      totalVal = truncPoB(raw * totalMult * factor) / factor;
-      delta = Math.round((totalVal - raw) * factor) / factor;
-    }
-
-    const mag = isReduction ? -delta : delta;
-    if (mag !== 0) anyNonZero = true;
-    return `${sign}${formatNumberTrimmed(Math.max(0, mag), decimals)}`;
-  });
-
-  if (!anyNonZero) return null;
-  return { line: out, negateParsed: isReduction };
-}
-
-function negateNumericMods(mods: readonly Mod[]): Mod[] {
-  return mods.map((m) =>
-    typeof m.value === 'number' && (m.type === 'BASE' || m.type === 'INC' || m.type === 'MORE')
-      ? { ...m, value: -m.value }
-      : m,
-  );
-}
-
 // ============================================================================
 // 1. PoE 2 `Ingenuity` Utility Belt Ring Bonus Scaler
 // ============================================================================
@@ -174,7 +110,7 @@ const INGENUITY_SKIP_LINE_RE =
   /(?:Modifier magnitudes|Reflects (?:your other|opposite) Ring|^Has \d+ (?:Extra )?Sockets?$|^Grants Skill:|^Corrupted$|^Mirrored$|^Unidentified$|^Requires Level|bonuses gained from (?:your )?(?:(?:left|right) )?Equipped (?:(?:Left|Right) )?Rings?$)/i;
 
 export interface IngenuityRingEvaluation {
-  slot: 'Ring 1' | 'Ring 2';
+  slot: 'Ring 1' | 'Ring 2' | 'Ring 3';
   itemName: string;
   bonusPct: number;
   multiplier: number;
@@ -199,11 +135,11 @@ export interface IngenuityEvaluationResult {
 export function evaluateIngenuityAndRingBonuses(
   equippedOrBuild: Build | ReadonlyArray<EquippedItemEntry>,
   db: ModDB,
-  opts?: ParseModOptions,
+  opts?: Partial<ParseModOptions> & { allRingsBonusPct?: number },
 ): IngenuityEvaluationResult {
   const entries = extractEquippedEntries(equippedOrBuild);
 
-  let allRingsBonusPct = 0;
+  let allRingsBonusPct = opts?.allRingsBonusPct ?? 0;
   let leftRingBonusPct = 0;
   let rightRingBonusPct = 0;
   const beltSourceNames: string[] = [];
@@ -287,7 +223,7 @@ export function evaluateIngenuityAndRingBonuses(
   const appliedSources: string[] = [];
 
   const ringSpecs: Array<{
-    slot: 'Ring 1' | 'Ring 2';
+    slot: 'Ring 1' | 'Ring 2' | 'Ring 3';
     entry: EquippedItemEntry | undefined;
     opposite: EquippedItemEntry | undefined;
     bonusPct: number;
@@ -304,6 +240,12 @@ export function evaluateIngenuityAndRingBonuses(
       opposite: ring1Entry,
       bonusPct: allRingsBonusPct + rightRingBonusPct,
     },
+    {
+      slot: 'Ring 3',
+      entry: entries.find(e => e.slot === 'Ring 3'),
+      opposite: undefined,
+      bonusPct: allRingsBonusPct,
+    },
   ];
 
   for (const spec of ringSpecs) {
@@ -311,7 +253,7 @@ export function evaluateIngenuityAndRingBonuses(
 
     // Resolve Kalandra's Touch reflection if applicable
     let effectiveItem = spec.entry.item;
-    if (isKalandrasTouch(effectiveItem) && spec.opposite && !isKalandrasTouch(spec.opposite.item)) {
+    if (isKalandrasTouch(effectiveItem, 'poe2') && spec.opposite && !isKalandrasTouch(spec.opposite.item, 'poe2')) {
       effectiveItem = spec.opposite.item;
     }
 
@@ -320,18 +262,18 @@ export function evaluateIngenuityAndRingBonuses(
     const src = `${beltLabel} (${signLabel} ${spec.slot}: ${spec.entry.item.name})`;
     const deltaLines: string[] = [];
     const ringMods: Mod[] = [];
+    const sourceId = `mech:poe2.ring_bonus:${spec.slot}:${effectiveItem.id}`;
+    if (db.entriesByPrefix('').some(([, list]) => list.some(mod => mod.sourceId === sourceId))) continue;
 
     for (const raw of [...effectiveItem.implicits, ...effectiveItem.explicits]) {
       for (const part of raw.split(/\r?\n/)) {
         const line = cleanModLine(part);
         if (!line || INGENUITY_SKIP_LINE_RE.test(line)) continue;
-        const built = buildSignedDeltaLine(line, multiplier);
-        if (!built) continue;
-        const parsed = parseModLines([built.line], src, opts);
-        if (parsed.length === 0) continue;
-        const finalMods = built.negateParsed ? negateNumericMods(parsed) : parsed;
-        deltaLines.push(built.negateParsed ? `-(${built.line})` : built.line);
-        ringMods.push(...finalMods);
+        const unit = parseModLines([line], src, { ...opts, slotName: spec.slot, game: 'poe2' });
+        const delta = scaleParsedMods(unit, multiplier, 'delta');
+        if (!delta.length) continue;
+        deltaLines.push(line);
+        ringMods.push(...delta.map(mod => ({ ...mod, sourceId: mod.sourceId ?? sourceId })));
       }
     }
 
@@ -368,7 +310,7 @@ export function evaluateIngenuityAndRingBonuses(
 const FOCUS_SCALE_SKIP_LINE_RE =
   /^(?:\+\d+ to maximum Energy Shield$|\d+% (?:increased|reduced) (?:maximum )?Energy Shield$|Grants Skill:|Corrupted$|Mirrored$|Unidentified$|Requires Level)/i;
 
-export interface FocusScalingOptions extends ParseModOptions {
+export interface FocusScalingOptions extends Partial<ParseModOptions> {
   /** Explicit signed bonus percentage override (e.g. `-50` for Instruments of Power); defaults to `FocusEffect` / `EffectOfBonusesFromFocus` in `db` + allocated nodes. */
   focusEffectPct?: number;
   /** Optional allocated passive nodes to auto-detect `"N% (increased|reduced) bonuses gained from Equipped Focus"`. */
@@ -434,42 +376,20 @@ export function evaluateEquippedFocusScaling(
     };
   }
 
-  const isReduction = scale < 0;
   const signLabel = focusEffectPct >= 0 ? `+${focusEffectPct}%` : `${focusEffectPct}%`;
   const src = `Focus Effect (${signLabel} ${focusEntry.slot}: ${focusEntry.item.name})`;
   const deltaLines: string[] = [];
   const mods: Mod[] = [];
-  const parseOpts: ParseModOptions = { ...opts };
+  const parseOpts: ParseModOptions = { ...opts, slotName: focusEntry.slot, game: 'poe2' };
 
   for (const raw of [...focusEntry.item.implicits, ...focusEntry.item.explicits]) {
     for (const part of raw.split(/\r?\n/)) {
       const line = cleanModLine(part);
       if (!line || FOCUS_SCALE_SKIP_LINE_RE.test(line)) continue;
-      let anyNonZero = false;
-      const deltaLine = line.replace(
-        /([+-]?)(\d+(?:\.\d+)?)/g,
-        (_match, sign: string, numStr: string) => {
-          const rawNum = Number(numStr);
-          const dotIdx = numStr.indexOf('.');
-          const decimals = dotIdx === -1 ? 0 : numStr.length - dotIdx - 1;
-          let delta: number;
-          if (decimals === 0) {
-            delta = Math.trunc(Math.round(rawNum * scale * 100) / 100);
-          } else {
-            const factor = Math.pow(10, decimals);
-            delta = Math.trunc(Math.round(rawNum * scale * factor * 100) / 100) / factor;
-          }
-          const mag = isReduction ? -delta : delta;
-          if (mag !== 0) anyNonZero = true;
-          return `${sign}${formatNumberTrimmed(Math.max(0, mag), decimals)}`;
-        },
-      );
-      if (!anyNonZero) continue;
-      const parsed = parseModLines([deltaLine], src, parseOpts);
-      if (parsed.length === 0) continue;
-      const finalMods = isReduction ? negateNumericMods(parsed) : parsed;
-      deltaLines.push(isReduction ? `-(${deltaLine})` : deltaLine);
-      mods.push(...finalMods);
+      const delta = scaleParsedMods(parseModLines([line], src, parseOpts), multiplier, 'focus');
+      if (!delta.length) continue;
+      deltaLines.push(line);
+      mods.push(...delta);
     }
   }
 
@@ -685,7 +605,7 @@ export interface PerSocketEvaluationResult {
 export function evaluatePerSocketItemModifiers(
   equippedOrBuild: Build | ReadonlyArray<EquippedItemEntry>,
   db: ModDB,
-  opts?: ParseModOptions & { skipDuplicateCheck?: boolean },
+  opts?: Partial<ParseModOptions> & { skipDuplicateCheck?: boolean },
 ): PerSocketEvaluationResult {
   const entries = extractEquippedEntries(equippedOrBuild);
   const results: EvaluatedPerSocketItemEntry[] = [];
@@ -715,37 +635,22 @@ export function evaluatePerSocketItemModifiers(
 
       if (count <= 0) continue;
 
-      const rawStr = match[1]!;
-      const rawVal = Number(rawStr);
-      const hasPlus = rawStr.startsWith('+');
-      const pctSign = match[2] ?? '';
-      const body = match[3]!.trim();
-
-      const dotIdx = rawStr.indexOf('.');
-      const decimals = dotIdx === -1 ? 0 : rawStr.length - dotIdx - 1;
-      const factor = Math.pow(10, decimals);
-      const scaledVal =
-        decimals === 0 ? rawVal * count : Math.round(rawVal * count * factor) / factor;
-
-      const prefix = hasPlus && scaledVal >= 0 ? '+' : '';
-      const canonicalLine = `${prefix}${formatNumberTrimmed(scaledVal, decimals)}${pctSign} ${body}`;
-
-      let parsed = parseModLines([canonicalLine], src, opts);
-      if (parsed.length === 0) {
-        parsed = parseDirectPerSocketFallback(scaledVal, pctSign, body, src);
-      }
-      if (parsed.length === 0) continue;
-
-      // Guard against double-counting if engine/parseModLines already injected this exact scaled mod from this item
-      const filtered = opts?.skipDuplicateCheck
-        ? parsed
-        : parsed.filter((m) => {
-            if (typeof m.value !== 'number') return true;
-            return !hasStatSource(db, m.name, m.type, item.name, m.value);
-          });
+      // Strip just the socket condition. Keep the original sign and magnitude.
+      const clause = line.slice(0, line.lastIndexOf(match[3]!) + match[3]!.length);
+      const unit = parseModLines([clause], src, { ...opts, slotName: slot, game: 'poe2' });
+      const parsed = scaleParsedMods(unit.length ? unit :
+        parseDirectPerSocketFallback(Number(match[1]), match[2] ?? '', match[3]!.trim(), src), count);
+      const sourceId = `mech:poe2.per_socket:${slot}:${item.id}`;
+      const filtered = parsed.filter(mod => opts?.skipDuplicateCheck || !getRawModsForStat(db, mod.name).some(existing =>
+        (existing.sourceId ? existing.sourceId === sourceId :
+          existing.source.includes(item.name) && existing.source.includes(slot)) &&
+        existing.type === mod.type && existing.value === mod.value &&
+        existing.flags === mod.flags && existing.keywordFlags === mod.keywordFlags &&
+        existing.target === mod.target && JSON.stringify(existing.tags) === JSON.stringify(mod.tags)
+      )).map(mod => ({ ...mod, sourceId: mod.sourceId ?? sourceId }));
 
       if (filtered.length > 0) {
-        scaledLines.push(canonicalLine);
+        scaledLines.push(`${clause} × ${count}`);
         itemMods.push(...filtered);
       }
     }

@@ -6,6 +6,7 @@ import {
   type PassiveNode,
   type PassiveTreeData,
 } from '@webpob/core';
+import { applyPoe1TribeTattooMultipliers } from './poe1/tattooAndRunegraftRuntime.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import {
@@ -110,9 +111,10 @@ function applyResultToDb(
     addedStatLines: Array<{ source: string; lines: string[] }>;
     addedMods: import('@webpob/core').Mod[];
   },
+  game: Build['game'],
 ): void {
   for (const entry of res.addedStatLines) {
-    db.addMods(parseModLines(entry.lines, entry.source));
+    db.addMods(parseModLines(entry.lines, entry.source, { game }));
   }
   db.addMods(res.addedMods);
 }
@@ -193,7 +195,7 @@ describe('evaluateTimelessJewels', () => {
     expect(res.replacedKeystones[0]?.keystoneName).toBe('Corrupted Soul');
 
     const db = new ModDB();
-    applyResultToDb(db, res);
+    applyResultToDb(db, res, 'poe1');
     expect(db.flag('CorruptedSoul')).toBe(true);
     expect(db.sum('BASE', 'LifeAsExtraES')).toBe(15);
     expect(db.sum('BASE', 'NonChaosDamageBypassEs')).toBe(50);
@@ -218,7 +220,7 @@ describe('evaluateTimelessJewels', () => {
 
     expect(res.suppressedNodeIds.has(101)).toBe(true);
     const db = new ModDB();
-    applyResultToDb(db, res);
+    applyResultToDb(db, res, 'poe1');
     expect(db.flag('DivineFlesh')).toBe(true);
     expect(db.sum('BASE', 'ChaosResistMax')).toBe(5);
     expect(db.sum('BASE', 'EleTakenAsChaos')).toBe(50);
@@ -256,7 +258,7 @@ describe('evaluateTimelessJewels', () => {
     expect(res.suppressedNodeIds.has(101)).toBe(true);
     expect(res.suppressedNodeIds.has(105)).toBe(true);
     const db = new ModDB();
-    applyResultToDb(db, res);
+    applyResultToDb(db, res, 'poe1');
     expect(db.flag('ImmortalAmbition')).toBe(true);
     expect(db.flag('Overleech')).toBe(true);
     expect(db.sum('BASE', 'ChaosResist')).toBe(25);
@@ -308,7 +310,7 @@ describe('evaluateTimelessJewels', () => {
     expect(res.suppressedNodeIds.has(200)).toBe(false);
 
     const db = new ModDB();
-    applyResultToDb(db, res);
+    applyResultToDb(db, res, 'poe1');
     expect(db.flag('SupremeOstentation')).toBe(true);
     expect(db.flag('NoAttributeBonuses')).toBe(true);
     expect(db.sum('INC', 'MinionDamage')).toBe(80);
@@ -350,7 +352,7 @@ describe('evaluateTimelessJewels', () => {
     expect(res.suppressedNodeIds.has(105)).toBe(false); // Lethal Pride LUT is additive!
 
     const db = new ModDB();
-    applyResultToDb(db, res);
+    applyResultToDb(db, res, 'poe1');
     expect(db.sum('BASE', 'Str')).toBe(34);
     expect(db.sum('BASE', 'DoubleDamageChance')).toBe(5);
     expect(db.flag('TemperedByWar')).toBe(true);
@@ -377,7 +379,7 @@ describe('evaluateTimelessJewels', () => {
     );
 
     const db = new ModDB();
-    applyResultToDb(db, res);
+    applyResultToDb(db, res, 'poe1');
     expect(db.sum('BASE', 'Dex')).toBe(8);
     expect(db.flag('SecondSight')).toBe(true);
     expect(db.flag('Blind')).toBe(true);
@@ -396,7 +398,7 @@ describe('evaluateTimelessJewels', () => {
       new Set([100, 101]),
     );
     const db2 = new ModDB();
-    applyResultToDb(db2, res2);
+    applyResultToDb(db2, res2, 'poe1');
     expect(db2.flag('DanceWithDeath')).toBe(true);
     expect(db2.flag('CritChanceLucky')).toBe(true);
   });
@@ -435,7 +437,7 @@ describe('evaluateTimelessJewels', () => {
     expect(res.suppressedNodeIds.has(104)).toBe(false);
 
     const db = new ModDB();
-    applyResultToDb(db, res);
+    applyResultToDb(db, res, 'poe1');
     db.setMultiplier('PowerCharge', 6);
 
     expect(db.sum('BASE', 'Devotion')).toBe(45);
@@ -464,7 +466,7 @@ describe('evaluateTimelessJewels', () => {
       new Set([100, 101]),
     );
     const dbMax = new ModDB();
-    applyResultToDb(dbMax, resMax);
+    applyResultToDb(dbMax, resMax, 'poe1');
     expect(dbMax.flag('Transcendence')).toBe(true);
     expect(dbMax.sum('BASE', 'ArmourAppliesToEle')).toBe(100);
     expect(dbMax.sum('BASE', 'FireResistMax')).toBe(-15);
@@ -489,7 +491,7 @@ describe('evaluateTimelessJewels', () => {
       armourMultiplier: 2,
     });
     const dbAva = new ModDB();
-    applyResultToDb(dbAva, resAva);
+    applyResultToDb(dbAva, resAva, 'poe1');
     expect(dbAva.flag('PowerOfPurpose')).toBe(true);
     expect(dbAva.sum('BASE', 'ManaConvertToArmourPct')).toBe(80);
   });
@@ -530,7 +532,7 @@ describe('evaluateTimelessJewels', () => {
     expect(resPoe2.replacedKeystones[0]?.keystoneName).toBe('Black Scythe Training');
 
     const db2 = new ModDB();
-    applyResultToDb(db2, resPoe2);
+    applyResultToDb(db2, resPoe2, 'poe2');
     db2.setStat('Str', 200);
     expect(db2.sum('INC', 'EnergyShield')).toBe(100); // 200 / 2 = 100% inc ES
 
@@ -694,7 +696,19 @@ describe('evaluateTattoosAndRunegrafts', () => {
     expect(res.counts.runegraftCount).toBe(1);
 
     const db = new ModDB();
-    applyResultToDb(db, res);
+    applyResultToDb(db, res, 'poe1');
+    applyPoe1TribeTattooMultipliers(db, res.counts.byTribe);
+    expect(db.getEvalContext().multipliers).toMatchObject({ RamakoTattoo: 2, ValakoTattoo: 1, TawhoaTattoo: 0 });
+    const reduced = evaluateTattoosAndRunegrafts(build, tree, new Set([500, 501, 505]));
+    applyPoe1TribeTattooMultipliers(db, reduced.counts.byTribe);
+    expect(db.getEvalContext().multipliers).toMatchObject({ RamakoTattoo: 1, ValakoTattoo: 0 });
+    const localized = structuredClone(build);
+    localized.tree.nodeOverrides![502]!.stats = ['冰霜抗性 +4%', '移动速度提高 2%'];
+    const zh = evaluateTattoosAndRunegrafts(localized, tree, new Set([500, 501, 502, 504, 505]));
+    expect(zh.addedMods).toEqual(res.addedMods);
+    const zhDb = new ModDB();
+    zhDb.addMods(zh.addedMods);
+    expect(zhDb.calcStat('ColdResist').total).toBe(db.calcStat('ColdResist').total);
     // Warrior's Tale 1x delta copy of node 502: +4% Cold Res, 2% Move Speed
     expect(db.sum('BASE', 'ColdResist')).toBe(4);
     expect(db.sum('INC', 'MovementSpeed')).toBe(2);
@@ -769,7 +783,7 @@ describe('evaluateTattoosAndRunegrafts', () => {
     expect(res.nonExceptionalSupportLevelBonus).toBe(1);
 
     const db = new ModDB();
-    applyResultToDb(db, res);
+    applyResultToDb(db, res, 'poe1');
     // Journey Tattoo of Maata is in Warrior's Tale radius (1400 <= 1440):
     // 2 Ramako Tattoos * +10 Life * 2x (Warrior's Tale) = +40 Life
     expect(db.sum('BASE', 'Life')).toBe(40);
@@ -822,7 +836,7 @@ describe('evaluatePoe2UnbakedSocketedRunes', () => {
     );
 
     const db = new ModDB();
-    applyResultToDb(db, res);
+    applyResultToDb(db, res, 'poe2');
 
     // Glacial Rune (+14 Cold) + Citaqualotl (+6 all Ele)
     expect(db.sum('BASE', 'ColdResist')).toBe(20);
@@ -911,7 +925,7 @@ describe('evaluatePoe2UnbakedSocketedRunes', () => {
     );
 
     const db = new ModDB();
-    applyResultToDb(db, res);
+    applyResultToDb(db, res, 'poe2');
 
     // Local Iron Runes skipped -> ZERO Armour/ES/Evasion or Phys INC added!
     expect(db.sum('INC', 'Armour')).toBe(0);
@@ -999,7 +1013,7 @@ describe('evaluatePoe2UnbakedSocketedRunes', () => {
     );
 
     const db = new ModDB();
-    applyResultToDb(db, res);
+    applyResultToDb(db, res, 'poe2');
 
     expect(db.sum('BASE', 'Spirit')).toBe(15);
     expect(db.sum('BASE', 'FirePenetration', ModFlag.Attack)).toBe(25);
@@ -1055,7 +1069,7 @@ describe('evaluatePoe2UnbakedSocketedRunes', () => {
     );
 
     const db = new ModDB();
-    applyResultToDb(db, poe2Res);
+    applyResultToDb(db, poe2Res, 'poe2');
     expect(db.sum('INC', 'ManaRegen')).toBe(15);
     expect(db.sum('BASE', 'StunThreshold')).toBe(80);
     expect(db.sum('BASE', 'Str')).toBe(15);
@@ -1590,12 +1604,8 @@ describe('evaluatePoe2UnbakedSocketedRunes', () => {
     } as unknown as Build;
 
     const res = evaluateTattoosAndRunegrafts(build, tree, new Set([1, 2, 3]));
-    const esLines = res.addedStatLines.flatMap((e) => e.lines);
-    // 3 allocated copies -> each grants +40 * 3 = +120 to maximum Energy Shield (+360 total)
-    expect(esLines).toEqual([
-      '+120 to maximum Energy Shield',
-      '+120 to maximum Energy Shield',
-      '+120 to maximum Energy Shield',
+    expect(res.addedMods.map(mod => [mod.sourceNodeId, mod.name, mod.value])).toEqual([
+      [1, 'EnergyShield', 120], [2, 'EnergyShield', 120], [3, 'EnergyShield', 120],
     ]);
   });
 

@@ -572,7 +572,7 @@ describe('clusterAndReservation — Pool-Zeroing & Keystone/Unique Rules', () =>
       'Skills Reserve Life instead of Mana',
     ]);
     // Simulate engine.ts parsing the passive node first (which already emits 10% more Life)
-    db.addMods(parseModLines(bmNode.stats, 'Tree: Blood Magic'));
+    db.addMods(parseModLines(bmNode.stats, 'Tree: Blood Magic', { game: 'poe1' }));
 
     const res = applyPoolZeroingAndKeystoneRules({
       game: 'poe1',

@@ -22,7 +22,7 @@ describe('Wave 8 Worker 2 — Pious Path historical node semantics', () => {
     const legacy = version === '3_23' || version === '3_24';
     const node = notable('Pious Path', [piousRecovery, piousLinger, ...(legacy ? [piousEffect] : [])]);
     const db = new ModDB();
-    db.addMods(parseModLines(node.stats, 'Tree: Pious Path'));
+    db.addMods(parseModLines(node.stats, 'Tree: Pious Path', { game: 'poe1' }));
     applyPreStatAscendancyMechanics({ game: 'poe1', db, allocatedNodes: [node] });
     expect(db.sum('INC', 'ConsecratedGroundEffect')).toBe(legacy ? 50 : 0);
     expect(db.flag('ConsecratedGroundEsRegen')).toBe(true);
@@ -84,7 +84,7 @@ describe('Wave 8 Worker 2 — Profane Ground and highest attributes', () => {
     db.addMods(parseModLines([
       '25% chance to create Profane Ground on Critical Strike, if Intelligence is among your highest Attributes',
       'You have Consecrated Ground around you while stationary if Strength is among your highest Attributes',
-    ], 'Synthetic Attribute Ground'));
+    ], 'Synthetic Attribute Ground', { game: 'poe1' }));
     applyPostLifeAscendancyMechanics({ game: 'poe1', db, allocatedNodes: [],
       str: Number(str), dex: Number(dex), int: Number(int), maxLife: 1000, maxMana: 100 });
     const conditions = db.getEvalContext().conditions;
@@ -100,7 +100,7 @@ describe('Wave 8 Worker 2 — Pathfinder semantic modifiers', () => {
   it('does not duplicate parsed Magic Utility Flask effect or apply it globally', () => {
     const node = notable("Nature's Boon", ['Magic Utility Flasks applied to you have 30% increased Effect']);
     const db = new ModDB();
-    db.addMods(parseModLines(node.stats, "Tree: Nature's Boon"));
+    db.addMods(parseModLines(node.stats, "Tree: Nature's Boon", { game: 'poe1' }));
     applyPreStatAscendancyMechanics({ game: 'poe1', db, allocatedNodes: [node] });
     expect(db.sum('INC', 'MagicUtilityFlaskEffect')).toBe(30);
     expect(db.sum('INC', 'FlaskEffect')).toBe(0);
@@ -118,7 +118,7 @@ describe('Wave 8 Worker 2 — Pathfinder semantic modifiers', () => {
   it.each([true, false])('Master Toxicist has one flask-gated chance source (already parsed: %s)', (parsed) => {
     const node = notable('Master Toxicist', ['Poisons you inflict during any Flask Effect have 20% chance to deal 100% more Damage']);
     const db = new ModDB();
-    if (parsed) db.addMods(parseModLines(node.stats, 'Tree: Master Toxicist'));
+    if (parsed) db.addMods(parseModLines(node.stats, 'Tree: Master Toxicist', { game: 'poe1' }));
     applyPreStatAscendancyMechanics({ game: 'poe1', db, allocatedNodes: [node] });
     expect(db.sum('BASE', 'PoisonDoubleDamageChance')).toBe(0);
     expect(db.more('Damage', ModFlag.Ailment | ModFlag.Dot, KeywordFlag.Poison)).toBe(1);
@@ -182,7 +182,7 @@ describe('Wave 8 Worker 2 — Shaper of Flames highest hit damage', () => {
 
   function ignite(hitDamage: Partial<Record<DamageType, number>>, override?: boolean) {
     const skillDb = new ModDB();
-    skillDb.addMods(parseModLines(igniteStats, 'Tree: Shaper of Flames'));
+    skillDb.addMods(parseModLines(igniteStats, 'Tree: Shaper of Flames', { game: 'poe1' }));
     applyPreStatAscendancyMechanics({ game: 'poe1', db: skillDb,
       allocatedNodes: [notable('Shaper of Flames', igniteStats)] });
     if (override) {

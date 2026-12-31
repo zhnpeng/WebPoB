@@ -10,6 +10,7 @@ import {
   evaluateSpecialUniqueGearMechanics,
   resolveUtilityFlaskBaseName,
   scaleModLineByMultiplier,
+  scaleParsedMods,
 } from './equipmentAndFlasks.js';
 
 function makeItem(partial: Partial<Item> & Pick<Item, 'id' | 'name' | 'baseName'>): Item {
@@ -225,9 +226,9 @@ describe('equipmentAndFlasks — Utility Flasks & PoE 1 Mageblood', () => {
     expect(res.modLines).toContain('195% increased Global Critical Strike Chance');
     expect(res.modLines).toContain('107% increased Critical Strike Chance');
 
-    // Verify all generated lines parse cleanly into ModDB
+    // Verify structured grants without parsing display text
     const db = new ModDB();
-    db.addMods(parseModLines(res.modLines, 'Flasks'));
+    db.addMods(res.mods);
     expect(db.sum('BASE', 'Armour')).toBe(2925);
     expect(db.sum('INC', 'Armour')).toBe(107);
     expect(db.sum('BASE', 'ChaosResist')).toBe(68);
@@ -309,9 +310,9 @@ describe('equipmentAndFlasks — Utility Flasks & PoE 1 Mageblood', () => {
     expect(res.modLines.some((l) => /^Onslaught$/i.test(l))).toBe(false);
     expect(res.perFlask[0]?.effectMult).toBeCloseTo(1.95, 4);
 
-    // Parsing res.modLines into ModDB must NOT add raw +20% Attack/Cast Speed from Onslaught
+    // Applying the structured grants must NOT add raw +20% Attack/Cast Speed from Onslaught
     const db = new ModDB();
-    db.addMods(parseModLines(res.modLines, 'Active Flasks'));
+    db.addMods(res.mods);
     expect(db.sum('INC', 'Speed', 1)).toBe(0); // ModFlag.Attack = 1
     expect(db.sum('INC', 'Speed', 2)).toBe(0); // ModFlag.Spell = 2
     // Only Cheetah suffix (trunc(14 * 1.95) = 27% Movement Speed) should be present
@@ -521,7 +522,7 @@ describe('equipmentAndFlasks — Special Meta Unique Gear Mechanics', () => {
 
     const db = new ModDB();
     // Simulate normal 1x quiver ingestion first
-    db.addMods(parseModLines([...quiver.implicits, ...quiver.explicits], 'Quiver'));
+    db.addMods(parseModLines([...quiver.implicits, ...quiver.explicits], 'Quiver', { game: 'poe1' }));
     expect(db.sum('BASE', 'Mana')).toBe(54);
 
     const res = evaluateSpecialUniqueGearMechanics(
@@ -672,6 +673,7 @@ describe('equipmentAndFlasks — Special Meta Unique Gear Mechanics', () => {
       parseModLines(
         ['83% increased Spell Damage', '31% increased Critical Spell Damage Bonus'],
         'Focus',
+        { game: 'poe2' },
       ),
     );
     db.addMod({
@@ -728,7 +730,7 @@ describe('equipmentAndFlasks — Special Meta Unique Gear Mechanics', () => {
 
     const db = new ModDB();
     // Normal 1x ring stats already parsed
-    db.addMods(parseModLines(helicalRing.explicits, 'Ring 1'));
+    db.addMods(parseModLines(helicalRing.explicits, 'Ring 1', { game: 'poe1' }));
 
     const res = evaluateSpecialUniqueGearMechanics(
       [
@@ -815,7 +817,7 @@ describe('equipmentAndFlasks — Special Meta Unique Gear Mechanics', () => {
 
     // Verify parsed mods apply to Attack Projectile skills (e.g. Lightning Strike part 2: Attack|Projectile|Hit, NO ModFlag.Melee)
     const db = new ModDB();
-    db.addMods(parseModLines(evalRes.modLines, 'Active Flasks'));
+    db.addMods(evalRes.mods);
     const lsProjFlags = 1 | 4 | 128; // Attack | Hit | Projectile
     expect(db.sum('INC', 'ElementalDamage', lsProjFlags)).toBe(400);
     expect(db.sum('BASE', 'LightningPenetration', lsProjFlags)).toBe(74);
@@ -1091,5 +1093,55 @@ describe('equipmentAndFlasks — Special Meta Unique Gear Mechanics', () => {
     const lines = evaluatePoe2MagebloodLegacies(mb);
     expect(lines).toContain('+63% to all Elemental Resistances');
     expect(lines).toContain('42% increased Attack and Cast Speed');
+  });
+});
+
+describe('structured modifier scaling', () => {
+  it('retains scopes, caps, durations and thresholds, including on signed deltas', () => {
+    const common = { source: 'Item', sourceId: 'item:1', target: 'enemy' as const, flags: 1, keywordFlags: 4 };
+    const mod = { ...common, name: 'Damage', type: 'INC' as const, value: -21, tags: [
+      { type: 'PerStat' as const, stat: 'Str', div: 10, limit: 40, actor: 'player' },
+      { type: 'Multiplier' as const, var: 'Rage', div: 5, limit: 20 },
+      { type: 'StatThreshold' as const, stat: 'Mana', threshold: 150 },
+    ] };
+    const fixed = [
+      { ...common, type: 'FLAG' as const, name: 'Phasing', value: true },
+      { ...common, type: 'MAX' as const, name: 'Shots', value: 2 },
+      { ...common, type: 'BASE' as const, name: 'BuffDuration', value: 4 },
+      { ...common, type: 'BASE' as const, name: 'ChargeLimit', value: 3 },
+    ];
+    expect(scaleParsedMods([mod, ...fixed], 0.5)).toEqual([{ ...mod, value: -10 }, ...fixed]);
+    expect(scaleParsedMods([mod, ...fixed], 0.5, 'delta')).toEqual([{ ...mod, value: 11 }]);
+    expect(scaleParsedMods([{ ...mod, value: -0 }], 2)[0]!.value).toBe(0);
+    expect(scaleParsedMods([{ ...mod, value: 12.5 }], 1.25)[0]!.value).toBe(15.6);
+    expect(mod.value).toBe(-21);
+  });
+
+  it('preserves per-stat divisors and per-stack limits in parsed effects', () => {
+    const unit = parseModLines([
+      '2% increased Attack Speed per 150 Accuracy Rating',
+      'Attack Damage Penetrates 2% Elemental Resistances per Mana Burn, up to a maximum of 40%',
+    ], 'Test', { game: 'poe1' });
+    const boosted = scaleParsedMods(unit, 2);
+    expect(boosted[0]).toMatchObject({ value: 4, tags: [{ div: 150 }] });
+    // The parser represents the cap as 40 / 2 = 20 stacks.
+    expect(boosted[1]).toMatchObject({ value: 4, tags: [{ limit: 20 }] });
+    expect(boosted[1]?.tags).toEqual(unit[1]?.tags);
+  });
+
+  it('produces identical flask modifiers and totals from English and Chinese', () => {
+    const evaluate = (line: string) => {
+      const item = makeItem({ id: 'f', name: 'Flask', baseName: 'Granite Flask', rarity: 'MAGIC',
+        explicits: [line] });
+      const flask = evaluateActiveFlasks(makeMinimalBuild({
+        items: { f: item }, equipped: { 'Flask 1': 'f' }, activeFlaskSlots: { 'Flask 1': true },
+      }), 50);
+      const db = new ModDB();
+      db.addMods(flask.mods);
+      return { mods: flask.mods, armour: db.calcStat('Armour').total };
+    };
+    const en = evaluate('25% increased Armour');
+    expect(en.mods).toMatchObject([{ value: 2250 }, { value: 37 }]);
+    expect(evaluate('护甲提高 25%')).toEqual(en);
   });
 });

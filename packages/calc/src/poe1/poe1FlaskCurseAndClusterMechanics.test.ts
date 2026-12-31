@@ -99,7 +99,7 @@ describe('Wave 4 Worker 4 — independent flasks and linked curses', () => {
     expect(createTreeClusterNotableLookup({ 54170: node }, () => modern, '3_23')('Eye to Eye')?.st).toEqual(historical);
     expect(createTreeClusterNotableLookup({}, () => modern, '3_23')('Eye to Eye')?.st).toEqual(historical);
     expect(createTreeClusterNotableLookup({}, () => modern, '3_30')('Eye to Eye')?.st).toEqual(modern.st);
-    const mods = parseModLine(historical[1]!, 'Synthetic');
+    const mods = parseModLine(historical[1]!, 'Synthetic', { game: 'poe1' });
     const db = new ModDB();
     db.addMods(mods);
     expect(db.sum('INC', 'Damage', ModFlag.Projectile | ModFlag.Hit)).toBe(35);
@@ -121,7 +121,7 @@ describe('Wave 4 Worker 4 — independent flasks and linked curses', () => {
     playerDb.addMods(parseModLines([
       'Summon Skitterbots also summons a Scorching Skitterbot',
       '62% increased Effect of Non-Damaging Ailments inflicted by Summoned Skitterbots',
-    ], 'Synthetic'));
+    ], 'Synthetic', { game: 'poe1' }));
     const enemyDb = new ModDB();
     evaluateAurasAndWatchersEye({ build, playerDb, enemyDb, maxMana: 1000 });
     expect(enemyDb.getEvalContext().conditions.Scorched).toBe(true);

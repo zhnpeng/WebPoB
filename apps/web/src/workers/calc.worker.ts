@@ -675,7 +675,7 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
     if (msg.type === 'CHECK_ITEM_PASTE') {
       await ensureWorkerData(msg.build.game, msg.build.tree.treeVersion, msg.locale);
       const parsedGlobalCount = msg.globalLines.filter(
-        (line) => parseModLine(line, 'Check').length > 0,
+        (line) => parseModLine(line, 'Check', { game: msg.build.game }).length > 0,
       ).length;
       const output = calculateBuild(msg.build);
       const res: CalcWorkerResponse = {

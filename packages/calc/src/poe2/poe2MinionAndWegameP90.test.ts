@@ -131,7 +131,7 @@ describe('PoE 2 minion parent bonuses', () => {
 
   it('Bond of the Viper grants poison chance to Companions only', () => {
     const playerDb = new ModDB();
-    playerDb.addMods(parseModLine('Companions have a 40% chance to Poison on Hit', 'Synthetic passive'));
+    playerDb.addMods(parseModLine('Companions have a 40% chance to Poison on Hit', 'Synthetic passive', { game: 'poe2' }));
     expect(playerDb.sum('BASE', 'CompanionPoisonChance')).toBe(40);
     expect(offence({ playerDb, gemInst: { gemId: 'poe2_wolfpack' } }).perMinion.poisonDps).toBeGreaterThan(0);
     expect(offence({ playerDb }).perMinion.poisonDps).toBe(0);

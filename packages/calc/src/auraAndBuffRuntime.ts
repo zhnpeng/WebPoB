@@ -32,9 +32,9 @@ import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { canWieldTwoHandedMartialInOneHand, getActiveEquippedItems, normalizeApostrophes, resolveItemWeaponHandedness } from './calcSharedHelpers.js';
 import {
   collectExtraSocketedEquipment,
-  evaluatePoe2MagebloodLegacies,
+  poe2MagebloodLegacyMods,
   resolveActiveFlaskSlots,
-  scaleModLineByMultiplier,
+  parseScaledItemMods,
 } from './equipmentAndFlasks.js';
 import { isSingleLevelSkill, parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
@@ -438,7 +438,7 @@ export function parseWatchersEyeCondition(
  * Parses the stripped effect portion of an active Watcher's Eye modifier line into `Mod[]`,
  * delegating first to `parseModLines` and covering Watcher's Eye-specific phrasings.
  */
-export function parseWatchersEyeEffectLine(strippedLine: string, source: string): Mod[] {
+export function parseWatchersEyeEffectLine(strippedLine: string, source: string, game: GameId = 'poe1'): Mod[] {
   // Handle Zealotry Consecrated Ground CritChance BEFORE parseModLines, which otherwise emits
   // non-canonical `ConditionalCritChance` and drops the +100..120% INC CritChance.
   const mZealotryCrit = strippedLine.match(
@@ -446,7 +446,7 @@ export function parseWatchersEyeEffectLine(strippedLine: string, source: string)
   );
   if (mZealotryCrit) return [mkMod('CritChance', 'INC', Number(mZealotryCrit[1]), source)];
 
-  const direct = parseModLines([strippedLine], source);
+  const direct = parseModLines([strippedLine], source, { game });
   if (direct.length > 0) return direct;
 
   let m: RegExpMatchArray | null;
@@ -850,10 +850,7 @@ export function buildInactiveWeaponSetGemBonusDb(
     const src = `Item (${slot}): ${item.name}`;
     addGemMods(parseModLines(collectCleanItemLines(item), src, modOpts));
     if (build.game === 'poe2') {
-      const legacyLines = evaluatePoe2MagebloodLegacies(item);
-      if (legacyLines.length > 0) {
-        addGemMods(parseModLines(legacyLines, `${src} [Mage's Legacy]`, modOpts));
-      }
+      addGemMods(poe2MagebloodLegacyMods(item, `${src} [Mage's Legacy]`));
     }
   }
 
@@ -900,8 +897,7 @@ export function buildInactiveWeaponSetGemBonusDb(
     if (getWeaponSetForSlot(slot) !== sourceWeaponSet) continue;
     const src = `Socketed (${slot}): ${extraItem.name}`;
     const lines = [...extraItem.implicits, ...extraItem.explicits];
-    const scaled = effectMult !== 1 ? lines.map((l) => scaleModLineByMultiplier(l, effectMult)) : lines;
-    addGemMods(parseModLines(scaled, src, modOpts));
+    addGemMods(parseScaledItemMods(lines, src, modOpts, effectMult));
   }
 
   return scopedDb;

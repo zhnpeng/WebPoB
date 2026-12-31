@@ -1,5 +1,6 @@
+import { scaleParsedMods } from './equipmentAndFlasks.js';
 import { applyPoisonPart, itemPustule, poisonSecondary } from './poe2/poe2Sync2779Mechanics.js';
-import type { SkillGroup } from '@webpob/core';
+import type { Mod, SkillGroup } from '@webpob/core';
 import type { SocketedGemBonusRule } from './gemBonus.js';
 import type { Poe2MetaGemResolution, ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
 /** Active skill, socketed support and item-granted skill selection and effective gem setup. */
@@ -15,7 +16,7 @@ import {
 } from '@webpob/core';
 import { getGemById, resolveGemFromPobRef } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
-import { calcActionSpeedMod, resolveGemLevelEntry } from './calcSharedHelpers.js';
+import { calcActionSpeedMod, matchesModSource, resolveGemLevelEntry } from './calcSharedHelpers.js';
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { isSingleLevelSkill, parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import {
@@ -340,6 +341,8 @@ export function resolveGroupActiveCandidates(
   return { activeCandidates, supportCandidates, poe2MetaResolution, effectiveActiveCandidates, primary };
 }
 
+const qualityTemplates = new Map<string, Mod[]>();
+
 export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSkillResolutionResult {
   const { baseBuses, build, mainGroup, squireBridgedSupports, uniqueGearResult, _defence } = input;
   let activeDef: GemDefinition | undefined;
@@ -361,15 +364,15 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     // Unlike PoE 1's attack-only Intimidate, PoB 2 applies its enemy damage
     // taken modifier to every damage source, including spells and ailments.
     const intimidation = groupEnemyDb.calcStat('DamageTaken', ModFlag.Attack).sources.reduce((sum, mod) =>
-      sum + (mod.source === 'Intimidated' && mod.type === 'INC' && typeof mod.value === 'number' ? mod.value : 0), 0);
+      sum + (matchesModSource(mod, 'mech:poe2.intimidated', 'Intimidated') && mod.type === 'INC' && typeof mod.value === 'number' ? mod.value : 0), 0);
     if (intimidation !== 0) {
       groupEnemyDb.addMod({ name: 'DamageTaken', type: 'INC', value: intimidation,
-        flags: 0, keywordFlags: 0, source: 'PoE 2 Intimidated scope' });
+        flags: 0, keywordFlags: 0, sourceId: 'mech:poe2.intimidated_scope', source: 'PoE 2 Intimidated scope' });
       groupEnemyDb.addMod({ name: 'DamageTaken', type: 'INC', value: -intimidation,
-        flags: ModFlag.Attack, keywordFlags: 0, source: 'PoE 2 Intimidated scope' });
+        flags: ModFlag.Attack, keywordFlags: 0, sourceId: 'mech:poe2.intimidated_scope', source: 'PoE 2 Intimidated scope' });
     } else if (build.config.rawInputs?.conditionEnemyIntimidated && !build.config.enemyIntimidated) {
       groupEnemyDb.addMod({ name: 'DamageTaken', type: 'INC', value: 10,
-        flags: 0, keywordFlags: 0, source: 'PoE 2 Intimidated scope' });
+        flags: 0, keywordFlags: 0, sourceId: 'mech:poe2.intimidated_scope', source: 'PoE 2 Intimidated scope' });
     }
   }
 
@@ -383,7 +386,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       for (const [, mods] of skillDb.entriesByPrefix('PhysicalDamageGainAsFire')) {
         for (let index = 0; index < mods.length; index++) {
           const mod = mods[index]!;
-          if (mod.source === 'Skill: Infernal Cry' && mod.type === 'BASE' && typeof mod.value === 'number') {
+          if (matchesModSource(mod, 'mech:poe1.infernal_cry', 'Skill: Infernal Cry') && mod.type === 'BASE' && typeof mod.value === 'number') {
             mods[index] = { ...mod, value: Math.floor(mod.value * 25 / 20) };
           }
         }
@@ -392,7 +395,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     if (build.config.rawInputs?.buffConvergence !== true && build.config.rawInputs?.conditionConvergence !== true) {
       for (const [, mods] of skillDb.entriesByPrefix('ElementalDamage')) {
         for (let index = mods.length - 1; index >= 0; index--) {
-          if (mods[index]!.source === 'Ascendancy: Heart of Destruction') mods.splice(index, 1);
+          if (matchesModSource(mods[index]!, 'mech:poe1.heart_of_destruction', 'Ascendancy: Heart of Destruction')) mods.splice(index, 1);
         }
       }
     }
@@ -425,17 +428,19 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       }
     }
     const ashMods = groupEnemyDb.entriesByPrefix('FireDamageTaken').flatMap(([, mods]) => mods);
-    if (ashMods.some(mod => /Covered in Ash/i.test(mod.source) && mod.source !== 'Covered in Ash')) {
+    if (ashMods.some(mod => mod.sourceId != null
+        ? mod.sourceId.startsWith('mech:poe1.covered_in_ash:')
+        : /Covered in Ash/i.test(mod.source) && mod.source !== 'Covered in Ash')) {
       for (const [, mods] of groupEnemyDb.entriesByPrefix('FireDamageTaken')) {
         for (let index = mods.length - 1; index >= 0; index--) {
-          if (mods[index]!.source === 'Covered in Ash') mods.splice(index, 1);
+          if (matchesModSource(mods[index]!, 'mech:poe1.covered_in_ash', 'Covered in Ash')) mods.splice(index, 1);
         }
       }
     }
     // Modern PoE 1 bosses do not reduce Temporal Chains debuff expiration.
     for (const [, mods] of groupEnemyDb.entriesByPrefix('BuffExpireFaster')) {
       for (let index = mods.length - 1; index >= 0; index--) {
-        if (mods[index]!.source === 'Temporal Chains (Boss Curse Effect)') mods.splice(index, 1);
+        if (matchesModSource(mods[index]!, 'mech:poe1.temporal_chains_boss', 'Temporal Chains (Boss Curse Effect)')) mods.splice(index, 1);
       }
     }
     const enabledDefinitions = build.skills.filter(group => group.enabled).flatMap(group =>
@@ -637,10 +642,17 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       for (const qs of def.qualityStats) {
         const val = Math.trunc(effectiveQuality * qs.perQuality);
         if (val !== 0) {
-          const line = qs.template.replace('{v}', String(val));
+          // Older data only supplies a template. Compile its unit effect once per game.
+          const key = `${build.game}:${qs.template}`;
+          let unit = qualityTemplates.get(key);
+          if (!unit) {
+            unit = parseModLines([qs.template.replace('{v}', '1')], 'Quality', { game: build.game });
+            qualityTemplates.set(key, unit);
+          }
+          const source = `${sourcePrefix}: ${def.name.en} (Q${effectiveQuality})`;
           routeModsToActorBuses(
             { playerDb: skillDb, enemyDb: groupEnemyDb, minionDb: groupMinionDb },
-            parseModLines([line], `${sourcePrefix}: ${def.name.en} (Q${effectiveQuality})`),
+            scaleParsedMods(unit, val).map(mod => ({ ...mod, source })),
             { game: build.game },
           );
         }
@@ -915,7 +927,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         for (const [key, mods] of skillDb.entriesByPrefix(stat)) {
           if (key !== stat) continue;
           for (let i = mods.length - 1; i >= 0; i--) {
-            if (mods[i]!.source === 'Ascendancy: Integrated Efficiency') mods.splice(i, 1);
+            if (matchesModSource(mods[i]!, 'mech:poe2.integrated_efficiency', 'Ascendancy: Integrated Efficiency')) mods.splice(i, 1);
           }
         }
         const supportSource = getGemById(build.game, chosen.inst.gemId);
@@ -928,7 +940,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         }
         const count = connected.filter((support) => support.gem.color === color).length;
         skillDb.addMod({ name: stat, type: 'INC', value: count * Number(parsed.value),
-          flags: 0, keywordFlags: 0, source: parsed.source });
+          flags: 0, keywordFlags: 0, source: parsed.source, sourceId: parsed.sourceId, sourceNodeId: parsed.sourceNodeId });
       }
     }
     effectiveSkillTypeSet = activeDef.skillData?.usesDefaultSkillFlags
@@ -1529,7 +1541,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       const supCmods = levelEntry?.compiledMods ??
         (build.game === 'poe1' && levelEntry?.stats !== undefined
           ? (() => {
-              const parsed = parseModLines(levelEntry.stats, `Support: ${def.name.en}`);
+              const parsed = parseModLines(levelEntry.stats, `Support: ${def.name.en}`, { game: build.game });
               return def.compiledMods?.map((base) => {
                 const matches = parsed.filter((mod) =>
                   !mod.tags?.length && mod.name === base.name && mod.type === base.type &&
@@ -1738,7 +1750,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       } else {
         routeModsToActorBuses(
           { playerDb: skillDb, enemyDb: groupEnemyDb, minionDb: groupMinionDb },
-          parseModLines(effectiveStats, supSrc, build.game === 'poe2' ? { game: 'poe2' } : undefined).map(mod =>
+          parseModLines(effectiveStats, supSrc, { game: build.game }).map(mod =>
             build.game === 'poe2' ? resolveDynamicSupportModFlags(mod,
               activeIsAttackForSup, activeIsSpellForSup, def) : mod),
           { game: build.game },
@@ -1962,7 +1974,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     } else {
       routeModsToActorBuses(
         { playerDb: skillDb, enemyDb: groupEnemyDb, minionDb: groupMinionDb },
-        parseModLines(chosenEffectiveStats, skillSrc),
+        parseModLines(chosenEffectiveStats, skillSrc, { game: build.game }),
         { game: build.game },
       );
       if (build.game === 'poe1' && chosen.def.id === 'poe1_arc') {

@@ -48,7 +48,7 @@ describe('Wave 12 Worker 3: PoE 1 melee and Gladiator regressions', () => {
 
   it('uses the average Multistrike repeat for single-stack bleeding', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('100% chance to cause Bleeding', 'Synthetic'));
+    db.addMods(parseModLine('100% chance to cause Bleeding', 'Synthetic', { game: 'poe1' }));
     db.addMod({ name: 'RepeatCount', type: 'BASE', value: 2, flags: ModFlag.Melee, keywordFlags: 0, source: 'Synthetic' });
     db.addMod({ name: 'RepeatOneDamage', type: 'MORE', value: 22, flags: ModFlag.Melee, keywordFlags: 0, source: 'Synthetic' });
     db.addMod({ name: 'RepeatTwoDamage', type: 'MORE', value: 44, flags: ModFlag.Melee, keywordFlags: 0, source: 'Synthetic' });
@@ -60,8 +60,8 @@ describe('Wave 12 Worker 3: PoE 1 melee and Gladiator regressions', () => {
 
   it('honors the imported bleed count for Crimson Dance instead of deriving it from attack speed', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('100% chance to cause Bleeding', 'Synthetic'));
-    db.addMods(parseModLine('You can inflict Bleeding on an Enemy up to 8 times', 'Synthetic'));
+    db.addMods(parseModLine('100% chance to cause Bleeding', 'Synthetic', { game: 'poe1' }));
+    db.addMods(parseModLine('You can inflict Bleeding on an Enemy up to 8 times', 'Synthetic', { game: 'poe1' }));
     db.setMultiplier('BleedsOnEnemy', 2);
     const compute = (speed: number) => computeAuthenticAilmentAndSkillDots({ game: 'poe1', skillDb: db,
       enemyDb: new ModDB(), baseDamageByType: { Physical: 1000 }, flags: ModFlag.Attack | ModFlag.Melee | ModFlag.Hit,
@@ -73,7 +73,7 @@ describe('Wave 12 Worker 3: PoE 1 melee and Gladiator regressions', () => {
 
   it('uses flask presence and excludes channelled and triggered skills for Master Distiller', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('If Bismuth Flask Charges are consumed, Penetrate 30% Elemental Resistances', 'Synthetic'));
+    db.addMods(parseModLine('If Bismuth Flask Charges are consumed, Penetrate 30% Elemental Resistances', 'Synthetic', { game: 'poe1' }));
     expect(db.sum('BASE', 'ElementalPenetration')).toBe(0);
     db.setCondition('HaveBismuthFlask', true);
     expect(db.sum('BASE', 'ElementalPenetration')).toBe(30);

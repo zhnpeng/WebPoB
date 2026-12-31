@@ -530,7 +530,7 @@ export async function checkItemPasteInWorker(
     if (import.meta.env.MODE === 'test') {
       const mod = await import('@webpob/calc');
       const parsedGlobalCount = globalLines.filter(
-        (line) => mod.parseModLine(line, 'Check').length > 0,
+        (line) => mod.parseModLine(line, 'Check', { game: build.game }).length > 0,
       ).length;
       return { parsedGlobalCount, output: mod.calculateBuild(build) };
     }

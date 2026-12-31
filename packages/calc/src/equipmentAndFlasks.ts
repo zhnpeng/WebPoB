@@ -1,9 +1,9 @@
-import { isShieldItemType, getCleanItemModLines, isOffHandWeaponSlot, getWeaponSlotsForSet } from '@webpob/core';
+import { ModFlag, isShieldItemType, getCleanItemModLines, isOffHandWeaponSlot, getWeaponSlotsForSet } from '@webpob/core';
 import type { Build, EquipmentSlotId, GameId, Item, Mod } from '@webpob/core';
 import { getBaseItemStats, resolveBaseItemName } from '@webpob/data';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import type { ModDB } from './modDb.js';
-import { parseModLines } from './modParser.js';
+import { parseModLines, type ParseModOptions } from './modParser.js';
 import { resolveItemEffectiveStats } from './localItem.js';
 import { isPoe2LocalFlaskRecovery, poe2FlaskFitsSlot, poe2FlaskResource } from './poe2/poe2GuardAndFlasks.js';
 
@@ -119,6 +119,41 @@ export function cleanModLine(raw: string, game?: GameId): string {
  */
 function truncPoB(n: number): number {
   return Math.trunc(n + Math.sign(n) * 1e-9);
+}
+
+/**
+ * Scale only the magnitude. The tag evaluator owns divisors, conditions and limits.
+ * Ring / flask deltas are differences of rounded totals. Focus scales the delta itself.
+ */
+export function scaleParsedMods(
+  mods: readonly Mod[], multiplier: number, mode: 'full' | 'delta' | 'focus' = 'full',
+): Mod[] {
+  const result: Mod[] = [];
+  for (const mod of mods) {
+    const value = mod.value;
+    if (multiplier === 1 && mode !== 'full') continue;
+    if (!Number.isFinite(multiplier) || typeof value !== 'number' || !Number.isFinite(value) ||
+        !['BASE', 'INC', 'MORE'].includes(mod.type) ||
+        /(?:Duration|Threshold|Limit|Cap|Interval|Cooldown|Maximum|Radius|Divisor|Seconds)$/.test(mod.name) ||
+        mod.name === 'GuardAbsorbRate') {
+      if (mode === 'full') result.push(mod);
+      continue;
+    }
+    const precision = HIGH_PRECISION_MODS[mod.name]?.[mod.type] ?? String(value).split('.')[1]?.length ?? 0;
+    const unit = 10 ** precision;
+    const total = multiplier === 1 ? value : mode === 'focus'
+      ? scaleModNumericValue(mod.name, mod.type, value, multiplier - 1)
+      : truncPoB(value * multiplier * unit) / unit;
+    const scaled = mode === 'delta' ? Math.round((total - value) * unit) / unit : total;
+    if (scaled !== 0 || mode === 'full') result.push({ ...mod, value: scaled || 0 });
+  }
+  return result;
+}
+
+export function parseScaledItemMods(
+  lines: readonly string[], source: string, options: ParseModOptions, multiplier: number,
+): Mod[] {
+  return scaleParsedMods(parseModLines(lines, source, options), multiplier);
 }
 
 /**
@@ -360,6 +395,8 @@ export interface EvaluatedFlaskEntry {
 }
 
 export interface ActiveFlaskEvaluation {
+  mods: Mod[];
+  /** Display only. Calculation uses mods. */
   modLines: string[];
   sources: string[];
   grantsOnslaught: boolean;
@@ -483,6 +520,7 @@ export function evaluateActiveFlasks(
     tinctureEffectPct?: number;
     magicTinctureEffectPct?: number;
     tinctureAppliesToRangedWeapons?: boolean;
+    allowBonded?: boolean;
   },
   { activeFlasks } = resolveActiveFlaskSlots(build, extraOptions),
 ): ActiveFlaskEvaluation {
@@ -502,9 +540,11 @@ export function evaluateActiveFlasks(
   );
   let grantedFlaskMalediction = false;
 
+  const mods: Mod[] = [];
   const modLines: string[] = [];
+  const parseOpts = { game: build.game, allowBonded: extraOptions?.allowBonded };
   const sources: string[] = [];
-  const nonUniqueFlaskExplicitCands: Array<{ tpl: string; mag: number; line: string; src: string }> = [];
+  const nonUniqueFlaskExplicitCands: Array<{ tpl: string; mag: number; line: string; src: string; mods: Mod[] }> = [];
   const activeSlots: EquipmentSlotId[] = [];
   const perFlask: EvaluatedFlaskEntry[] = [];
   let grantsOnslaught = false;
@@ -549,6 +589,18 @@ export function evaluateActiveFlasks(
         localEffectPct;
     const src = `Flask (${slot}): ${item.name}`;
 
+    const scaledMods = (line: string, source = src) =>
+      parseScaledItemMods([line], source, { ...parseOpts, slotName: slot }, effectMult);
+    const addCandidate = (line: string, display: string) => {
+      const parsed = scaledMods(line);
+      const tpl = parsed.length ? JSON.stringify(parsed.map(buildBuffKey))
+        : line.replace(/[+-]?\d+(?:\.\d+)?/g, '#').trim().toLowerCase();
+      const value = parsed.find(mod => typeof mod.value === 'number')?.value;
+      const mag = typeof value === 'number' ? Math.abs(value) : 1;
+      nonUniqueFlaskExplicitCands.push({ tpl, mag, line: display, src, mods: parsed });
+    };
+    const grant = (name: string, type: 'BASE' | 'INC', value: number, source = src, target?: Mod['target']) =>
+      mods.push({ name, type, value, source, flags: 0, keywordFlags: 0, ...(target && { target }) });
     const baseBuffLines: string[] = [];
     const implicitLines: string[] = [];
     const explicitLines: string[] = [];
@@ -573,11 +625,13 @@ export function evaluateActiveFlasks(
         if (/^Phasing$/i.test(buffLine)) {
           baseBuffLines.push(buffLine);
           modLines.push(buffLine);
+          mods.push(...scaledMods(buffLine, `${src} [Base]`));
           sources.push(`${src} [Base]`);
           continue;
         }
         const scaled = scaleModLineByMultiplier(buffLine, effectMult);
         baseBuffLines.push(scaled);
+        mods.push(...scaledMods(buffLine, `${src} [Base]`));
         modLines.push(scaled);
         sources.push(`${src} [Base]`);
       }
@@ -611,6 +665,7 @@ export function evaluateActiveFlasks(
       }
       const scaled = scaleModLineByMultiplier(normalized, effectMult);
       implicitLines.push(scaled);
+      mods.push(...scaledMods(normalized, `${src} [Implicit]`));
       modLines.push(scaled);
       sources.push(`${src} [Implicit]`);
     }
@@ -623,10 +678,7 @@ export function evaluateActiveFlasks(
       if (build.game === 'poe1' && item.rarity !== 'UNIQUE' &&
           /^\d+% chance to gain a Flask Charge when you deal a Critical Strike$/i.test(line)) {
         const scaled = scaleModLineByMultiplier(line, effectMult);
-        nonUniqueFlaskExplicitCands.push({
-          tpl: scaled.replace(/[+-]?\d+(?:\.\d+)?/g, '#').trim().toLowerCase(),
-          mag: Number(scaled.match(/\d+/)?.[0] ?? 0), line: scaled, src,
-        });
+        addCandidate(line, scaled);
         continue;
       }
       if (FLASK_META_LINE_RE.test(line) || (isTincture && TINCTURE_LOCAL_META_LINE_RE.test(line)) ||
@@ -644,6 +696,7 @@ export function evaluateActiveFlasks(
         const scaledProg = line.replace(mProg[1]! + '%', delayPct + '%');
         explicitLines.push(scaledProg);
         modLines.push(scaledProg);
+        mods.push(...scaledMods(line));
         sources.push(src);
         continue;
       }
@@ -657,6 +710,7 @@ export function evaluateActiveFlasks(
         const scaledCrit = truncPoB(Number(mBfBaseCrit[1]) * effectMult * 100) / 100;
         bottledFaithBaseCrit += scaledCrit;
         const outLine = `+${scaledCrit}% to Critical Strike Chance`;
+        grant('BaseCritChance', 'BASE', scaledCrit);
         explicitLines.push(outLine);
         modLines.push(outLine);
         sources.push(src);
@@ -671,6 +725,7 @@ export function evaluateActiveFlasks(
         grantsConsecratedGround = true;
         const scaledVal = Math.trunc(Number(mBfIncCrit[1]) * effectMult);
         const outLine = `${scaledVal}% increased Critical Strike Chance`;
+        grant('CritChance', 'INC', scaledVal);
         explicitLines.push(outLine);
         modLines.push(outLine);
         sources.push(src);
@@ -685,6 +740,7 @@ export function evaluateActiveFlasks(
         grantsConsecratedGround = true;
         const scaledVal = Math.trunc(Number(mBfDmgTaken[1]) * effectMult + 1e-9);
         const outLine = `Consecrated Ground created during Effect applies ${scaledVal}% increased Damage taken to Enemies`;
+        grant('DamageTakenConsecratedGround', 'INC', scaledVal, src, 'enemy');
         explicitLines.push(outLine);
         modLines.push(outLine);
         sources.push(src);
@@ -696,6 +752,7 @@ export function evaluateActiveFlasks(
         if (enemyIsIgnited && !grantedFlaskMalediction) {
           grantedFlaskMalediction = true;
           const outLine = 'Enemies take 10% increased Damage';
+          grant('EnemyDamageTaken', 'INC', 10, `${src} (Malediction)`);
           explicitLines.push(outLine);
           modLines.push(outLine);
           sources.push(`${src} (Malediction)`);
@@ -710,6 +767,7 @@ export function evaluateActiveFlasks(
           const scaledVal = Math.trunc(Number(mCinderTaken[1]) * effectMult + 1e-9);
           if (scaledVal > 0) {
             const outLine = `Enemies take ${scaledVal}% increased Damage`;
+            grant('EnemyDamageTaken', 'INC', scaledVal);
             explicitLines.push(outLine);
             modLines.push(outLine);
             sources.push(src);
@@ -727,6 +785,7 @@ export function evaluateActiveFlasks(
           const scaledVal = Math.trunc(Number(mVaalFlaskCrit[1]) * effectMult + 1e-9);
           if (scaledVal > 0) {
             const outLine = `${scaledVal}% increased Critical Strike Chance`;
+            grant('CritChance', 'INC', scaledVal);
             explicitLines.push(outLine);
             modLines.push(outLine);
             sources.push(src);
@@ -742,6 +801,7 @@ export function evaluateActiveFlasks(
           const scaledVal = Math.trunc(Number(mVaalFlaskDmg[1]) * effectMult + 1e-9);
           if (scaledVal > 0) {
             const outLine = `${scaledVal}% increased Damage`;
+            grant('Damage', 'INC', scaledVal);
             explicitLines.push(outLine);
             modLines.push(outLine);
             sources.push(src);
@@ -766,11 +826,9 @@ export function evaluateActiveFlasks(
       const scaled = scaleModLineByMultiplier(normalized, effectMult);
       explicitLines.push(scaled);
       if (!isTincture && item.rarity !== 'UNIQUE') {
-        const dedupTpl = scaled.replace(/[+-]?\d+(?:\.\d+)?/g, '#').trim().toLowerCase();
-        const firstNumMatch = scaled.match(/[+-]?(\d+(?:\.\d+)?)/);
-        const mag = firstNumMatch ? Number(firstNumMatch[1]) : 1;
-        nonUniqueFlaskExplicitCands.push({ tpl: dedupTpl, mag, line: scaled, src });
+        addCandidate(normalized, scaled);
       } else {
+        mods.push(...scaledMods(normalized));
         modLines.push(scaled);
         sources.push(src);
       }
@@ -781,6 +839,7 @@ export function evaluateActiveFlasks(
       progenesisDelayPct = Math.max(progenesisDelayPct, delayPct);
       const line = delayPct + '% of Life loss from Damage taken occurs over 4 seconds instead';
       baseBuffLines.push(line);
+      mods.push(...scaledMods('25% of Life loss from Damage taken occurs over 4 seconds instead'));
       modLines.push(line);
       sources.push(src);
     }
@@ -809,21 +868,23 @@ export function evaluateActiveFlasks(
           .map(other => other.tpl).sort().join('|'));
       }
     }
-    const bestByTpl = new Map<string, { mag: number; line: string; src: string }>();
+    const bestByTpl = new Map<string, typeof nonUniqueFlaskExplicitCands[number]>();
     for (const cand of nonUniqueFlaskExplicitCands) {
       const key = `${buffKeys.get(cand.src) ?? ''}|${cand.tpl}`;
       const prev = bestByTpl.get(key);
       if (!prev || cand.mag > prev.mag) {
-        bestByTpl.set(key, { mag: cand.mag, line: cand.line, src: cand.src });
+        bestByTpl.set(key, cand);
       }
     }
     for (const best of bestByTpl.values()) {
+      mods.push(...best.mods);
       modLines.push(best.line);
       sources.push(best.src);
     }
   }
 
   return {
+    mods,
     modLines,
     sources,
     grantsOnslaught,
@@ -971,7 +1032,7 @@ function scaleCharmParsedMod(mod: Mod, effectMult: number): Mod | null {
   return { ...mod, value: scaled };
 }
 
-function buildCharmBuffKey(mod: Mod): string {
+function buildBuffKey(mod: Mod): string {
   return `${mod.name}|${mod.type}|${mod.flags}|${mod.keywordFlags}|${mod.target ?? ''}|${mod.omniDiv ?? ''}|${JSON.stringify(mod.tags ?? [])}`;
 }
 
@@ -1098,7 +1159,7 @@ export function evaluateActiveCharms(
       }
     } else {
       for (const m of itemMods) {
-        const key = buildCharmBuffKey(m);
+        const key = buildBuffKey(m);
         const mag = typeof m.value === 'number' ? Math.abs(m.value) : 1;
         const prev = bestNonUniqueByKey.get(key);
         if (!prev || mag > prev.mag) {
@@ -1151,33 +1212,35 @@ export function evaluateActiveCharms(
  * Official PoE 2 `Mageblood` Legacy base stat definitions (verified against upstream PoB2 `CalcPerform.lua`).
  */
 interface Poe2LegacyEffect {
+  stat: string;
+  type: 'BASE' | 'INC';
   template: (val: number) => string;
   baseValue: number;
 }
 
 const POE2_MAGEBLOOD_LEGACIES: Record<string, readonly Poe2LegacyEffect[]> = {
-  amethyst: [{ template: (v) => `+${v}% to Chaos Resistance`, baseValue: 45 }],
-  basalt: [{ template: (v) => `${v}% increased Armour`, baseValue: 150 }],
-  bismuth: [{ template: (v) => `+${v}% to all Elemental Resistances`, baseValue: 45 }],
-  diamond: [{ template: (v) => `${v}% increased Global Critical Hit Chance`, baseValue: 75 }],
-  gold: [{ template: (v) => `${v}% increased Rarity of Items found`, baseValue: 45 }],
-  granite: [{ template: (v) => `+${v} to Armour`, baseValue: 2000 }],
-  jade: [{ template: (v) => `+${v} to Evasion Rating`, baseValue: 2000 }],
-  quicksilver: [{ template: (v) => `${v}% increased Movement Speed`, baseValue: 30 }],
+  amethyst: [{ stat: 'ChaosResist', type: 'BASE', template: (v) => `+${v}% to Chaos Resistance`, baseValue: 45 }],
+  basalt: [{ stat: 'Armour', type: 'INC', template: (v) => `${v}% increased Armour`, baseValue: 150 }],
+  bismuth: [{ stat: 'ElementalResist', type: 'BASE', template: (v) => `+${v}% to all Elemental Resistances`, baseValue: 45 }],
+  diamond: [{ stat: 'CritChance', type: 'INC', template: (v) => `${v}% increased Global Critical Hit Chance`, baseValue: 75 }],
+  gold: [{ stat: 'LootRarity', type: 'INC', template: (v) => `${v}% increased Rarity of Items found`, baseValue: 45 }],
+  granite: [{ stat: 'Armour', type: 'BASE', template: (v) => `+${v} to Armour`, baseValue: 2000 }],
+  jade: [{ stat: 'Evasion', type: 'BASE', template: (v) => `+${v} to Evasion Rating`, baseValue: 2000 }],
+  quicksilver: [{ stat: 'MovementSpeed', type: 'INC', template: (v) => `${v}% increased Movement Speed`, baseValue: 30 }],
   ruby: [
-    { template: (v) => `+${v}% to Fire Resistance`, baseValue: 60 },
-    { template: (v) => `+${v}% to maximum Fire Resistance`, baseValue: 5 },
+    { stat: 'FireResist', type: 'BASE', template: (v) => `+${v}% to Fire Resistance`, baseValue: 60 },
+    { stat: 'FireResistMax', type: 'BASE', template: (v) => `+${v}% to maximum Fire Resistance`, baseValue: 5 },
   ],
   sapphire: [
-    { template: (v) => `+${v}% to Cold Resistance`, baseValue: 60 },
-    { template: (v) => `+${v}% to maximum Cold Resistance`, baseValue: 5 },
+    { stat: 'ColdResist', type: 'BASE', template: (v) => `+${v}% to Cold Resistance`, baseValue: 60 },
+    { stat: 'ColdResistMax', type: 'BASE', template: (v) => `+${v}% to maximum Cold Resistance`, baseValue: 5 },
   ],
-  silver: [{ template: (v) => `${v}% increased Attack and Cast Speed`, baseValue: 30 }],
-  stibnite: [{ template: (v) => `${v}% increased Evasion Rating`, baseValue: 150 }],
-  sulphur: [{ template: (v) => `${v}% increased Damage`, baseValue: 60 }],
+  silver: [{ stat: 'Speed', type: 'INC', template: (v) => `${v}% increased Attack and Cast Speed`, baseValue: 30 }],
+  stibnite: [{ stat: 'Evasion', type: 'INC', template: (v) => `${v}% increased Evasion Rating`, baseValue: 150 }],
+  sulphur: [{ stat: 'Damage', type: 'INC', template: (v) => `${v}% increased Damage`, baseValue: 60 }],
   topaz: [
-    { template: (v) => `+${v}% to Lightning Resistance`, baseValue: 60 },
-    { template: (v) => `+${v}% to maximum Lightning Resistance`, baseValue: 5 },
+    { stat: 'LightningResist', type: 'BASE', template: (v) => `+${v}% to Lightning Resistance`, baseValue: 60 },
+    { stat: 'LightningResistMax', type: 'BASE', template: (v) => `+${v}% to maximum Lightning Resistance`, baseValue: 5 },
   ],
 };
 
@@ -1193,7 +1256,7 @@ const POE2_MAGEBLOOD_LEGACIES: Record<string, readonly Poe2LegacyEffect[]> = {
  *   `effectMult = 1 + effPct / 100`.
  * - Each distinct Legacy applies once with `Math.floor(baseValue * effectMult)`.
  */
-export function evaluatePoe2MagebloodLegacies(item: Item): string[] {
+function scaledLegacies(item: Item): Array<{ def: Poe2LegacyEffect; value: number }> {
   const legacyCounts = new Map<string, number>();
   let perDuplicateEffectPct = 0;
   let flatEffectPct = 0;
@@ -1237,17 +1300,31 @@ export function evaluatePoe2MagebloodLegacies(item: Item): string[] {
   const effectMult =
     1 + (totalDuplicates * perDuplicateEffectPct + flatEffectPct) / 100;
 
-  const out: string[] = [];
+  const out: Array<{ def: Poe2LegacyEffect; value: number }> = [];
   for (const key of legacyCounts.keys()) {
     const defs = POE2_MAGEBLOOD_LEGACIES[key];
     if (!defs) continue;
     for (const def of defs) {
       const scaled = Math.floor(def.baseValue * effectMult + 1e-9);
-      out.push(def.template(scaled));
+      out.push({ def, value: scaled });
     }
   }
 
   return out;
+}
+
+export function evaluatePoe2MagebloodLegacies(item: Item): string[] {
+  return scaledLegacies(item).map(({ def, value }) => def.template(value));
+}
+
+export function poe2MagebloodLegacyMods(item: Item, source: string): Mod[] {
+  return scaledLegacies(item).flatMap(({ def, value }) => {
+    const grant = (name: string, flags = 0): Mod =>
+      ({ name, type: def.type, value, flags, keywordFlags: 0, source });
+    if (def.stat === 'Speed') return [grant('Speed', ModFlag.Attack), grant('Speed', ModFlag.Spell)];
+    if (def.stat === 'ElementalResist') return ['Fire', 'Cold', 'Lightning'].map(el => grant(el + 'Resist'));
+    return [grant(def.stat)];
+  });
 }
 
 const ABYSSAL_SOCKET_RE =

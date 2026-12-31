@@ -72,14 +72,14 @@ describe('PoE 2 offence mechanism regressions', () => {
       build.config.customMods = '35% increased Damage with Hits against Burning Enemies';
       expect(calculateBuild(build).offence.averageHit).toBeCloseTo(baseline * multiplier, 2);
     }
-    const [mod] = parseModLine('35% increased Damage with Hits against Burning Enemies', 'Synthetic passive');
+    const [mod] = parseModLine('35% increased Damage with Hits against Burning Enemies', 'Synthetic passive', { game: 'poe2' });
     expect(mod?.keywordFlags).toBe(KeywordFlag.Hit);
     expect(mod?.flags).toBe(0);
   });
 
   it('requires the enemy Presence condition for Presence exposure', () => {
     const enemy = new ModDB();
-    enemy.addMods(parseModLine('Enemies in your Presence have Exposure', 'Synthetic ascendancy'));
+    enemy.addMods(parseModLine('Enemies in your Presence have Exposure', 'Synthetic ascendancy', { game: 'poe2' }));
     for (const element of ['Fire', 'Cold', 'Lightning']) {
       expect(enemy.sum('BASE', `${element}Exposure`)).toBe(0);
     }
@@ -152,7 +152,7 @@ describe('PoE 2 offence mechanism regressions', () => {
 
   it('only shares skill duration with poison when the skill explicitly requests it', () => {
     const skillDb = new ModDB();
-    skillDb.addMods(parseModLine('100% increased Skill Effect Duration', 'Synthetic duration'));
+    skillDb.addMods(parseModLine('100% increased Skill Effect Duration', 'Synthetic duration', { game: 'poe2' }));
     skillDb.addMod({ name: 'PoisonChance', type: 'BASE', value: 100,
       flags: 0, keywordFlags: 0, source: 'Synthetic poison' });
     const input = { game: 'poe2' as const, skillDb, enemyDb: new ModDB(),
@@ -169,7 +169,7 @@ describe('PoE 2 offence mechanism regressions', () => {
       flags: 0, keywordFlags: 0, source: 'Synthetic poison' });
     skillDb.addMod({ name: 'PoisonMagnitude', type: 'INC', value: 100,
       flags: 0, keywordFlags: 0, source: 'Synthetic magnitude' });
-    skillDb.addMods(parseModLine('60% increased Effect of Poison you inflict on targets that are not Poisoned', 'Synthetic passive'));
+    skillDb.addMods(parseModLine('60% increased Effect of Poison you inflict on targets that are not Poisoned', 'Synthetic passive', { game: 'poe2' }));
     const input = { game: 'poe2' as const, skillDb, enemyDb: new ModDB(),
       baseDamageByType: { Physical: 100 }, flags: ModFlag.Attack | ModFlag.Hit, speed: 1 };
     // 20% base * 100 source * (1 + 100% magnitude) * (1 + 60% effect).

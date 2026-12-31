@@ -47,7 +47,7 @@ describe('PoE 2 safety margin mechanism regressions', () => {
 
   it('routes Ballista damage only to Ballista totem skills', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('45% increased Ballista damage', 'Synthetic passive'));
+    db.addMods(parseModLine('45% increased Ballista damage', 'Synthetic passive', { game: 'poe2' }));
     expect(db.sum('INC', 'Damage', ModFlag.Attack, KeywordFlag.Totem)).toBe(0);
     db.setCondition('BallistaSkill', true);
     expect(db.sum('INC', 'Damage', ModFlag.Attack, KeywordFlag.Totem)).toBe(45);
@@ -73,7 +73,7 @@ describe('PoE 2 safety margin mechanism regressions', () => {
 
   it('uses Incision stack threshold for bleeding magnitude', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('15% increased Magnitude of Bleeding you inflict against Enemies affected by Incision', 'Synthetic passive'));
+    db.addMods(parseModLine('15% increased Magnitude of Bleeding you inflict against Enemies affected by Incision', 'Synthetic passive', { game: 'poe2' }));
     expect(db.sum('INC', 'BleedingMagnitude')).toBe(0);
     db.setMultiplier('IncisionStack', 1);
     expect(db.sum('INC', 'BleedingMagnitude')).toBe(15);
@@ -81,11 +81,11 @@ describe('PoE 2 safety margin mechanism regressions', () => {
 
   it('applies the parser BleedingFaster spelling to PoE 2 bleed rate and duration', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('100% chance to inflict Bleeding on Hit', 'Synthetic weapon'));
+    db.addMods(parseModLine('100% chance to inflict Bleeding on Hit', 'Synthetic weapon', { game: 'poe2' }));
     const input = { game: 'poe2' as const, skillDb: db, enemyDb: new ModDB(),
       flags: ModFlag.Attack | ModFlag.Hit, baseDamageByType: { Physical: 100 }, speed: .01 };
     const baseline = computeAuthenticAilmentAndSkillDots(input).bleed;
-    db.addMods(parseModLine('Bleeding you inflict deals Damage 10% faster', 'Synthetic passive'));
+    db.addMods(parseModLine('Bleeding you inflict deals Damage 10% faster', 'Synthetic passive', { game: 'poe2' }));
     const result = computeAuthenticAilmentAndSkillDots(input).bleed;
     expect(result.singleStackDps).toBeCloseTo(baseline.singleStackDps * 1.1, 2);
     expect(result.effectiveDurationSec).toBeCloseTo(baseline.effectiveDurationSec / 1.1, 2);
@@ -93,7 +93,7 @@ describe('PoE 2 safety margin mechanism regressions', () => {
 
   it.each(['ignite', 'poison', 'bleeding', 'shock', 'flammability'])(
     'canonicalizes lowercase %s magnitude and keeps distinct mechanics', (name) => {
-      const [mod] = parseModLine(`620% more ${name} magnitude`, 'Synthetic custom modifier');
+      const [mod] = parseModLine(`620% more ${name} magnitude`, 'Synthetic custom modifier', { game: 'poe2' });
       expect(mod?.name).toBe(name === 'flammability' ? 'IgniteChance' : `${name[0]!.toUpperCase()}${name.slice(1)}Magnitude`);
       expect(mod?.value).toBe(620);
     });

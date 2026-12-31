@@ -1532,8 +1532,8 @@ function withCustomMods(build: Build, customMods: string): Build {
 describe('Kernel F1–F6 isolated integration contracts', () => {
   it('F1 resolves Intelligence before Strength-derived Life in a two-pass attribute dependency', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('+100 to Intelligence', 'F1'));
-    db.addMods(parseModLine('+1 to Strength per 10 Intelligence', 'F1'));
+    db.addMods(parseModLine('+100 to Intelligence', 'F1', { game: 'poe1' }));
+    db.addMods(parseModLine('+1 to Strength per 10 Intelligence', 'F1', { game: 'poe1' }));
     db.addMod({ name: 'Str', type: 'BASE', value: 14, flags: 0, keywordFlags: 0, source: 'F1 base' });
     db.addMod({ name: 'Int', type: 'BASE', value: 32, flags: 0, keywordFlags: 0, source: 'F1 base' });
     const stats = evaluateAttributesTwoPass(db);
@@ -1584,8 +1584,8 @@ describe('Kernel F1–F6 isolated integration contracts', () => {
   });
   it('F6 evaluates Accuracy-derived attack speed after Strength-derived Accuracy', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('Gain Accuracy Rating equal to twice your Strength', 'Undeniable'));
-    db.addMods(parseModLine('1% increased Attack Speed per 150 Accuracy Rating', 'Undeniable'));
+    db.addMods(parseModLine('Gain Accuracy Rating equal to twice your Strength', 'Undeniable', { game: 'poe1' }));
+    db.addMods(parseModLine('1% increased Attack Speed per 150 Accuracy Rating', 'Undeniable', { game: 'poe1' }));
     db.setStat('Str', 1152);
     db.addMod({ name: 'Accuracy', type: 'BASE', value: 706, flags: 0, keywordFlags: 0, source: 'F6 base' });
     const accuracy = Math.round(db.calcStat('Accuracy').total);
@@ -1858,7 +1858,7 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       for (const locale of ['zh-CN', 'zh-TW'] as const) {
         const line = normalize(localizeStatLine(canonical, locale), 'poe2');
         expect(line).toBe(canonical);
-        expect(parseModLine(line, 'test')).toEqual(parseModLine(canonical, 'test'));
+        expect(parseModLine(line, 'test', { game: 'poe2' })).toEqual(parseModLine(canonical, 'test', { game: 'poe2' }));
         expect(calculateBuild(withCustomMods(base, line)).offence).toEqual(expected.offence);
       }
       const otherScope = attack ? '40% increased Critical Spell Damage Bonus' : '40% increased Critical Damage Bonus for Attack Damage';
@@ -5968,7 +5968,7 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
     });
 
     it('separates ModFlag.WeaponMelee from ModFlag.Melee so melee-weapon projectile skills ignore melee-only mods', () => {
-      const parsed = parseModLine('24% increased Physical Damage with Two Handed Melee Weapons', 'Tree');
+      const parsed = parseModLine('24% increased Physical Damage with Two Handed Melee Weapons', 'Tree', { game: 'poe1' });
       expect(parsed).toEqual([
         expect.objectContaining({
           name: 'PhysicalDamage',
@@ -14237,5 +14237,24 @@ describe('PoE 2 Timeless Jewel notable conquest', () => {
     const inactive = runCalcSetup(build);
     expect(inactive.db.getEvalContext().stats.Tribute).toBe(99);
     expect(inactive.db.sum('INC', 'Damage', ModFlag.Hit, KeywordFlag.Hit)).toBe(damage - 50);
+  });
+});
+
+describe('PoE 1 Ancestor tattoo multipliers', () => {
+  it('publishes only allocated tattoos, one per node, across all ten tribes', () => {
+    const build = createEmptyBuild('poe1');
+    build.tree.treeVersion = '3_30';
+    const tree = getTreeForGame('poe1', build.tree.treeVersion);
+    const tribes = ['Arohongui', 'Hinekora', 'Kitava', 'Ngamahu', 'Ramako',
+      'Rongokurai', 'Tasalio', 'Tawhoa', 'Tukohama', 'Valako'];
+    const ids = Object.values(tree.nodes).filter(n => n.kind === 'small' && !n.ascendancyId)
+      .slice(0, 13).map(n => n.id);
+    build.tree.allocatedNodeIds = ids.slice(0, 12);
+    build.tree.nodeOverrides = Object.fromEntries([...tribes, 'Tawhoa', 'Runegraft', 'Hinekora'].map((tribe, i) =>
+      [ids[i], { name: tribe === 'Runegraft' ? 'Runegraft of the Fortress' : 'Tattoo of the ' + tribe,
+        stats: ['+1 to Strength'] }]));
+    const multipliers = runCalcSetup(build).db.getEvalContext().multipliers;
+    for (const tribe of tribes) expect(multipliers[tribe + 'Tattoo'], tribe).toBe(tribe === 'Tawhoa' ? 2 : 1);
+    expect(multipliers.RunegraftTattoo).toBeUndefined();
   });
 });

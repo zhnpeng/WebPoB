@@ -1,3 +1,5 @@
+import { getPassiveMods, type PassiveStructuredModsPayload } from '@webpob/data';
+import { getStructuredPassiveMods } from '../statMatcher.js';
 import { KeywordFlag, ModFlag, type Mod, type ModTag, type ModType } from '@webpob/core';
 import { parseModCompositional } from '../compositionalModParser.js';
 import { parseModLine, type ParseModOptions } from '../modParser.js';
@@ -7,6 +9,19 @@ import { EXPLICIT_RESISTANCE_MAGNITUDE } from './resistanceMagnitude.js';
 import { POE2_SYNC_2779_MOD_RULES } from './poe2Sync2779ModRules.js';
 import { POE2_SYNC_2873_MOD_RULES } from './poe2Sync2873ModRules.js';
 import { POE2_V027_TRACK3_RULES } from './poe2V027Track3Mods.js';
+
+// Legacy tuples only encode numeric values and boolean flags. Keep non-scalar
+// effects separate so older consumers never apply a conditional grant unconditionally.
+type PassivePayload = PassiveStructuredModsPayload & {
+  extraMods?: Record<string, Omit<Mod, 'source'>[]>;
+};
+
+export function poe2PassiveMods(nodeId: number, source: string, version: string): Mod[] {
+  const table = getPassiveMods('poe2', version) as PassivePayload | null;
+  const plain = getStructuredPassiveMods('poe2', nodeId, source, version)?.mods ?? [];
+  const extra = table?.extraMods?.[nodeId];
+  return extra ? [...plain, ...extra.map(mod => ({ ...mod, source }))] : plain;
+}
 
 export interface Poe2ParserRule {
   pattern: RegExp;
@@ -173,7 +188,7 @@ function parsePoe2Clause(line: string, source: string): Mod[] {
   for (const rule of POE2_EXTRA_MOD_RULES) {
     const match = line.match(rule.pattern);
     if (!match) continue;
-    const mods = rule.build(match, source);
+    const mods = rule.build(match, source, { game: 'poe2' });
     if (mods.length) return mods;
   }
   return parseModCompositional(line, source, { game: 'poe2' });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ModFlag, type Build, type Item, type PassiveNode } from '@webpob/core';
+import { KeywordFlag, ModFlag, type Build, type Item, type PassiveNode } from '@webpob/core';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import {
@@ -118,8 +118,8 @@ describe('uniqueMechanicsRuntime — 1. PoE 2 Ingenuity Utility Belt', () => {
     });
 
     // Ingest base 1.0x ring stats first
-    db.addMods(parseModLines([...ring1.implicits, ...ring1.explicits], 'Item (Ring 1)'));
-    db.addMods(parseModLines([...ring2.implicits, ...ring2.explicits], 'Item (Ring 2)'));
+    db.addMods(parseModLines([...ring1.implicits, ...ring1.explicits], 'Item (Ring 1)', { game: 'poe2' }));
+    db.addMods(parseModLines([...ring2.implicits, ...ring2.explicits], 'Item (Ring 2)', { game: 'poe2' }));
 
     const res = evaluateIngenuityAndRingBonuses(
       [
@@ -140,8 +140,8 @@ describe('uniqueMechanicsRuntime — 1. PoE 2 Ingenuity Utility Belt', () => {
     // 35 * 1.8 = 63
     expect(db.sum('BASE', 'FireResist')).toBe(63);
     // 11 * 1.8 = 19.8 -> trunc 19; 23 * 1.8 = 41.4 -> trunc 41
-    expect(db.sum('BASE', 'LightningMin', ModFlag.Attack)).toBe(19);
-    expect(db.sum('BASE', 'LightningMax', ModFlag.Attack)).toBe(41);
+    expect(db.sum('BASE', 'LightningMin', ModFlag.Attack, KeywordFlag.Attack)).toBe(19);
+    expect(db.sum('BASE', 'LightningMax', ModFlag.Attack, KeywordFlag.Attack)).toBe(41);
     // Decimal preservation: 12.5 * 1.8 = 22.5
     expect(db.sum('BASE', 'LifeRegen')).toBeCloseTo(22.5, 4);
     // Ring 2: 17 * 1.8 = 30.6 -> trunc 30; 30 * 1.8 = 54
@@ -175,8 +175,8 @@ describe('uniqueMechanicsRuntime — 1. PoE 2 Ingenuity Utility Belt', () => {
       explicits: ['+50 to maximum Mana', '+40% to Lightning Resistance'],
     });
 
-    db.addMods(parseModLines(leftRing.explicits, 'Item (Ring 1)'));
-    db.addMods(parseModLines(rightRing.explicits, 'Item (Ring 2)'));
+    db.addMods(parseModLines(leftRing.explicits, 'Item (Ring 1)', { game: 'poe2' }));
+    db.addMods(parseModLines(rightRing.explicits, 'Item (Ring 2)', { game: 'poe2' }));
 
     const res = evaluateIngenuityAndRingBonuses(
       [
@@ -219,8 +219,8 @@ describe('uniqueMechanicsRuntime — 1. PoE 2 Ingenuity Utility Belt', () => {
       explicits: ['+100 to maximum Mana'],
     });
 
-    db.addMods(parseModLines(leftRing.explicits, 'Item (Ring 1)'));
-    db.addMods(parseModLines(rightRing.explicits, 'Item (Ring 2)'));
+    db.addMods(parseModLines(leftRing.explicits, 'Item (Ring 1)', { game: 'poe2' }));
+    db.addMods(parseModLines(rightRing.explicits, 'Item (Ring 2)', { game: 'poe2' }));
     // Simulate Ingenuity belt already parsed into db as Ring1Effect (+20) + a separate Passive node (+10 Ring1Effect, +25 Ring2Effect)
     db.addMod({ name: 'Ring1Effect', type: 'INC', value: 20, flags: 0, keywordFlags: 0, source: 'Belt: Ingenuity' });
     db.addMod({ name: 'Ring1Effect', type: 'INC', value: 10, flags: 0, keywordFlags: 0, source: 'Passive: Ring Mastery' });
@@ -422,7 +422,7 @@ describe('uniqueMechanicsRuntime — 3. Mageblood Auto-Active Magic Utility Flas
     });
 
     // Simulate Flask 1 already ingested at 1.0x base
-    db.addMods(parseModLines(['+5% to maximum Fire Resistance', '+40% to Fire Resistance', '60% increased Armour'], 'Active Flask 1'));
+    db.addMods(parseModLines(['+5% to maximum Fire Resistance', '+40% to Fire Resistance', '60% increased Armour'], 'Active Flask 1', { game: 'poe1' }));
 
     const res = evaluateMagebloodFlasks(
       [
@@ -446,7 +446,7 @@ describe('uniqueMechanicsRuntime — 4. Build-Enabling Uniques (Pre-Stat & Post-
     db.addMod({ name: 'Str', type: 'BASE', value: 23, flags: 0, keywordFlags: 0, source: 'Class: Ranger' });
     db.addMod({ name: 'Dex', type: 'BASE', value: 32, flags: 0, keywordFlags: 0, source: 'Class: Ranger' });
     db.addMod({ name: 'Int', type: 'BASE', value: 14, flags: 0, keywordFlags: 0, source: 'Class: Ranger' });
-    db.addMods(parseModLines(['+200 to Strength', '+400 to Dexterity', '+300 to Intelligence', '10% increased Strength'], 'Gear & Tree'));
+    db.addMods(parseModLines(['+200 to Strength', '+400 to Dexterity', '+300 to Intelligence', '10% increased Strength'], 'Gear & Tree', { game: 'poe1' }));
 
     const omniAmulet = makeItem({
       id: 'amulet',
@@ -460,7 +460,7 @@ describe('uniqueMechanicsRuntime — 4. Build-Enabling Uniques (Pre-Stat & Post-
     });
 
     const res = evaluatePreStatBuildEnablingUniques({
-      db,
+      game: 'poe1', db,
       equippedItems: [{ slot: 'Amulet', item: omniAmulet }],
     });
 
@@ -518,7 +518,7 @@ describe('uniqueMechanicsRuntime — 4. Build-Enabling Uniques (Pre-Stat & Post-
     });
 
     const res = evaluateBuildEnablingUniques({
-      db,
+      game: 'poe1', db,
       equippedItems: [
         { slot: 'Amulet', item: ashes },
         { slot: 'Ring 1', item: originalSin },
@@ -634,7 +634,7 @@ describe('uniqueMechanicsRuntime — 4. Build-Enabling Uniques (Pre-Stat & Post-
 
     // Step 1: Parse item mods as engine.ts does
     const itemSrc = `Item (Boots): ${alberon.name}`;
-    db.addMods(parseModLines(alberon.explicits, itemSrc));
+    db.addMods(parseModLines(alberon.explicits, itemSrc, { game: 'poe1' }));
 
     // Step 2: Simulate engine.ts injectAttributeScaling continuous FlatMinPerAttr / FlatMaxPerAttr expansion
     for (const prefix of ['FlatMinPerAttr:', 'FlatMaxPerAttr:'] as const) {
@@ -768,7 +768,7 @@ describe('uniqueMechanicsRuntime — 4. Build-Enabling Uniques (Pre-Stat & Post-
 
   it('evaluates Crown of Eyes (150% Spell Damage -> Attack Damage) without double-counting', () => {
     const db = new ModDB();
-    db.addMods(parseModLines(['120% increased Spell Damage', '50% increased Damage'], 'Tree'));
+    db.addMods(parseModLines(['120% increased Spell Damage', '50% increased Damage'], 'Tree', { game: 'poe1' }));
 
     const crown = makeItem({
       id: 'helm',
@@ -1066,7 +1066,7 @@ describe('uniqueMechanicsRuntime — 5. Pool-Conversion Keystones & Faithguard',
     db.addMod({ name: 'Armour', type: 'INC', value: 50, flags: 0, keywordFlags: 0, source: 'Tree: Pure Armour' });
     db.addMod({ name: 'Evasion', type: 'INC', value: 40, flags: 0, keywordFlags: 0, source: 'Tree: Pure Evasion' });
     // Hybrid Armour + Evasion mod from the same node -> MUST NOT be double-counted!
-    db.addMods(parseModLines(['30% increased Armour and Evasion'], 'Tree: Leather and Steel'));
+    db.addMods(parseModLines(['30% increased Armour and Evasion'], 'Tree: Leather and Steel', { game: 'poe1' }));
     // Inherent Dexterity Evasion INC -> MUST grant 0% under Iron Reflexes!
     db.addMod({ name: 'Evasion', type: 'INC', value: 60, flags: 0, keywordFlags: 0, source: 'Dexterity (300)' });
 
@@ -1188,6 +1188,7 @@ describe('uniqueMechanicsRuntime — 5. Pool-Conversion Keystones & Faithguard',
       parseModLines(
         ['83% increased Spell Damage', '31% increased Critical Spell Damage Bonus'],
         'Focus',
+        { game: 'poe2' },
       ),
     );
 
@@ -1764,4 +1765,22 @@ describe('uniqueMechanicsRuntime — 5. Pool-Conversion Keystones & Faithguard',
     expect(db.sum('BASE', 'FireResist')).toBe(40);
     expect(res.rings.length).toBe(2);
   });
+});
+
+it('scales English and Chinese ring magnitudes once, including negative rolls and ranges', () => {
+  const evaluate = (strength: string) => {
+    const item = makeItem({ id: 'ring', name: 'Ring', baseName: 'Gold Ring',
+      explicits: [strength, '-21% to Fire Resistance', 'Adds 11 to 23 Lightning Damage to Attacks'] });
+    const db = new ModDB();
+    db.addMods(parseModLines(item.explicits, 'Ring', { game: 'poe2' }));
+    const run = () => evaluateIngenuityAndRingBonuses([{ slot: 'Ring 1', item }], db, { allRingsBonusPct: -50 });
+    const mods = run().mods;
+    expect(run().mods).toEqual([]);
+    return { mods, str: db.sum('BASE', 'Str'), fire: db.sum('BASE', 'FireResist'),
+      min: db.sum('BASE', 'LightningMin', ModFlag.Attack, KeywordFlag.Attack),
+      max: db.sum('BASE', 'LightningMax', ModFlag.Attack, KeywordFlag.Attack) };
+  };
+  const en = evaluate('+21 to Strength');
+  expect(en).toMatchObject({ str: 10, fire: -10, min: 5, max: 11 });
+  expect(evaluate('+21 力量')).toEqual(en);
 });

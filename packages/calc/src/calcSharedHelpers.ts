@@ -659,9 +659,16 @@ export function mergeModDbInto(target: ModDB, source: ModDB): void {
   target.setEvalContext(mergeContextFields(target.getEvalContext(), source.getEvalContext()));
 }
 
-export function isKalandrasTouch(item: Item): boolean {
+// A label is only a compatibility fallback for producers without an identity.
+export function matchesModSource(
+  mod: { source: string; sourceId?: string }, id: string, legacyLabel: string,
+): boolean {
+  return mod.sourceId == null ? mod.source === legacyLabel : mod.sourceId === id;
+}
+
+export function isKalandrasTouch(item: Item, game: Build['game']): boolean {
   const reflects = [...item.implicits, ...item.explicits].some(raw =>
-    raw.split(/\r?\n/).some(line => parseModLine(line.replace(/\{[^}]*\}/g, ''), 'Ring reflection')
+    raw.split(/\r?\n/).some(line => parseModLine(line.replace(/\{[^}]*\}/g, ''), 'Ring reflection', { game })
       .some(mod => mod.name === 'ReflectsOppositeRing' && mod.type === 'FLAG' && mod.value === true)),
   );
   if (reflects) return true;

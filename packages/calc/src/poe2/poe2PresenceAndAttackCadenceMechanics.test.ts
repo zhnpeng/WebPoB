@@ -68,7 +68,7 @@ describe('PoE 2 final offence mechanism regressions', () => {
       const result = evaluatePoe2UnbakedSocketedRunes([{ slot: 'Gloves', item }], 'poe2', { datasetRunes: runeData });
       const db = new ModDB();
       db.addMods(result.addedMods);
-      for (const entry of result.addedStatLines) db.addMods(parseModLines(entry.lines, entry.source));
+      for (const entry of result.addedStatLines) db.addMods(parseModLines(entry.lines, entry.source, { game: 'poe2' }));
       expect(db.sum('INC', 'Speed', ModFlag.Spell | ModFlag.Cast)).toBe(expected);
     });
 

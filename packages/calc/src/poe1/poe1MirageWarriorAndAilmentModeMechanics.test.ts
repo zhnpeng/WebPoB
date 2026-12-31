@@ -83,7 +83,7 @@ describe('Wave 13 Worker 3: PoE 1 ailment mode and mirage warriors', () => {
   it.each([0, 3, 4])('requires mirage uses to exceed the Ruthless period (%i uses)', (mirageUses) => {
     const db = new ModDB();
     db.setCondition('usedByMirage', true);
-    db.addMods(parseModLine('100% chance to cause Bleeding', 'Synthetic'));
+    db.addMods(parseModLine('100% chance to cause Bleeding', 'Synthetic', { game: 'poe1' }));
     for (const [name, value] of [['RuthlessBlowMaxCount', 3], ['RuthlessBlowAilmentMultiplier', 100]] as const) {
       db.addMod({ name, type: 'BASE', value, flags: 0, keywordFlags: 0, source: 'Synthetic' });
     }

@@ -2055,7 +2055,7 @@ describe('PoE 2 The Adorned Sinister Sockets & Undying Hate Conquered Passives',
     expect(granted.map((n) => n.name.en)).toEqual(['Berserker', 'Harness the Void']);
 
     // Verify all hidden Forbidden notable stat lines parse into canonical Mods
-    const harnessMods = parseModLines(granted[1]!.stats, 'Anoint: Harness the Void');
+    const harnessMods = parseModLines(granted[1]!.stats, 'Anoint: Harness the Void', { game: 'poe1' });
     const totalExtraChaos = harnessMods
       .filter((m) => m.name === 'NonChaosDamageGainAsChaos')
       .reduce((sum, m) => sum + Number(m.value), 0);
@@ -2065,6 +2065,7 @@ describe('PoE 2 The Adorned Sinister Sockets & Undying Hate Conquered Passives',
       parseModLines(
         ['45% of Chaos Damage taken as Fire Damage', '45% of Chaos Damage taken as Lightning Damage'],
         'Anoint: Searing Purity',
+        { game: 'poe1' },
       ),
     ).toEqual([
       expect.objectContaining({ name: 'ChaosDamageTakenAsFire', type: 'BASE', value: 45 }),
@@ -2075,6 +2076,7 @@ describe('PoE 2 The Adorned Sinister Sockets & Undying Hate Conquered Passives',
       parseModLines(
         ['25% of Damage taken Recouped as Life, Mana and Energy Shield'],
         'Anoint: Nine Lives',
+        { game: 'poe1' },
       ),
     ).toEqual([
       expect.objectContaining({ name: 'LifeRecoup', type: 'BASE', value: 25 }),
@@ -2089,6 +2091,7 @@ describe('PoE 2 The Adorned Sinister Sockets & Undying Hate Conquered Passives',
           'Non-Travel Attack Skills Repeat an additional Time',
         ],
         'Anoint: Fatal Flourish',
+        { game: 'poe1' },
       ),
     ).toEqual([
       expect.objectContaining({ name: 'RepeatFinalDamage', type: 'MORE', value: 60 }),
@@ -2099,6 +2102,7 @@ describe('PoE 2 The Adorned Sinister Sockets & Undying Hate Conquered Passives',
       parseModLines(
         ['Non-Damaging Elemental Ailments you inflict have 100% more Effect'],
         'Anoint: Fury of Nature',
+        { game: 'poe1' },
       ),
     ).toEqual([
       expect.objectContaining({ name: 'NonDamagingAilmentEffect', type: 'MORE', value: 100 }),

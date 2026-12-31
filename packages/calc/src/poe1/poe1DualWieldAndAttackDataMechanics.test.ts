@@ -84,7 +84,7 @@ describe('Wave 5 Worker 4 — attack data defaults and independent weapon rules'
       build.skills.push({ id: 'other', label: 'Other Aura', enabled: true,
         gems: [{ instanceId: 'other', gemId: other.id, level: 20, quality: 0, enabled: true }] });
       const playerDb = new ModDB();
-      playerDb.addMods(parseModLine('Auras from your Skills grant 2% increased Attack and Cast Speed to you and Allies', 'Synthetic'));
+      playerDb.addMods(parseModLine('Auras from your Skills grant 2% increased Attack and Cast Speed to you and Allies', 'Synthetic', { game: 'poe1' }));
       playerDb.addMod({ name: 'AuraEffect', type: 'INC', value: effect, flags: 0, keywordFlags: 0, source: 'Synthetic' });
       evaluateAurasAndWatchersEye({ build, playerDb, maxMana: 1000 });
       playerDb.setMultiplier('AuraAffectingSelf', 2);

@@ -27,7 +27,7 @@ describe('Wave 10 Worker 2 — PoE 1 masked mechanics', () => {
 
   it('requires Soul Gain Prevention and a non-Vaal skill for the boot damage modifier', () => {
     const db = new ModDB();
-    db.addMods(parseModLines(['55% increased Damage with Non-Vaal Skills during Soul Gain Prevention'], 'Synthetic Boots'));
+    db.addMods(parseModLines(['55% increased Damage with Non-Vaal Skills during Soul Gain Prevention'], 'Synthetic Boots', { game: 'poe1' }));
     expect(db.sum('INC', 'Damage')).toBe(0);
     db.setCondition('SoulGainPrevention', true);
     expect(db.sum('INC', 'Damage')).toBe(55);

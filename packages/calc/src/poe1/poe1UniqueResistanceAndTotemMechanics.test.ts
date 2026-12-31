@@ -29,8 +29,8 @@ describe('Wave 12 Worker 2 — PoE 1 uniques and totem scope', () => {
       { slot: 'Weapon 1', item: item('one', lines) },
       { slot: 'Weapon 2', item: item('two', lines) },
     ];
-    for (const { slot, item: weapon } of weapons) db.addMods(parseModLines(lines, `Item (${slot}): ${weapon.name}`));
-    evaluatePreStatBuildEnablingUniques({ db, equippedItems: weapons });
+    for (const { slot, item: weapon } of weapons) db.addMods(parseModLines(lines, `Item (${slot}): ${weapon.name}`, { game: 'poe1' }));
+    evaluatePreStatBuildEnablingUniques({ game: 'poe1', db, equippedItems: weapons });
     db.setEvalContext({ ...db.getEvalContext(), skillTypes: { Vaal: true } });
     expect(db.sum('INC', 'Damage')).toBe(224);
     expect(db.sum('INC', 'CritChance')).toBe(80);
@@ -41,7 +41,7 @@ describe('Wave 12 Worker 2 — PoE 1 uniques and totem scope', () => {
 
   it('retains the Vaal fallback when no canonical item modifier was parsed', () => {
     const db = new ModDB();
-    evaluatePreStatBuildEnablingUniques({ db, equippedItems: [{ slot: 'Weapon 1', item: item('one', [
+    evaluatePreStatBuildEnablingUniques({ game: 'poe1', db, equippedItems: [{ slot: 'Weapon 1', item: item('one', [
       '112% increased Damage with Vaal Skills', '40% increased Critical Strike Chance with Vaal Skills',
     ]) }] });
     db.setEvalContext({ ...db.getEvalContext(), skillTypes: { Vaal: true } });
@@ -52,7 +52,7 @@ describe('Wave 12 Worker 2 — PoE 1 uniques and totem scope', () => {
   it('joins a missing-resistance wrapped modifier and uses maximum minus capped resistance', () => {
     const db = new ModDB();
     for (const [element, resistance, maximum] of [['Fire', 80, 90], ['Cold', 70, 75], ['Lightning', 100, 75]] as const) {
-      db.addMods(parseModLines([`+${resistance}% to ${element} Resistance`], 'Synthetic Resistances'));
+      db.addMods(parseModLines([`+${resistance}% to ${element} Resistance`], 'Synthetic Resistances', { game: 'poe1' }));
       db.addMod({ name: `${element}ResistMax`, type: 'OVERRIDE', value: maximum, flags: 0, keywordFlags: 0, source: 'Synthetic Cap' });
     }
     evaluatePostPoolBuildEnablingUniques(pools(db, [{ slot: 'Weapon 1', item: item('one', [

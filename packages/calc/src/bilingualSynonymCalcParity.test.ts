@@ -1,10 +1,11 @@
 import fs from 'node:fs';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import type { Mod } from '@webpob/core';
 import { xmlToBuild } from '@webpob/codec';
 import {
-  getPassiveMods, getTreeForGame, registerPassiveMods, type PassiveStructuredModsPayload,
+  getPassiveMods, getStatMatcher, getTreeForGame, registerPassiveMods, registerStatMatcher, type PassiveStructuredModsPayload,
 } from '@webpob/data';
-import { calculateBuild, getStructuredPassiveMods, ModDB, parseModLine } from './index.js';
+import { calculateBuild, getStructuredPassiveMods, ModDB, parseModLine, parseModLines, poe2PassiveMods } from './index.js';
 import { evaluateSpecialUniqueGearMechanics } from './equipmentAndFlasks.js';
 import { registerOracleData, snapshots } from './oracleTestFixtures.js';
 
@@ -103,6 +104,17 @@ describe('game and slot scope survive normalization', () => {
     }
   });
 
+  it('keeps the new PoE 1 item semantics out of PoE 2 parsing', () => {
+    expect(parseModLine('You have Diamond Shrine Buff while affected by no Flasks', 'Item', { game: 'poe2' })).toEqual([]);
+    expect(parseModLine('Grants Level 20 Summon Triggerbots', 'Item', { game: 'poe2' })).toEqual([]);
+  });
+
+  it('retains the PoE 1 Pain Attunement flag', () => {
+    expect(parseModLine('Pain Attunement', 'Synthetic', { game: 'poe1' })).toEqual([
+      expect.objectContaining({ name: 'PainAttunement', type: 'FLAG', value: true }),
+    ]);
+  });
+
   it('passes the game into the influence wrapper before adding the threshold', () => {
     const line = '+25% to Critical Strike Multiplier if 2 Shaper Items are Equipped';
     expect(parseModLine(line, 'Test', { game: 'poe1' })).toMatchObject([
@@ -129,22 +141,109 @@ describe('game and slot scope survive normalization', () => {
 describe('PoE 2 passive table integrity', () => {
   it('keeps historical and current payloads and does not recover the old #20677', () => {
     expect(getPassiveMods('poe2', '0_5')?.nodes[20677]).toBeDefined();
-    expect(getPassiveMods('poe2', '1.0')?.nodes[20677]).toBeUndefined();
+    expect(poe2PassiveMods(20677, 'Tree: Oath of the Brotherhood', '1.0'))
+      .toMatchObject([{ name: 'RemnantEffect', value: 20 }]);
     expect(getStructuredPassiveMods('poe2', 3894, 'Tree', '1_0')?.mods.map(m => m.name))
       .toEqual(expect.arrayContaining(['Life', 'Mana', 'EnergyShield']));
     expect(getStructuredPassiveMods('poe2', 1823, 'Tree', '1_0')?.mods)
       .toContainEqual(expect.objectContaining({ name: 'HelmetEnergyShieldInc', value: 70 }));
   });
 
-  it('only emits exact, untagged modifiers from the current English tree', () => {
-    const table = getPassiveMods('poe2', '1_0')!;
+  it('matches every live 1.0 passive including multiplicity, flags, conditions and empty nodes', () => {
     const tree = getTreeForGame('poe2', '1_0');
-    expect(Object.keys(table.nodes).length).toBeGreaterThan(3000);
-    for (const key of Object.keys(table.nodes)) {
+    const table = getPassiveMods('poe2', '1_0')!;
+    const keys = new Set([...Object.keys(tree.nodes), ...Object.keys(table.nodes),
+      ...Object.keys((table as { extraMods?: object }).extraMods ?? {})]);
+    const obsolete = new Set([21279, 28258, 29871, 33215, 44280, 49165, 59064]);
+    const tuples = (mods: Mod[]) => mods.map(m => JSON.stringify(
+      [m.name, m.type, m.value, m.flags, m.keywordFlags, m.tags ?? [], m.target, m.omniDiv],
+    )).sort();
+    expect(keys.size).toBeGreaterThan(5000);
+    for (const key of keys) {
       const node = tree.nodes[Number(key)]!;
-      const parsed = node.stats.flatMap(line => parseModLine(line, 'Tree', { game: 'poe2' }));
-      const recovered = getStructuredPassiveMods('poe2', node.id, 'Tree', '1_0')!;
-      for (const mod of recovered.mods) expect(parsed, key).toContainEqual(mod);
+      const source = `Tree: ${node.name?.en ?? key}`;
+      const live = parseModLines(node.stats, source, { game: 'poe2' });
+      const stored = poe2PassiveMods(node.id, source, tree.version);
+      expect(tuples(stored), key).toEqual(tuples(live));
+      if (obsolete.delete(node.id)) {
+        expect([...live, ...stored].filter(m => /Mark|CurseEffect/.test(m.name)), key).toEqual([]);
+      }
     }
+    expect(obsolete.size).toBe(0);
+  });
+
+  it('routes the Chinese minion affix away from the player hit even on Skyfall', () => {
+    const control = calculate(skyfall);
+    const result = calculate(skyfall, '召唤生物的伤害提高 40%', true);
+    expect(result.totalDps).toBe(control.totalDps);
+    expect(result.minionDps).toBeGreaterThan(control.minionDps);
+  });
+
+  it('retains mixed masks and independent conditional and unconditional grants', () => {
+    const original = getStatMatcher('poe2')!;
+    registerStatMatcher({ ...original, rules: [
+      { p: '测试混合 {0}', l: 'zh', s: 'g', o: [
+        { n: 'Damage', t: 'INC', k: 512 }, { n: 'Damage', t: 'INC', k: 513 },
+        { n: 'Damage', t: 'INC', k: 512, f: 1 },
+      ] },
+    ] });
+    try {
+      expect(parseModLine('测试混合 40', 'Test', { game: 'poe2' })).toMatchObject([
+        { name: 'MinionDamage', flags: 0, keywordFlags: 0 },
+        { name: 'Damage', flags: 0, keywordFlags: 513 },
+        { name: 'Damage', flags: 1, keywordFlags: 512 },
+      ]);
+    } finally {
+      registerStatMatcher(original);
+    }
+    const db = new ModDB();
+    db.addMods(parseModLines(['+21 to Strength', '+21 to Strength if 2 Shaper Items are Equipped'],
+      'Tree: Synthetic', { game: 'poe1' }));
+    expect(db.sum('BASE', 'Str')).toBe(21);
+    db.setMultiplier('ShaperItem', 2);
+    expect(db.sum('BASE', 'Str')).toBe(42);
+  });
+});
+
+// The Web Worker client runs the same counting code in Node when a Worker is unavailable.
+describe('paste counts use the same game as calculation', () => {
+  it('checks both rulesets in the worker message handler with local official data', async () => {
+    const host = { postMessage: vi.fn(), onmessage: null as null | ((event: { data: unknown }) => Promise<void>) };
+    vi.stubGlobal('self', host);
+    vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+      const url = new URL(input instanceof Request ? input.url : input, 'http://example.test');
+      const file = new URL('../../../apps/web/public' + url.pathname, import.meta.url);
+      return url.pathname.startsWith('/data/') && fs.existsSync(file)
+        ? new Response(fs.readFileSync(file)) : new Response(null, { status: 404 });
+    });
+    try {
+      const worker = '../../../apps/web/src/workers/calc.worker.ts';
+      await import(worker);
+      for (const id of [arc, skyfall]) {
+        const build = xmlToBuild(snapshots.find(snapshot => snapshot.id === id)!.xml);
+        const globalLines = ['+25% to Critical Strike Multiplier if 2 Shaper Items are Equipped', 'Pain Attunement'];
+        build.items[build.equipped['Weapon 1']!]!.explicits.push(...globalLines);
+        await host.onmessage!({ data: { type: 'CHECK_ITEM_PASTE', requestId: 1, build, globalLines } });
+        const result = host.postMessage.mock.calls.at(-1)![0];
+        expect(result).toMatchObject({ type: 'CHECK_ITEM_PASTE_RESULT', parsedGlobalCount: build.game === 'poe1' ? 2 : 1 });
+        expect(result.output.offence.totalDps).toBe(calculateBuild(build).offence.totalDps);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([arc, skyfall])('%s checks Shaper and Pain Attunement in the build ruleset', async id => {
+    const client = '../../../apps/web/src/workers/calcWorkerClient.ts';
+    const { checkItemPasteInWorker } = await import(client);
+    const build = xmlToBuild(snapshots.find(snapshot => snapshot.id === id)!.xml);
+    const lines = ['+25% to Critical Strike Multiplier if 2 Shaper Items are Equipped', 'Pain Attunement'];
+    build.items[build.equipped['Weapon 1']!]!.explicits.push(...lines);
+    const result = await checkItemPasteInWorker(build, lines);
+    expect(result.parsedGlobalCount).toBe(build.game === 'poe1' ? 2 : 1);
+    expect(result.output.offence.totalDps).toBe(calculateBuild(build).offence.totalDps);
+    const pain = parseModLine(lines[1]!, 'Check', { game: build.game });
+    expect(pain.map(mod => mod.name)).toEqual(build.game === 'poe1'
+      ? ['PainAttunement'] : ['CritDamageBonusLowLifeMore', 'CritDamageBonusFullLifeMore']);
   });
 });

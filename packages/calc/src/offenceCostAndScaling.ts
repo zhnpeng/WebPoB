@@ -306,7 +306,7 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
       }
     }
     if (matchedSkillCustomLines.length > 0) {
-      const parsedSkillCustom = parseModLines(matchedSkillCustomLines, 'Custom Modifiers (Skill)');
+      const parsedSkillCustom = parseModLines(matchedSkillCustomLines, 'Custom Modifiers (Skill)', { game: build.game });
       if (parsedSkillCustom.length > 0) {
         skillDb.addMods(parsedSkillCustom);
       }

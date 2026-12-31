@@ -547,7 +547,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       }
     }
     const parsedBaseMods = (compiledMods && compiledMods.length > 0) || (isGolemBuff && !grantsGolemBuff)
-      ? [] : parseModLines(rawStats, sourceLabel);
+      ? [] : parseModLines(rawStats, sourceLabel, { game: build.game });
 
     // PoE 1 Flame Surge (3.25+): creates Burning Ground dealing 30% of Ignite DPS (unscalable global buff)
     if (build.game === 'poe1' && lowerAuraName === 'flame surge') {
@@ -2130,6 +2130,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         ? parseWatchersEyeEffectLine(
             parsedCond.strippedModLine,
             `${jewel.name} (${parsedCond.requiredAura})`,
+            build.game,
           )
         : [];
 

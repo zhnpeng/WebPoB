@@ -19,7 +19,7 @@ import {
   cleanModLine,
   extractLocalFlaskEffectPct,
   resolveUtilityFlaskBaseName,
-  scaleModLineByMultiplier,
+  scaleParsedMods,
 } from './equipmentAndFlasks.js';
 import { isKalandrasTouch } from './calcSharedHelpers.js';
 import { countAffinityTags } from './poe2/poe2Sync2854Affinity.js';
@@ -205,61 +205,6 @@ function extractEquippedEntries(
   return out;
 }
 
-function formatNumberTrimmed(val: number, decimals: number): string {
-  if (decimals <= 0) return String(Math.round(val));
-  const fixed = val.toFixed(decimals);
-  return fixed.replace(/\.?0+$/, '');
-}
-
-/**
- * Computes a signed delta-scaled modifier line for a target multiplier `totalMult` on top of
- * an already-ingested 1.0x item line. Preserves integer vs decimal precision and `+`/`-` signs.
- *
- * When `totalMult < 1` (e.g. `reduced bonuses gained from Equipped Rings`), returns
- * `negateParsed = true` with positive magnitude deltas so `parseModLines` parses them cleanly
- * and the caller negates the resulting numeric mod values.
- */
-function buildSignedDeltaLine(
-  line: string,
-  totalMult: number,
-): { line: string; negateParsed: boolean } | null {
-  if (!Number.isFinite(totalMult) || Math.abs(totalMult - 1) < 1e-9) return null;
-  const isReduction = totalMult < 1;
-  let anyNonZero = false;
-
-  const out = line.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (_match, sign: string, numStr: string) => {
-    const raw = Number(numStr);
-    const dotIdx = numStr.indexOf('.');
-    const decimals = dotIdx === -1 ? 0 : numStr.length - dotIdx - 1;
-
-    let totalVal: number;
-    let delta: number;
-    if (decimals === 0) {
-      totalVal = truncPoB(raw * totalMult);
-      delta = totalVal - raw;
-    } else {
-      const factor = Math.pow(10, decimals);
-      totalVal = truncPoB(raw * totalMult * factor) / factor;
-      delta = Math.round((totalVal - raw) * factor) / factor;
-    }
-
-    const mag = isReduction ? -delta : delta;
-    if (mag !== 0) anyNonZero = true;
-    return `${sign}${formatNumberTrimmed(Math.max(0, mag), decimals)}`;
-  });
-
-  if (!anyNonZero) return null;
-  return { line: out, negateParsed: isReduction };
-}
-
-function negateNumericMods(mods: readonly Mod[]): Mod[] {
-  return mods.map((m) =>
-    typeof m.value === 'number' && (m.type === 'BASE' || m.type === 'INC' || m.type === 'MORE')
-      ? { ...m, value: -m.value }
-      : m,
-  );
-}
-
 // ============================================================================
 // 3. `Mageblood` Auto-Active Magic Utility Flasks & Enkindling/Prefix Scaling
 // ============================================================================
@@ -348,7 +293,8 @@ export function evaluateMagebloodFlasks(
   db: ModDB,
   opts?: MagebloodFlaskOptions,
 ): MagebloodEvaluationResult {
-  const game = isBuildLike(equippedOrBuild) ? equippedOrBuild.game : opts?.parseOpts?.game;
+  // The entry-array overload represents PoE 1 utility flasks. A build always owns its ruleset.
+  const game = isBuildLike(equippedOrBuild) ? equippedOrBuild.game : 'poe1';
   const entries = extractEquippedEntries(equippedOrBuild);
   const bySlot = new Map<string, Item>();
   for (const e of entries) {
@@ -429,7 +375,9 @@ export function evaluateMagebloodFlasks(
     const effectMult = Math.max(0, 1 + totalEffectPct / 100);
     const wasAlreadyActive = alreadyActive.has(slot);
 
-    if (wasAlreadyActive && opts?.alreadyScaledByEffect) {
+    const sourceId = `mech:poe1.mageblood:${slot}:${item.id}`;
+    if ((wasAlreadyActive && opts?.alreadyScaledByEffect) ||
+        db.entriesByPrefix('').some(([, list]) => list.some(mod => mod.sourceId === sourceId))) {
       perFlask.push({
         slot,
         itemName: item.name,
@@ -453,6 +401,18 @@ export function evaluateMagebloodFlasks(
 
     const appliedLines: string[] = [];
     const flaskMods: Mod[] = [];
+
+    const applyLine = (line: string, base: boolean) => {
+      const source = base
+        ? `${src} [${wasAlreadyActive ? 'Base Delta' : 'Base'}]`
+        : wasAlreadyActive ? `${src} [Suffix Delta]` : src;
+      const unit = parseModLines([line], source, { ...opts?.parseOpts, game, slotName: slot });
+      const scaled = scaleParsedMods(unit, effectMult, wasAlreadyActive ? 'delta' : 'full');
+      if (scaled.length) {
+        appliedLines.push(line);
+        flaskMods.push(...scaled);
+      }
+    };
 
     // 1. Base utility flask buffs
     const rawBuffs = FULL_UTILITY_FLASK_BUFFS[baseName] ?? [];
@@ -480,24 +440,7 @@ export function evaluateMagebloodFlasks(
         continue;
       }
 
-      if (mode === 'full') {
-        const scaled = scaleModLineByMultiplier(buffLine, effectMult);
-        const parsed = parseModLines([scaled], `${src} [Base]`, opts?.parseOpts);
-        if (parsed.length > 0) {
-          appliedLines.push(scaled);
-          flaskMods.push(...parsed);
-        }
-      } else {
-        const delta = buildSignedDeltaLine(buffLine, effectMult);
-        if (delta) {
-          const parsed = parseModLines([delta.line], `${src} [Base Delta]`, opts?.parseOpts);
-          if (parsed.length > 0) {
-            const finalMods = delta.negateParsed ? negateNumericMods(parsed) : parsed;
-            appliedLines.push(delta.negateParsed ? `-(${delta.line})` : delta.line);
-            flaskMods.push(...finalMods);
-          }
-        }
-      }
+      applyLine(buffLine, true);
     }
 
     // 2. Explicit & non-meta implicit suffix lines
@@ -507,27 +450,11 @@ export function evaluateMagebloodFlasks(
       const normalized = normalizeFlaskSuffixLine(line);
       if (!normalized) continue;
 
-      if (mode === 'full') {
-        const scaled = scaleModLineByMultiplier(normalized, effectMult);
-        const parsed = parseModLines([scaled], src, opts?.parseOpts);
-        if (parsed.length > 0) {
-          appliedLines.push(scaled);
-          flaskMods.push(...parsed);
-        }
-      } else {
-        const delta = buildSignedDeltaLine(normalized, effectMult);
-        if (delta) {
-          const parsed = parseModLines([delta.line], `${src} [Suffix Delta]`, opts?.parseOpts);
-          if (parsed.length > 0) {
-            const finalMods = delta.negateParsed ? negateNumericMods(parsed) : parsed;
-            appliedLines.push(delta.negateParsed ? `-(${delta.line})` : delta.line);
-            flaskMods.push(...finalMods);
-          }
-        }
-      }
+      applyLine(normalized, false);
     }
 
     if (flaskMods.length > 0) {
+      for (const mod of flaskMods) mod.sourceId ??= sourceId;
       db.addMods(flaskMods);
       allMods.push(...flaskMods);
       appliedSources.push(src);
@@ -577,7 +504,7 @@ export interface PreStatUniqueContext {
   socketedJewels?: readonly Item[];
   /** Character class base attributes (used by Crystallised Omniscience to restore base Str/Dex/Int). */
   classBaseAttributes?: { str: number; dex: number; int: number };
-  game?: GameId;
+  game: GameId;
   /**
    * When true, detects Crystallised Omniscience & its divisors but defers final resolution to
    * `resolveCrystallisedOmniscience` after Flasks, Widowhail, Custom Mods, Party Mods, and Config.
@@ -841,7 +768,7 @@ export function evaluatePreStatBuildEnablingUniques(
             }
             appliedSources.push(src);
           } else {
-            const parsedInner = parseModLines([inner], src);
+            const parsedInner = parseModLines([inner], src, { game: ctx.game, slotName: slot });
             const dedupedInner = parsedInner.filter((m) =>
               typeof m.value === 'number'
                 ? !hasStatSource(db, m.name, m.type, src, m.value)
@@ -1968,10 +1895,10 @@ export function evaluatePostPoolBuildEnablingUniques(
     }
 
     // Kalandra's Touch reflection for post-pool ring uniques (e.g. The Taming wrapped line, Enmity's Embrace)
-    if (isKalandrasTouch(item) && (slot === 'Ring 1' || slot === 'Ring 2')) {
+    if (isKalandrasTouch(item, game) && (slot === 'Ring 1' || slot === 'Ring 2')) {
       const oppSlot = slot === 'Ring 1' ? 'Ring 2' : 'Ring 1';
       const oppEntry = ctx.equippedItems.find((e) => e.slot === oppSlot);
-      if (oppEntry && !isKalandrasTouch(oppEntry.item)) {
+      if (oppEntry && !isKalandrasTouch(oppEntry.item, game)) {
         const oppLines = joinWrappedItemLines(collectCleanItemLines(oppEntry.item, game));
         const refSrc = `Item (${slot}): Kalandra's Touch (Reflected ${oppEntry.item.name})`;
         for (const rLine of oppLines) {
