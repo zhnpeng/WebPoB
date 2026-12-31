@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.97",
+    "date": "2026-12-31",
+    "notes": {
+      "zh-CN": [
+        "补齐 PoE 1 与 PoE 2 多项装备、基石与升华词缀的面板联动结算：修复按最低护甲与闪避、全身总属性、力量与智慧较低值、全身防具基础护甲总和、已损失能量护盾及装备品质比例缩放的加成词缀；完善 PoE 1「暴风之语」（溢出闪电抗性提高最大魔力）、「地狱犬之肢」「大日食」（法术格挡几率提高最大能量护盾）、「兄弟会徽章」与「大师之形」（狂怒球／耐力球上限联动）、闪电专精魔力加成套用至感电效果、「懦夫的遗物」75% 低血判定阈值、「伤害吸纳改为套用至能量护盾」及持续伤害不穿透能量护盾等机制，同时校准 PoE 2 非混沌伤害转混沌伤害、元素异常状态施加几率、按最大生命百分比每秒回复魔力、按已装备胸甲护甲附加物理荆棘伤害、「神圣烈焰」按敌人最低元素抗性结算、「萨费尔的框架」格挡上限加成转为最大抗性加成，以及「黄铜穹顶」「阿兹里的威权」「马雷格罗的玫红手套」「落刃时刻」的词缀结算。",
+        "修复并增强「配置」面板实战选项的数值联动与智能显隐：打通 PoE 2「连击数（节杖／武术连击）」对「巅峰」辅助宝石与每消耗连击增伤词缀的加成、「过去 8 秒内使用过生命药剂」以及双游戏「近期进行过偷取／处于偷取状态」对偷取期间增伤与闪避词缀的联动；在 PoE 2「配置」面板新增「近期消耗的生命（过去 4 秒）」（联动「不朽之恨」转化基石「鲜血牺牲」等词缀）、「投射物已穿透敌人数」「敌人处于定身状态」「敌人处于恍惚状态」4 项实战控件，支持跨武器组技能与副手武器组珠宝孔的智能配置自动展开、镶嵌永恒珠宝实时征服基石与核心天赋后的关联配置自动识别，并补齐「构筑对比」中的三语配置差异标签。",
+        "大幅扩展官方简体与繁体中文装备词缀粘贴及导入识别覆盖率：新增并校准 PoE 2 装备词缀库逾 250 组官方简繁中文词面（涵盖陷阱／印记／战吼／风系与各系法术技能等级、弓与召唤物溢出额外投射物几率、护符栏位、低魔攻击总增、额外元素与混沌伤害、投射物格挡与偏转减伤、药剂生效期间加成、变形形态加成、狂怒球附加冰霜伤害、插槽宝石攻施速度与附加伤害等），补齐「魔力／生命再生速度」「你制造奉献地面的效果」及持续伤害加成等高频词条归一化；同时修复装备词缀预处理跨游戏串扰问题，并精准区分国服 PoE 1「卫道之袍」（心灵升华魔力承伤）与「内省之冠」（魔力上限套用至伤害）的同名中文词条结算。"
+      ],
+      "zh-TW": [
+        "補齊 PoE 1 與 PoE 2 多項裝備、關鍵天賦與昇華詞綴的面板連動結算：修正依最低護甲與閃避、全身總能力值、力量與智慧較低值、全身防具基礎護甲總和、已損失能量護盾及裝備品質比例縮放的加成詞綴；完善 PoE 1「暴風之語」（溢出閃電抗性增加最大魔力）、「地獄犬之肢」「大日蝕」（法術格擋機率增加最大能量護盾）、「兄弟會徽章」與「大師之形」（狂怒球／耐力球上限連動）、閃電專精魔力加成套用至感電效果、「懦夫的遺物」75% 貧血判定門檻、「傷害吸納改為套用至能量護盾」及持續傷害不穿透能量護盾等機制，同時校準 PoE 2 非混沌傷害轉混沌傷害、元素異常狀態施加機率、依最大生命百分比每秒回復魔力、依已裝備胸甲護甲附加物理荊棘傷害、「神聖烈焰」依敵人最低元素抗性結算、「薩費爾的鏡子」格擋上限加成轉為最大抗性加成，以及「黃銅圓頂」「阿茲里的威權」「馬雷葛蘿的血染手套」「落刃時刻」的詞綴結算。",
+        "修正並增強「設定」面板實戰選項的數值連動與智慧顯隱：打通 PoE 2「連擊數（長杖／武術連擊）」對「巔峰」輔助寶石與每消耗連擊增傷詞綴的加成、「過去 8 秒內使用過生命藥劑」以及雙遊戲「近期曾進行偷取／處於偷取狀態」對偷取期間增傷與閃避詞綴的連動；於 PoE 2「設定」面板新增「近期消耗的生命（過去 4 秒）」（連動「不朽之恨」轉化關鍵天賦「鮮血犧牲」等詞綴）、「投射物已穿透敵人數」「敵人處於定身狀態」「敵人處於恍惚狀態」4 項實戰控制項，支援跨武器組技能與副手武器組珠寶孔的智慧設定自動展開、鑲嵌永恆珠寶即時征服關鍵天賦與核心天賦後的關聯設定自動辨識，並補齊「流派對比」中的三語設定差異標籤。",
+        "大幅擴充官方簡體與繁體中文裝備詞綴貼上及匯入辨識覆蓋率：新增並校準 PoE 2 裝備詞綴庫逾 250 組官方繁簡中文詞面（涵蓋陷阱／印記／戰吼／疾風與各系法術技能等級、弓與召喚物滿溢額外投射物機率、護符欄位、貧魔更多攻擊傷害、額外元素與混沌傷害、投射物格擋與偏斜減傷、藥劑效果期間加成、變形型態加成、狂怒球附加冰冷傷害、插槽寶石攻施速度與附加傷害等），補齊「魔力／生命再生速度」「你製造奉獻地面的效果」及持續傷害加成等高頻詞條歸一化；同時修正裝備詞綴預處理跨遊戲串擾問題，並精準區分簡中服 PoE 1「衛道之袍」（心靈昇華魔力承傷）與「內省之冠」（最大魔力套用至傷害）的同名中文詞條結算。"
+      ],
+      "en": [
+        "Closed stat scaling and unique modifier calculation gaps across PoE 1 and PoE 2: wired dynamic stat scaling by lowest of Armour and Evasion, total Attributes, lowest of Strength and Intelligence, total base Armour on equipped Armour items, missing Energy Shield, and Item Quality; fixed PoE 1 Choir of the Storm (overcapped Lightning Resistance increasing maximum Mana), Cerberus Limb and Magna Eclipsis (Spell Block increasing maximum Energy Shield), Badge of the Brotherhood and Masterful Form maximum Charge linkages, Lightning Mastery Mana increases applying to Shock Effect, Coward's Legacy 75% Low Life threshold, Recoup applied to Energy Shield instead of Life, and Damage over Time not bypassing Energy Shield; calibrated PoE 2 Non-Chaos Damage Converted to Chaos, Elemental Ailment chance, Mana Regeneration per second from maximum Life %, Physical Thorns from equipped Body Armour, Sacred Flame lowest enemy Elemental Resistance mitigation, Saffell's Frame Maximum Block Chance applying to Maximum Resistances, and unique wordings on The Brass Dome, Atziri's Rule, Maligaro's Virtuosity, and The Fall of the Axe.",
+        "Fixed and expanded Configuration tab combat control wiring and Smart Config auto-surfacing: connected PoE 2 “Combo Count (Quarterstaff)” to Culmination Support and per-Combo-consumed modifiers, “Used Life Flask in past 8s”, and dual-game “Leeched Recently” to both recent-leech and while-leeching modifiers; added four PoE 2 combat controls — “Life Spent Recently (past 4s)” (auto-surfaced for Undying Hate's Sacrifice of Blood and life-spent modifiers), “# of Pierced Enemies”, “Enemy Pinned”, and “Enemy Dazed”; upgraded Smart Config relevance to scan alternate weapon-set skills, swap passive jewel sockets, and live Timeless Jewel conquered keystones and notables, with localized diff labels in Build Compare.",
+        "Expanded official Simplified and Traditional Chinese item modifier paste and import coverage across both games: added over 250 official zh-CN and zh-TW PoE 2 equipment modifier templates (covering Trap, Mark, Warcry, Wind, and elemental Spell skill gem levels, Bow and Minion Surpassing additional projectile chance, Charm Slots, Low Mana more Attack Damage, Gain as Extra Elemental/Chaos Damage, Projectile Attack Block and Deflection prevention, during-Flask-effect bonuses, Shapeshifting form bonuses, Added Cold Damage per Frenzy Charge, and Socketed Gem speed and added damage), plus shared Mana/Life Regeneration Rate, Consecrated Ground effect, and DoT Multiplier phrasings; isolated pre-parse item modifier normalization by game and disambiguated Simplified Chinese PoE 1 Cloak of Defiance (Mind Over Matter) from Crown of the Inward Eye (Transfiguration of Mind)."
+      ]
+    }
+  },
+  {
     "version": "0.9.96",
     "date": "2026-12-31",
     "notes": {
