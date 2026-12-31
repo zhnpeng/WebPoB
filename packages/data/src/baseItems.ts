@@ -1391,12 +1391,13 @@ export function resolveBaseItemName(
     const sceptre = game === 'poe2' ? converted.replace(/节杖/g, '权杖') : converted;
     const traditional = [exactTwBaseNames[game].get(original), original] as const;
     const convertedTraditional = [simplifiedTwBaseNames[game].get(converted), converted] as const;
+    const preferTwFirst = localeHint === 'zh-TW' || (localeHint !== 'zh-CN' && original !== converted);
     const buckets = [
-      ...(localeHint !== 'zh-CN' ? [traditional] : []),
+      ...(preferTwFirst ? [traditional] : []),
       ...(localeHint === 'zh-TW' ? [convertedTraditional] : []),
       [exactCnBaseNames[game].get(original), original],
       [exactCnBaseNames[game].get(converted), converted],
-      ...(localeHint === 'zh-CN' ? [traditional] : []),
+      ...(!preferTwFirst ? [traditional] : []),
       [exactCnBaseNames[game].get(charm), charm],
       [exactCnBaseNames[game].get(sceptre), sceptre],
       ...(localeHint !== 'zh-TW' ? [convertedTraditional] : []),

@@ -58,9 +58,22 @@ export function resolveTradeBaseName(
 ): string | undefined {
   const tradeName = (base: string) => (game === 'poe2' ? poe2BaseHeader(base).displayName : base).trim();
   const names = [item.baseName, item.baseNameZh, item.baseNameZhTw];
+  const isAmbiguousCjkBaseForIntl = (cjkName: string): boolean => {
+    const simplified = toSimplifiedZh(tradeName(cjkName));
+    const distinctEn = new Set<string>();
+    for (const { name } of listBaseItemsForGame(game)) {
+      const zh = lookupBaseNameZh(name, game);
+      if (zh && toSimplifiedZh(tradeName(zh)) === simplified) {
+        distinctEn.add(tradeName(name));
+        if (distinctEn.size > 1) return true;
+      }
+    }
+    return false;
+  };
   for (const raw of names) {
     const name = raw?.trim();
     if (!name || TRADE_BASE_PLACEHOLDER_RE.test(name)) continue;
+    if (realm === 'intl' && HAS_CJK_RE.test(name) && isAmbiguousCjkBaseForIntl(name)) continue;
     const en = resolveBaseItemName(name, game) ?? resolveBaseItemName(tradeName(name), game);
     if (!en || HAS_CJK_RE.test(en)) continue;
     if (realm === 'intl') return tradeName(en);

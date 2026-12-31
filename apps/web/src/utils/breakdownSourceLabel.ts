@@ -523,7 +523,6 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string?]> = {
   'vaal righteous fire': ['瓦尔：正义之火', 'Vaal Righteous Fire', '瓦爾．正義之火'],
   'vampiric boost': ['吸血强化', 'Vampiric Boost', '吸血強化'],
   'vengeful cry': ['复仇咆哮', 'Vengeful Cry', '復仇之嚎'],
-  'viper strike': ['毒蛇打击', 'Viper Strike', '毒蛇打擊'],
   'warcry local timing': ['战吼自身时序', 'Warcry Local Timing', '戰吼自身時序'],
   'ward': ['结界', 'Ward', '保護'],
   'way of the mountain': ['高山之道', 'Way of the Mountain'],
@@ -1049,6 +1048,11 @@ function localizeGemNameIfKnown(rawName: string, locale: Locale, game?: GameId):
         const label = hit && localizeText(hit.name, locale);
         if (hit && label && (locale === 'en' || hasDistinctTranslation(label, hit.name.en))) return label;
       }
+    }
+    if (candidate.toLowerCase() === 'viper strike') {
+      return game === 'poe2'
+        ? uiText(locale, '蝮蛇打击', 'Viper Strike', '毒蛇打擊')
+        : uiText(locale, '毒蛇打击', 'Viper Strike', '毒蛇打擊');
     }
     const exact = ownLabel(EXACT_PROVENANCE_LABELS, candidate.toLowerCase()) ??
       ownLabel(EXACT_PROVENANCE_LABELS, support.toLowerCase());
@@ -2056,7 +2060,8 @@ function localizeCoreSource(
                 : prefix === 'Unique: ' || prefix === 'Item: ' || prefix === 'Animate Guardian: ' || prefix === 'Guardian: '
                   ? localizeItemNameIfKnown(rest, locale, game, undefined, context)
                   : rest;
-      return `${uiText(locale, ...tuple)}: ${localizedRest}`;
+      const sep = prefix === 'Item: ' && locale !== 'en' ? '：' : ': ';
+      return `${uiText(locale, ...tuple)}${sep}${localizedRest}`;
     }
   }
 

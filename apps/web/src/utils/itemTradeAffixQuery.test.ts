@@ -249,7 +249,7 @@ describe('itemTradeAffixQuery (Rare/Magic item affix-based Trade search)', () =>
     ['poe1', '虛構法衣', 'Body Armour', 'armour.chest'],
     ['poe2', '虛構法器', 'Any', 'armour.focus'],
     ['poe2', '帝王塔盾', 'Any', 'armour.shield'],
-    ['poe2', '專家獵手長矛', 'Weapon 1', 'weapon.spear'],
+    ['poe2', '虛構長矛', 'Weapon 1', 'weapon.spear'],
     ['poe2', 'Custom Item', 'Helmet', 'armour.helmet'],
     ['poe1', 'New Item', 'Boots', 'armour.boots'],
   ] as const)('uses the %s category on both realms for unsupported base %s', (game, baseName, slotType, category) => {
@@ -259,6 +259,12 @@ describe('itemTradeAffixQuery (Rare/Magic item affix-based Trade search)', () =>
       expect(payload.query.type).toBeUndefined();
       expect(payload.query.filters?.type_filters?.filters.category.option).toBe(category);
     }
+  });
+
+  it('upgrades retired PoE 2 tiered spear base 專家獵手長矛 to 1.0 Hunting Spear on both realms', () => {
+    const item = categoryItem('專家獵手長矛', { slotType: 'Weapon 1' });
+    expect(buildRareItemTradeQuery({ item, game: 'poe2', realm: 'intl', affixes: [], restrictBaseType: true }).payload.query.type).toBe('Hunting Spear');
+    expect(buildRareItemTradeQuery({ item, game: 'poe2', realm: 'tencent', affixes: [], restrictBaseType: true }).payload.query.type).toBe('狩猎长矛');
   });
 
   it('uses the official shared Tencent label when two focus bases have the same localized name', () => {
