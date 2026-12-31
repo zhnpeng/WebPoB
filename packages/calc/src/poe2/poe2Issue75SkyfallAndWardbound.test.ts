@@ -4,6 +4,8 @@ import { xmlToBuild } from '@webpob/codec';
 import { KeywordFlag, ModFlag, type GemInstance } from '@webpob/core';
 import { createEmptyBuild } from '@webpob/data';
 import { detectActiveAllyCandidates } from '../allySummary.js';
+import { prepareTriggerActivation } from '../calcOffence.js';
+import { groupActivation } from '../triggerActivation.js';
 import { runCalcDefence } from '../calcDefence.js';
 import { runCalcSetup } from '../calcSetup.js';
 import { calculateBuild } from '../engine.js';
@@ -135,6 +137,26 @@ describe('Skyfall comet and Verisium Octopus', () => {
         dps: offence.minionOffence!.totalDps },
     ]);
     expect(offence.fullDps).toBeCloseTo(offence.hitDps + offence.minionOffence!.totalDps, 2);
+  });
+
+  it('assigns the octopuses a separate contribution and gates them on the same player cast', () => {
+    const build = buildWithSpellslingerSkyfall();
+    const source = gem('poe2_spark');
+    build.skills.unshift({ id: 'spark', label: '', enabled: true, gems: [source] });
+    for (const count of [0, 1]) {
+      source.count = count;
+      const setup = runCalcSetup(build);
+      const graph = prepareTriggerActivation(build, setup, runCalcDefence(build, setup));
+      const cast = groupActivation(graph, 'summon')!;
+      const army = graph.byKey[graph.summons[cast.key]!]!;
+      expect(army).toMatchObject({ parent: cast.key, executor: 'minion', temporary: true,
+        count: count * 12, canGenerate: false, canDamage: Boolean(count), nearby: count * 12 });
+      expect(army.contributionKey).not.toBe(cast.contributionKey);
+      expect(structuredClone(graph)).toEqual(graph);
+      const out = calculateBuild(build);
+      expect(out.allyPresence?.effectiveNearbyAllies).toBe(count * 12);
+      expect(out.offence.minionOffence?.activeCount ?? 0).toBe(count * 12);
+    }
   });
 
   it('requires Spellslinger Energy for both the comet and the octopuses', () => {

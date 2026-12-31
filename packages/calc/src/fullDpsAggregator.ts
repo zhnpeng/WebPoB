@@ -1,3 +1,4 @@
+import { groupActivation } from './triggerActivation.js';
 import { chargePlagueBearer, type PoisonOutput } from './poe2/poe2Sync2779Mechanics.js';
 import { computePoe2DecaySummary } from './poe2/poe2Decay.js';
 import { appendDecayBreakdowns } from './offenceBreakdown.js';
@@ -134,7 +135,7 @@ interface DpsTotals {
 /** Keep PoE 2 ordinary and gas cloud poisons separate until their strongest sources are known. */
 function countAwareGroupDps(game: GameId, res: GroupOffenceResult, activeCount = res.activeCount) {
   const { offence, fullDpsComponents: comp } = res;
-  const count = Math.max(1, activeCount);
+  const count = Math.max(0, activeCount);
   const scaleCount = comp?.alreadyCountScaled ? 1 : count;
   const poison = offence as PoisonOutput;
   const poisonDps = (comp?.poisonDps ?? offence.poisonDps) + (comp?.mirageAndWispsPoisonDps ?? 0);
@@ -201,7 +202,7 @@ export function aggregateGroupCombinedDps(
   let bestCloudPoison = 0;
   let hasAny = false;
   for (const { res, activeCount } of entries) {
-    if (res.offence.skillType === 'None') continue;
+    if (res.offence.skillType === 'None' || (activeCount ?? res.activeCount) <= 0) continue;
     hasAny = true;
     const group = countAwareGroupDps(game, res, activeCount);
     if (group.strongestPoisonDps > 0) {
@@ -235,8 +236,10 @@ export function aggregateFullDps(
   preUniqueRes?: PreStatUniqueResult,
   postUniqueRes?: PostPoolUniqueResult,
   expandPoe2LocalRunes?: (slot: string, item: Item) => Item,
+  activation?: import('./triggerActivation.js').TriggerActivationSummary,
 ): CalcOffenceOutput {
   const baseBuses = buildOffenceBaseBuses(build, globalDb, auraMinionDb, auraEnemyDb);
+  baseBuses.activation = activation;
 
   const squireEquippedList = getActiveEquippedItems(build);
   const squireBridge = collectSquireSupportsForMainHand(
@@ -357,6 +360,8 @@ export function aggregateFullDps(
     };
     const breakdown: NonNullable<CalcOffenceOutput['fullDpsBreakdown']> = [];
     const bestPoison: Partial<Record<'ordinary' | 'cloud', typeof breakdown[number]>> = {};
+    let hasSelectedEffect = false;
+    const included = new Set<string>();
     for (const originalGroup of fullDpsGroups) {
       const entries = build.game === 'poe2' ? enumerateGroupActiveSkills('poe2', originalGroup,
         id => getGemById('poe2', id)) : [];
@@ -373,13 +378,14 @@ export function aggregateFullDps(
           entries.findIndex(candidate => candidate.inst.instanceId === entry.inst.instanceId);
         return index === chosen ? [index + 1] : [];
       }) : [originalGroup.mainActiveSkillIndex ?? 1];
-      // Native actives precede support grants. Record the context of actual lightning hits,
-      // scoped to the specific support instance in this group.
+      // Evaluate producers before consumers, then restore socket display order.
       const livingBoltSources = new Set<string>();
-      for (const activeIndex of indices) {
+      const evaluated = new Map<number, ReturnType<typeof computeGroupOffence>>();
+      const isBolt = (index: number) => Boolean(entries[index - 1]?.def.skillData?.livingBolt);
+      for (const activeIndex of [...indices].sort((a, b) => Number(isBolt(a)) - Number(isBolt(b)))) {
         const entry = entries[activeIndex - 1];
-        if (entry?.def.skillData?.livingBolt && !livingBoltSources.has(
-          `${entry.supportInstanceId}:${entry.def.supportContext}`)) continue;
+        if (isBolt(activeIndex) && !livingBoltSources.has(
+          `${entry?.supportInstanceId}:${entry?.def.supportContext}`)) continue;
         const grp = activeIndex === (originalGroup.mainActiveSkillIndex ?? 1) ? originalGroup
           : { ...originalGroup, mainActiveSkillIndex: activeIndex };
         const res =
@@ -409,26 +415,49 @@ export function aggregateFullDps(
             livingBoltSources.add(`${supportId}:${res.offence.skillType.toLowerCase()}`);
           }
         }
-        const group = countAwareGroupDps(build.game, res);
-        const source = { groupId: grp.id, label: grp.label, skillName: res.offence.mainSkillName };
-        if (group.strongestPoisonDps > 0) {
-          const kind = (res.offence as PoisonOutput).gasCloudPoison ? 'cloud' : 'ordinary';
-          if (group.strongestPoisonDps > (bestPoison[kind]?.dps ?? 0)) {
-            bestPoison[kind] = { ...source, count: 1, dps: group.strongestPoisonDps };
+        hasSelectedEffect = true;
+        evaluated.set(activeIndex, res);
+      }
+      for (const activeIndex of indices) {
+        const res = evaluated.get(activeIndex);
+        if (!res || res.activeCount <= 0) continue;
+        const node = groupActivation(activation, originalGroup.id, activeIndex);
+        if (node && included.has(node.contributionKey)) continue;
+        if (node) included.add(node.contributionKey);
+        const name = res.offence.mainSkillName;
+        const contribute = (group: ReturnType<typeof countAwareGroupDps>, groupId: string, skillName: typeof name) => {
+          const source = { groupId, label: originalGroup.label, skillName };
+          if (group.strongestPoisonDps > 0) {
+            const kind = (res.offence as PoisonOutput).gasCloudPoison ? 'cloud' : 'ordinary';
+            if (group.strongestPoisonDps > (bestPoison[kind]?.dps ?? 0)) {
+              bestPoison[kind] = { ...source, count: 1, dps: group.strongestPoisonDps };
+            }
           }
-        }
-        total.hitAndProxyDps += group.hitAndProxyDps;
-        total.stackingDotDps += group.stackingDotDps;
-        total.igniteDps = Math.max(total.igniteDps, group.igniteDps);
-        total.bleedDps = Math.max(total.bleedDps, group.bleedDps);
-        total.burningGroundDps = Math.max(total.burningGroundDps, group.burningGroundDps);
-        total.causticGroundDps = Math.max(total.causticGroundDps, group.causticGroundDps);
-        total.cullMult = Math.max(total.cullMult, group.cullMult);
-        total.reservationDpsMult = Math.max(total.reservationDpsMult, group.reservationDpsMult);
+          total.hitAndProxyDps += group.hitAndProxyDps;
+          total.stackingDotDps += group.stackingDotDps;
+          total.igniteDps = Math.max(total.igniteDps, group.igniteDps);
+          total.bleedDps = Math.max(total.bleedDps, group.bleedDps);
+          total.burningGroundDps = Math.max(total.burningGroundDps, group.burningGroundDps);
+          total.causticGroundDps = Math.max(total.causticGroundDps, group.causticGroundDps);
+          total.cullMult = Math.max(total.cullMult, group.cullMult);
+          total.reservationDpsMult = Math.max(total.reservationDpsMult, group.reservationDpsMult);
 
-        const groupContribRaw = combinedDps(group);
-        if (!group.strongestPoisonDps || groupContribRaw > 0) {
-          breakdown.push({ ...source, count: group.count, dps: round2(groupContribRaw) });
+          const groupContribRaw = combinedDps(group);
+          if (!group.strongestPoisonDps || groupContribRaw > 0) {
+            breakdown.push({ ...source, count: group.count, dps: round2(groupContribRaw) });
+          }
+        };
+        contribute(countAwareGroupDps(build.game, res), originalGroup.id, name);
+        const army = res.offence.minionOffence;
+        const summon = node && activation?.summons[node.key];
+        if (summon && (included.has(summon) || !activation?.byKey[summon]?.canDamage)) continue;
+        if (res.minionComponents && army && army.activeCount > 0 && army.totalDps > 0) {
+          if (summon) included.add(summon);
+          contribute(countAwareGroupDps(build.game, { ...res, fullDpsComponents: res.minionComponents }, army.activeCount),
+            originalGroup.id + ':minion', {
+              en: name.en + ' (Minions)', zh: name.zh + '（召唤生物）',
+              ...(name.zhTw ? { zhTw: name.zhTw + '（召喚物）' } : {}),
+            });
         }
       }
     }
@@ -436,7 +465,9 @@ export function aggregateFullDps(
       total.stackingDotDps += winner.dps;
       breakdown.push({ ...winner, dps: round2(winner.dps) });
     }
-    if (breakdown.length > 0) {
+    // A checked effect with zero active instances still has explicit zero
+    // Full DPS. Leaving it absent makes node deltas fall back to the preview.
+    if (hasSelectedEffect) {
       mainResult.offence.fullDps = round2(combinedDps(total));
       mainResult.offence.fullDpsBreakdown = breakdown;
     }

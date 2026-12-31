@@ -58,6 +58,7 @@ export interface Poe2TriggerSkill { inst: GemInstance; def: GemDefinition }
 /** Unrounded rates from the ordinary offence calculation, before display formatting. */
 export interface Poe2TriggerSourceRates { hitRate: number; useRate: number; critChance: number }
 export interface Poe2EnergySource {
+  key?: string;
   name: string;
   hitRate: number;
   critChance: number;
@@ -193,6 +194,9 @@ export function estimatePoe2EnergySource(input: {
   };
 }
 export interface Poe2EnergyResult {
+  sourceKey?: string;
+  energyPerEvent?: number;
+  expectedCost?: number;
   triggered: boolean;
   triggerRate: number;
   maxEnergy: number;
@@ -308,7 +312,8 @@ export function resolvePoe2EnergyTrigger(input: {
       }
       award = Math.floor(award * sourceMult * energyMult * 100 + 1e-9) / 100;
       const candidate = award > 0 ? rate / Math.ceil(total / award - 1e-9) : 0;
-      if (candidate > bestRate) {
+      if (candidate > bestRate || (candidate === bestRate && source.key && source.key < (result.sourceKey ?? ''))) {
+        result.sourceKey = source.key;
         bestRate = candidate; energy = energyMult > 0 ? award / energyMult : 0; eventRate = rate;
         result.triggerSource = source.name;
       }
@@ -335,6 +340,8 @@ export function resolvePoe2EnergyTrigger(input: {
     result.triggerRateCap = Math.min(result.triggerRateCap, Math.floor(capacity / averageCost + 1e-9) / cooldown);
   }
   result.triggered = true;
+  result.energyPerEvent = energyPerEvent;
+  result.expectedCost = averageCost;
   result.energyPerSecond = energyPerEvent * eventRate;
   result.triggerRate = energyPerEvent > 0 ? Math.min(eventRate / events, result.triggerRateCap) : 0;
   return result;

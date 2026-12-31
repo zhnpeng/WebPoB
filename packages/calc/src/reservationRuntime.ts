@@ -1,4 +1,4 @@
-import { activeGrants } from './grantedEffects.js';
+import { activeGrants, identifyGrantLine } from './grantedEffects.js';
 import { applyItemCurse } from './poe2/itemCurses.js';
 /** Ordered aura, curse and Watcher's Eye application and reservation accounting. */
 import {
@@ -203,6 +203,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
 
   let curseLimit = 1;
 
+  let remainingStormblastEffect = 150;
   const evaluateCandidate = (cand: CandidateAura) => {
     const {
       def,
@@ -427,6 +428,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         reservesPool = 'None';
         reservationMult = 0;
         manaReservations.push({
+          sourceId: cand.sourceId,
           gemId: def.id,
           gemName: def.name.en,
           pool: 'Mana',
@@ -469,6 +471,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         }
 
         const entry: AuraReservationEntry = {
+          sourceId: cand.sourceId,
           gemId: def.id,
           gemName: def.name.en,
           pool: reservesPool,
@@ -511,7 +514,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
               ) === idx
             );
           })
-        : rawCombinedMods;
+        : rawCombinedMods?.map(identifyGrantLine);
     if (bannerActive) {
       // Older exports carry the planting condition on individual modifiers and omit
       // the new stat mappings. Prefer compiled values when the catalog supplies them.
@@ -969,8 +972,12 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
               ? auraDebuffMult
               : (1 + auraEffectPctForPlayer / 100) * supremeEgoMoreMult;
         const stackedEnemyCmods = isStormblastMine
-          ? enemyCmods.map(mod => typeof mod.value === 'number' && mod.name === 'DamageTaken'
-            ? { ...mod, value: Math.min(150, Math.trunc(mod.value * mineCount * enemyMult)) } : mod)
+          ? enemyCmods.map(mod => {
+              if (typeof mod.value !== 'number' || mod.name !== 'DamageTaken') return mod;
+              const value = Math.min(remainingStormblastEffect, Math.trunc(mod.value * mineCount * enemyMult));
+              remainingStormblastEffect -= value;
+              return { ...mod, value };
+            })
           : enemyCmods;
         injectCompiledGemMods(playerDb, enemyDb, minionDb, stackedEnemyCmods, sourceLabel, {
           game: build.game, sourceId: cand.sourceId,

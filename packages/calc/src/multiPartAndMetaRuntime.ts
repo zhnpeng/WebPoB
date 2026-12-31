@@ -956,7 +956,8 @@ function isAncestralWarriorTotemMetaDef(def: GemDefinition): boolean {
 export function resolvePoe2MetaGemGroup(
   group: SkillGroup,
   getGemDef: GemDefLookup,
-  energyContext: Pick<Parameters<typeof resolvePoe2EnergyTrigger>[0], 'db' | 'sources' | 'movementSpeedMod' | 'actionSpeedMod'> = {},
+  energyContext: Pick<Parameters<typeof resolvePoe2EnergyTrigger>[0], 'db' | 'sources' | 'movementSpeedMod' | 'actionSpeedMod'> &
+    { solvedEnergy?: ReturnType<typeof resolvePoe2EnergyTrigger> } = {},
 ): Poe2MetaGemResolution {
   let metaGem: GemInstance | undefined;
   let metaDef: GemDefinition | undefined;
@@ -1014,7 +1015,7 @@ export function resolvePoe2MetaGemGroup(
     !isHollowFormMetaDef(def) && !isMirageDeadeyeMetaDef(def) && !isMirageArcherMetaDef(def) &&
     !isAncestralWarriorTotemMetaDef(def));
 
-  const energy = isPoe2EnergyMetaDefinition(metaDef) ? resolvePoe2EnergyTrigger({
+  const energy = isPoe2EnergyMetaDefinition(metaDef) ? energyContext.solvedEnergy ?? resolvePoe2EnergyTrigger({
     ...energyContext,
     meta: { inst: metaGem, def: metaDef },
     payloads: payloadActives,
@@ -2331,7 +2332,7 @@ export function computeSkillInstanceCountMultiplier(
   if (raw === undefined || !Number.isFinite(raw)) {
     return 1;
   }
-  return Math.max(1, Math.round(raw));
+  return Math.max(0, Math.round(raw));
 }
 
 // Additional granted effects from upstream PoB 2 Data/Skills; each effect has its own level table.

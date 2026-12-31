@@ -1,3 +1,4 @@
+import { groupActivation } from './triggerActivation.js';
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 import { roundPoe2Cooldown, type Poe2TriggerSourceRates } from './poe2/poe2MetaTriggers.js';
 import type { SkillGroup, WeaponBaseStats } from '@webpob/core';
@@ -37,10 +38,6 @@ import {
   type ActorModBuses,
 } from './skillActorRuntime.js';
 import type { PostPoolUniqueResult, PreStatUniqueResult } from './uniqueMechanicsRuntime.js';
-
-// A group may contain cycles of support-granted skills. Track only the current
-// synchronous evaluation path; independent builds and later calculations reset.
-const supportTriggerPaths = new WeakMap<Build, Set<string>>();
 
 export type Poe2EnergyMeta = Poe2MetaGemResolution & Required<Pick<Poe2MetaGemResolution, 'energy'>>;
 
@@ -787,7 +784,8 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   const skipPoe2AverageTrapCooldownCap =
     build.game === 'poe2' && isTrapSkill && (Boolean(activeSkillData?.showAverage) ||
       // The cooldown belongs to the throw, not its separately granted attack.
-      (effectiveSkillTypeSet.has('throwstrap') && !activeSkillData?.noDirectHit && isAttack));
+      (effectiveSkillTypeSet.has('throwstrap') && (activeDef.grants?.length ?? 0) > 1 &&
+        !activeSkillData?.noDirectHit && isAttack));
   const cooldownDoesNotLimitSkillSpeed = skillDb.flag('CooldownDoesNotLimitSkillSpeed', flags, kwFlags);
   if (
     effCooldown &&
@@ -835,7 +833,21 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   let triggerLabelZh: string | undefined;
   let triggerLabelZhTw: string | undefined;
 
-  if (build.game === 'poe2' && activeDef.skillData?.livingBolt) {
+  const solved = groupActivation(baseBuses.activation, mainGroup.id, mainGroup.mainActiveSkillIndex);
+  const clock = solved?.cadence.kind === 'trigger' ? solved.cadence.clock : undefined;
+  if (clock && solved?.cadence.kind === 'trigger') {
+    speedExact = solved.cadence.triggerHz;
+    triggerRate = Math.round(speedExact * 100) / 100;
+    triggerKind = clock;
+    // Keep the localized trigger-rate row even when the clock resolves to zero.
+    zeroSpeedReason = undefined;
+    const awakened = compatibleSupportNames.has('awakened cast while channelling');
+    [triggerLabel, triggerLabelZh, triggerLabelZhTw] = clock === 'coc'
+      ? ['Cast on Critical Strike', '暴击时施放', '暴擊時施放']
+      : clock === 'spellslinger' ? ['Spellslinger', '法术节魔', '法術節魔']
+      : awakened ? ['Awakened Cast While Channelling', '吟唱时施放（强辅）', '引導時施放（覺醒）']
+      : ['Cast while Channelling', '吟唱时施放', '引導時施放'];
+  } else if (build.game === 'poe2' && activeDef.skillData?.livingBolt) {
     // Once created, the proxy uses its own action time, independently of the summon cooldown.
     speedExact = 1 / Number(activeDef.skillData.timeOverride);
   } else if (build.game === 'poe2' && activeDef.skillData?.fromSupport) {
@@ -856,17 +868,14 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       (condition === 'Frozen' && legacyConditions.enemyFrozen));
     const recovery = Math.max(0.01, (1 + skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags) / 100) *
       skillDb.more('CooldownRecovery', flags, kwFlags));
-    const path = supportTriggerPaths.get(build) ?? new Set<string>();
-    supportTriggerPaths.set(build, path);
-    const selectedKey = `${mainGroup.id}:${selected?.supportInstanceId}:${activeDef.id}`;
-    const alreadyVisiting = path.has(selectedKey);
-    if (!alreadyVisiting) path.add(selectedKey);
-    try {
+    if (solved?.cadence.kind === 'trigger' && !activeSkillData?.doomBlastOnCurseRemoved && !activeSkillData?.frogOnCursedGround) {
+      rate = solved.cadence.triggerHz;
+      if (solved.reason) zeroSpeedReason = solved.reason;
+    } else {
+      // Direct kernel calls without an engine snapshot may consume native
+      // producers only. Chained effects are solved by the activation graph.
       for (const [index, candidate] of candidates.entries()) {
-        const candidateKey = `${mainGroup.id}:${candidate.supportInstanceId}:${candidate.def.id}`;
-        if (alreadyVisiting || path.has(candidateKey) || !conditionMet || !canTriggerAtCurrentMana || !support ||
-            (candidate.def.skillData?.fromSupport && (!activeDef.skillData.allowTriggered ||
-              candidate.supportInstanceId === selected?.supportInstanceId)) ||
+        if (candidate.def.skillData?.fromSupport || !conditionMet || !canTriggerAtCurrentMana || !support ||
             (activeDef.supportContext === 'attack' && !(candidate.def.modFlags & ModFlag.Attack)) ||
             (activeDef.supportContext === 'spell' && !(candidate.def.modFlags & ModFlag.Spell)) ||
             (!activeDef.skillData.allowTriggered && (poe2MetaResolution?.isMetaGroup || candidate.def.skillTypes?.includes('Triggered'))) ||
@@ -892,13 +901,10 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
           ? 1 : Number(activeDef.skillData.triggerChancePct) / 100;
         rate = Math.max(rate, sourceRate * chanceMult);
       }
-    } finally {
-      if (!alreadyVisiting) path.delete(selectedKey);
-      if (path.size === 0) supportTriggerPaths.delete(build);
     }
     triggerRateCap = effCooldown ? 1 / roundPoe2Cooldown(effCooldown / recovery) : undefined;
     speedExact = Math.min(rate, triggerRateCap ?? Infinity);
-    if (!conditionMet) triggerRate = 0;
+    if (!conditionMet || solved?.reason === 'cycle' || solved?.reason === 'no_event') triggerRate = 0;
     if (rate > 0) {
       triggerRate = speedExact;
       triggerKind = 'poe2_meta';
@@ -1081,7 +1087,9 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     let wandAttackAps = 0;
     const isWandEquipped =
       mainWeaponStats?.weaponType === 'Wand' || offWeaponStats?.weaponType === 'Wand';
-    if (isWandEquipped) {
+    const hasPayload = activeCandidates.some(({ def }) =>
+      def.id !== 'poe1_spellslinger' && Boolean(def.modFlags & ModFlag.Spell));
+    if (hasPayload && isWandEquipped) {
       let bestWandGroup: { group: typeof mainGroup; gemIdx: number; priority: number } | undefined;
       for (const grp of build.skills) {
         if (!grp.enabled || grp.id === mainGroup.id) continue;
@@ -1121,14 +1129,6 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
           expandPoe2LocalRunes,
         ).offence;
         wandAttackAps = wandSource.speed;
-      } else {
-        const wandWep = mainWeaponStats?.weaponType === 'Wand' ? mainWeaponStats : offWeaponStats;
-        const wandAtkFlags = ModFlag.Attack | ModFlag.Hit | ModFlag.Wand | ModFlag.Projectile;
-        wandAttackAps =
-          (wandWep?.attacksPerSecond ?? 1.5) *
-          Math.max(0.05, 1 + skillDb.sum('INC', 'Speed', wandAtkFlags, KeywordFlag.Attack) / 100) *
-          skillDb.more('Speed', wandAtkFlags, KeywordFlag.Attack) *
-          actionSpeedMult;
       }
     }
     const trigRes = computeTriggeredSkillRate({
@@ -1138,8 +1138,8 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       attackHitChancePct: 100,
       attackCritChancePct: 100,
     });
-    const effRate = (trigRes.syncedTriggerRate ?? trigRes.effectiveTriggerRate) *
-      (skillDb.flag('HaveTriggerBots') ? 2 : 1);
+    const effRate = wandAttackAps > 0 ? (trigRes.syncedTriggerRate ?? trigRes.effectiveTriggerRate) *
+      (skillDb.flag('HaveTriggerBots') ? 2 : 1) : 0;
     speedExact = effRate;
     triggerRate = Math.round(effRate * 100) / 100;
     triggerKind = 'spellslinger';

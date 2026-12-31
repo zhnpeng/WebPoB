@@ -1367,7 +1367,9 @@ export function assembleCalcOutput(
     allies: allies ?? [],
     alliesFullDps: allyAggregates?.alliesFullDps ?? 0,
     alliesArmyDps: allyAggregates?.alliesArmyDps ?? 0,
-    allyPresence: setup.allyPresence,
+    allyPresence: setup.activation?.presence
+      ? { ...setup.activation.presence, autoSources: [...setup.activation.presence.autoSources] }
+      : setup.allyPresence,
   };
 }
 

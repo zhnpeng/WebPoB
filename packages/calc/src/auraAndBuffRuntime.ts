@@ -99,6 +99,7 @@ export const WATCHERS_EYE_INFIX_RE = new RegExp(
 );
 
 export interface AuraReservationEntry {
+  sourceId?: string;
   gemId: string;
   gemName: string;
   pool: 'Mana' | 'Life';
@@ -2043,10 +2044,12 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         } else if (rawDef.category === 'active') {
           // The compact PoE 2 aura table is on the socketable gem, even
           // when an additional effect owns its buff (Savage Fury, banners).
-          const enabled = activeGrants(rawDef, gemInst);
+          const pounceDefault = rawDef.id === 'poe2_wolfpounce' && !gemInst.enableGlobalSlots &&
+            gemInst.enableGlobal2 === undefined;
+          const enabled = activeGrants(rawDef, pounceDefault ? { ...gemInst, enableGlobal2: true } : gemInst);
           const grant = grantsForInstance(rawDef, gemInst).some(g => !g.support && g.global)
             ? enabled.find(g => g.global) : enabled.find(g => g.origin === 'primary');
-          if (grant && (grant.origin === 'primary' || meetsPoe2SkillWeaponRequirement(build, group,
+          if (grant && (pounceDefault || grant.origin === 'primary' || meetsPoe2SkillWeaponRequirement(build, group,
             { ...gemInst, skillIdAttr: grant.effectId }, rawDef, build.activeWeaponSet, playerDb))) {
             subGems.push({ def: rawDef, grant, fromVaalGem: false });
           }
@@ -2405,7 +2408,9 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         const family = isReaperBuff ? 'ReaperPenalty' : grant?.familyId ?? grant?.effectId ?? def.id;
         const effectType = isCurseOrMark ? 'curse' : isAura ? 'aura' : 'buff';
         if (grant?.reservationRef) chargeable.set(candidate.sourceId, candidate);
-        const key = JSON.stringify([build.game, effectType, family]);
+        // Mines from different instances contribute independent stacks to one cap.
+        const key = JSON.stringify([build.game, effectType, family,
+          def.id === 'poe1_stormblastmine' ? candidate.sourceId : undefined]);
         const compete = (winners: Map<string, CandidateAura>) => {
           const prev = winners.get(key);
           const strength = (aura: CandidateAura, qualityEffect: number) => {

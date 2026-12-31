@@ -50,6 +50,7 @@ export type GroupOffenceCalculator = (
   activeCount: number;
   groupStackingDps?: number;
   fullDpsComponents?: FullDpsGroupComponents;
+  minionComponents?: FullDpsGroupComponents;
   attackHitRate?: number;
   attackCritRate?: number;
   bellTriggerRate?: number;

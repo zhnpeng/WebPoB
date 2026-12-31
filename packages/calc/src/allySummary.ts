@@ -1,3 +1,4 @@
+import { groupActivation } from './triggerActivation.js';
 /**
  * Active ally detection, smart auto-default `Ally in your Presence` (`NearbyAlly`),
  * and per-ally offence/defence summary computation (`CalcOutput.allies` / `CalcOutput.allyPresence`).
@@ -69,7 +70,7 @@ import {
   resolvePoe2MinionProfile,
   VERISIUM_OCTOPUS,
 } from './poe2/poe2SpectreOffence.js';
-import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
+import { resolveGroupActiveCandidates } from './activeSkillResolver.js';
 import { poe2MinionLife } from './poe2/minionLife.js';
 import { grantedMinionDefault } from './poe2/spiritReservation.js';
 import { fixedMinionLimit, resolveMinionLimit } from './minionOffenceEngine.js';
@@ -251,6 +252,7 @@ function estimateQuickAllyCount(
   db?: ModDB,
 ): number {
   if (!isConfiguredActive) return 0;
+  if (gem.count === 0) return 0;
   const cap = fixedMinionLimit(def.id, db);
   if (gem.count !== undefined && Number.isFinite(gem.count) && gem.count >= 1) {
     return Math.min(Math.floor(gem.count), cap ?? Infinity);
@@ -283,7 +285,7 @@ export function detectActiveAllyCandidates(
   opts?: {
     allocatedNodes?: readonly PassiveNode[];
     db?: ModDB;
-    hasEnergyTrigger?: (group: SkillGroup) => boolean;
+    hasEnergyTrigger?: (group: SkillGroup, index: number) => boolean;
   },
 ): DetectedAllyCandidate[] {
   const allocatedNodes = opts?.allocatedNodes;
@@ -296,14 +298,9 @@ export function detectActiveAllyCandidates(
   for (const group of build.skills) {
     if (!isSkillGroupValidForActiveWeaponSet(build, group, allocatedNodes, db, activeGrants)) continue;
 
-    const poe2ActiveEntries =
-      build.game === 'poe2'
-        ? enumerateGroupActiveSkills('poe2', group, (id) => getGemById('poe2', id))
-        : undefined;
+    const { effectiveActiveCandidates } = resolveGroupActiveCandidates(build, group);
     let meta: ReturnType<typeof resolvePoe2MetaGemGroup> | undefined;
-    let hasEnergyTrigger: boolean | undefined;
 
-    let poe1ActiveIdx = 0;
     for (const gem of group.gems) {
       if (!gem.enabled) continue;
       const rawDef = getGemById(build.game, gem.gemId);
@@ -311,9 +308,12 @@ export function detectActiveAllyCandidates(
         build.game === 'poe2' ? (resolveBoundPoe2SummonGemId(gem) ?? gem.gemId) : gem.gemId;
       const def = getGemById(build.game, effectiveGemId) ?? rawDef;
       if (!def || def.category !== 'active') continue;
-      poe1ActiveIdx++;
 
       if (!isAllySummonGem(build.game, def, gem)) continue;
+      // Address effects in the same order as the offence kernel, including Vaal pairs.
+      const activeSkillIndex = effectiveActiveCandidates.findIndex(entry =>
+        entry.inst.instanceId === gem.instanceId &&
+        (entry.def.id === def.id || entry.def.id === gem.gemId)) + 1;
 
       if (build.game === 'poe2' && !gem.fromItem) {
         meta ??= resolvePoe2MetaGemGroup(group, id => getGemById('poe2', id), db ? {
@@ -322,7 +322,7 @@ export function detectActiveAllyCandidates(
           actionSpeedMod: calcActionSpeedMod(db, 'poe2'),
         } : undefined);
         if (isPoe2EnergyMeta(meta) && meta.payloadActives.some(({ inst }) => inst === gem)) {
-          hasEnergyTrigger ??= opts?.hasEnergyTrigger?.(group) ??
+          const hasEnergyTrigger = opts?.hasEnergyTrigger?.(group, activeSkillIndex) ??
             canGenerateEnergyDuringSetup(build, group, meta, db);
           if (!hasEnergyTrigger) continue;
         }
@@ -339,18 +339,6 @@ export function detectActiveAllyCandidates(
           );
       if (granted && !grant) continue;
       if (grant) mountedGrantKeys.add(grant.key);
-
-      let activeSkillIndex = poe1ActiveIdx;
-      if (poe2ActiveEntries && poe2ActiveEntries.length > 0) {
-        const entryIdx = poe2ActiveEntries.findIndex(
-          (entry) =>
-            entry.inst.instanceId === gem.instanceId &&
-            (entry.def.id === def.id || entry.def.id === gem.gemId),
-        );
-        if (entryIdx >= 0) {
-          activeSkillIndex = entryIdx + 1;
-        }
-      }
 
       const isSpectre = isSpectreAllyGem(build.game, def, gem.gemId);
       const isCompanion = isCompanionAllyGem(build.game, def, gem);
@@ -569,7 +557,7 @@ export function resolveAllyPresenceState(
     const candidates = detectActiveAllyCandidates(build, { allocatedNodes, db });
     const configured = candidates.filter(cand => cand.isConfiguredActive);
     const estimatedAllies = configured.map(cand => ({
-      activeCount: Math.max(1, cand.estimatedCount),
+      activeCount: Math.max(0, cand.estimatedCount),
       name: cand.def.name,
     }));
     detected = summarizeAllyPresence(build, estimatedAllies, configured.some(cand => cand.isCompanion), candidates.length === 0);
@@ -925,7 +913,7 @@ export function computeAllySummariesAndAggregates(
     squireBridge: ReturnType<typeof collectSquireSupportsForMainHand>;
   } | undefined;
   const getOffenceContext = () => offenceContext ??= {
-    baseBuses: buildOffenceBaseBuses(build, setup.db, setup.auraMinionDb, setup.auraEnemyDb),
+    baseBuses: { ...buildOffenceBaseBuses(build, setup.db, setup.auraMinionDb, setup.auraEnemyDb), activation: setup.activation },
     squireBridge: collectSquireSupportsForMainHand(
       build.skills, getActiveEquippedItems(build), id => getGemById(build.game, id),
     ),
@@ -933,9 +921,11 @@ export function computeAllySummariesAndAggregates(
   const candidates = detectActiveAllyCandidates(build, {
     allocatedNodes: setup.allAllocatedNodeDefs,
     db: setup.db,
-    hasEnergyTrigger: group => {
+    hasEnergyTrigger: (group, index) => {
+      const activation = groupActivation(setup.activation, group.id, index);
+      if (activation?.cadence.kind === 'trigger') return activation.usable && activation.cadence.triggerHz > 0;
       const { baseBuses, squireBridge } = getOffenceContext();
-      const { offence } = computeGroupOffence(build, baseBuses, def.defence, group,
+      const { offence } = computeGroupOffence(build, baseBuses, def.defence, { ...group, mainActiveSkillIndex: index },
         setup.uniqueGearResult, setup.activePower, squireBridge.bridgedSupports,
         setup.preUniqueRes, def.postUniqueRes, setup.expandPoe2LocalRunes);
       return (offence.triggerRate ?? 0) > 0;
@@ -1140,8 +1130,8 @@ export function computeAllySummariesAndAggregates(
     );
 
     const resolvedCount = minionMeta
-      ? Math.max(1, Math.floor(finiteOrZero(groupRes.activeCount) || 1))
-      : Math.max(1, cand.estimatedCount);
+      ? Math.max(0, Math.floor(finiteOrZero(groupRes.activeCount)))
+      : Math.max(0, cand.estimatedCount);
     const activeCount = Math.min(resolvedCount, fixedMinionLimit(cand.effectiveGemId, skillDb, minionDb) ?? Infinity);
     // Item-granted companions can have the display kind 'itemMinion'.
     if (cand.isCompanion && activeCount > 0) hasCompanionActive = true;

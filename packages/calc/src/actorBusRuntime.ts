@@ -16,6 +16,7 @@ export function isMinionSupportCombatStat(name: string, game: GameId): boolean {
 }
 
 export interface ActorModBuses {
+  activation?: import('./triggerActivation.js').TriggerActivationSummary;
   playerDb: ModDB;
   enemyDb: ModDB;
   minionDb: ModDB;
@@ -814,7 +815,7 @@ export function injectCompiledGemMods(
   skillDb: ModDB,
   enemyDb: ModDB,
   minionDb: ModDB,
-  compiledMods: readonly (CompiledGemMod & { sourceId?: string })[],
+  compiledMods: readonly (CompiledGemMod & { sourceId?: string; grantLineKey?: string })[],
   source: string,
   opts: InjectCompiledGemModsOptions = {},
 ): { playerCount: number; enemyCount: number; minionCount: number } {
@@ -874,7 +875,7 @@ export function injectCompiledGemMods(
         (cm.name === 'PhysicalMin' || cm.name === 'PhysicalMax')) continue;
     const sourceId = cm.sourceId ?? opts.sourceId;
     const baseMod: Mod = {
-      ...(sourceId ? { sourceId, actor: cm.target ?? 'player', grantLineKey: grantLineKey(cm) } : {}),
+      ...(sourceId ? { sourceId, actor: cm.target ?? 'player', grantLineKey: cm.grantLineKey ?? grantLineKey(cm) } : {}),
       name: cm.name,
       type: cm.type,
       value: val,

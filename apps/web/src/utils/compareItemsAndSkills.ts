@@ -494,22 +494,33 @@ function partLabels(value: SkillGroup | GemInstance, locale: Locale) {
   };
 }
 
-function gemDiffs(a: GemInstance, b: GemInstance, locale: Locale) {
+function grantSwitch(gem: GemInstance, slot: number) {
+  const legacy = slot === 1 ? gem.enableGlobal1 : slot === 2 ? gem.enableGlobal2 : undefined;
+  if (slot === 2 && !gem.enableGlobalSlots && legacy === undefined && gem.gemId.startsWith('poe2_')) {
+    const def = getGemById('poe2', gem.gemId);
+    if (def?.category === 'support' && def.grants?.some(g => g.slot === 2 && !g.support && g.global)) return true;
+  }
+  return gem.enableGlobalSlots?.[slot] ?? legacy ?? slot === 1;
+}
+
+function grantSlots(...gems: GemInstance[]) {
+  return [...new Set([1, 2, ...gems.flatMap(g => Object.keys(g.enableGlobalSlots ?? {}).map(Number))])]
+    .filter(n => Number.isSafeInteger(n) && n > 0).sort((a, b) => a - b);
+}
+
+export function gemDiffs(a: GemInstance, b: GemInstance, locale: Locale) {
   const diffs: string[] = [];
   if (a.level !== b.level) diffs.push('Lv.' + a.level + ' → Lv.' + b.level);
   if (a.quality !== b.quality) diffs.push('Q' + a.quality + '% → Q' + b.quality + '%');
   if (a.enabled !== b.enabled) diffs.push(enabledText(a.enabled, locale) + ' → ' + enabledText(b.enabled, locale));
-  if ((a.enableGlobal1 ?? true) !== (b.enableGlobal1 ?? true)) {
-    diffs.push(
-      uiText(locale, '主技能效果 ', 'Primary effect ', '主技能效果 ') +
-        enabledText(a.enableGlobal1 ?? true, locale) + ' → ' + enabledText(b.enableGlobal1 ?? true, locale),
-    );
-  }
-  if ((a.enableGlobal2 ?? true) !== (b.enableGlobal2 ?? true)) {
-    diffs.push(
-      uiText(locale, '次技能效果 ', 'Secondary effect ', '次技能效果 ') +
-        enabledText(a.enableGlobal2 ?? true, locale) + ' → ' + enabledText(b.enableGlobal2 ?? true, locale),
-    );
+  for (const slot of grantSlots(a, b)) {
+    const before = grantSwitch(a, slot);
+    const after = grantSwitch(b, slot);
+    if (before === after) continue;
+    const label = slot === 1 ? uiText(locale, '主技能效果 ', 'Primary effect ', '主技能效果 ') :
+      slot === 2 ? uiText(locale, '次技能效果 ', 'Secondary effect ', '次技能效果 ') :
+        uiText(locale, '技能效果 ', 'Effect ', '技能效果 ') + slot + ' ';
+    diffs.push(label + enabledText(before, locale) + ' → ' + enabledText(after, locale));
   }
   if ((a.count ?? 1) !== (b.count ?? 1)) {
     diffs.push(uiText(locale, '数量 ', 'Count ', '數量 ') + (a.count ?? 1) + ' → ' + (b.count ?? 1));
@@ -546,8 +557,7 @@ function coldSelectionSignature(groupEntry: IndexedGroup, locale: Locale): strin
   const parts = relevant.map(g => [
     g.gem.gemId.trim().toLowerCase(),
     g.gem.statSetIndex ?? 1,
-    g.gem.enableGlobal1 ?? true,
-    g.gem.enableGlobal2 ?? true,
+    grantSlots(g.gem).filter(slot => grantSwitch(g.gem, slot)).join('/'),
     g.gem.skillIdAttr ?? '',
     ...(includeAttrs ? [g.gem.level, g.gem.quality, g.gem.count ?? 1, g.gem.skillPart ?? 1, g.gem.stageCount ?? 1, locale] : []),
   ].join(':'));

@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ModFlag, type GameId, type GemInstance, type Mod } from '@webpob/core';
 import { createEmptyBuild, getGemById } from '@webpob/data';
-import { xmlToBuild } from '@webpob/codec';
+import { calculateBuild } from './engine.js';
+import { buildToPobXml, xmlToBuild } from '@webpob/codec';
 import { registerOracleData, snapshots } from './oracleTestFixtures.js';
 import { resolveGroupActiveCandidates } from './activeSkillResolver.js';
 import { evaluateAurasAndWatchersEye } from './reservationRuntime.js';
@@ -155,4 +156,60 @@ it('scopes local omni group numbers by fallback source and collapses three sibli
     db.addMod(mod);
   }
   expect(db.moreOmni(names)).toBe(1.21);
+});
+
+it.each([0, 1, 2, 5, 60])('deduplicates raw Stormblast lines at %i active mines', mineCount => {
+  const build = setup('poe1', [gem('poe1_stormblastmine')]);
+  build.config.enemyShocked = false;
+  build.skills[0]!.gems[0]!.mineCount = mineCount;
+  const { enemyDb } = evaluateAurasAndWatchersEye({ build, playerDb: new ModDB() });
+  const expected = Math.min(150, mineCount * 3);
+  expect(enemyDb.sum('INC', 'DamageTaken')).toBe(expected);
+  const source = grantSourceId(build.skills[0]!.gems[0]!);
+  const lines = enemyDb.clone().entriesByPrefix('DamageTaken').flatMap(([, mods]) => mods);
+  expect(lines.filter(m => m.sourceId === source)).toHaveLength(1);
+  const hit = calculateBuild(build).offence.averageHit;
+  build.skills[0]!.gems[0]!.mineCount = 0;
+  expect(hit / calculateBuild(build).offence.averageHit).toBeCloseTo(1 + expected / 100, 4);
+});
+
+it('uses the third grant for the raging spirits after Vaal Arc', () => {
+  const build = setup('poe1', [gem('poe1_vaalarc'), gem('poe1_summonragingspirit')]);
+  Object.assign(build.skills[0]!, { includeInFullDps: true, mainActiveSkillIndex: 3 });
+  const result = calculateBuild(build);
+  expect(result.offence.fullDps).toBe(8366.58);
+  expect(result.alliesFullDps).toBe(result.offence.fullDps);
+});
+
+it.each([true, false])('round trips newly created Corrupting Cry with support first = %s', first => {
+  const gems = [gem('poe2_seismiccry'), gem('poe2_corruptingcrysupport')];
+  for (const g of gems) delete g.enableGlobalSlots;
+  const b = setup('poe2', first ? gems.reverse() : gems);
+  b.skills[0]!.mainActiveSkillIndex = 2;
+  for (const build of [b, xmlToBuild(buildToPobXml(b))]) {
+    expect(resolveGroupActiveCandidates(build, build.skills[0]!).primary?.grant?.effectId).toBe('TriggeredCorruptingCryPlayer');
+  }
+});
+
+it.each([true, false])('projects Living Bolt independently of order, support first = %s', first => {
+  const gems = [gem('poe2_spark'), gem('poe2_livinglightningsupporttwo')];
+  const b = setup('poe2', first ? gems.reverse() : gems);
+  Object.assign(b.skills[0]!, { includeInFullDps: true, mainActiveSkillIndex: first ? 2 : 1 });
+  for (const build of [b, xmlToBuild(buildToPobXml(b))]) {
+    const { offence } = calculateBuild(build);
+    expect(offence.fullDps).toBe(347.93);
+    expect(offence.fullDpsBreakdown?.map(row => row.dps).sort()).toEqual([148.46, 199.47]);
+  }
+});
+
+it('tracks both mine instances and shares the 150 percent cap', () => {
+  const id = 'poe1_stormblastmine';
+  const build = setup('poe1', [{ ...gem(id, {}, 'first'), mineCount: 49 }], [{ ...gem(id, {}, 'second'), mineCount: 5 }]);
+  const { enemyDb } = evaluateAurasAndWatchersEye({ build, playerDb: new ModDB() });
+  const mods = enemyDb.clone().entriesByPrefix('DamageTaken').flatMap(([, mods]) => mods);
+  expect(mods.map(mod => mod.sourceId)).toEqual(build.skills.map(group => grantSourceId(group.gems[0]!)));
+  expect(enemyDb.sum('INC', 'DamageTaken')).toBe(150);
+  const first = calculateBuild(build);
+  build.mainSkillGroupId = '1';
+  expect(calculateBuild(build).offence.averageHit).toBe(first.offence.averageHit);
 });

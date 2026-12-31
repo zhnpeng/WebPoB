@@ -390,6 +390,45 @@ function isValidBoundPoe2Summon(gm: GemInstance, resolvedMinionId: string | unde
   return !hasOfficialPoe2SpectresLoaded();
 }
 
+function globalSlots(gem: GemInstance, game: GameId): Record<number, boolean> {
+  const slots = { ...gem.enableGlobalSlots };
+  for (const [slot, value, fallback] of [[1, gem.enableGlobal1, true], [2, gem.enableGlobal2, false]] as const) {
+    if (value !== undefined && (!gem.enableGlobalSlots || (slots[slot] === undefined && value !== fallback))) {
+      slots[slot] = value;
+    }
+  }
+  if (game === 'poe2' && !gem.enableGlobalSlots && gem.enableGlobal2 === undefined) {
+    const def = getGemById(game, gem.gemId);
+    if (def?.category === 'support' && def.grants?.some(g => g.slot === 2 && !g.support && g.global)) {
+      slots[2] = true;
+    }
+  }
+  return slots;
+}
+
+// Editor indices place support-granted effects after native actives. XML
+// enumerates effects by socket then grant slot. Keep explicit XML order intact.
+function editorSocketIndex(gems: readonly GemInstance[], index: number): number {
+  if (gems.some(g => g.enableGlobalSlots)) return index;
+  const slots = gems.flatMap((gem, socket) => {
+    const def = gem.enabled && getGemById('poe2', gem.gemId);
+    if (!def || def.skillTypes?.includes('Meta')) return [];
+    const support = def.category === 'support';
+    if (!def.grants?.length) return support || def.isAuraOrBuff ? [] : [{ socket, support }];
+    if (!support && def.isAuraOrBuff && !def.minionBase && def.grants.length === 1) return [];
+    const enabled = globalSlots(gem, 'poe2');
+    const grants = def.grantVariants?.find(v => gem.variantId && v.variantId === gem.variantId)?.grants ?? def.grants;
+    const active = grants.filter(g => !g.support && !g.hidden && g.hasStatSet !== false &&
+      (!g.global || (enabled[g.slot] ?? g.slot === 1)));
+    // Attack and spell alternatives produce one context for a single native skill.
+    const count = support && active.length > 1 && gems.filter(g =>
+      g.enabled && getGemById('poe2', g.gemId)?.category === 'active').length === 1 ? 1 : active.length;
+    return Array.from({ length: count }, () => ({ socket, support }));
+  });
+  const chosen = [...slots].sort((a, b) => Number(a.support) - Number(b.support))[index - 1];
+  return chosen ? slots.indexOf(chosen) + 1 : index;
+}
+
 function getPoe2GroupActiveSlots(gems: readonly GemInstance[]): {
   upstreamSlots: number[];
   webSlots: number[];
@@ -1039,7 +1078,7 @@ export function buildToPobXml(build: Build): string {
       const rawMainActive = group.mainActiveSkillIndex ?? 1;
       const mainActive =
         build.game === 'poe2'
-          ? translatePoe2GroupMainActiveIndex(group.gems, rawMainActive, 'toXml')
+          ? translatePoe2GroupMainActiveIndex(group.gems, editorSocketIndex(group.gems, rawMainActive), 'toXml')
           : rawMainActive;
       const fullDpsAttr = group.includeInFullDps ? ' includeInFullDPS="true"' : '';
       const groupPartAttr =
@@ -1167,14 +1206,7 @@ export function buildToPobXml(build: Build): string {
         const gemCorrupted = gem.corrupted;
         const gemCorruptedAttr =
           gemCorrupted !== undefined ? ` corrupted="${gemCorrupted}"` : '';
-        const slots = { ...gem.enableGlobalSlots };
-        // An imported sparse map records presence. Do not materialize omitted
-        // XML defaults, but keep edits made through the legacy fields.
-        for (const [slot, value, fallback] of [[1, gem.enableGlobal1, true], [2, gem.enableGlobal2, false]] as const) {
-          if (value !== undefined && (!gem.enableGlobalSlots || (slots[slot] === undefined && value !== fallback))) {
-            slots[slot] = value;
-          }
-        }
+        const slots = globalSlots(gem, build.game);
         const globalAttrs = Object.entries(slots)
           .filter(([slot, value]) => /^[1-9]\d*$/.test(slot) && Number.isSafeInteger(Number(slot)) && typeof value === 'boolean')
           .map(([slot, value]) => ` enableGlobal${slot}="${value}"`).join('');
@@ -2894,6 +2926,31 @@ export function xmlToBuild(xml: string): Build {
         });
         byXmlOrdinal.set(xmlOrdinal, groupId);
         groupCounter++;
+      }
+    }
+    if (game === 'poe2') {
+      // Older imports stored a same-name support as the first gem of an
+      // otherwise support-only group. Bind only unclaimed equipped grants.
+      for (const group of parsed) {
+        const primary = group.gems[0];
+        if (!primary || group.source || group.slot || primary.gemId !== 'poe2_elementaldischarge' ||
+            group.gems.some(g => getGemById(game, g.gemId)?.category === 'active')) continue;
+        const effect = poe2ItemEffect('Elemental Discharge')!;
+        for (const [slot, itemId] of Object.entries(equipped)) {
+          const item = items[itemId];
+          const grant = item?.grantedSkills?.find(g => g.skillId === effect.skillId || g.name === effect.name);
+          if (!item || !grant || parsed.some(other => (other.sourceItemId === itemId || other.slot === slot) &&
+              other.gems.some(g => g.gemId === effect.gemId || g.skillIdAttr === effect.skillId))) continue;
+          const set = getWeaponSetForSlot(slot);
+          if (set && group.weaponSets && !group.weaponSets.includes(set)) continue;
+          group.slot = slot as EquipmentSlotId;
+          group.sourceItemId = itemId;
+          group.source = `Item:${itemId}:${item.name}, ${item.baseName}`;
+          if (set) group.weaponSets = [set];
+          Object.assign(primary, { gemId: effect.gemId, skillIdAttr: effect.skillId, nameSpec: effect.name,
+            fromItem: true, level: grant.level });
+          break;
+        }
       }
     }
     return { groups: parsed, byXmlOrdinal, groupMineCounts };

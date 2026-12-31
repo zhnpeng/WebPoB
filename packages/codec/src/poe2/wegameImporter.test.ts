@@ -2665,3 +2665,28 @@ describe('Weapon Set III character import', () => {
     expect(mainGroup.mainActiveSkillIndex ?? 1).toBe(1);
   });
 });
+
+it.each(['Elemental Discharge', '元素解放'])('binds the second wand grant for a bare %s row and preserves support sockets', name => {
+  const build = parseWeGamePoe2Build({
+    equipments: { equipments: [{
+      inventoryId: 'Weapon', baseType: 'Dueling Wand',
+      implicitMods: ['Grants Skill: Level 20 Spellslinger', 'Grants Skill: Level 20 Elemental Discharge'],
+      fracturedMods: ['Trigger Elemental Discharge when you Consume Ignite'],
+    }] },
+    skills: { skills: [
+      { baseType: 'Spellslinger' },
+      { baseType: name, socketedItems: [{ baseType: 'Fire Mastery', support: true }] },
+      { baseType: 'Spark', inventoryId: 'SkillSlots', socketedItems: [{ baseType: name, support: true }] },
+    ] },
+  });
+  for (const imported of [build, xmlToBuild(buildToPobXml(build))]) {
+    const groups = imported.skills.filter(g => g.slot === 'Weapon 1');
+    expect(groups).toHaveLength(2);
+    expect(groups[1]?.source).toMatch(/^Item:/);
+    expect(groups[1]?.gems[0]).toMatchObject({
+      gemId: 'TriggeredElementalDischargeOnConsumeIgnitePlayer', level: 20, fromItem: true,
+      skillIdAttr: 'TriggeredElementalDischargeOnConsumeIgnitePlayer',
+    });
+    expect(imported.skills[2]?.gems[1]?.gemId).toBe('poe2_elementaldischarge');
+  }
+});

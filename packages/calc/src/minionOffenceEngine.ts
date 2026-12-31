@@ -185,6 +185,7 @@ export function resolvePoe1GuardianOffence(
 }
 
 export interface MinionOffenceInput {
+  activation?: import('./triggerActivation.js').TriggerActivationSummary['byKey'][string];
   game: GameId;
   minionBase: MinionOffenceProfile;
   /** Minion actor ModDB (with normalized `Damage`, `Speed`, `CritChance`, `CritMultiplier`, etc.). */
@@ -376,6 +377,7 @@ export function resolveActiveMinionCount(input: Pick<
   'game' | 'minionBase' | 'playerDb' | 'minionDb' | 'gemInst' | 'explicitCount' | 'spiritReserved' | 'effLevel'
 >): number {
   const explicit = input.explicitCount ?? input.gemInst?.count;
+  if (explicit === 0) return 0;
   const cap = fixedMinionLimit(input.gemInst?.gemId, input.playerDb, input.minionDb);
   if (explicit !== undefined && Number.isFinite(explicit) && explicit >= 1) {
     return Math.min(Math.floor(explicit), cap ?? Infinity);
@@ -1252,7 +1254,8 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
   }
 
   // Step H: Active Minion Count
-  const activeCount = resolveActiveMinionCount(input);
+  const activeCount = input.activation?.cadence.kind === 'trigger' && !input.activation.usable
+    ? 0 : resolveActiveMinionCount(input);
 
   // Step I: Per-minion & Group Ailments (Poison / Bleed / Ignite / skillData DoTs)
   let ailmentEnemyDb = enemyDb;

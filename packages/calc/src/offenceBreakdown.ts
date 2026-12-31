@@ -562,7 +562,17 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     let noteZh = '速度为 0 /s（无攻击或施法时间）';
     let noteZhTw = '速度為 0 /s（無攻擊或施放時間）';
     const zeroSources: Array<{ source: string; type: ModType; value: number | string }> = [];
-    if (reason === 'instant_buff') {
+    if (reason === 'cycle' || reason === 'no_event' || reason === 'no_source' || reason === 'full_mana' || reason === 'condition') {
+      const labels = {
+        cycle: ['Trigger cycle without a source', '触发循环缺少来源', '觸發循環缺少來源'],
+        no_event: ['No qualifying event', '无符合条件的触发事件', '無符合條件的觸發事件'],
+        no_source: ['No triggering skill', '无触发来源技能', '無觸發來源技能'],
+        full_mana: ['Requires full Mana', '需要满魔力', '需要滿魔力'],
+        condition: ['Trigger condition unmet', '未满足触发条件', '未滿足觸發條件'],
+      } as const;
+      [noteEn, noteZh, noteZhTw] = labels[reason];
+      zeroSources.push({ source: noteEn, type: 'OVERRIDE', value: '0.00 /s' });
+    } else if (reason === 'instant_buff') {
       overrideSrc = 'Instant Skill';
       noteEn = 'Instant skill: speed is 0 /s (not scaled by attack or cast speed)';
       noteZh = '瞬发技能：速度显示为 0 /s（不受攻击或施法速度影响）';

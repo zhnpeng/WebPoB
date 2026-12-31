@@ -1,3 +1,5 @@
+import { linkAttackClock, type AttackSource } from './poe1/activationPoe1.js';
+import { externalItemTriggers } from './poe2/activationPoe2.js';
 import { combinePoe2WeaponHits } from './poe2/dualWieldHits.js';
 import { applyPoe2LightRadiusToArea } from './poe2/uniqueMechanicsPoe2.js';
 import { computePoe2Leech, type LeechHand, type Poe2Leech } from './poe2/leech.js';
@@ -12,7 +14,15 @@ import { calcSocketedSkillEnergy, estimatePoe2EnergySource, poe2EnergyRefundOutc
 import { calcActionSpeedMod } from './calcSharedHelpers.js';
 export { resolveDynamicSupportModFlags } from './activeSkillResolver.js';
 import { resolveActiveSkill, resolveGroupActiveCandidates } from './activeSkillResolver.js';
-import { aggregateFullDps } from './fullDpsAggregator.js';
+import { computeReservationAmounts } from './auraAndBuffRuntime.js';
+import { grantSourceId } from './grantedEffects.js';
+import { activationKey, groupActivation, solveTriggerActivation, type Identity, type Action,
+  type Edge, type TriggerActivationSummary, type ReservationIntent, settleReservations } from './triggerActivation.js';
+import type { CalcSetupResult } from './calcSetup.js';
+import type { CalcDefenceResult } from './calcDefence.js';
+import type { GroupActiveSkill } from './poe2/poe2SupportGrantedSkills.js';
+import { collectSquireSupportsForMainHand } from './multiPartAndMetaRuntime.js';
+import { buildOffenceBaseBuses, aggregateFullDps } from './fullDpsAggregator.js';
 import type { FullDpsGroupComponents } from './offenceRuntimeTypes.js';
 import { computeMirageContributions, computeProxySequence } from './mirageAndProxyOffence.js';
 import {
@@ -265,41 +275,19 @@ export function computeOffence(
   preUniqueRes?: PreStatUniqueResult,
   postUniqueRes?: PostPoolUniqueResult,
   expandPoe2LocalRunes?: (slot: string, item: Item) => Item,
+  activation?: TriggerActivationSummary,
 ): CalcOffenceOutput & Partial<EnemyChillOutput> {
-  type FullDpsEntry = NonNullable<CalcOffenceOutput['fullDpsBreakdown']>[number];
-  const minionEntries = new Map<string, FullDpsEntry>();
-  const offence = aggregateFullDps((...args) => {
-    const result = computeGroupOffence(...args);
-    const group = args[3];
-    const minions = result.offence.minionOffence;
-    if (group?.includeInFullDps && minions && minions.totalDps > 0) {
-      const name = result.offence.mainSkillName;
-      minionEntries.set(group.id, {
-        groupId: `${group.id}:minion`,
-        label: group.label,
-        skillName: {
-          en: `${name.en} (Minions)`,
-          zh: `${name.zh}（召唤生物）`,
-          ...(name.zhTw ? { zhTw: `${name.zhTw}（召喚物）` } : {}),
-        },
-        count: minions.activeCount,
-        dps: minions.totalDps,
-      });
-    }
-    return result;
-  }, build, globalDb, defence, uniqueGearResult, activePowerCharges, auraMinionDb, auraEnemyDb, preUniqueRes, postUniqueRes, expandPoe2LocalRunes);
-  if (offence.fullDpsBreakdown && minionEntries.size) {
-    let minionDps = 0;
-    offence.fullDpsBreakdown = offence.fullDpsBreakdown.flatMap(entry => {
-      const minions = minionEntries.get(entry.groupId);
-      if (!minions || entry.skillName.en + ' (Minions)' !== minions.skillName.en) return [entry];
-      minionEntries.delete(entry.groupId);
-      minionDps += minions.dps;
-      return [entry, minions];
-    });
-    offence.fullDps = Math.round(((offence.fullDps ?? 0) + minionDps) * 100) / 100;
-  }
-  return offence;
+  return aggregateFullDps(computeGroupOffence, build, globalDb, defence, uniqueGearResult,
+    activePowerCharges, auraMinionDb, auraEnemyDb, preUniqueRes, postUniqueRes, expandPoe2LocalRunes, activation);
+}
+
+// The minion kernel has already scaled these totals by active count.
+function minionComponents(result: MinionGroupOffenceResult): FullDpsGroupComponents {
+  const { total } = result;
+  return { hitDps: total.hitDps, impaleDps: total.impaleDps, poisonDps: total.poisonDps,
+    spellDotDps: total.skillDotDps, dotCanStack: true, causticGroundDps: 0, burningGroundDps: 0,
+    mirageAndWispsDps: 0, mirageAndWispsPoisonDps: 0, igniteDps: total.igniteDps,
+    bleedDps: total.bleedDps, cullMult: result.cullMultiplier, reservationDpsMult: 1, alreadyCountScaled: true };
 }
 
 export function isSpellslingerMeta(def: GemDefinition | undefined): boolean {
@@ -412,7 +400,7 @@ export function* poe2EnergySourceCandidates(
       const types = def.skillTypes;
       if (groupMeta?.isMetaGroup && groupMeta.metaDef && inst !== groupMeta.metaGem &&
           isWrappedByPoe2MetaSupport(groupMeta.metaDef, def)) continue;
-      if (candidate.supportInstanceId || def.skillData?.fromSupport ||
+      if (inst.count === 0 || candidate.supportInstanceId || def.skillData?.fromSupport ||
           types?.some(type => nonPlayerEnergySourceTypes.has(type))) continue;
       if (spellslinger) {
         if (def.isAuraOrBuff || !types?.includes('Spell') || types.includes('HasReservation') || !(def.castTime && def.castTime > 0)) continue;
@@ -435,6 +423,318 @@ export function* poe2EnergySourceCandidates(
   }
 }
 
+type Group = Build['skills'][number];
+
+function candidateIdentity(build: Build, group: Group, { def, inst, grant, supportInstanceId }: GroupActiveSkill): Identity {
+  const types = def.skillTypes ?? [];
+  const executor = types.includes('RemoteMined') ? 'mine' : types.includes('Trapped') || types.includes('ThrowsTrap') ? 'trap' :
+    types.includes('SummonsTotem') || types.includes('Totem') ? 'totem' : types.includes('Brand') ? 'brand' :
+    types.includes('Companion') ? 'companion' : def.minionBase && def.id !== 'poe2_skyfall' ? 'minion' : 'player';
+  return { game: build.game, treeVersion: build.tree.treeVersion, weaponSet: build.activeWeaponSet,
+    groupId: group.id, instance: inst.instanceId, slot: grant?.slot ?? 1,
+    variant: inst.variantId, effectId: grant?.effectId ?? def.grantedEffectId ?? def.id,
+    part: inst.skillPart ?? group.skillPart, statSet: inst.statSetIndex ?? group.statSetIndex, supportInstanceId, executor };
+}
+
+/** Collect unrounded producer events once per weapon-set evaluation. The
+ * solver receives only values, never the temporary kernel cache or actor DBs. */
+export function prepareTriggerActivation(build: Build, setup: CalcSetupResult, defence: CalcDefenceResult,
+  defaultSet = build.activeWeaponSet, companionLife?: number): TriggerActivationSummary {
+  const actions: Action[] = [];
+  const edges: Edge[] = [];
+  const reservations: ReservationIntent[] = [];
+  const buses = buildOffenceBaseBuses(build, setup.db, setup.auraMinionDb, setup.auraEnemyDb);
+  const bridge = collectSquireSupportsForMainHand(build.skills, getActiveEquippedItems(build),
+    id => getGemById(build.game, id)).bridgedSupports;
+  const energyEvents = new Map<string, Poe2EnergySource>();
+  const attacks: AttackSource[] = [];
+  const clockTargets: AttackSource[] = [];
+  const results = new Map<string, ReturnType<typeof computeGroupOffence>>();
+  const evaluate = (group: Group, key: string) => {
+    let result = results.get(key);
+    if (!result) {
+      result = computeGroupOffence(build, buses, defence.defence, group, setup.uniqueGearResult,
+        setup.activePower, bridge, setup.preUniqueRes, defence.postUniqueRes, setup.expandPoe2LocalRunes);
+      results.set(key, result);
+    }
+    return result;
+  };
+  for (const group of build.skills) {
+    const valid = isSkillGroupValidForActiveWeaponSet(build, group, setup.allAllocatedNodeDefs, setup.db);
+    const metaDef = valid && build.game === 'poe2'
+      ? group.gems.map(g => g.enabled ? getGemById('poe2', g.gemId) : undefined).find(isPoe2EnergyMetaDefinition)
+      : undefined;
+    const sources = metaDef && collectEnergySources(build, group, metaDef, buses, defence.defence, bridge,
+      setup.uniqueGearResult, evaluate);
+    for (const source of sources?.energySources ?? []) {
+      if (source.key) energyEvents.set(source.key, source);
+    }
+    const { effectiveActiveCandidates: entries, poe2MetaResolution: meta } = resolveGroupActiveCandidates(build, group, {
+      energyContext: metaDef ? {
+        db: buses.playerDb, sources: sources?.energySources,
+        movementSpeedMod: Math.max(0, buses.playerDb.calcStat('MovementSpeed').total / 100),
+        actionSpeedMod: calcActionSpeedMod(buses.playerDb, build.game, 0, 0),
+      } : undefined,
+    });
+    if (metaDef && isSpellslingerMeta(metaDef)) applySpellslinger(metaDef, meta, buses, sources?.spellEnergySource);
+    const energy = meta?.energy;
+    const members = entries.map((entry, index): Action => {
+      const { inst, def, grant } = entry;
+      const identity = candidateIdentity(build, group, entry);
+      const wrapped = meta?.isMetaGroup && meta.metaDef && inst !== meta.metaGem && isWrappedByPoe2MetaSupport(meta.metaDef, def);
+      if (wrapped && !energy) {
+        if (meta.isSpellTotemMeta || meta.addedSkillTypes?.includes('Totem')) identity.executor = 'totem';
+        else if (meta.isSquireMeta) identity.executor = 'companion';
+        else identity.executor = 'mirage';
+      }
+      const action: Action = { ...identity, sourceId: grantSourceId(inst, grant?.slot),
+        fullDps: Boolean(group.includeInFullDps && (build.game === 'poe2' || index + 1 === (group.mainActiveSkillIndex ?? 1))),
+        count: inst.count, temporary: def.skillTypes?.includes('Duration'),
+        reason: !group.enabled ? 'disabled' : !valid ? 'wrong_set' : undefined,
+        cadence: { kind: identity.executor === 'player' ? 'native' : 'proxy', useHz: 0 },
+      };
+      if (energy && !def.skillData?.fromSupport) {
+        action.cadence = { kind: 'trigger', triggerHz: energy.triggerRate, capHz: energy.triggerRateCap,
+          source: energy.sourceKey, energy: { cost: energy.energyCostTotal, capacity: energy.capacity,
+            expectedCost: energy.expectedCost ?? energy.energyCostTotal, perEvent: energy.energyPerEvent ?? 0,
+            perSec: energy.energyPerSecond, sourceLabel: energy.triggerSource, message: energy.triggerInfoMessage } };
+        if (energy.triggerRate <= 0) action.reason ??= energy.energyCostTotal <= 0 ? 'invalid_payload' :
+          energy.energyCostTotal > (energy.capacity ?? Infinity) ? 'capacity' : energy.sourceKey ? 'no_event' : 'no_source';
+        if (energy.sourceKey) edges.push({ from: energy.sourceKey, to: activationKey(action), kind: 'generates', accepted: true });
+      } else if (externalItemTriggers.has(def.id) || def.id === 'poe2_triggeredexplosivetransmutationexplosionplayer') {
+        action.cadence = { kind: 'trigger', triggerHz: 0 };
+      }
+      return action;
+    });
+    actions.push(...members);
+    for (const [i, { def, inst }] of entries.entries()) {
+      const parent = members[i]!;
+      const reservation = defence.defence.spiritReservations?.find(row =>
+        row.groupId === group.id && row.instanceId === inst.instanceId);
+      if (reservation && def.skillTypes?.includes('MultipleReservation') && !parent.temporary) {
+        parent.count = reservation.count;
+        parent.executor = def.skillTypes.includes('Companion') ? 'companion' : 'minion';
+      }
+      if (def.id !== 'poe2_skyfall') continue;
+      // The comet and army are independent contributions. Only the player
+      // cast can generate Energy, and its activation gates both branches.
+      const minionBase = resolvePoe2MinionProfile(inst, def.minionBase, inst.level);
+      if (!minionBase) continue;
+      const resolved = resolveActiveSkill({ build, mainGroup: { ...group, mainActiveSkillIndex: i + 1 },
+        baseBuses: buses, _defence: defence.defence, squireBridgedSupports: bridge, uniqueGearResult: setup.uniqueGearResult });
+      const limit = resolveActiveMinionCount({ game: build.game, minionBase, playerDb: resolved.skillDb,
+        minionDb: resolved.groupMinionDb, gemInst: { ...inst, count: undefined }, effLevel: resolved.activeLevel });
+      parent.count = inst.count === 0 ? 0 : 1;
+      const child: Action = { ...parent, parent: activationKey(parent), display: false, executor: 'minion',
+        branch: 'summon', count: inst.count ?? limit, limit, temporary: true, canGenerate: false,
+        cadence: { kind: 'proxy', useHz: minionBase.attacksPerSecond } };
+      actions.push(child);
+      edges.push({ from: activationKey(parent), to: activationKey(child), kind: 'summons', accepted: true });
+    }
+    if (build.game === 'poe1') {
+      const hasClock = group.gems.some(g => g.enabled &&
+        /(?:spellslinger|castoncriticalstrike|castwhilechannelling)/.test(g.gemId));
+      const hasPayload = entries.some(({ def }) => def.id !== 'poe1_spellslinger' && Boolean(def.modFlags & ModFlag.Spell));
+      for (const [i, { def }] of entries.entries()) {
+        const action = members[i]!;
+        const source = { group: { ...group, mainActiveSkillIndex: i + 1 }, action, def };
+        if (def.modFlags & ModFlag.Attack) attacks.push(source);
+        else if (hasClock && valid) {
+          if (!hasPayload && def.id === 'poe1_spellslinger') action.reason = 'invalid_payload';
+          clockTargets.push(source);
+        }
+      }
+    }
+    if (!valid) continue;
+    for (const [i, target] of entries.entries()) {
+      const { def, supportInstanceId } = target;
+      const data = def.skillData;
+      if (!supportInstanceId || !data?.fromSupport || data.livingBolt || data.doomBlastOnCurseRemoved ||
+          data.frogOnCursedGround) continue;
+      const action = members[i]!;
+      const groupForTarget = { ...group, mainActiveSkillIndex: i + 1 };
+      const resolved = resolveActiveSkill({ build, mainGroup: groupForTarget, baseBuses: buses, _defence: defence.defence,
+        squireBridgedSupports: bridge, uniqueGearResult: setup.uniqueGearResult });
+      const db = resolved.skillDb;
+      const recovery = Math.max(0.01, (1 + db.sum('INC', 'CooldownRecovery', def.modFlags, def.keywordFlags) / 100) *
+        db.more('CooldownRecovery', def.modFlags, def.keywordFlags));
+      const cooldown = Number(def.cooldown ?? data.cooldown ?? 0);
+      action.linked = true;
+      action.cadence = { kind: 'trigger', triggerHz: 0,
+        capHz: cooldown > 0 ? 1 / roundPoe2Cooldown(cooldown / recovery) : undefined };
+      action.hitInterval = Number(data.hitTimeOverride ?? 0);
+      action.hitsPerUse = def.skillTypes?.includes('Hit') ? 1 : 0;
+      action.critProbability = (def.baseCritChance ?? 0) / 100;
+      const raw = build.config.rawInputs;
+      const condition = data.requiresEnemyCondition;
+      if (condition && !resolved.groupEnemyDb.getEvalContext().conditions[String(condition)] &&
+          !raw?.[`conditionEnemy${condition}`] && !Reflect.get(build.config, 'enemy' + condition)) action.reason = 'condition';
+      if (data.requiresFullMana && Number(raw?.currentManaPercentage ?? 100) < 100) action.reason = 'full_mana';
+      for (const [j, candidate] of entries.entries()) {
+        if (i === j || candidate.supportInstanceId === supportInstanceId ||
+            !candidate.supportedBy?.includes(supportInstanceId) ||
+            (def.supportContext === 'attack' && !(candidate.def.modFlags & ModFlag.Attack)) ||
+            (def.supportContext === 'spell' && !(candidate.def.modFlags & ModFlag.Spell))) continue;
+        const producer = members[j]!;
+        const accepted = Boolean(data.allowTriggered || !(meta?.isMetaGroup || candidate.def.skillData?.fromSupport ||
+          candidate.def.skillTypes?.includes('Triggered')));
+        const from = activationKey(producer);
+        edges.push({ from, to: activationKey(action), kind: 'triggers', accepted,
+          reason: accepted ? undefined : 'invalid_payload', syncCrit: Boolean(data.triggerOnCrit),
+          event: data.triggerOnUse ? 'uses' : data.triggerOnCrit ? 'crits' : 'hits',
+          chance: Number(data.triggerChancePct ?? 100) / 100 });
+        if (accepted && !candidate.def.skillData?.fromSupport) evaluate({ ...group, mainActiveSkillIndex: j + 1 }, from);
+      }
+    }
+  }
+  if (clockTargets.length) {
+    const weapons = getActiveWeapons(build);
+    const wand = [weapons.main, weapons.off].some(item => item &&
+      resolveItemEffectiveStats(item, 'poe1').weaponStats?.weaponType === 'Wand');
+    for (const { group, action, def } of clockTargets) {
+      const resolved = resolveActiveSkill({ build, mainGroup: group, baseBuses: buses, _defence: defence.defence,
+        squireBridgedSupports: bridge, uniqueGearResult: setup.uniqueGearResult });
+      linkAttackClock(group, action, def, resolved.skillDb, resolved.compatibleSupportNames, attacks, wand, edges, evaluate);
+    }
+  }
+  for (const action of actions) {
+    const result = results.get(activationKey(action));
+    if (!result) continue;
+    const rates = result.triggerSourceRates;
+    const uses = rates?.useRate ?? result.offence.speed;
+    const hits = rates?.hitRate ?? result.attackHitRate ?? 0;
+    if (action.cadence.kind !== 'trigger') action.cadence.useHz = uses;
+    if (build.game === 'poe1' && result.attackUseRate === 0) action.canGenerate = false;
+    const source = energyEvents.get(activationKey(action));
+    action.events = { uses, hits, crits: hits * (rates?.critChance ?? result.offence.critChance) / 100,
+      shocks: hits * (source?.shockChance ?? 0) / 100, freezes: source?.freezeRate ?? 0,
+      ignites: hits * (source?.igniteChance ?? 0) / 100 };
+  }
+  for (const row of defence.defence.spiritReservations ?? []) {
+    const action = actions.find(a => a.instance === row.instanceId && a.groupId === row.groupId);
+    const owner = action ? activationKey(action) : JSON.stringify([row.groupId, row.instanceId]);
+    const { exactSpirit, convertedLifePct } = row as typeof row & { exactSpirit?: number; convertedLifePct?: number };
+    reservations.push({ owner, resource: 'spirit', units: row.count, free: row.freeCount ?? 0,
+      requested: exactSpirit ?? row.reserved, blocks: false });
+    if (convertedLifePct) reservations.push({ owner, resource: 'life', units: row.count,
+      free: row.freeCount ?? 0, requested: defence.defence.life * convertedLifePct / 100, blocks: false });
+  }
+  const generic = setup.db.sum('INC', 'ReservationEfficiency');
+  for (const row of [...setup.auraEval.manaReservations, ...setup.auraEval.lifeReservations]) {
+    if (!row.sourceId) continue;
+    const action = actions.find(a => a.sourceId === row.sourceId);
+    const pool = row.pool === 'Life' ? defence.defence.life : defence.defence.mana;
+    const efficiency = Math.max(-90, generic + setup.db.sum('INC', row.pool + 'ReservationEfficiency'));
+    const amounts = computeReservationAmounts(row.basePct, row.baseFlat, row.multiplier,
+      efficiency + row.localEfficiencyPct, 0, row.reservationIncPct);
+    reservations.push({ owner: action ? activationKey(action) : row.sourceId,
+      resource: row.pool === 'Life' ? 'life' : 'mana', units: 1, free: Number(row.zeroedByBlessing),
+      requested: row.zeroedByBlessing ? 0 : amounts.effectiveFlat + amounts.effectivePct * pool / 100, blocks: false });
+  }
+  const { spirit, mana, life } = defence.defence;
+  return solveTriggerActivation({ game: build.game, activeSet: build.activeWeaponSet, defaultSet,
+    actions, edges, reservations: settleReservations(reservations, { spirit: spirit ?? 0, mana, life }),
+    presence: setup.allyPresence, companionLife });
+}
+
+function collectEnergySources(build: Build, mainGroup: Build['skills'][number], metaDef: GemDefinition,
+  baseBuses: ActorModBuses, _defence: CalcDefenceOutput, squireBridgedSupports: GemInstance[],
+  uniqueGearResult: SpecialUniqueGearResult | undefined,
+  evaluate: (group: Build['skills'][number], key: string) => ReturnType<typeof computeGroupOffence>) {
+  const energySources: Poe2EnergySource[] = [];
+  const spellslinger = isSpellslingerMeta(metaDef);
+  const energyPerPowerOnCrit = Number(metaDef?.skillData?.energyPerPowerOnCrit ?? 0);
+  let spellEnergySource: { name: string; key: string; energyPerSecond: number } | undefined;
+  if (metaDef && (spellslinger || ['energyPerPowerOnCrit', 'energyPerPowerOnShock',
+      'energyPerPowerOnMeleeHit'].some(key => metaDef.skillData?.[key] !== undefined))) {
+    for (const { def, group, inst, grant } of poe2EnergySourceCandidates(build, mainGroup, spellslinger, baseBuses.playerDb)) {
+      const key = activationKey(candidateIdentity(build, group, { def, inst, grant }));
+      const source = evaluate(group, key);
+      const useRate = source.triggerSourceRates?.useRate ?? source.offence.speed;
+      if (source.offence.triggerRate !== undefined || !(useRate > 0)) continue;
+      if (spellslinger) {
+        // MetaSpellslingerPlayer grants 20 centienergy per 10ms of base spell cast time.
+        const energyPerSecond = 20 * (def.castTime ?? 0) * useRate;
+        if (energyPerSecond > (spellEnergySource?.energyPerSecond ?? 0) ||
+            (energyPerSecond > 0 && energyPerSecond === spellEnergySource?.energyPerSecond && key < spellEnergySource.key)) {
+          spellEnergySource = { key, name: def.name.en, energyPerSecond };
+        }
+        continue;
+      }
+      if (!source.triggerSourceRates) continue;
+      const sourceDb = resolveActiveSkill({ baseBuses, build, mainGroup: group,
+        squireBridgedSupports, uniqueGearResult, _defence }).skillDb;
+      const energySource = estimatePoe2EnergySource({
+        def, offence: source.offence, db: sourceDb,
+        enemyDb: baseBuses.enemyDb,
+        enemyLevel: build.config.enemyLevel,
+        ailmentThreshold: typeof build.config.rawInputs?.enemyAilmentThreshold === 'number'
+          ? build.config.rawInputs.enemyAilmentThreshold : undefined,
+        attackHitRate: source.attackHitRate,
+        rates: source.triggerSourceRates,
+      });
+      if (energyPerPowerOnCrit > 0 && source.criticalHitSource) {
+        // CalcTriggers.lua scales base Energy with unmitigated crit damage,
+        // capped at Monster Power before Energy generation modifiers apply.
+        const { damage, hitRate } = source.criticalHitSource;
+        energySource.hitRate = hitRate; // The effective crit chance already includes accuracy.
+        energySource.energyMultiplier = Math.min(1 / energyPerPowerOnCrit, damage / (energySource.ailmentThreshold ?? 1)) *
+          sourceDb.more('EnergyGeneratedFromSkill', def.modFlags | ModFlag.Hit, def.keywordFlags);
+      }
+      energySources.push({ ...energySource, key });
+    }
+  }
+
+  return { energySources, spellEnergySource };
+}
+
+function applySpellslinger(metaDef: GemDefinition, poe2MetaResolution: Poe2MetaGemResolution | null,
+  baseBuses: ActorModBuses, spellEnergySource?: ReturnType<typeof collectEnergySources>['spellEnergySource']) {
+  if (poe2MetaResolution?.metaGem && poe2MetaResolution.energy) {
+    const invocation = poe2MetaResolution.metaGem;
+    const costs = spellslingerPayloadCosts(poe2MetaResolution);
+    const energyCost = costs.reduce((total, cost) => total + cost, 0);
+    const capacity = poe2MetaResolution.energy.capacity ?? 0;
+    if (!spellEnergySource || energyCost <= 0 || capacity < energyCost) {
+      poe2MetaResolution.estimatedTriggerRate = 0;
+      poe2MetaResolution.energy = {
+        ...poe2MetaResolution.energy,
+        triggered: false, triggerRate: 0, energyPerSecond: 0,
+        triggerInfoMessage: !spellEnergySource ? 'No Spellslinger Triggering Skill Found' :
+          capacity < energyCost ? 'Spellslinger cannot store enough Energy to trigger its socketed skills' :
+            'Spellslinger has no socketed skills that use Energy',
+      };
+    } else {
+      const energyDb = baseBuses.playerDb.clone();
+      for (const { inst, def } of [{ inst: invocation, def: metaDef }, ...(poe2MetaResolution.routedSupports ?? [])]) {
+        const mods = resolveGemLevelEntry(def, inst.level)?.compiledMods ?? def.compiledMods ?? [];
+        for (const mod of [...mods, ...(def.qualityCompiledMods ?? []).map(mod => ({
+          ...mod, value: typeof mod.value === 'number' ? mod.value * inst.quality : mod.value,
+        }))]) {
+          if (!['EnergyGenerated', 'EnergyRefundChance', 'EnergyConsumeHalfChance', 'CooldownRecovery'].includes(mod.name)) continue;
+          energyDb.addMod({ ...mod, flags: mod.flags ?? 0, keywordFlags: mod.keywordFlags ?? 0, source: def.name.en });
+        }
+      }
+      const scale = (name: string) => Math.max(0, 1 + energyDb.sum('INC', name) / 100) * energyDb.more(name);
+      const outcomes = poe2EnergyRefundOutcomes(costs, energyDb.sum('BASE', 'EnergyRefundChance') / 100,
+        energyDb.sum('BASE', 'EnergyConsumeHalfChance') / 100);
+      const averageCost = [...outcomes].reduce((total, [refund, chance]) =>
+        total + Math.max(1, energyCost - refund) * chance, 0);
+      const energyPerSecond = spellEnergySource.energyPerSecond * scale('EnergyGenerated');
+      const cooldown = roundPoe2Cooldown((metaDef.cooldown ?? 0.2) / scale('CooldownRecovery'));
+      const triggerRateCap = Math.floor(capacity / averageCost) / cooldown;
+      const triggerRate = Math.min(energyPerSecond / averageCost, triggerRateCap);
+      poe2MetaResolution.estimatedTriggerRate = triggerRate;
+      poe2MetaResolution.energy = {
+        ...poe2MetaResolution.energy,
+        triggered: triggerRate > 0, triggerRate, maxEnergy: energyCost, energyCostTotal: energyCost,
+        energyPerSecond, expectedCost: averageCost, sourceKey: spellEnergySource.key, triggerRateCap, triggerSource: spellEnergySource.name,
+        triggerInfoMessage: triggerRate > 0 ? undefined : 'Spellslinger gains no Energy',
+      };
+    }
+  }
+}
+
 export function computeGroupOffence(
   build: Build,
   baseBuses: ActorModBuses,
@@ -451,7 +751,7 @@ export function computeGroupOffence(
   evaluatingRelicTrigger = false,
   decaySummary?: Poe2DecaySummary,
   options?: { preferMinionActor?: boolean },
-): { offence: CalcOffenceOutput; activeCount: number; groupStackingDps?: number; fullDpsComponents?: FullDpsGroupComponents; attackHitRate?: number; attackUseRate?: number; attackCritRate?: number; bellTriggerRate?: number; triggerSourceRates?: Poe2TriggerSourceRates; curseTiming?: CurseTiming; criticalHitSource?: { damage: number; hitRate: number } } {
+): { offence: CalcOffenceOutput; activeCount: number; groupStackingDps?: number; fullDpsComponents?: FullDpsGroupComponents; minionComponents?: FullDpsGroupComponents; attackHitRate?: number; attackUseRate?: number; attackCritRate?: number; bellTriggerRate?: number; triggerSourceRates?: Poe2TriggerSourceRates; curseTiming?: CurseTiming; criticalHitSource?: { damage: number; hitRate: number } } {
   const emptyRanges: Record<DamageType, DamageRange> = {
     Physical: { min: 0, max: 0, average: 0 },
     Lightning: { min: 0, max: 0, average: 0 },
@@ -493,51 +793,22 @@ export function computeGroupOffence(
     mainGroup = { ...mainGroup, gems: mainGroup.gems.map(gem =>
       gem === hailstorm ? { ...gem, gemId: 'poe2_apocalypsecoldplayer' } : gem) };
   }
-  const energySources: Poe2EnergySource[] = [];
+  const activation = groupActivation(baseBuses.activation, mainGroup.id, mainGroup.mainActiveSkillIndex);
+  const cadence = activation?.cadence;
+  const solvedEnergy = cadence?.kind === 'trigger' && cadence.energy ? {
+    triggered: cadence.triggerHz > 0, triggerRate: cadence.triggerHz, triggerRateCap: cadence.capHz ?? Infinity,
+    energyCostTotal: cadence.energy.cost, capacity: cadence.energy.capacity, maxEnergy: cadence.energy.cost,
+    energyPerSecond: cadence.energy.perSec, triggerSource: cadence.energy.sourceLabel,
+    triggerInfoMessage: cadence.energy.message,
+  } : undefined;
   const metaDef = build.game === 'poe2' && !options?.preferMinionActor
     ? mainGroup.gems.map(inst => inst.enabled ? getGemById('poe2', inst.gemId) : undefined).find(isPoe2MetaGemDefinition)
     : undefined;
-  const spellslinger = isSpellslingerMeta(metaDef);
   const energyPerPowerOnCrit = Number(metaDef?.skillData?.energyPerPowerOnCrit ?? 0);
-  let spellEnergySource: { name: string; energyPerSecond: number } | undefined;
-  if (metaDef && (spellslinger || ['energyPerPowerOnCrit', 'energyPerPowerOnShock',
-      'energyPerPowerOnMeleeHit'].some(key => metaDef.skillData?.[key] !== undefined))) {
-    for (const { def, group } of poe2EnergySourceCandidates(build, mainGroup, spellslinger, baseBuses.playerDb)) {
-      const source = computeGroupOffence(build, baseBuses, _defence, group, uniqueGearResult,
-        activePowerCharges, squireBridgedSupports, preUniqueRes, postUniqueRes, expandPoe2LocalRunes);
-      const useRate = source.triggerSourceRates?.useRate ?? source.offence.speed;
-      if (source.offence.triggerRate !== undefined || !(useRate > 0)) continue;
-      if (spellslinger) {
-        // MetaSpellslingerPlayer grants 20 centienergy per 10ms of base spell cast time.
-        const energyPerSecond = 20 * (def.castTime ?? 0) * useRate;
-        if (energyPerSecond > (spellEnergySource?.energyPerSecond ?? 0)) {
-          spellEnergySource = { name: def.name.en, energyPerSecond };
-        }
-        continue;
-      }
-      if (!source.triggerSourceRates) continue;
-      const sourceDb = resolveActiveSkill({ baseBuses, build, mainGroup: group,
-        squireBridgedSupports, uniqueGearResult, _defence }).skillDb;
-      const energySource = estimatePoe2EnergySource({
-        def, offence: source.offence, db: sourceDb,
-        enemyDb: baseBuses.enemyDb,
-        enemyLevel: build.config.enemyLevel,
-        ailmentThreshold: typeof build.config.rawInputs?.enemyAilmentThreshold === 'number'
-          ? build.config.rawInputs.enemyAilmentThreshold : undefined,
-        attackHitRate: source.attackHitRate,
-        rates: source.triggerSourceRates,
-      });
-      if (energyPerPowerOnCrit > 0 && source.criticalHitSource) {
-        // CalcTriggers.lua scales base Energy with unmitigated crit damage,
-        // capped at Monster Power before Energy generation modifiers apply.
-        const { damage, hitRate } = source.criticalHitSource;
-        energySource.hitRate = hitRate; // The effective crit chance already includes accuracy.
-        energySource.energyMultiplier = Math.min(1 / energyPerPowerOnCrit, damage / (energySource.ailmentThreshold ?? 1)) *
-          sourceDb.more('EnergyGeneratedFromSkill', def.modFlags | ModFlag.Hit, def.keywordFlags);
-      }
-      energySources.push(energySource);
-    }
-  }
+  const sources = metaDef && !solvedEnergy ? collectEnergySources(build, mainGroup, metaDef, baseBuses,
+    _defence, squireBridgedSupports, uniqueGearResult, group => computeGroupOffence(build, baseBuses,
+      _defence, group, uniqueGearResult, activePowerCharges, squireBridgedSupports,
+      preUniqueRes, postUniqueRes, expandPoe2LocalRunes)) : undefined;
 
   let {
     activeCount, activeDef, activeLevel, resolvedPartStats,
@@ -546,7 +817,7 @@ export function computeGroupOffence(
     activeCandidates, socketedRules, consumeMatchingSocketBonus, poe1SupportCostMultiplier,
     supportCandidates, supportEffectiveLevels, triggerAttackDef, poe2MetaResolution,
     appliedItemSupports,
-  } = resolveActiveSkill({ baseBuses, build, mainGroup, squireBridgedSupports, uniqueGearResult, _defence, energySources });
+  } = resolveActiveSkill({ baseBuses, build, mainGroup, squireBridgedSupports, uniqueGearResult, _defence, energySources: sources?.energySources, solvedEnergy });
 
   if (!activeDef) {
     return {
@@ -571,48 +842,19 @@ export function computeGroupOffence(
       },
     };
   }
-  if (metaDef && spellslinger && poe2MetaResolution?.metaGem && poe2MetaResolution.energy) {
-    const invocation = poe2MetaResolution.metaGem;
-    const costs = spellslingerPayloadCosts(poe2MetaResolution);
-    const energyCost = costs.reduce((total, cost) => total + cost, 0);
-    const capacity = poe2MetaResolution.energy.capacity ?? 0;
-    if (!spellEnergySource || energyCost <= 0 || capacity < energyCost) {
-      poe2MetaResolution.estimatedTriggerRate = 0;
-      poe2MetaResolution.energy = {
-        ...poe2MetaResolution.energy,
-        triggered: false, triggerRate: 0, energyPerSecond: 0,
-        triggerInfoMessage: !spellEnergySource ? 'No Spellslinger Triggering Skill Found' :
-          capacity < energyCost ? 'Spellslinger cannot store enough Energy to trigger its socketed skills' :
-            'Spellslinger has no socketed skills that use Energy',
-      };
-    } else {
-      const energyDb = baseBuses.playerDb.clone();
-      for (const { inst, def } of [{ inst: invocation, def: metaDef }, ...(poe2MetaResolution.routedSupports ?? [])]) {
-        const mods = resolveGemLevelEntry(def, inst.level)?.compiledMods ?? def.compiledMods ?? [];
-        for (const mod of [...mods, ...(def.qualityCompiledMods ?? []).map(mod => ({
-          ...mod, value: typeof mod.value === 'number' ? mod.value * inst.quality : mod.value,
-        }))]) {
-          if (!['EnergyGenerated', 'EnergyRefundChance', 'EnergyConsumeHalfChance', 'CooldownRecovery'].includes(mod.name)) continue;
-          energyDb.addMod({ ...mod, flags: mod.flags ?? 0, keywordFlags: mod.keywordFlags ?? 0, source: def.name.en });
-        }
-      }
-      const scale = (name: string) => Math.max(0, 1 + energyDb.sum('INC', name) / 100) * energyDb.more(name);
-      const outcomes = poe2EnergyRefundOutcomes(costs, energyDb.sum('BASE', 'EnergyRefundChance') / 100,
-        energyDb.sum('BASE', 'EnergyConsumeHalfChance') / 100);
-      const averageCost = [...outcomes].reduce((total, [refund, chance]) =>
-        total + Math.max(1, energyCost - refund) * chance, 0);
-      const energyPerSecond = spellEnergySource.energyPerSecond * scale('EnergyGenerated');
-      const cooldown = roundPoe2Cooldown((metaDef.cooldown ?? 0.2) / scale('CooldownRecovery'));
-      const triggerRateCap = Math.floor(capacity / averageCost) / cooldown;
-      const triggerRate = Math.min(energyPerSecond / averageCost, triggerRateCap);
-      poe2MetaResolution.estimatedTriggerRate = triggerRate;
-      poe2MetaResolution.energy = {
-        ...poe2MetaResolution.energy,
-        triggered: triggerRate > 0, triggerRate, maxEnergy: energyCost, energyCostTotal: energyCost,
-        energyPerSecond, triggerRateCap, triggerSource: spellEnergySource.name,
-        triggerInfoMessage: triggerRate > 0 ? undefined : 'Spellslinger gains no Energy',
-      };
-    }
+  // A support-granted Discharge with no consumption event is a hit
+  // preview. With explicit consumption flags only the chosen elements apply.
+  if (activeDef.id === 'poe2_triggeredelementaldischargeplayer' &&
+      !['Ignite', 'Freeze', 'Shock'].some(ailment => build.config.rawInputs?.['condition' + ailment + 'Consumed'] !== undefined) &&
+      !activation?.usable) {
+    for (const ailment of ['Ignite', 'Freeze', 'Shock']) skillDb.setCondition(ailment + 'Consumed', true);
+  }
+  if (build.game === 'poe2' && effectiveSkillTypeSet.has('storm')) {
+    skillDb.setCondition('EnemyInYourStorm', true);
+    groupEnemyDb.setCondition('EnemyInYourStorm', true);
+  }
+  if (!solvedEnergy && metaDef && isSpellslingerMeta(metaDef)) {
+    applySpellslinger(metaDef, poe2MetaResolution, baseBuses, sources?.spellEnergySource);
   }
   // SupportMetaCastOnCritPlayer applies to the triggered spell only.
   if (energyPerPowerOnCrit > 0 && poe2MetaResolution?.energy && activeDef !== metaDef) {
@@ -855,17 +1097,16 @@ export function computeGroupOffence(
         groupMinionDb.setMultiplier('VirulenceStack', Math.max(0, Math.min(maxStacks, raw.heraldOfAgonyVirulenceStack)));
       }
     }
-    // A granted army starts with free units. A synthetic one-unit Spirit cost would
-    // hide the grant's default count even when the build reserves no Spirit.
+    const summonedKey = activation && baseBuses.activation?.summons[activation.key];
+    const actor = summonedKey ? baseBuses.activation?.byKey[summonedKey] : activation;
+    const charge = actor?.reservationKeys.map(key => baseBuses.activation?.reservations[key])
+      .find(row => row?.resource === 'spirit');
+    // Free units and paid units both belong to the same reserved army.
     const granted = build.game === 'poe2' && (chosenActiveInst?.fromItem ||
       (mainGroup.source?.startsWith('Item:') && !findGrantedMetaGem(mainGroup)) ||
       activeDef.skillData?.requiresItemSource);
-    const unitSpirit = granted || chosenActiveInst?.noReservation ? 0 :
-      chosenActiveInst?.spiritReservationOverride ?? activeDef.spiritReservation ?? 0;
-    const totalGroupSpirit =
-      unitSpirit > 0
-        ? unitSpirit * Math.max(1, chosenActiveInst?.count ?? 1)
-        : undefined;
+    const reservedCount = charge && activeDef.skillTypes?.includes('MultipleReservation') &&
+      !activeDef.skillTypes.includes('Duration') ? charge.units : undefined;
     if (build.game === 'poe1') {
       const unholyMight = skillDb.flag('MinionUnholyMight') || groupMinionDb.flag('UnholyMight') ||
         groupMinionDb.flag('Condition:UnholyMight') || Boolean(build.config.rawInputs?.minionBuffUnholyMight);
@@ -914,6 +1155,8 @@ export function computeGroupOffence(
       build.config.rawInputs?.conditionMinionInPresence ?? build.config.rawInputs?.conditionAllyInPresence;
     const minionInput: Parameters<typeof computeMinionGroupOffence>[0] = {
       game: build.game,
+      activation: actor,
+      explicitCount: summonedKey ? actor?.count : reservedCount,
       minionBase: resolvedMinionBase,
       minionDb: groupMinionDb,
       enemyDb: groupEnemyDb,
@@ -954,7 +1197,7 @@ export function computeGroupOffence(
         const slot = getWeaponSlotsForSet(build.activeWeaponSet).main;
         return resolveItemEffectiveStats(expandPoe2LocalRunes ? expandPoe2LocalRunes(slot, weapon) : weapon, build.game).weaponStats;
       })(),
-      spiritReserved: totalGroupSpirit,
+      spiritReserved: reservedCount !== undefined ? charge?.requested : undefined,
       skillData: selectedMinion ? { ...activeSkillData,
         minionCooldown: selectedMinion.cooldown ?? 0,
         minionDpsMultiplier: selectedMinion.dpsMultiplier ?? 1,
@@ -973,8 +1216,8 @@ export function computeGroupOffence(
     minionRes = computeMinionGroupOffence(minionInput);
     if (hybrid && !isMinion) {
       const { perMinion, total, activeCount } = minionRes;
-      const maxCount = resolveActiveMinionCount({
-        ...minionInput,
+      const maxCount = actor?.limit ?? resolveActiveMinionCount({
+        ...minionInput, explicitCount: undefined,
         gemInst: minionInput.gemInst ? { ...minionInput.gemInst, count: undefined } : undefined,
       });
       hybridMinionOffence = {
@@ -1082,22 +1325,7 @@ export function computeGroupOffence(
     }
     return {
       activeCount: minionRes.activeCount,
-      fullDpsComponents: {
-        hitDps: minionRes.total.hitDps,
-        impaleDps: minionRes.total.impaleDps,
-        poisonDps: minionRes.total.poisonDps,
-        spellDotDps: minionRes.total.skillDotDps,
-        dotCanStack: true,
-        causticGroundDps: 0,
-        burningGroundDps: 0,
-        mirageAndWispsDps: 0,
-        mirageAndWispsPoisonDps: 0,
-        igniteDps: minionRes.total.igniteDps,
-        bleedDps: minionRes.total.bleedDps,
-        cullMult: minionRes.cullMultiplier,
-        reservationDpsMult: 1,
-        alreadyCountScaled: true,
-      },
+      fullDpsComponents: minionComponents(minionRes),
       offence,
       ...(build.game === 'poe2' && playerCastRate !== undefined && !effectiveSkillTypeSet.has('hasreservation')
         ? { triggerSourceRates: { hitRate: 0, useRate: playerCastRate, critChance: 0 } } : {}),
@@ -3212,6 +3440,14 @@ export function computeGroupOffence(
     speedExact = 0;
     triggerRate = 0;
   }
+  const externalPreview = build.game === 'poe2' && !triggerRate &&
+    ((externalItemTriggers.has(activeDef.id) && activation?.reason !== 'wrong_set') || activeDef.id === 'poe2_triggeredexplosivetransmutationexplosionplayer' ||
+      (activeDef.id === 'poe2_triggeredelementaldischargeplayer' && !speedExact));
+  if (externalPreview) {
+    speedExact = 0;
+    triggerRate = 0;
+    speedBreakdownMeta.zeroSpeedReason = 'no_source';
+  }
   // Minion actors have already returned above. Proxies still use the player's damage stats.
   const selfDamageBlocked = build.game === 'poe1' && skillDb.flag('DealNoDamageYourself') &&
     !isTrapSkill && !isMineSkill && !effectiveSkillTypeSet.has('totem') && !(kwFlags & KeywordFlag.Totem);
@@ -3292,7 +3528,10 @@ export function computeGroupOffence(
   if (eaBarrageProjToCancel > 1) dpsMult /= eaBarrageProjToCancel;
   // Keep cycle frequency exact. MORE buckets would round 1/3 to 0.33.
   hitRateForDps *= strikesPerUse * repeatRate;
-  if (cannotUseSkill) {
+  if (activeDef.id === 'poe2_stormcaster' && hasDirectDamage) {
+    hitRateForDps *= 1 + Math.max(0, skillDb.sum('BASE', 'ActiveStormLimit'));
+  }
+  if (cannotUseSkill || externalPreview) {
     hitRateForDps = 0;
     dpsMult = 0;
   }
@@ -3632,7 +3871,7 @@ export function computeGroupOffence(
   } as Parameters<typeof computeAuthenticAilmentAndSkillDots>[0]);
 
   const DOT_DPS_CAP = 35_791_394; // floor((2^31 - 1) / 60), shared by both games
-  const dealNoDot = (build.game === 'poe2' && skillDb.flag('DealNoDoT', flags, kwFlags)) || cannotUseSkill;
+  const dealNoDot = externalPreview || (build.game === 'poe2' && skillDb.flag('DealNoDoT', flags, kwFlags)) || cannotUseSkill;
   const capPoe1Dot = (v: number) => dealNoDot ? 0 : Math.min(DOT_DPS_CAP, v);
   const igniteDps = capPoe1Dot(dotResult.ignite.totalDps);
   const bleedDps = capPoe1Dot(dotResult.bleed.totalDps);
@@ -3732,7 +3971,11 @@ export function computeGroupOffence(
   const poisonWithoutHitPoe2 = isFakeHitPoe2 && isAttack && poisonDps > 0 &&
     (effectiveSkillTypeSet.has('createsgascloud') || activeSkillData?.poisonsWithoutHit ||
       activeSkillData?.poisonDurationIsSkillDuration);
-  const showAverage =
+  const continuousThrow = build.game === 'poe1' && (isTrapSkill || isMineSkill) &&
+    baseSkillCooldown <= 0 && !activeSkillData?.trapCooldown;
+  const showAverage = (externalPreview && (Boolean(activeSkillData?.showAverage) ||
+    activeDef.id === 'poe2_triggeredexplosivetransmutationexplosionplayer' ||
+    activeDef.id === 'poe2_triggeredelementaldischargeplayer')) || !continuousThrow &&
     activeDef.id !== 'poe2_infernalstep' &&
     !hollowFormChannel && !sustainedFocus && !sustainedResonance &&
     !pureNonHitDotPoe2 && !poisonWithoutHitPoe2 &&
@@ -4113,7 +4356,8 @@ export function computeGroupOffence(
     : undefined;
 
   return {
-    activeCount,
+    activeCount: hybrid && activation ? activation.count : activeCount,
+    ...(minionRes && hybridMinionOffence ? { minionComponents: minionComponents(minionRes) } : {}),
     fullDpsComponents: {
       hitDps: effectiveHitDps,
       impaleDps,

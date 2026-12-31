@@ -24,6 +24,7 @@ import {
   resolveCharacterDefaultEnemyConfig,
   getClassesForGame,
   getGemsForGame,
+  getGemById,
   getLocaleOverlay,
   getTimelessJewelData,
   getTreeForGame,
@@ -35,6 +36,7 @@ import {
 import { normalizeStatLineToPoe2En, poe2PassiveStatSignature, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
 import { buildItemViaCanonicalPipeline } from '../canonicalItemBuilder.js';
 import { POE2_LIMB_INVENTORY_TO_SLOT, isImportedDamageSkill, isUnmappedPoe2Equipment, resolveSquireInventorySlot } from '../characterImporter.js';
+import { poe2ItemEffect } from './itemSkillEffects.js';
 import { parseCatalystQualityProperty } from '../itemParser.js';
 import { RemoteBuildFetchError } from '../pobCode.js';
 import {
@@ -1357,6 +1359,12 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       }
     }
 
+    if (!itemGrantedSkills.some(grant => grant.name === 'Elemental Discharge') &&
+        [...fracturedMods, ...explicitMods].some(line => /Trigger Elemental Discharge when you Consume Ignite/i.test(line)) &&
+        ![...implicitMods, ...explicitMods].some(line => /Grants Skill: .*Elemental Discharge/i.test(line))) {
+      itemGrantedSkills.push({ name: 'Elemental Discharge', level: 20 });
+    }
+
     const doubleCorrupted =
       isWeGameTruthyFlag(rawEq.doubleCorrupted) ||
       isWeGameTruthyFlag(rawEq.twiceCorrupted) ||
@@ -1732,7 +1740,8 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     const item = items[equipped[slot]!];
     if (!item) continue;
     for (const grant of item.grantedSkills ?? []) {
-      const def = matchGem(grant.name, 'active');
+      const effect = poe2ItemEffect(grant.skillId ?? grant.name);
+      const def = (effect && getGemById(game, effect.gemId)) ?? matchGem(grant.name, 'active');
       if (def?.category !== 'active') continue;
       const grants = grantsByGemId.get(def.id) ?? [];
       if (grants.some(grant => grant.slot === slot)) continue;
@@ -1785,6 +1794,12 @@ export function parseWeGamePoe2BuildWithDiagnostics(
         const skillMinion = lookupPoe2SpectreId(mComp[1]);
         return { activeDef, ...(skillMinion ? { skillMinion } : {}), nameSpec: title };
       }
+    }
+    // A bare row represents equipment when an equipped grant matches.
+    // Socketed support rows continue through the normal gem lookup.
+    if (!rawSk.inventoryId) {
+      const effect = poe2ItemEffect(cleanWeGameMarkup(rawSk.baseType || rawSk.typeLine));
+      if (effect && grantsByGemId.has(effect.gemId)) return { activeDef: getGemById(game, effect.gemId) };
     }
     const matched = matchGem(rawSk.baseType || rawSk.typeLine, rawSk.support === true ? 'support' : 'active');
     if (
@@ -2191,6 +2206,8 @@ export function parseWeGamePoe2BuildWithDiagnostics(
           ...gem,
           instanceId: `wg_g_${groupIdx}_${index}`,
           level: grant && index === 0 ? grant.level : gem.level,
+          ...(grant && index === 0 && activeDef.uniqueTriggered
+            ? { skillIdAttr: activeDef.grantedEffectId, nameSpec: activeDef.name.en } : {}),
         })),
       });
     }

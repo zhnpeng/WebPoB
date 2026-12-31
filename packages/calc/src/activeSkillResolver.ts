@@ -1,4 +1,4 @@
-import { grantDefinition, grantSourceId, orderedActiveEffects, subtractInjectedEnemyMods } from './grantedEffects.js';
+import { identifyGrantLine, grantDefinition, grantSourceId, orderedActiveEffects, subtractInjectedEnemyMods } from './grantedEffects.js';
 import { scaleParsedMods } from './equipmentAndFlasks.js';
 import { applyPoisonPart, itemPustule, poisonSecondary } from './poe2/poe2Sync2779Mechanics.js';
 import type { Mod, SkillGroup } from '@webpob/core';
@@ -133,6 +133,7 @@ export interface ActiveSkillResolutionInput {
    * main skill without triggering Aura -> Default Attack fallback.
    */
   targetActiveInstanceId?: string;
+  solvedEnergy?: import('./poe2/poe2MetaTriggers.js').Poe2EnergyResult;
   energySources?: import('./poe2/poe2MetaTriggers.js').Poe2EnergySource[];
 }
 type ActiveCandidate = GroupActiveSkill & { fromVaalGem?: boolean };
@@ -699,7 +700,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       targetActiveInstanceId: input.targetActiveInstanceId,
       resolveLevel: (def, inst) => inst.level + resolveGemBonuses(def, baseBuses.playerDb, socketedRules).levelBonus,
       energyContext: build.game === 'poe2' ? {
-        db: baseBuses.playerDb, sources: input.energySources,
+        db: baseBuses.playerDb, sources: input.energySources, solvedEnergy: input.solvedEnergy,
         movementSpeedMod: Math.max(0, baseBuses.playerDb.calcStat('MovementSpeed').total / 100),
         actionSpeedMod: calcActionSpeedMod(baseBuses.playerDb, build.game, 0, 0),
       } : undefined,
@@ -1929,7 +1930,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     const activeCmods = (
       (hasPartOverride || activeDef.id === 'poe2_radiance') && resolvedPartStats.compiledMods.length > 0
         ? resolvedPartStats.compiledMods
-        : (chosenLevelEntry?.compiledMods ?? activeDef.compiledMods))?.filter((mod) => {
+        : (chosenLevelEntry?.compiledMods ?? activeDef.compiledMods))?.map(identifyGrantLine).filter((mod) => {
         if (build.game === 'poe1' && (isReaperMinionPenalty(mod) || (mod.target === 'minion' &&
           mod.tags?.some(tag => tag.type === 'Condition' && tag.var === 'HolyRelicBoonActive')))) return false;
         if (mod.target !== 'player') return true;

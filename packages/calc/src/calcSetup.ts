@@ -1,3 +1,4 @@
+import { isSkillGroupValidForActiveWeaponSet } from './skillGroupEligibility.js';
 import { activeGrants, grantDefinition, hasEnabledEffect } from './grantedEffects.js';
 import { collectSetupEquipment } from './setupCollectionRuntime.js';
 import { extraMaxCharges, primeCombatStancesAndResources, primeSetupConfig } from './setupConfigAndCharges.js';
@@ -67,6 +68,7 @@ import {
 const numericAliases = new Set(CONFIG_NUMERIC_FIELDS.flatMap(spec => spec.rawAliases));
 
 export interface CalcSetupResult {
+  activation?: import('./triggerActivation.js').TriggerActivationSummary;
   attackShrines: boolean;
   db: ModDB;
   ruleset: GameRuleset;
@@ -116,6 +118,17 @@ export interface CalcSetupResult {
 }
 
 export function runCalcSetup(build: Build, options?: { reconciledAllies?: DetectedAllyPresence }): CalcSetupResult {
+  return prepareCalcSetup(build)(options?.reconciledAllies);
+}
+
+/** The tree, equipment and configuration above the first presence read are
+ * invariant for a weapon set. Each replay starts with clean actor databases. */
+export function prepareCalcSetup(build: Build) {
+  const seed = collectSetupSeed(build);
+  return (allies?: DetectedAllyPresence, companionLife?: number) => evaluatePresence(seed, allies, companionLife);
+}
+
+function collectSetupSeed(build: Build) {
   let {
     allAllocatedNodeDefs, cantUseBodyArmour, cantUseHelmet, offWeaponSlot, mainWeaponResolved,
     mainFitsOneHand, db, refreshPoe2ItemRunesFromDataset, expandPoe2LocalRunes,
@@ -403,7 +416,50 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
     db.setMultiplier('LinkedTargets', linkedTargets);
     if (linkedTargets > 0) db.setCondition('HaveLinkedTarget', true);
   }
-  const allyPresence = resolveAllyPresenceState(build, db, allAllocatedNodeDefs, options?.reconciledAllies);
+  if (build.game === 'poe2' && build.skills.some(group =>
+      group.gems.some(gem => gem.enabled && getGemById(build.game, gem.gemId)?.skillTypes?.includes('Storm')) &&
+      isSkillGroupValidForActiveWeaponSet(build, group, allAllocatedNodeDefs, db))) {
+    db.setCondition('EnemyInYourStorm', true);
+    auraEnemyDb.setCondition('EnemyInYourStorm', true);
+  }
+  return { db, auraEnemyDb, auraMinionDb, warnings,
+    build, allAllocatedNodeDefs, cantUseBodyArmour, cantUseHelmet, mainWeaponResolved,
+    mainFitsOneHand, expandPoe2LocalRunes, cfg, allJewelItems, initialMainGroup,
+    activeTreeNodes, tree, classDef, activeSocketedJewels, ruleset,
+    activeWeapons, isDualWielding, nodeOverrides, timelessEval, nonFlaskEquippedForUniques,
+    flaskEval, charmEval, bodyArmourEquipped, bodyArmourHasLifeMod, usingShield,
+    focusLocalEs, shieldLocalArmour, shieldLocalEvasion, socketColorTotals, totalSocketFilledCount,
+    bodyArmourFilledRunes, socketColorBySlot, influenceCounts, equippedItems, shieldBaseBlock,
+    bodyLocalEs, bodyLocalEvasion, bodyLocalArmour, helmetLocalEs, helmetLocalArmour,
+    helmetLocalEvasion, glovesLocalArmour, glovesLocalEvasion, glovesLocalEs, bootsLocalArmour,
+    bootsLocalEvasion, bootsLocalEs, shieldLocalEs, slotAttrReqs, beltCharmSlots,
+    corruptedEquippedCount, uniqueGearResult, preUniqueRes, nightgripWardChaosPct, keystonePoolResult,
+    customAuraEffect, customCurseEffect, mainHitDef, numeric,
+  };
+}
+
+function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledAllies?: DetectedAllyPresence,
+  companionLife?: number): CalcSetupResult {
+  const {
+    build, allAllocatedNodeDefs, cantUseBodyArmour, cantUseHelmet, mainWeaponResolved,
+    mainFitsOneHand, expandPoe2LocalRunes, cfg, allJewelItems, initialMainGroup,
+    activeTreeNodes, tree, classDef, activeSocketedJewels, ruleset,
+    activeWeapons, isDualWielding, nodeOverrides, timelessEval, nonFlaskEquippedForUniques,
+    flaskEval, charmEval, bodyArmourEquipped, bodyArmourHasLifeMod, usingShield,
+    focusLocalEs, shieldLocalArmour, shieldLocalEvasion, socketColorTotals, totalSocketFilledCount,
+    bodyArmourFilledRunes, socketColorBySlot, influenceCounts, equippedItems, shieldBaseBlock,
+    bodyLocalEs, bodyLocalEvasion, bodyLocalArmour, helmetLocalEs, helmetLocalArmour,
+    helmetLocalEvasion, glovesLocalArmour, glovesLocalEvasion, glovesLocalEs, bootsLocalArmour,
+    bootsLocalEvasion, bootsLocalEs, shieldLocalEs, slotAttrReqs, beltCharmSlots,
+    corruptedEquippedCount, uniqueGearResult, preUniqueRes, nightgripWardChaosPct, keystonePoolResult,
+    customAuraEffect, customCurseEffect, mainHitDef, numeric,
+  } = seed;
+  const db = seed.db.clone();
+  const auraEnemyDb = seed.auraEnemyDb.clone();
+  const auraMinionDb = seed.auraMinionDb.clone();
+  const warnings = [...seed.warnings];
+  if (companionLife !== undefined) db.setStat('TotalMinionLife', companionLife);
+  const allyPresence = resolveAllyPresenceState(build, db, allAllocatedNodeDefs, reconciledAllies);
   if (build.game === 'poe1' && allyPresence.effectiveNearbyAllies > 0 &&
       initialMainGroup?.gems.some((gem) => gem.enabled &&
         ((getGemById('poe1', gem.gemId)?.modFlags ?? 0) & ModFlag.Attack))) {

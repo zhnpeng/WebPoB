@@ -354,6 +354,12 @@ export function discoverGrantedSkills(
         if (/^Grants\s+Skill:/i.test(cleanLine(line))) lines.push(line);
       }
     }
+    if (build.game === 'poe2' &&
+        lines.some(line => /^Trigger Elemental Discharge when you Consume Ignite/i.test(cleanLine(line))) &&
+        !lines.some(line => parseGrantedSkillLine(line)?.skillName === 'Elemental Discharge') &&
+        !item.grantedSkills?.some(g => g.name === 'Elemental Discharge')) {
+      lines.push('Grants Skill: Level 20 Elemental Discharge');
+    }
     for (const rawLine of lines) {
       const parsed = parseGrantedSkillLine(rawLine);
       if (!parsed) continue;

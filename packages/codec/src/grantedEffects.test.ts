@@ -18,3 +18,17 @@ it.each(['PathOfBuilding', 'PathOfBuilding2'])('round trips sparse global switch
     enableGlobal1: false, enableGlobal2: true, enableGlobalSlots: { 1: false, 2: true, 4: false },
   });
 });
+
+it('keeps omitted defaults sparse when editing legacy switches beside higher slots', () => {
+  const build = xmlToBuild(`<PathOfBuilding2><Build level="90"/><Tree><Spec nodes=""/></Tree>
+    <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true">
+    <Gem nameSpec="Spark" level="20" quality="0" enabled="true" enableGlobal4="false" enableGlobal10="true"/>
+    </Skill></SkillSet></Skills><Items/><Config/></PathOfBuilding2>`);
+  const gem = build.skills[0]!.gems[0]!;
+  gem.enableGlobal2 = true;
+  const xml = buildToPobXml(build);
+  expect(xml.match(/enableGlobal\d+="\w+"/g)).toEqual([
+    'enableGlobal2="true"', 'enableGlobal4="false"', 'enableGlobal10="true"',
+  ]);
+  expect(xmlToBuild(xml).skills[0]!.gems[0]!.enableGlobalSlots).toEqual({ 2: true, 4: false, 10: true });
+});

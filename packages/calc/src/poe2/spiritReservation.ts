@@ -1,4 +1,4 @@
-import { reservationEnabled } from '../grantedEffects.js';
+import { grantsForInstance, reservationEnabled } from '../grantedEffects.js';
 import { hasPoe2AdditionalWeaponSet } from './weaponSets.js';
 import { resolveBoundPoe2SummonGemId } from './poe2SpectreOffence.js';
 import {
@@ -263,7 +263,7 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
   db.setMultiplier('IdolsInEquipment', augments.idols);
   db.setMultiplier('NonIdolAugmentsInEquipment', augments.nonIdols);
   db.setMultiplier('SocketedRune', augments.runes);
-  const entries: SpiritReservationEntry[] = [];
+  const entries: (SpiritReservationEntry & { exactSpirit?: number; convertedLifePct?: number })[] = [];
   let totalFlat = 0;
   let totalPercent = 0;
   let lifePercent = 0;
@@ -387,22 +387,25 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       const reservedPercent = basePercent > 0 ? Math.max(0, Math.round(basePercent * factor * 100) / 100) : 0;
       // The activated buff can have stricter weapon requirements than the
       // reservation itself. Only consult the charging effect's aliases here.
-      const owner = def.grants?.find(g => g.reservationRef === g.effectId);
-      let inactiveReason = owner && (def.grants?.length ?? 0) > 1
+      const grants = grantsForInstance(def, gem);
+      const owner = grants.find(g => g.reservationRef === g.effectId);
+      let inactiveReason = owner && grants.length > 1
         ? spiritSkillAvailability(build, group, { ...gem, skillIdAttr: owner.effectId },
           { ...def, altIds: [owner.effectId] }, db)
         : spiritSkillAvailability(build, group, gem, def, db);
       if (isSpectreGem && !monster) inactiveReason ??= 'weapon_requirement';
       if (isNonBeastCompanion) inactiveReason ??= 'weapon_requirement';
       const activeInWeaponSet = !inactiveReason;
+      let convertedLifePct = 0;
       const spiritToLife = skillDb.sum('BASE', 'LifeReservePercentPerSpirit');
       if (!inactiveReason && spiritToLife > 0) {
         inactiveReason = 'converted_to_life';
         const eff = Math.max(-100, skillDb.sum('INC', ['LifeReservationEfficiency', 'ReservationEfficiency'], flags));
-        lifePercent += Math.round((baseFlat + basePercent) * spiritToLife * multiplier *
+        convertedLifePct = Math.round((baseFlat + basePercent) * spiritToLife * multiplier *
           (1 + skillDb.sum('INC', ['LifeReserved', 'Reserved'], flags) / 100) * skillDb.more(['LifeReserved', 'Reserved'], flags) /
           (1 + eff / 100) / skillDb.more(['LifeReservationEfficiency', 'ReservationEfficiency'], flags) * 100) / 100;
       }
+      lifePercent += convertedLifePct;
       if (!inactiveReason && (multiplier === 0 || freeBase && baseFlat === 0 && basePercent === 0 || count <= freeCount)) inactiveReason = 'no_reservation';
       if (!inactiveReason && def.skillTypes !== undefined && !types.has('HasReservation') && !totem && !companion && !spectre) inactiveReason = 'no_reservation';
       const reserved = inactiveReason ? 0 : unitFlat * Math.max(0, count - freeCount) + Math.ceil(spirit * reservedPercent / 100);
@@ -411,6 +414,10 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       const skillName = { en: genericName(gem.nameSpec ?? def.name.en), zh: genericName(def.name.zh),
         ...(def.name.zhTw ? { zhTw: genericName(def.name.zhTw) } : {}) };
       entries.push({ groupId: group.id, instanceId: gem.instanceId, gemId: gem.gemId, skillName,
+        ...(convertedLifePct ? { convertedLifePct } : {}),
+        ...(!inactiveReason && reservedPercent ? {
+          exactSpirit: unitFlat * Math.max(0, count - freeCount) + spirit * reservedPercent / 100,
+        } : {}),
         enabled: true, activeInWeaponSet, baseFlat, ...(basePercent ? { basePercent } : {}), count,
         ...(freeCount ? { freeCount } : {}), reserved, ...(inactiveReason ? { inactiveReason } : {}) });
     }

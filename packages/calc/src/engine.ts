@@ -27,8 +27,8 @@ import { isAllySummonGem, needsActiveGrant } from './skillGroupEligibility.js';
 import { applyAllyPresenceOverrides, computeAllySummariesAndAggregates, summarizeAllyPresence } from './allySummary.js';
 import { assembleCalcOutput, computeNodePowerWithRunner, isSkillRecoveryRow } from './calcBreakdown.js';
 import { runCalcDefence, type CalcDefenceResult } from './calcDefence.js';
-import { computeOffence } from './calcOffence.js';
-import { runCalcSetup, type CalcSetupResult } from './calcSetup.js';
+import { computeOffence, prepareTriggerActivation } from './calcOffence.js';
+import { prepareCalcSetup, runCalcSetup, type CalcSetupResult } from './calcSetup.js';
 import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
 import { setReservationDefaultWeaponSet } from './poe2/spiritReservation.js';
 import {
@@ -270,33 +270,50 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
 
 function calculateBuildSingleWeaponSet(build: Build, defaultWeaponSet = build.activeWeaponSet): CalcOutput {
   setReservationDefaultWeaponSet(build, defaultWeaponSet);
-  const setup = runCalcSetup(build);
+  const evaluate = prepareCalcSetup(build);
+  const setup = evaluate();
   const def = runCalcDefence(build, setup);
-  return finishPreparedCalculation(build, setup, def);
+  return finishPreparedCalculation(build, setup, def, undefined, evaluate, defaultWeaponSet);
 }
 
-function finishPreparedCalculation(build: Build, setup: CalcSetupResult, def: CalcDefenceResult, coverage?: CalcOutput['coverage']): CalcOutput {
-  let allyBundle = computeAllySummariesAndAggregates(build, setup, def);
-  const reconciledAllies = summarizeAllyPresence(build, allyBundle.allies, allyBundle.hasCompanionActive);
-  const reconciledPresence = applyAllyPresenceOverrides(build, reconciledAllies);
-  const initialPresence = setup.allyPresence;
-  const companionshipLife = build.game === 'poe1' && setup.db.sum('BASE', 'takenFromMinionBeforeYou') > 0
-    ? allyBundle.allies.find(ally => ally.activeCount > 0 &&
-      ally.supportGems.some(support => support.gemId === 'poe1_supportcompanionship') &&
-      !getGemById('poe1', ally.gemId)?.skillTypes?.includes('MinionsAreUndamagable'))?.life
-    : undefined;
-  if (companionshipLife || reconciledPresence.effectiveNearbyAllies !== initialPresence.effectiveNearbyAllies ||
-      reconciledPresence.allyInPresence !== initialPresence.allyInPresence ||
-      reconciledPresence.hasCompanion !== initialPresence.hasCompanion ||
-      reconciledPresence.companionInPresence !== initialPresence.companionInPresence) {
-    // Defence writes derived mods into setup.db. Rebuild setup before recalculating them.
-    setup = runCalcSetup(build, { reconciledAllies });
-    if (companionshipLife) setup.db.setStat('TotalMinionLife', companionshipLife);
+function finishPreparedCalculation(build: Build, setup: CalcSetupResult, def: CalcDefenceResult,
+  coverage?: CalcOutput['coverage'], evaluate?: ReturnType<typeof prepareCalcSetup>, defaultSet = build.activeWeaponSet): CalcOutput {
+  let life: number | undefined;
+  const seen = new Set<string>();
+  const signature = (presence: CalcSetupResult['allyPresence'], hp?: number) => JSON.stringify([
+    presence.effectiveNearbyAllies, presence.allyInPresence, presence.hasCompanion, presence.companionInPresence, hp,
+  ]);
+  let allyBundle: ReturnType<typeof computeAllySummariesAndAggregates>;
+  for (;;) {
+    setup.activation = prepareTriggerActivation(build, setup, def, defaultSet, life);
+    allyBundle = computeAllySummariesAndAggregates(build, setup, def);
+    const detected = summarizeAllyPresence(build, allyBundle.allies, allyBundle.hasCompanionActive);
+    const next = applyAllyPresenceOverrides(build, detected);
+    const nextLife = build.game === 'poe1' && setup.db.sum('BASE', 'takenFromMinionBeforeYou') > 0
+      ? allyBundle.allies.find(ally => ally.activeCount > 0 &&
+        ally.supportGems.some(support => support.gemId === 'poe1_supportcompanionship') &&
+        !getGemById('poe1', ally.gemId)?.skillTypes?.includes('MinionsAreUndamagable'))?.life
+      : undefined;
+    const current = signature(setup.allyPresence, life);
+    const target = signature(next, nextLife);
+    if (current === target) {
+      setup.allyPresence = next;
+      setup.activation = { ...setup.activation, presence: next };
+      break;
+    }
+    seen.add(current);
+    if (seen.has(target) || seen.size >= 6) {
+      setup.warnings.push({ code: 'ally_presence_cycle', message: {
+        en: 'Ally presence did not stabilize. Check your nearby ally settings.',
+        zh: '友军数量无法稳定，请检查附近友军设置。', zhTw: '友軍數量無法穩定，請檢查附近友軍設定。',
+      } });
+      break;
+    }
+    evaluate ??= prepareCalcSetup(build);
+    life = nextLife;
+    setup = evaluate(detected, life);
     def = runCalcDefence(build, setup);
     coverage = undefined;
-    allyBundle = computeAllySummariesAndAggregates(build, setup, def);
-  } else {
-    setup.allyPresence = reconciledPresence;
   }
   const offence = computeOffence(
     build,
@@ -309,6 +326,7 @@ function finishPreparedCalculation(build: Build, setup: CalcSetupResult, def: Ca
     setup.preUniqueRes,
     def.postUniqueRes,
     setup.expandPoe2LocalRunes,
+    setup.activation,
   );
   return assembleCalcOutput(build, setup, def, offence, coverage, allyBundle.allies, {
     alliesFullDps: allyBundle.alliesFullDps,

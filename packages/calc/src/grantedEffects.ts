@@ -1,3 +1,4 @@
+import { lightningStormCaster } from './poe2/activationPoe2.js';
 import type { GemDefinition, GemInstance, GrantV1, Mod } from '@webpob/core';
 
 export function grantEnabled(inst: GemInstance, grant: GrantV1): boolean {
@@ -10,9 +11,12 @@ export function grantEnabled(inst: GemInstance, grant: GrantV1): boolean {
 }
 
 export function grantsForInstance(def: GemDefinition, inst?: GemInstance): GrantV1[] {
-  const variant = inst && def.grantVariants?.find(v =>
-    (inst.variantId && v.variantId === inst.variantId) || v.gemKey === inst.gemId ||
-    v.grants.some(g => g.effectId === inst.skillIdAttr));
+  const variants = def.grantVariants;
+  const variant = inst && variants && (
+    (inst.variantId && variants.find(v => v.variantId === inst.variantId)) ||
+    variants.find(v => v.gemKey === inst.gemId) ||
+    variants.find(v => v.grants.some(g => g.effectId === inst.skillIdAttr))
+  );
   return variant?.grants ?? def.grants ?? [];
 }
 
@@ -33,6 +37,7 @@ export function grantSourceId(inst: GemInstance, slot = 1): string {
 
 export function grantDefinition(parent: GemDefinition, grant: GrantV1,
   lookup: (id: string) => GemDefinition | undefined): GemDefinition | undefined {
+  if (grant.effectId === 'ByrnabasTornadoLightningPlayer' && !grant.effect) return lightningStormCaster(parent);
   if (grant.origin === 'primary') return parent;
   const exact = lookup(parent.game + '_' + grant.effectId.toLowerCase());
   if (exact && exact.id !== parent.id && exact.game === parent.game) return exact;
@@ -64,6 +69,15 @@ export function reservationEnabled(def: GemDefinition, inst: GemInstance): boole
 }
 
 type GrantLine = Pick<Mod, 'name' | 'type' | 'value' | 'tags' | 'condition'> & Partial<Pick<Mod, 'flags' | 'keywordFlags'>> & { target?: string };
+/** Annotate before filtering by recipient or applying stack and aura multipliers.
+ * sourceId already carries the instance and slot. Keep the raw fingerprint for
+ * older callers which inject unindexed lines. */
+export function identifyGrantLine<T extends GrantLine>(line: T, index: number) {
+  return line.target === 'enemy'
+    ? { ...line, grantLineKey: JSON.stringify([line.target, index, grantLineKey(line)]) }
+    : line;
+}
+
 export function grantLineKey(mod: GrantLine): string {
   return JSON.stringify([mod.name, mod.type, mod.value, mod.flags ?? 0, mod.keywordFlags ?? 0, mod.condition, mod.tags ?? []]);
 }
@@ -80,7 +94,8 @@ export function subtractInjectedEnemyMods<T extends GrantLine>(lines: readonly T
   }
   return lines.filter(line => {
     if (line.target !== 'enemy') return true;
-    const key = grantLineKey(line);
+    const indexed = (line as T & { grantLineKey?: string }).grantLineKey;
+    const key = indexed && remaining.has(indexed) ? indexed : grantLineKey(line);
     const count = remaining.get(key) ?? 0;
     if (!count) return true;
     remaining.set(key, count - 1);
