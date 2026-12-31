@@ -6,6 +6,9 @@ import {
   ChevronRight,
   ChevronUp,
   ClipboardPaste,
+  Compass,
+  Copy,
+  Crosshair,
   Flame,
   List,
   Minus,
@@ -55,8 +58,11 @@ import {
   summarizePoe2TimelessMatchedEffects,
   type Poe2TimelessFinderMode,
 } from '../../utils/poe2/poe2TimelessFinderHelpers';
+import type {
+  Poe2TimelessCanvasPreview,
+  Poe2TimelessTreeHandoff,
+} from '../../utils/poe2/poe2TimelessCanvasPreview';
 import type { Poe2TimelessModImpact } from '../../utils/poe2/poe2TimelessLiveScoring';
-import { buildPoe2TimelessMinimapModel } from '../../utils/poe2/poe2TimelessMinimap';
 import {
   getLoadedTreeNodeSprites,
   loadTreeNodeSprites,
@@ -65,7 +71,6 @@ import {
 } from '../../utils/treeNodeSprites';
 import type { Poe2TimelessLiveMatch } from '../../workers/calc.worker';
 import { scorePoe2TimelessModsInWorker, searchPoe2TimelessJewelsInWorker } from '../../workers/calcWorkerClient';
-import { Poe2TimelessRadiusMinimap } from './Poe2TimelessRadiusMinimap';
 import { Poe2TimelessScatterChart } from './Poe2TimelessScatterChart';
 
 export interface Poe2TimelessJewelFinderModalProps {
@@ -74,6 +79,12 @@ export interface Poe2TimelessJewelFinderModalProps {
   initialConqueror?: string;
   initialExactSeed?: number;
   initialDesecratedOverrides?: readonly string[];
+  initialFocusNodeId?: number;
+  dockedToTree?: boolean;
+  onPreviewChange?: (preview: Poe2TimelessCanvasPreview | null) => void;
+  onLocateNode?: (nodeId: number, mode: 'socket_radius' | 'node_focus') => void;
+  onRegisterCanvasNodeToggle?: (fn: ((nodeId: number) => void) | null) => void;
+  onDockOnTree?: (handoff: Poe2TimelessTreeHandoff) => void;
   onClose: () => void;
 }
 
@@ -103,6 +114,8 @@ const panel = 'pob-panel min-w-0 space-y-3 bg-[color-mix(in_srgb,var(--paper)_58
 const heading = 'font-semibold tracking-[0.01em] text-[var(--lit)]';
 const warning = 'rounded-[var(--radius)] border border-[var(--hair)] bg-[var(--fade)] p-2.5 text-sm text-[var(--lit)]';
 const tradeLink = 'inline-flex max-w-full items-center justify-center rounded-[var(--small)] border border-[var(--hair)] bg-[var(--fade)] px-2.5 py-1.5 text-sm font-medium text-[var(--lit)] transition hover:border-[var(--accent)] hover:brightness-110';
+
+const EMPTY_NODE_IDS: readonly number[] = [];
 
 const optionKey = (value: string) => toSimplifiedZh(value.trim()).toLowerCase();
 
@@ -350,9 +363,12 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   const notables = useMemo(() => tree && socket !== undefined
     ? listPoe2TimelessRadiusNotables(tree, socket, allocated, locale, dataset)
     : [], [tree, socket, allocated, locale, dataset]);
-  const targetNodes = editor.selectedNodes === null
-    ? notables.filter(node => editor.scope === 'all_in_radius' || node.allocated).map(node => node.nodeId)
-    : editor.selectedNodes;
+  const targetNodes = useMemo(
+    () => editor.selectedNodes === null
+      ? notables.filter(node => editor.scope === 'all_in_radius' || node.allocated).map(node => node.nodeId)
+      : editor.selectedNodes,
+    [editor.selectedNodes, editor.scope, notables],
+  );
   const targetNodeSet = useMemo(() => new Set(targetNodes), [targetNodes]);
   const mods = useMemo(() => tree && supported ? listPoe2SearchableTimelessMods(jewelKey, locale, tree.version, dataset) : [],
     [tree, supported, jewelKey, locale, dataset]);
@@ -362,7 +378,10 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     [tree, supported, jewelKey, locale, dataset]);
   const showModList = mode === 'effects' && (modOpen || browseAllMods);
   const filteredMods = showModList ? filterPoe2TimelessMods(mods, query) : [];
-  const overrideIds = jewelKey === 'undyingHate' ? editor.overrides.filter(Boolean) : [];
+  const overrideIds = useMemo(
+    () => (jewelKey === 'undyingHate' ? editor.overrides.filter(Boolean) : []),
+    [jewelKey, editor.overrides[0], editor.overrides[1]],
+  );
   const requireOverride = editor.requireOverride && overrideIds.length > 0;
   const validExactSeed = canApplyExactPoe2TimelessSeed(jewel, jewel?.conquerors[0]?.id ?? '', editor.exactSeed);
   const canApply = canApplyExactPoe2TimelessSeed(jewel, conqueror, editor.exactSeed);
@@ -393,7 +412,9 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   }, [modImpacts, mods, mode]);
 
   const searchGuidance = !ready ? '' : targetNodes.length === 0
-    ? text('请先在右侧大圈或步骤范围中选择至少一个树上核心天赋节点。', 'Select at least one tree notable on the radius minimap or scope bar.', '請先在右側大圈或範圍列中選擇至少一個樹上核心天賦節點。')
+    ? props.dockedToTree
+      ? text('请先在右侧大画布圆圈内或上方范围列中选择至少一个树上核心天赋节点。', 'Select at least one notable on the passive tree canvas or target scope bar.', '請先在右側大畫布圓圈內或上方範圍列中選擇至少一個樹上核心天賦節點。')
+      : text('请先在上方范围列或自选节点列表中选择至少一个树上核心天赋节点。', 'Select at least one tree notable from the scope bar or notable list.', '請先在上方範圍列或自選節點清單中選擇至少一個樹上核心天賦節點。')
     : mode === 'exact'
       ? !editor.exactSeed.trim()
         ? text(`请输入范围为 ${seedRange} 的种子编号，或点击「粘贴珠宝」直接导入。`, `Enter a seed in ${seedRange}, or click Paste Jewel to import item text.`, `請輸入範圍為 ${seedRange} 的種子編號，或點擊「貼上珠寶」直接匯入。`)
@@ -434,20 +455,82 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     const simId = activeMatch?.simulatedConqueror;
     return simId ? jewel?.conquerors.find(entry => entry.id.toLowerCase() === simId.toLowerCase()) : undefined;
   }, [conquerorInfo, activeMatch?.simulatedConqueror, jewel]);
-  const minimapModel = useMemo(() => {
-    if (!tree || socket === undefined || !supported) return null;
-    return buildPoe2TimelessMinimapModel({
-      tree,
+  const desiredIdSet = useMemo(() => new Set(desired.map(entry => entry.passiveId)), [desired]);
+
+  const matchedNodeIds = useMemo<readonly number[]>(() => {
+    if (!activeMatch) return EMPTY_NODE_IDS;
+    const ids = new Set<number>();
+    for (const change of activeMatch.notableChanges) {
+      if (change.matchedPassiveId || change.source === 'desecrated_override' || (lastSearchMode === 'exact' && desiredIdSet.has(change.passiveId))) {
+        ids.add(change.nodeId);
+      }
+    }
+    for (const hit of activeMatch.desecratedOverrideHits ?? []) {
+      if (hit.inTargetScope) ids.add(hit.targetNodeId);
+    }
+    if (ids.size === 0) {
+      const rankMetric = lastSearchMode === 'best_ehp' ? 'ehpDeltaPct' : 'dpsDeltaPct';
+      for (const change of activeMatch.notableChanges) {
+        const delta = modImpacts?.[change.passiveId]?.[rankMetric];
+        if ((typeof delta === 'number' && delta > 0.05) || change.allocated) {
+          ids.add(change.nodeId);
+        }
+      }
+    }
+    return ids.size > 0 ? [...ids] : EMPTY_NODE_IDS;
+  }, [activeMatch, lastSearchMode, desiredIdSet, modImpacts]);
+
+  const canvasPreview = useMemo<Poe2TimelessCanvasPreview | null>(() => {
+    if (!supported || socket === undefined) return null;
+    const previewConqueror = activeConquerorInfo?.id ?? equipConqueror?.id;
+    return {
       socketNodeId: socket,
-      allocatedNodeIds: allocated,
-      selectedNodeIds: targetNodeSet,
       jewelKey,
-      locale,
-      match: activeMatch,
-      conquerorInfo: activeConquerorInfo,
-      dataset,
-    });
-  }, [tree, socket, supported, allocated, targetNodeSet, jewelKey, locale, activeMatch, activeConquerorInfo, dataset]);
+      targetNodeIds: targetNodes,
+      matchedNodeIds,
+      previewSeed: activeMatch && previewConqueror
+        ? {
+            seed: activeMatch.seed,
+            conqueror: previewConqueror,
+            desecratedOverrideNames: overrideIds,
+          }
+        : null,
+    };
+  }, [supported, socket, jewelKey, targetNodes, matchedNodeIds, activeMatch, activeConquerorInfo, equipConqueror, overrideIds]);
+
+  const onPreviewChangeRef = useRef(props.onPreviewChange);
+  onPreviewChangeRef.current = props.onPreviewChange;
+  const lastPreviewSignatureRef = useRef<string | null>(null);
+  useEffect(() => {
+    const signature = canvasPreview
+      ? `${canvasPreview.socketNodeId}|${canvasPreview.jewelKey}|${canvasPreview.targetNodeIds.join(',')}|${(canvasPreview.matchedNodeIds ?? []).join(',')}|${
+          canvasPreview.previewSeed
+            ? `${canvasPreview.previewSeed.seed}:${canvasPreview.previewSeed.conqueror}:${(canvasPreview.previewSeed.desecratedOverrideNames ?? []).join(',')}`
+            : ''
+        }`
+      : 'null';
+    if (lastPreviewSignatureRef.current === signature) return;
+    lastPreviewSignatureRef.current = signature;
+    onPreviewChangeRef.current?.(canvasPreview);
+  }, [canvasPreview]);
+  useEffect(() => () => {
+    lastPreviewSignatureRef.current = null;
+    onPreviewChangeRef.current?.(null);
+  }, []);
+
+  const onLocateNodeRef = useRef(props.onLocateNode);
+  onLocateNodeRef.current = props.onLocateNode;
+  const initialFocusConsumedRef = useRef(false);
+  useEffect(() => {
+    if (!props.dockedToTree || !supported || socket === undefined) return;
+    if (!initialFocusConsumedRef.current && props.initialFocusNodeId !== undefined) {
+      initialFocusConsumedRef.current = true;
+      onLocateNodeRef.current?.(props.initialFocusNodeId, 'node_focus');
+      return;
+    }
+    initialFocusConsumedRef.current = true;
+    onLocateNodeRef.current?.(socket, 'socket_radius');
+  }, [props.dockedToTree, supported, socket, props.initialFocusNodeId]);
 
   function resetResults() {
     searchRef.current?.abort();
@@ -561,6 +644,42 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
       ? targetNodes.filter(id => id !== nodeId)
       : [...targetNodes, nodeId];
     updateSelection({ selectedNodes: next });
+  }
+
+  const toggleTargetNodeRef = useRef(toggleTargetNode);
+  toggleTargetNodeRef.current = toggleTargetNode;
+  const onRegisterCanvasNodeToggle = props.onRegisterCanvasNodeToggle;
+  useEffect(() => {
+    if (!onRegisterCanvasNodeToggle) return;
+    onRegisterCanvasNodeToggle(id => toggleTargetNodeRef.current(id));
+    return () => {
+      onRegisterCanvasNodeToggle(null);
+    };
+  }, [onRegisterCanvasNodeToggle]);
+
+  function buildTreeHandoff(focusNodeId?: number, matchOverride?: Poe2TimelessLiveMatch): Poe2TimelessTreeHandoff {
+    const seedNum = matchOverride?.seed ?? activeMatch?.seed ?? (validExactSeed ? Number(editor.exactSeed.trim()) : undefined);
+    const conq = conqueror !== 'any'
+      ? conqueror
+      : matchOverride?.simulatedConqueror ?? activeMatch?.simulatedConqueror;
+    return {
+      socketNodeId: socket,
+      initialJewelKey: jewelKey,
+      initialConqueror: conq,
+      initialExactSeed: seedNum,
+      initialDesecratedOverrides: overrideIds.length ? overrideIds : undefined,
+      ...(focusNodeId !== undefined ? { focusNodeId } : {}),
+    };
+  }
+
+  const canLocate = Boolean(props.onLocateNode || props.onDockOnTree);
+  function locateNode(nodeId: number, locateMode: 'socket_radius' | 'node_focus', matchOverride?: Poe2TimelessLiveMatch) {
+    if (matchOverride) setActiveSeed(matchOverride.seed);
+    if (props.onLocateNode) {
+      props.onLocateNode(nodeId, locateMode);
+    } else if (props.onDockOnTree) {
+      props.onDockOnTree(buildTreeHandoff(locateMode === 'node_focus' ? nodeId : undefined, matchOverride));
+    }
   }
 
   function togglePickSeed(seed: number) {
@@ -783,7 +902,8 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   const equipLabel = text('装备到当前插槽', 'Equip in Socket', '裝備到目前插槽');
   const matchedBadgeLabel = text('命中目标', 'Matched', '命中目標');
   const modifierSearchLabel = text('按属性或名称搜索全部大点', 'Search All Notables by Stat or Name', '依屬性或名稱搜尋全部大點');
-  const desiredIdSet = new Set(desired.map(entry => entry.passiveId));
+  const locateLabel = text('定位', 'Locate', '定位');
+  const isDocked = Boolean(props.dockedToTree);
   const searchError = error === 'timeout'
     ? text('种子搜索超时，请重试。', 'Seed search timed out.', '種子搜尋逾時，請重試。')
     : error === 'equip'
@@ -947,10 +1067,21 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     </section>
   );
 
+  const wrapperClass = isDocked
+    ? 'fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 backdrop-blur-[2px] lg:pointer-events-none lg:absolute lg:inset-0 lg:z-[25] lg:items-stretch lg:justify-start lg:bg-transparent lg:p-2 lg:backdrop-blur-none'
+    : 'fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 backdrop-blur-[2px] sm:p-4';
+  const dialogClass = isDocked
+    ? 'max-h-[92vh] w-full max-w-4xl min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain rounded-[var(--radius)] border border-[var(--hair)] bg-[var(--plate)] p-3 text-[var(--ink)] shadow-[0_24px_64px_rgba(0,0,0,0.78)] sm:p-4 lg:pointer-events-auto lg:h-full lg:max-h-full lg:w-[min(500px,calc(100%-16px))] lg:max-w-none lg:bg-[color-mix(in_srgb,var(--plate)_96%,transparent)] lg:p-3 lg:backdrop-blur-md'
+    : 'max-h-[92vh] w-full max-w-4xl min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain rounded-[var(--radius)] border border-[var(--hair)] bg-[var(--plate)] p-3 text-[var(--ink)] shadow-[0_24px_64px_rgba(0,0,0,0.78)] sm:p-4';
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 backdrop-blur-[2px] sm:p-4"
-      onClick={event => { if (event.target === event.currentTarget) props.onClose(); }}
+      className={wrapperClass}
+      onClick={event => {
+        if (event.target === event.currentTarget && !(isDocked && typeof window !== 'undefined' && window.innerWidth >= 1024)) {
+          props.onClose();
+        }
+      }}
     >
       <section
         role="dialog"
@@ -959,39 +1090,73 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
         aria-describedby={subtitleId}
         data-testid="poe2-timeless-finder-modal"
         onKeyDown={handleDialogKey}
-        className="max-h-[92vh] w-full max-w-6xl min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain rounded-[var(--radius)] border border-[var(--hair)] bg-[var(--plate)] p-3 text-[var(--ink)] shadow-[0_24px_64px_rgba(0,0,0,0.78)] sm:p-4"
+        className={dialogClass}
       >
         {/* Top Workbench Header */}
-        <header className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--line)] pb-3 lg:items-center">
-          <div className="order-1 min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <Sparkles size={17} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
-              <h2 id={titleId} className="text-base font-semibold tracking-[0.02em] text-[var(--lit)] sm:text-lg">
-                {text('PoE 2 永恒珠宝种子查找', 'PoE 2 Timeless Jewel Finder', 'PoE 2 永恆珠寶種子搜尋')}
-              </h2>
+        <header className="space-y-2.5 border-b border-[var(--line)] pb-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Sparkles size={17} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                <h2 id={titleId} className="text-base font-semibold tracking-[0.02em] text-[var(--lit)] sm:text-lg">
+                  {text('PoE 2 永恒珠宝种子查找', 'PoE 2 Timeless Jewel Finder', 'PoE 2 永恆珠寶種子搜尋')}
+                </h2>
+              </div>
+              <p id={subtitleId} className="mt-0.5 text-xs text-[var(--muted)]">
+                {isDocked ? (
+                  <>
+                    <span className="hidden lg:inline">
+                      {text(
+                        '零登录本地秒算 · 右侧天赋树大画布实时联动高亮、点击选点与预览替换图标',
+                        'Zero-login offline solver · Synced live with the full passive tree canvas on the right',
+                        '免登入本地秒算 · 右側天賦樹大畫布即時聯動高亮、點擊選點與預覽替換圖示',
+                      )}
+                    </span>
+                    <span className="lg:hidden">
+                      {text(
+                        '零登录本地秒算 · 支持按最高秒伤/最高生存自动全扫、按效果找种子、查指定种子与国服/国际服市集分页',
+                        'Zero-login offline solver · Auto-rank Best DPS / Best EHP, pick desired stats, inspect seeds, and batch-open Trade2',
+                        '免登入本地秒算 · 支援依最高秒傷/最高生存自動全掃、依效果找種子、查詢指定種子與市集分頁',
+                      )}
+                    </span>
+                  </>
+                ) : (
+                  text(
+                    '零登录本地秒算 · 支持按最高秒伤/最高生存自动全扫、按效果找种子、查指定种子与国服/国际服市集分页',
+                    'Zero-login offline solver · Auto-rank Best DPS / Best EHP, pick desired stats, inspect seeds, and batch-open Trade2',
+                    '免登入本地秒算 · 支援依最高秒傷/最高生存自動全掃、依效果找種子、查詢指定種子與市集分頁',
+                  )
+                )}
+              </p>
             </div>
-            <p id={subtitleId} className="mt-0.5 text-xs text-[var(--muted)]">
-              {text(
-                '零登录本地秒算 · 支持按最高秒伤/最高生存自动全扫、按效果找种子、查指定种子与国服/国际服市集分页',
-                'Zero-login offline solver · Auto-rank Best DPS / Best EHP, pick desired stats, inspect seeds, and batch-open Trade2',
-                '免登入本地秒算 · 支援依最高秒傷/最高生存自動全掃、依效果找種子、查詢指定種子與市集分頁',
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              {!isDocked && props.onDockOnTree && supported && (
+                <button
+                  type="button"
+                  data-testid="poe2-timeless-dock-on-tree-btn"
+                  onClick={() => props.onDockOnTree?.(buildTreeHandoff())}
+                  className={`${tradeLink} gap-1.5 px-2.5 py-1.5 text-xs`}
+                >
+                  <Compass size={14} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                  <span>{text('在天赋树大画布联动', 'Dock on Tree', '在天賦樹大畫布聯動')}</span>
+                </button>
               )}
-            </p>
+              <button
+                ref={closeRef}
+                type="button"
+                className={`${button} shrink-0 px-2`}
+                data-testid="poe2-timeless-finder-close"
+                aria-label={text('关闭窗口', 'Close dialog', '關閉視窗')}
+                onClick={props.onClose}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
           </div>
 
-          <button
-            ref={closeRef}
-            type="button"
-            className={`${button} order-2 shrink-0 px-2 lg:order-3`}
-            data-testid="poe2-timeless-finder-close"
-            aria-label={text('关闭窗口', 'Close dialog', '關閉視窗')}
-            onClick={props.onClose}
-          >
-            <X size={16} aria-hidden="true" />
-          </button>
-
           <div
-            className="order-3 flex w-full flex-wrap gap-1 rounded-[var(--radius)] border border-[var(--line)] bg-[var(--paper)] p-1 lg:order-2 lg:w-auto"
+            className="grid w-full grid-cols-2 gap-1 rounded-[var(--radius)] border border-[var(--line)] bg-[var(--paper)] p-1 sm:grid-cols-4"
             role="group"
             aria-label={text('查找模式', 'Search Mode', '搜尋模式')}
           >
@@ -1005,14 +1170,14 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                   data-testid={tab.testId}
                   aria-pressed={active}
                   onClick={() => updateSelection({ mode: tab.id })}
-                  className={`inline-flex items-center gap-1.5 rounded-[var(--small)] px-2.5 py-1.5 text-xs font-semibold transition ${
+                  className={`inline-flex items-center justify-center gap-1 rounded-[var(--small)] px-2 py-1.5 text-xs font-semibold transition ${
                     active
                       ? 'border border-[var(--accent)] bg-[var(--fade)] text-[var(--lit)] shadow-[0_0_10px_var(--halo)]'
                       : 'border border-transparent text-[var(--muted)] hover:bg-[var(--high)] hover:text-[var(--ink)]'
                   }`}
                 >
                   <Icon size={13} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
-                  <span>{tab.label}</span>
+                  <span className="truncate">{tab.label}</span>
                 </button>
               );
             })}
@@ -1042,7 +1207,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
         {dataset && supported && (
           <fieldset disabled={!supported} className="mt-3 space-y-3 disabled:opacity-60">
             {/* Compact Jewel / Conqueror / Socket / Paste Strip */}
-            <div className="grid min-w-0 gap-2.5 rounded-[var(--radius)] border border-[var(--line)] bg-[var(--paper)]/70 p-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto] lg:items-end">
+            <div className="grid min-w-0 gap-2.5 rounded-[var(--radius)] border border-[var(--line)] bg-[var(--paper)]/70 p-2.5 sm:grid-cols-2">
               <label className="min-w-0 space-y-1 text-xs text-[var(--muted)]">
                 {text('永恒珠宝', 'Timeless Jewel', '永恆珠寶')}
                 <select className={control} data-testid="poe2-timeless-jewel-select" value={jewelKey} onChange={event => {
@@ -1064,29 +1229,43 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                   {jewel?.conquerors.map(entry => <option key={entry.id} value={entry.id}>{entry.name} — {entry.keystoneName}</option>)}
                 </select>
               </label>
-              <label className="min-w-0 space-y-1 text-xs text-[var(--muted)]">
-                {text('珠宝插槽', 'Jewel Socket', '珠寶插槽')}
-                <select className={control} data-testid="poe2-timeless-socket-select" value={socket ?? ''}
-                  onChange={event => {
-                    const next = choosePoe2TimelessFinderSocket(sockets, Number(event.target.value));
-                    if (next) updateSelection({ socket: next.socketNodeId, scope: next.scope, selectedNodes: null });
-                  }}>
-                  {socket === undefined && <option value="">{text('无可用插槽', 'No available sockets', '無可用插槽')}</option>}
-                  {sockets.map(entry => <option key={entry.nodeId} value={entry.nodeId}>{entry.label}</option>)}
-                </select>
-              </label>
-              <button
-                ref={pasteToggleRef}
-                type="button"
-                data-testid="poe2-timeless-paste-toggle"
-                aria-expanded={pasteOpen}
-                className={`${toggle} inline-flex items-center justify-center gap-1.5 py-2 text-xs`}
-                aria-pressed={pasteOpen}
-                onClick={() => { setPasteOpen(!pasteOpen); setPasteError(false); }}
-              >
-                <ClipboardPaste size={14} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
-                <span>{text('粘贴珠宝', 'Paste Jewel', '貼上珠寶')}</span>
-              </button>
+              <div className="flex min-w-0 flex-wrap items-end gap-2 sm:col-span-2">
+                <label className="min-w-0 flex-1 space-y-1 text-xs text-[var(--muted)]">
+                  {text('珠宝插槽', 'Jewel Socket', '珠寶插槽')}
+                  <select className={control} data-testid="poe2-timeless-socket-select" value={socket ?? ''}
+                    onChange={event => {
+                      const next = choosePoe2TimelessFinderSocket(sockets, Number(event.target.value));
+                      if (next) updateSelection({ socket: next.socketNodeId, scope: next.scope, selectedNodes: null });
+                    }}>
+                    {socket === undefined && <option value="">{text('无可用插槽', 'No available sockets', '無可用插槽')}</option>}
+                    {sockets.map(entry => <option key={entry.nodeId} value={entry.nodeId}>{entry.label}</option>)}
+                  </select>
+                </label>
+                {canLocate && socket !== undefined && (
+                  <button
+                    type="button"
+                    data-testid="poe2-timeless-locate-socket-btn"
+                    title={text('在天赋树大画布居中查看此插槽大圈', 'Center this socket radius on the passive tree canvas', '在天賦樹大畫布置中查看此插槽大圈')}
+                    onClick={() => locateNode(socket, 'socket_radius')}
+                    className={`${button} ${isDocked ? 'hidden lg:inline-flex' : 'inline-flex'} shrink-0 items-center justify-center gap-1 py-2 text-xs`}
+                  >
+                    <Crosshair size={14} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                    <span>{locateLabel}</span>
+                  </button>
+                )}
+                <button
+                  ref={pasteToggleRef}
+                  type="button"
+                  data-testid="poe2-timeless-paste-toggle"
+                  aria-expanded={pasteOpen}
+                  className={`${toggle} inline-flex shrink-0 items-center justify-center gap-1.5 py-2 text-xs`}
+                  aria-pressed={pasteOpen}
+                  onClick={() => { setPasteOpen(!pasteOpen); setPasteError(false); }}
+                >
+                  <ClipboardPaste size={14} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                  <span>{text('粘贴', 'Paste', '貼上')}</span>
+                </button>
+              </div>
             </div>
 
             {pasteOpen && (
@@ -1162,11 +1341,9 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
               </div>
             )}
 
-            {/* Main Two-Column Workbench (Left: Controls + Results/Scatter | Right: Interactive Radius Minimap) */}
-            <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_356px] lg:items-start">
-              {/* LEFT COLUMN */}
-              <div className="min-w-0 space-y-3">
-                {/* Target Notable Scope Bar (always synced with Right Minimap) */}
+            {/* Main Workbench Body (paired with the real full Passive Tree Canvas when docked) */}
+            <div className="min-w-0 space-y-3">
+                {/* Target Notable Scope Bar (synced live with the real Passive Tree Canvas) */}
                 <div className="space-y-2 rounded-[var(--radius)] border border-[var(--line)] bg-[var(--paper)]/55 p-2.5">
                   <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-medium text-[var(--muted)]">
@@ -1189,6 +1366,15 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                       </button>
                     </div>
                   </div>
+                  {isDocked && notables.length > 0 && (
+                    <p className="hidden text-[11px] text-[var(--muted)] lg:block">
+                      {text(
+                        '大画布联动已开启：可直接点击右侧天赋树大圈内的核心天赋增减目标，或点击节点旁的「定位」自动居中并展开详情。',
+                        'Live tree canvas linked: click notables inside the radius ring on the right to toggle targets, or click Locate to fly there.',
+                        '大畫布聯動已開啟：可直接點擊右側天賦樹大圈內的核心天賦增減目標，或點擊節點旁的「定位」自動置中並展開詳情。',
+                      )}
+                    </p>
+                  )}
                   {nodeFilterOpen && notables.length > 0 && (
                     <div className="space-y-2 rounded-[var(--radius)] border border-[var(--line)] bg-[var(--plate)]/70 p-2.5">
                       <div className="flex min-w-0 flex-wrap gap-1.5">
@@ -1202,16 +1388,32 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                           {text('清空选择', 'Clear Selection', '清空選擇')}
                         </button>
                       </div>
-                      <div className="grid max-h-40 min-w-0 gap-x-3 gap-y-1 overflow-y-auto overscroll-contain sm:grid-cols-2">
+                      <div className={`grid max-h-44 min-w-0 gap-x-2 gap-y-1 overflow-y-auto overscroll-contain ${isDocked ? 'grid-cols-1' : 'sm:grid-cols-2'}`}>
                         {notables.map(node => {
                           const checked = targetNodeSet.has(node.nodeId);
                           return (
-                            <label className="flex min-w-0 items-start gap-2 py-0.5 text-xs" key={node.nodeId}>
-                              <input className="mt-0.5 shrink-0 accent-[var(--gold)]" type="checkbox" checked={checked}
-                                data-testid={`poe2-timeless-node-checkbox-${node.nodeId}`}
-                                onChange={() => toggleTargetNode(node.nodeId)} />
-                              <span>{node.name} {node.allocated && <span className="text-[11px] text-[var(--accent)]">[{allocatedLabel}]</span>}</span>
-                            </label>
+                            <div className="flex min-w-0 items-center justify-between gap-2 py-0.5 text-xs" key={node.nodeId}>
+                              <label className="flex min-w-0 flex-1 items-start gap-2">
+                                <input className="mt-0.5 shrink-0 accent-[var(--gold)]" type="checkbox" checked={checked}
+                                  data-testid={`poe2-timeless-node-checkbox-${node.nodeId}`}
+                                  onChange={() => toggleTargetNode(node.nodeId)} />
+                                <span className="min-w-0 break-words">
+                                  {node.name} {node.allocated && <span className="text-[11px] text-[var(--accent)]">[{allocatedLabel}]</span>}
+                                </span>
+                              </label>
+                              {canLocate && (
+                                <button
+                                  type="button"
+                                  data-testid={`poe2-timeless-locate-node-${node.nodeId}`}
+                                  aria-label={`${locateLabel} ${node.name}`}
+                                  onClick={() => locateNode(node.nodeId, 'node_focus')}
+                                  className={`${isDocked ? 'hidden lg:inline-flex' : 'inline-flex'} shrink-0 items-center gap-0.5 rounded-[var(--small)] border border-[var(--line)] bg-[var(--paper)] px-1.5 py-0.5 text-[11px] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--lit)]`}
+                                >
+                                  <Crosshair size={11} aria-hidden="true" />
+                                  <span>{locateLabel}</span>
+                                </button>
+                              )}
+                            </div>
                           );
                         })}
                       </div>
@@ -1642,7 +1844,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                   </p>
                 )}
 
-                {/* Search Results (Map / List Switcher) */}
+                {/* Search Results (Active Seed Preview Bar + Map / List Switcher) */}
                 {rows && rows.length > 0 && (
                   <section ref={resultsSectionRef} className={panel}>
                     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -1650,7 +1852,9 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                         <h3 className={`${heading} text-sm`} aria-live="polite">
                           {lastSearchMode === 'exact'
                             ? text(`种子 #${rows[0]!.seed} 转化详情`, `Seed #${rows[0]!.seed} Conversion Preview`, `種子 #${rows[0]!.seed} 轉化詳情`)
-                            : text(`搜索结果（共 ${rows.length} 颗 · 点击任意行同步右侧大圈预览）`, `Search Results (${rows.length} · click a seed to preview on minimap)`, `搜尋結果（共 ${rows.length} 顆 · 點擊任意列同步右側大圈預覽）`)}
+                            : isDocked
+                              ? text(`搜索结果（共 ${rows.length} 颗 · 点击任意行同步右侧大画布实时预览）`, `Search Results (${rows.length} · click a seed to preview live on canvas)`, `搜尋結果（共 ${rows.length} 顆 · 點擊任意列同步右側大畫布即時預覽）`)
+                              : text(`搜索结果（共 ${rows.length} 颗 · 点「定位」可直跳天赋树大画布预览）`, `Search Results (${rows.length} · click Locate to inspect on the tree canvas)`, `搜尋結果（共 ${rows.length} 顆 · 點「定位」可直跳天賦樹大畫布預覽）`)}
                         </h3>
                         {conqueror === 'any' && (activeConquerorInfo ?? equipConqueror) && (
                           <p className="text-xs text-[var(--muted)]">
@@ -1686,6 +1890,153 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                       )}
                     </div>
 
+                    {/* Compact Active Seed Preview Banner (stepper + KPIs + live canvas actions) */}
+                    {activeMatch && (
+                      <div
+                        data-testid="poe2-timeless-active-preview-bar"
+                        className="space-y-2 rounded-[var(--radius)] border border-[var(--hair)] bg-[var(--glaze)] p-2.5"
+                      >
+                        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                            {rows.length > 1 && (
+                              <button
+                                type="button"
+                                data-testid="poe2-timeless-preview-prev"
+                                disabled={activeMatchIndex <= 0}
+                                aria-label={text('上一个候选种子', 'Previous candidate seed', '上一個候選種子')}
+                                onClick={() => setActiveSeed(rows[activeMatchIndex - 1]!.seed)}
+                                className={`${button} px-1.5 py-1 text-xs`}
+                              >
+                                <ChevronLeft size={13} aria-hidden="true" />
+                              </button>
+                            )}
+                            <span className="text-sm font-semibold tabular-nums text-[var(--lit)]">
+                              #{activeMatch.seed}
+                            </span>
+                            {rows.length > 1 && (
+                              <span className="text-[11px] tabular-nums text-[var(--muted)]">
+                                ({activeMatchIndex + 1}/{rows.length})
+                              </span>
+                            )}
+                            {rows.length > 1 && (
+                              <button
+                                type="button"
+                                data-testid="poe2-timeless-preview-next"
+                                disabled={activeMatchIndex < 0 || activeMatchIndex + 1 >= rows.length}
+                                aria-label={text('下一个候选种子', 'Next candidate seed', '下一個候選種子')}
+                                onClick={() => setActiveSeed(rows[activeMatchIndex + 1]!.seed)}
+                                className={`${button} px-1.5 py-1 text-xs`}
+                              >
+                                <ChevronRight size={13} aria-hidden="true" />
+                              </button>
+                            )}
+                            {activeConquerorInfo && (
+                              <span className="inline-flex items-center gap-1 rounded-[var(--small)] border border-[var(--hair)] bg-[var(--paper)]/80 px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
+                                <TimelessPassiveIcon sprites={sprites} iconKey={activeConquerorInfo.icon} size={15} highlight onSheetReady={notifySpriteReadyRef.current} />
+                                <span>{activeConquerorInfo.name}</span>
+                              </span>
+                            )}
+                            {isDocked && (
+                              <span className="hidden rounded-[var(--small)] border border-emerald-500/35 bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300 lg:inline-block">
+                                {text('已同步大画布', 'Live on Canvas', '已同步大畫布')}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <button
+                              type="button"
+                              data-testid="poe2-timeless-preview-pick-btn"
+                              aria-pressed={pickedSeedSet.has(activeMatch.seed)}
+                              onClick={() => togglePickSeed(activeMatch.seed)}
+                              className={`${toggle} inline-flex items-center gap-1 px-2 py-1 text-xs`}
+                            >
+                              <Star size={11} aria-hidden="true" />
+                              <span>{pickedSeedSet.has(activeMatch.seed) ? text('已收藏', 'Picked', '已收藏') : text('收藏', 'Pick', '收藏')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="poe2-timeless-preview-copy-btn"
+                              onClick={() => copySeedItemText(activeMatch.seed)}
+                              className={`${button} inline-flex items-center gap-1 px-2 py-1 text-xs`}
+                            >
+                              <Copy size={11} aria-hidden="true" />
+                              <span>{copiedSeed === activeMatch.seed ? text('已复制', 'Copied', '已複製') : text('复制', 'Copy', '複製')}</span>
+                            </button>
+                            {canLocate && socket !== undefined && (
+                              <button
+                                type="button"
+                                data-testid="poe2-timeless-preview-center-btn"
+                                onClick={() => locateNode(socket, 'socket_radius', activeMatch)}
+                                className={`${button} ${isDocked ? 'hidden lg:inline-flex' : 'inline-flex'} items-center gap-1 px-2 py-1 text-xs`}
+                              >
+                                <Crosshair size={11} className="text-[var(--accent)]" aria-hidden="true" />
+                                <span>{text('居中大圈', 'Center', '置中大圈')}</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              data-testid="poe2-timeless-preview-equip-btn"
+                              disabled={!ready}
+                              onClick={() => equip(activeMatch.seed, activeMatch.simulatedConqueror)}
+                              className="pob-primary inline-flex items-center gap-1 px-2.5 py-1 text-xs"
+                            >
+                              <span>{text('+ 装备', '+ Equip', '+ 裝備')}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {activeMatch.impact && (
+                          <div className="grid grid-cols-3 gap-1.5 text-center">
+                            <div className="rounded-[var(--small)] border border-[var(--line)] bg-[var(--paper)]/80 px-2 py-1">
+                              <p className="text-[10px] text-[var(--muted)]">{text('预估秒伤', 'Est. DPS', '預估秒傷')}</p>
+                              <p className={`text-xs font-semibold tabular-nums ${activeMatch.impact.dpsDeltaPct > 0 ? 'text-emerald-300' : activeMatch.impact.dpsDeltaPct < 0 ? 'text-rose-300' : 'text-[var(--ink)]'}`}>
+                                {formatSignedDeltaPct(activeMatch.impact.dpsDeltaPct)}
+                              </p>
+                            </div>
+                            <div className="rounded-[var(--small)] border border-[var(--line)] bg-[var(--paper)]/80 px-2 py-1">
+                              <p className="text-[10px] text-[var(--muted)]">{text('预估生存', 'Est. EHP', '預估生存')}</p>
+                              <p className={`text-xs font-semibold tabular-nums ${activeMatch.impact.ehpDeltaPct > 0 ? 'text-sky-300' : activeMatch.impact.ehpDeltaPct < 0 ? 'text-rose-300' : 'text-[var(--ink)]'}`}>
+                                {formatSignedDeltaPct(activeMatch.impact.ehpDeltaPct)}
+                              </p>
+                            </div>
+                            <div className="rounded-[var(--small)] border border-[var(--line)] bg-[var(--paper)]/80 px-2 py-1">
+                              <p className="text-[10px] text-[var(--muted)]">{text('生命变化', 'Life', '生命變化')}</p>
+                              <p className={`text-xs font-semibold tabular-nums ${activeMatch.impact.lifeDelta > 0 ? 'text-emerald-300' : activeMatch.impact.lifeDelta < 0 ? 'text-rose-300' : 'text-[var(--ink)]'}`}>
+                                {activeMatch.impact.lifeDelta > 0 ? `+${Math.round(activeMatch.impact.lifeDelta)}` : `${Math.round(activeMatch.impact.lifeDelta)}`}
+                              </p>
+                            </div>
+                          </div>
+                        )}
+
+                        {canLocate && activeMatch.notableChanges.length > 0 && (
+                          <div className={`${isDocked ? 'hidden lg:flex' : 'flex'} flex-wrap items-center gap-1 pt-0.5`} data-testid="poe2-timeless-preview-notables">
+                            {activeMatch.notableChanges.slice(0, 6).map(change => {
+                              const iconKey = change.icon ?? modById.get(change.passiveId)?.icon;
+                              const isHit = Boolean(change.matchedPassiveId) || change.source === 'desecrated_override';
+                              return (
+                                <button
+                                  key={change.nodeId}
+                                  type="button"
+                                  data-testid={`poe2-timeless-preview-locate-${change.nodeId}`}
+                                  title={`${change.nodeName} → ${change.replacementName}`}
+                                  onClick={() => locateNode(change.nodeId, 'node_focus', activeMatch)}
+                                  className={`inline-flex max-w-full items-center gap-1 rounded-[var(--small)] border px-1.5 py-0.5 text-[11px] transition hover:border-[var(--accent)] ${
+                                    isHit
+                                      ? 'border-[var(--hair)] bg-[var(--fade)] text-[var(--lit)]'
+                                      : 'border-[var(--line)] bg-[var(--paper)]/80 text-[var(--ink)]'
+                                  }`}
+                                >
+                                  <TimelessPassiveIcon sprites={sprites} iconKey={iconKey} size={14} highlight={isHit} onSheetReady={notifySpriteReadyRef.current} />
+                                  <span className="truncate">{change.replacementName}</span>
+                                  <Crosshair size={10} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {resultsView === 'map' && hasLiveScatterData && (
                       <Poe2TimelessScatterChart
                         rows={rows}
@@ -1697,16 +2048,16 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                     )}
 
                     {resultsView === 'list' && (
-                      <table className="block w-full min-w-0 table-fixed text-left text-sm sm:table" role="table"
+                      <table className={`block w-full min-w-0 table-fixed text-left text-sm ${isDocked ? '' : 'sm:table'}`} role="table"
                         aria-label={text('搜索结果', 'Search Results', '搜尋結果')}>
-                        <thead className="sr-only text-xs text-[var(--muted)] sm:not-sr-only sm:table-header-group">
+                        <thead className={`sr-only text-xs text-[var(--muted)] ${isDocked ? '' : 'sm:not-sr-only sm:table-header-group'}`}>
                           <tr>
                             <th scope="col" className="w-28 px-2 pb-1.5">{text('种子', 'Seed', '種子')}</th>
                             <th scope="col" className="px-2 pb-1.5">{text('命中效果与构筑变化', 'Matched Effects & Build Impact', '命中效果與構築變化')}</th>
                             <th scope="col" className="w-36 px-2 pb-1.5">{text('操作', 'Actions', '操作')}</th>
                           </tr>
                         </thead>
-                        <tbody className="block min-w-0 divide-y divide-[var(--line)] sm:table-row-group" role="rowgroup">
+                        <tbody className={`block min-w-0 divide-y divide-[var(--line)] ${isDocked ? '' : 'sm:table-row-group'}`} role="rowgroup">
                           {rows.map(match => {
                             const matchConqueror = match.simulatedConqueror ?? conqueror;
                             const matchConquerorInfo = match.simulatedConqueror
@@ -1724,7 +2075,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                             const isPicked = pickedSeedSet.has(match.seed);
                             return (
                               <tr
-                                className={`block min-w-0 space-y-2 py-2.5 transition sm:table-row sm:space-y-0 sm:py-0 ${
+                                className={`block min-w-0 space-y-2 py-2.5 transition ${isDocked ? 'px-1.5' : 'sm:table-row sm:space-y-0 sm:py-0'} ${
                                   isActive ? 'bg-[var(--fade)]/55' : 'hover:bg-[var(--high)]/40'
                                 }`}
                                 role="row"
@@ -1732,7 +2083,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                                 data-testid={`poe2-timeless-result-${match.seed}`}
                                 onClick={() => setActiveSeed(match.seed)}
                               >
-                                <td className="block min-w-0 align-top sm:table-cell sm:p-2" role="cell">
+                                <td className={`block min-w-0 align-top ${isDocked ? '' : 'sm:table-cell sm:p-2'}`} role="cell">
                                   <button type="button"
                                     className="text-left text-base font-semibold tabular-nums text-[var(--lit)] hover:text-[var(--accent)]"
                                     onClick={() => setActiveSeed(match.seed)}>
@@ -1748,7 +2099,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                                     <p className="text-xs text-[var(--muted)]">{text('命中', 'Matches', '命中')} {match.totalMatchedNotables}</p>
                                   </>}
                                 </td>
-                                <td className="block min-w-0 space-y-1.5 align-top sm:table-cell sm:p-2" role="cell">
+                                <td className={`block min-w-0 space-y-1.5 align-top ${isDocked ? '' : 'sm:table-cell sm:p-2'}`} role="cell">
                                   {visibleSummary.length > 0 && (
                                     <div className="flex flex-wrap gap-1.5" data-testid={`poe2-timeless-matched-summary-${match.seed}`}>
                                       {visibleSummary.map(pill => (
@@ -1773,13 +2124,30 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                                   {match.impact && <ImpactBadge locale={locale} seed={match.seed} impact={match.impact} />}
                                   {match.desecratedOverrideHits?.map(hit => (
                                     <div key={hit.slot}
-                                      className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-[var(--small)] border border-[var(--hair)] bg-[var(--glaze)] px-2 py-1 text-xs text-[var(--lit)]">
-                                      <TimelessPassiveIcon sprites={sprites} iconKey={hit.icon} size={16} highlight onSheetReady={notifySpriteReadyRef.current} />
-                                      <span>
-                                        [{desecratedLabel}] {hit.targetNodeName} → {hit.overrideName}
-                                        {hit.allocated && ` [${allocatedLabel}]`}
-                                        {' · '}{hit.inTargetScope ? text('属于目标', 'In Target Scope', '屬於目標') : text('不属于目标', 'Outside Target Scope', '不屬於目標')}
+                                      className="flex w-full max-w-full flex-wrap items-center justify-between gap-1.5 rounded-[var(--small)] border border-[var(--hair)] bg-[var(--glaze)] px-2 py-1 text-xs text-[var(--lit)]">
+                                      <span className="inline-flex min-w-0 flex-1 items-center gap-1.5">
+                                        <TimelessPassiveIcon sprites={sprites} iconKey={hit.icon} size={16} highlight onSheetReady={notifySpriteReadyRef.current} />
+                                        <span className="min-w-0 break-words">
+                                          [{desecratedLabel}] {hit.targetNodeName} → {hit.overrideName}
+                                          {hit.allocated && ` [${allocatedLabel}]`}
+                                          {' · '}{hit.inTargetScope ? text('属于目标', 'In Target Scope', '屬於目標') : text('不属于目标', 'Outside Target Scope', '不屬於目標')}
+                                        </span>
                                       </span>
+                                      {canLocate && (
+                                        <button
+                                          type="button"
+                                          data-testid={`poe2-timeless-locate-override-${match.seed}-${hit.slot}`}
+                                          aria-label={`${locateLabel} ${hit.targetNodeName}`}
+                                          onClick={event => {
+                                            event?.stopPropagation?.();
+                                            locateNode(hit.targetNodeId, 'node_focus', match);
+                                          }}
+                                          className={`${isDocked ? 'hidden lg:inline-flex' : 'inline-flex'} shrink-0 items-center gap-0.5 rounded-[var(--small)] border border-[var(--hair)] bg-[var(--paper)] px-1.5 py-0.5 text-[11px] text-[var(--lit)] hover:border-[var(--accent)]`}
+                                        >
+                                          <Crosshair size={11} aria-hidden="true" />
+                                          <span>{locateLabel}</span>
+                                        </button>
+                                      )}
                                     </div>
                                   ))}
                                   {match.notableChanges.length > 0 && (
@@ -1802,12 +2170,29 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                                               }`}>
                                               <TimelessPassiveIcon sprites={sprites} iconKey={iconKey} size={24} highlight={isTargetHit || change.source === 'desecrated_override'} onSheetReady={notifySpriteReadyRef.current} />
                                               <div className="min-w-0 flex-1">
-                                                <p className="font-medium text-[var(--lit)]">
-                                                  {change.nodeName} → {change.replacementName}
-                                                  {isTargetHit && <span className="ml-1.5 rounded bg-[var(--accent)]/20 px-1.5 py-0.5 text-[11px] text-[var(--lit)]">{matchedBadgeLabel}</span>}
-                                                  {change.allocated && ` [${allocatedLabel}]`}
-                                                  {change.source === 'desecrated_override' && ` [${desecratedLabel}]`}
-                                                </p>
+                                                <div className="flex items-start justify-between gap-1.5">
+                                                  <p className="min-w-0 flex-1 font-medium text-[var(--lit)]">
+                                                    {change.nodeName} → {change.replacementName}
+                                                    {isTargetHit && <span className="ml-1.5 rounded bg-[var(--accent)]/20 px-1.5 py-0.5 text-[11px] text-[var(--lit)]">{matchedBadgeLabel}</span>}
+                                                    {change.allocated && ` [${allocatedLabel}]`}
+                                                    {change.source === 'desecrated_override' && ` [${desecratedLabel}]`}
+                                                  </p>
+                                                  {canLocate && (
+                                                    <button
+                                                      type="button"
+                                                      data-testid={`poe2-timeless-locate-change-${change.nodeId}`}
+                                                      aria-label={`${locateLabel} ${change.nodeName}`}
+                                                      onClick={event => {
+                                                        event?.stopPropagation?.();
+                                                        locateNode(change.nodeId, 'node_focus', match);
+                                                      }}
+                                                      className={`${isDocked ? 'hidden lg:inline-flex' : 'inline-flex'} shrink-0 items-center gap-0.5 rounded-[var(--small)] border border-[var(--line)] bg-[var(--paper)] px-1.5 py-0.5 text-[11px] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--lit)]`}
+                                                    >
+                                                      <Crosshair size={11} aria-hidden="true" />
+                                                      <span>{locateLabel}</span>
+                                                    </button>
+                                                  )}
+                                                </div>
                                                 {change.stats.map((line, i) => <p className="text-[11px] text-[var(--muted)]" key={i}>{line}</p>)}
                                               </div>
                                             </li>
@@ -1817,7 +2202,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                                     </details>
                                   )}
                                 </td>
-                                <td className="block min-w-0 align-top sm:table-cell sm:p-2" role="cell">
+                                <td className={`block min-w-0 align-top ${isDocked ? '' : 'sm:table-cell sm:p-2'}`} role="cell">
                                   <div className="flex flex-wrap gap-1.5">
                                     <button type="button"
                                       className={`${toggle} inline-flex items-center gap-1 px-2 py-1 text-xs`}
@@ -1847,35 +2232,6 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                     )}
                   </section>
                 )}
-              </div>
-
-              {/* RIGHT COLUMN: Persistent Interactive Radius Minimap */}
-              <div className="min-w-0 lg:sticky lg:top-0">
-                <Poe2TimelessRadiusMinimap
-                  model={minimapModel}
-                  sprites={sprites}
-                  onSheetReady={notifySpriteReadyRef.current}
-                  locale={locale}
-                  activeMatch={activeMatch}
-                  activeMatchIndex={activeMatchIndex >= 0 ? activeMatchIndex : undefined}
-                  totalMatches={rows?.length}
-                  modLookup={modById}
-                  isPicked={activeMatch ? pickedSeedSet.has(activeMatch.seed) : false}
-                  canEquip={ready}
-                  onPrevMatch={rows && activeMatchIndex > 0 ? () => setActiveSeed(rows[activeMatchIndex - 1]!.seed) : undefined}
-                  onNextMatch={rows && activeMatchIndex >= 0 && activeMatchIndex + 1 < rows.length ? () => setActiveSeed(rows[activeMatchIndex + 1]!.seed) : undefined}
-                  onTogglePick={togglePickSeed}
-                  onCopySeedText={copySeedItemText}
-                  copiedSeed={copiedSeed}
-                  onEquipSeed={equip}
-                  onToggleNode={toggleTargetNode}
-                  onSelectAll={() => updateSelection({ scope: 'all_in_radius', selectedNodes: null })}
-                  onSelectAllocated={() => updateSelection({ scope: 'allocated', selectedNodes: null })}
-                  onClearNodes={() => updateSelection({ selectedNodes: [] })}
-                  listOpen={nodeFilterOpen}
-                  onToggleList={() => setNodeFilterOpen(!nodeFilterOpen)}
-                />
-              </div>
             </div>
           </fieldset>
         )}

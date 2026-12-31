@@ -738,4 +738,119 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     expect(focusSpy).toHaveBeenCalledOnce();
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it('supports Tree-docked non-blocking layout, live Canvas preview sync, click-to-locate, Canvas node toggling, and ItemsTab handoff', async () => {
+    locale = 'zh-CN';
+    const onPreviewChange = vi.fn();
+    const onLocateNode = vi.fn();
+    let registeredCanvasToggle: ((nodeId: number) => void) | null = null;
+    const onRegisterCanvasNodeToggle = vi.fn((fn: ((nodeId: number) => void) | null) => {
+      registeredCanvasToggle = fn;
+    });
+
+    props = {
+      socketNodeId,
+      dockedToTree: true,
+      initialFocusNodeId: allocatedNotableId,
+      onPreviewChange,
+      onLocateNode,
+      onRegisterCanvasNodeToggle,
+      onClose,
+    };
+
+    const view = await mounted();
+    const html = view.html();
+    // Desktop docked shell uses non-blocking outer overlay + 500px left panel and zero retired minimap markup
+    expect(html).toContain('lg:pointer-events-none');
+    expect(html).toContain('lg:w-[min(500px,calc(100%-16px))]');
+    expect(html).not.toContain('poe2-timeless-minimap');
+    expect(html).not.toContain('violet-');
+
+    // Initial mount honors initialFocusNodeId with node_focus and publishes selection-mode preview
+    expect(onLocateNode).toHaveBeenCalledWith(allocatedNotableId, 'node_focus');
+    expect(onPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      socketNodeId,
+      jewelKey: 'heroicTragedy',
+      targetNodeIds: [allocatedNotableId],
+      previewSeed: null,
+    }));
+    // Parent re-renders with identical inputs must NOT re-emit onPreviewChange (prevents infinite render loops)
+    const previewCallsBeforeRerender = onPreviewChange.mock.calls.length;
+    render();
+    expect(onPreviewChange).toHaveBeenCalledTimes(previewCallsBeforeRerender);
+
+    // Canvas node toggle callback adds/removes target notables without mutating the build
+    expect(registeredCanvasToggle).toBeTypeOf('function');
+    const secondNotable = dataset.poe2SolverByTree!['1_0']!.sockets[String(socketNodeId)]!.candidates[1]!;
+    registeredCanvasToggle!(secondNotable);
+    render();
+    expect(onPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      targetNodeIds: [allocatedNotableId, secondNotable],
+    }));
+
+    // Switching socket triggers socket_radius framing
+    const otherSocketId = 31683;
+    render().change('socket-select', String(otherSocketId));
+    render();
+    expect(onLocateNode).toHaveBeenLastCalledWith(otherSocketId, 'socket_radius');
+    render().change('socket-select', String(socketNodeId));
+    render();
+
+    // Searching publishes lossless previewSeed & matchedNodeIds, and Active Preview Bar steps/locates/equips
+    searchWorker.mockResolvedValueOnce([
+      { ...match(5112), simulatedConqueror: 'Vorana' },
+      { ...match(5497), simulatedConqueror: 'Medved' },
+    ]);
+    await render().click('mode-best-dps');
+    await render().click('search-btn');
+    const withResults = render();
+    expect(withResults.byId('active-preview-bar')).toBeDefined();
+    expect(onPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      socketNodeId,
+      previewSeed: { seed: 5112, conqueror: 'Vorana', desecratedOverrideNames: [] },
+      matchedNodeIds: [allocatedNotableId],
+    }));
+
+    // Stepping to next candidate updates live preview seed & simulated conqueror
+    await withResults.click('preview-next');
+    const secondActive = render();
+    expect(onPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      previewSeed: { seed: 5497, conqueror: 'Medved', desecratedOverrideNames: [] },
+    }));
+
+    // Clicking Locate chip in Active Preview Bar flies Canvas to that node
+    await secondActive.click(`preview-locate-${allocatedNotableId}`);
+    expect(onLocateNode).toHaveBeenLastCalledWith(allocatedNotableId, 'node_focus');
+
+    // Clicking Locate Socket centers the Very Large radius
+    await render().click('locate-socket-btn');
+    expect(onLocateNode).toHaveBeenLastCalledWith(socketNodeId, 'socket_radius');
+
+    // Unmounting clears preview and canvas toggle callback
+    cleanup();
+    expect(onPreviewChange).toHaveBeenLastCalledWith(null);
+    expect(onRegisterCanvasNodeToggle).toHaveBeenLastCalledWith(null);
+
+    // Non-docked ItemsTab mode renders "Dock on Tree" button and hands off current jewel/seed/focusNodeId
+    hooks.slots = [];
+    const onDockOnTree = vi.fn();
+    props = {
+      socketNodeId,
+      initialJewelKey: 'undyingHate',
+      initialConqueror: 'Kurgal',
+      initialExactSeed: 12345,
+      initialDesecratedOverrides: ['Spiritkeeper'],
+      onDockOnTree,
+      onClose,
+    };
+    const modalView = await mounted();
+    expect(modalView.byId('dock-on-tree-btn')).toBeDefined();
+    await modalView.click('dock-on-tree-btn');
+    expect(onDockOnTree).toHaveBeenCalledWith(expect.objectContaining({
+      socketNodeId,
+      initialJewelKey: 'undyingHate',
+      initialConqueror: 'Kurgal',
+      initialExactSeed: 12345,
+    }));
+  });
 });

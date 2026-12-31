@@ -90,16 +90,7 @@ import {
   resolvePassiveUnlockSet,
   getSelectedPassiveVariantEffect,
 } from '@webpob/data';
-import {
-  parseTimelessJewel,
-  resolveActiveSocketedJewels,
-  resolveActiveAlternateClassStarts,
-  resolveActiveAlternateClassStartIds,
-  POE2_SPLIT_PERSONALITY_VARIANTS,
-  createPoe2SplitPersonalityItem,
-  isPoe2SplitPersonalityJewel,
-  type Poe2TimelessFinderJewelId,
-} from '@webpob/calc';
+import { getJewelRadiusPx, parseTimelessJewel, resolveActiveSocketedJewels, resolveActiveAlternateClassStarts, resolveActiveAlternateClassStartIds, POE2_SPLIT_PERSONALITY_VARIANTS, createPoe2SplitPersonalityItem, isPoe2SplitPersonalityJewel, type Poe2TimelessFinderJewelId } from '@webpob/calc';
 import { isChineseLocale, localizeStatLine, localizeText, t, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { getDesktopTreeTopDrawerClass, getTreeCameraControlsRightClass, resolveActiveTreeRightDrawer } from '../utils/passiveTreeLayout';
@@ -143,6 +134,12 @@ import {
   type Poe2TimelessContext,
 } from '../utils/poe2/poe2ConqueredNotables';
 import { buildPoe2TimelessNodeAnnotations } from '../utils/poe2/poe2TimelessNodeTooltip';
+import {
+  buildPoe2TimelessPreviewBuild,
+  computeDockedTimelessCamera,
+  resolvePoe2TimelessPreviewRing,
+  type Poe2TimelessCanvasPreview,
+} from '../utils/poe2/poe2TimelessCanvasPreview';
 import { plannerText } from './PlannerDialog';
 import {
   POE1_EXPANSION_SOCKET_PROXIES,
@@ -642,6 +639,8 @@ export function PassiveTreeCanvas() {
     treePaintMode,
     treeFocusMode,
     pendingFocusNodeId,
+    pendingPoe2TimelessFinder,
+    clearPendingPoe2TimelessFinder,
     toggleTreeFocusMode,
     setTreeFocusMode,
     setTreePaintMode,
@@ -707,9 +706,27 @@ export function PassiveTreeCanvas() {
     initialJewelKey?: Poe2TimelessFinderJewelId;
     initialConqueror?: string;
     initialExactSeed?: number;
-    initialDesecratedOverrides?: string[];
+    initialDesecratedOverrides?: readonly string[];
+    initialFocusNodeId?: number;
   } | null>(null);
-  const closePoe2Finder = useCallback(() => setPoe2FinderTarget(null), []);
+  const [poe2FinderPreview, setPoe2FinderPreview] = useState<Poe2TimelessCanvasPreview | null>(null);
+  const poe2FinderToggleNodeRef = useRef<((nodeId: number) => void) | null>(null);
+  const registerPoe2FinderCanvasToggle = useCallback((fn: ((nodeId: number) => void) | null) => {
+    poe2FinderToggleNodeRef.current = fn;
+  }, []);
+  const closePoe2Finder = useCallback(() => {
+    setPoe2FinderTarget(null);
+    setPoe2FinderPreview(null);
+    setHighlightedNodeId(null);
+  }, []);
+  const poe2FinderTargetSet = useMemo(
+    () => new Set(poe2FinderTarget !== null && poe2FinderPreview ? poe2FinderPreview.targetNodeIds : []),
+    [poe2FinderTarget, poe2FinderPreview],
+  );
+  const poe2FinderMatchedSet = useMemo(
+    () => new Set(poe2FinderTarget !== null && poe2FinderPreview?.matchedNodeIds ? poe2FinderPreview.matchedNodeIds : []),
+    [poe2FinderTarget, poe2FinderPreview],
+  );
   const [conqueredFocus, setConqueredFocus] = useState<{ nodeId: number | undefined; socketNodeId: number } | null>(null);
   const closeConquered = useCallback(() => setConqueredFocus(null), []);
   const openConquered = (nodeId: number | undefined, socketNodeId: number) => {
@@ -979,9 +996,20 @@ export function PassiveTreeCanvas() {
   );
 
   const poe2TimelessData = build.game === 'poe2' ? getTimelessJewelData('poe2') : null;
+  const isPoe2FinderPreviewActive = build.game === 'poe2' && poe2FinderTarget !== null && Boolean(poe2FinderPreview?.previewSeed);
   const { poe2Contexts, timelessAnnotations } = useMemo(() => {
     void timelessDataTick;
     void poe2TimelessData;
+    if (build.game === 'poe2' && poe2FinderTarget !== null && poe2FinderPreview?.previewSeed) {
+      const previewed = buildPoe2TimelessPreviewBuild(build, poe2FinderPreview, tree, poe2TimelessData);
+      if (previewed) {
+        const previewContexts = resolveActivePoe2TimelessContexts(previewed.previewBuild, tree, {
+          forceSocketNodeIds: [poe2FinderPreview.socketNodeId],
+        });
+        const annotations = buildPoe2TimelessNodeAnnotations(previewed.previewBuild, tree, previewContexts);
+        return { poe2Contexts: previewContexts, timelessAnnotations: annotations.size ? annotations : EMPTY_TIMELESS_ANNOTATIONS };
+      }
+    }
     if (build.game === 'poe2' && Object.keys(build.tree.socketedJewels ?? {}).length) {
       const poe2Contexts = resolveActivePoe2TimelessContexts(build, tree);
       const annotations = buildPoe2TimelessNodeAnnotations(build, tree, poe2Contexts);
@@ -989,7 +1017,7 @@ export function PassiveTreeCanvas() {
     }
     const annotations = buildTimelessNodeAnnotations(build, tree);
     return { poe2Contexts: [], timelessAnnotations: annotations.size ? annotations : EMPTY_TIMELESS_ANNOTATIONS };
-  }, [build, tree, timelessDataTick, poe2TimelessData]);
+  }, [build, tree, timelessDataTick, poe2TimelessData, poe2FinderTarget, poe2FinderPreview]);
 
   // Keep dormant assignments in the spec, but omit them from sprites, rings, search and tooltips.
   const previousOverrides = useRef<Build['tree']['nodeOverrides']>(undefined);
@@ -1061,12 +1089,14 @@ export function PassiveTreeCanvas() {
   const interactiveTooltip = hoveredNodeId !== null &&
     Boolean(contextForSocket(hoveredNodeId) || contextForConqueredNotable(hoveredNodeId));
   const showConqueredAction = (id: number) => {
+    if (isPoe2FinderPreviewActive) return null;
     const context = contextForConqueredNotable(id);
     return context ? <ConqueredNotableNotice ann={timelessAnnotations.get(id)!} locale={locale}
       count={context.candidates.length + context.desecratedOverrides.length}
       onOpen={() => openConquered(id, context.socketNodeId)} /> : null;
   };
   const socketSummary = (id: number) => {
+    if (isPoe2FinderPreviewActive) return null;
     const context = contextForSocket(id);
     return context ? <TimelessSocketSummary context={context} locale={locale} annotations={timelessAnnotations}
       onOpen={() => openConquered(undefined, context.socketNodeId)} /> : null;
@@ -1985,6 +2015,49 @@ export function PassiveTreeCanvas() {
     [matchedSearchList],
   );
 
+  const focusPoe2FinderCanvas = useCallback(
+    (nodeId: number, mode: 'socket_radius' | 'node_focus') => {
+      const target = visibleNodeMap.get(nodeId) ?? tree.nodes[nodeId];
+      if (!target) return;
+      const rect = measureViewport();
+      const viewportWidth = rect?.width || (typeof window !== 'undefined' ? window.innerWidth : 1200);
+      const viewportHeight = rect?.height || (typeof window !== 'undefined' ? window.innerHeight : 800);
+      const isDockedDesktop = typeof window !== 'undefined' && window.innerWidth >= 1024;
+      const drawerWidthPx = isDockedDesktop ? Math.min(500, Math.round(viewportWidth * 0.45)) : 0;
+      const worldRadiusPx = getJewelRadiusPx('Very Large', 'poe2', tree.version);
+      const nextCamera = computeDockedTimelessCamera({
+        targetX: target.x,
+        targetY: target.y,
+        viewportWidth,
+        viewportHeight,
+        drawerWidthPx,
+        mode,
+        worldRadiusPx,
+        isOfficialFull,
+      });
+      animateCamera(nextCamera, 320);
+      setHighlightedNodeId(nodeId);
+      if (tooltipLeaveTimerRef.current !== null) {
+        window.clearTimeout(tooltipLeaveTimerRef.current);
+        tooltipLeaveTimerRef.current = null;
+      }
+      if (mode === 'node_focus') {
+        if (tooltipRef.current) tooltipRef.current.style.visibility = '';
+        setHoveredClusterNode(null);
+        setHoveredNodeId(nodeId);
+        const safeDrawer = Math.max(0, Math.min(drawerWidthPx, Math.max(0, viewportWidth - 220)));
+        setMousePos({
+          x: Math.round(safeDrawer + (viewportWidth - safeDrawer) / 2),
+          y: Math.round(viewportHeight / 2),
+        });
+      } else {
+        setHoveredClusterNode(null);
+        setHoveredNodeId(null);
+      }
+    },
+    [visibleNodeMap, tree, measureViewport, isOfficialFull, animateCamera],
+  );
+
   // Apply a Calcs jump after initial framing and cluster layout are ready.
   useEffect(() => {
     if (pendingFocusNodeId == null || dataLoading) return;
@@ -1994,6 +2067,26 @@ export function PassiveTreeCanvas() {
     }
     useWebPobStore.setState({ pendingFocusNodeId: null });
   }, [pendingFocusNodeId, dataLoading, clusterNodeById, tree, panToNode]);
+
+  // Apply an ItemsTab -> Tree docked Timeless Jewel Finder handoff once the tree is ready.
+  useEffect(() => {
+    if (!pendingPoe2TimelessFinder || dataLoading || build.game !== 'poe2') return;
+    const handoff = pendingPoe2TimelessFinder;
+    setPoe2FinderTarget({
+      socketNodeId: handoff.socketNodeId,
+      initialJewelKey: handoff.initialJewelKey,
+      initialConqueror: handoff.initialConqueror,
+      initialExactSeed: handoff.initialExactSeed,
+      initialDesecratedOverrides: handoff.initialDesecratedOverrides,
+      initialFocusNodeId: handoff.focusNodeId,
+    });
+    if (handoff.focusNodeId !== undefined) {
+      focusPoe2FinderCanvas(handoff.focusNodeId, 'node_focus');
+    } else if (handoff.socketNodeId !== undefined) {
+      focusPoe2FinderCanvas(handoff.socketNodeId, 'socket_radius');
+    }
+    clearPendingPoe2TimelessFinder();
+  }, [pendingPoe2TimelessFinder, dataLoading, build.game, focusPoe2FinderCanvas, clearPendingPoe2TimelessFinder]);
 
   const jumpToNodeId = useCallback(
     (nodeId: number) => {
@@ -2353,8 +2446,25 @@ export function PassiveTreeCanvas() {
       const spec = resolveJewelRadiusSpec(pickerPreview, build.game, tree, socket, activeSet);
       if (socket && spec) entries.push({ ...spec, nodeId: jewelModalNodeId, socket });
     }
+    if (build.game === 'poe2' && poe2FinderTarget !== null && poe2FinderPreview) {
+      const previewRing = resolvePoe2TimelessPreviewRing(tree, poe2FinderPreview);
+      if (previewRing) {
+        const filtered = entries.filter(entry => entry.nodeId !== previewRing.nodeId);
+        filtered.push({
+          nodeId: previewRing.nodeId,
+          socket: previewRing.socket,
+          centerX: previewRing.socket.x,
+          centerY: previewRing.socket.y,
+          outerRadius: previewRing.radius,
+          color: previewRing.color,
+          label: previewRing.label,
+          affectedNodeIds: [...poe2FinderPreview.targetNodeIds],
+        });
+        return filtered;
+      }
+    }
     return entries;
-  }, [build, tree, sharedSet, set1Set, set2Set, set3Set, pickerPreview, jewelModalNodeId, poe2Contexts]);
+  }, [build, tree, sharedSet, set1Set, set2Set, set3Set, pickerPreview, jewelModalNodeId, poe2Contexts, poe2FinderTarget, poe2FinderPreview]);
 
   // Live Node Power Delta calculation on hover (computed in background Web Worker to keep Canvas 60fps)
   const [hoveredPower, setHoveredPower] = useState<NodePowerDelta | null>(null);
@@ -2530,7 +2640,9 @@ export function PassiveTreeCanvas() {
       // Radius overlays live in world coordinates and remain subtle until the socket is hovered.
       for (const ring of jewelRings) {
         if (!circleIntersectsCullBounds(ring.centerX, ring.centerY, ring.outerRadius, bounds)) continue;
-        const emphasized = (!interacting && hoveredNodeId === ring.nodeId) || jewelModalNodeId === ring.nodeId;
+        const emphasized = (!interacting && hoveredNodeId === ring.nodeId) ||
+          jewelModalNodeId === ring.nodeId ||
+          (poe2FinderTarget !== null && poe2FinderPreview?.socketNodeId === ring.nodeId);
         ctx.save();
         ctx.strokeStyle = ring.color;
         ctx.fillStyle = ring.color;
@@ -2780,6 +2892,20 @@ export function PassiveTreeCanvas() {
           ctx.lineWidth = Math.max(4, 1.8 * invZoom);
           ctx.stroke();
           ctx.setLineDash([]);
+        } else if (poe2FinderMatchedSet.has(node.id)) {
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, r + 20 * (isOfficialFull ? 2.1 : 0.85), 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(245, 208, 138, 0.24)';
+          ctx.fill();
+          ctx.strokeStyle = '#f5d08a';
+          ctx.lineWidth = Math.max(6, 2.8 * invZoom);
+          ctx.stroke();
+        } else if (poe2FinderTargetSet.has(node.id)) {
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, r + 14 * (isOfficialFull ? 1.8 : 0.75), 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(200, 166, 96, 0.78)';
+          ctx.lineWidth = Math.max(4, 2 * invZoom);
+          ctx.stroke();
         }
 
         // Spec Diff Overlay Rings (+ emerald added, - rose dashed removed)
@@ -3436,6 +3562,10 @@ export function PassiveTreeCanvas() {
     build.tree.masteryEffects,
     build.tree.socketedJewels,
     timelessAnnotations,
+    poe2FinderTarget,
+    poe2FinderPreview,
+    poe2FinderTargetSet,
+    poe2FinderMatchedSet,
     locale,
     isOfficialFull,
     ascendancyCenter,
@@ -3769,6 +3899,25 @@ export function PassiveTreeCanvas() {
       const clickedId = hitTestNode(sx, sy);
       if (clickedId !== null) {
         const clickedNode = tree.nodes[clickedId];
+        if (build.game === 'poe2' && poe2FinderTarget !== null && poe2FinderPreview && clickedNode) {
+          const previewSocket = tree.nodes[poe2FinderPreview.socketNodeId];
+          const previewRadius = getJewelRadiusPx('Very Large', 'poe2', tree.version);
+          const inPreviewRadius = previewSocket &&
+            Math.hypot(clickedNode.x - previewSocket.x, clickedNode.y - previewSocket.y) <= previewRadius + 1;
+          if (inPreviewRadius && clickedNode.kind === 'notable' && !poe2FinderPreview.previewSeed && poe2FinderToggleNodeRef.current) {
+            poe2FinderToggleNodeRef.current(clickedId);
+            setHighlightedNodeId(clickedId);
+            setHoveredNodeId(clickedId);
+            setMousePos({ x: sx, y: sy });
+            return;
+          }
+          if (inPreviewRadius && poe2FinderPreview.previewSeed) {
+            setHighlightedNodeId(clickedId);
+            setHoveredNodeId(clickedId);
+            setMousePos({ x: sx, y: sy });
+            return;
+          }
+        }
         if (warbandParent && isWarbandPreviewNode(clickedNode?.name.en ?? '')) {
           if (!build.tree.allocatedNodeIds.includes(warbandParent.id)) togglePassiveNode(warbandParent.id);
           const afterTree = useWebPobStore.getState().build.tree;
@@ -4064,8 +4213,50 @@ export function PassiveTreeCanvas() {
           }} />
       </Suspense>}
       {poe2FinderTarget !== null && build.game === 'poe2' && <Suspense fallback={null}>
-        <Poe2TimelessFinder {...poe2FinderTarget} onClose={closePoe2Finder} />
+        <Poe2TimelessFinder
+          {...poe2FinderTarget}
+          dockedToTree
+          onPreviewChange={setPoe2FinderPreview}
+          onLocateNode={focusPoe2FinderCanvas}
+          onRegisterCanvasNodeToggle={registerPoe2FinderCanvasToggle}
+          onClose={closePoe2Finder}
+        />
       </Suspense>}
+      {poe2FinderTarget !== null && poe2FinderPreview && build.game === 'poe2' && (
+        <div
+          className="pointer-events-none hidden lg:flex items-center justify-center absolute top-3 left-[min(516px,calc(45%+16px))] right-3 z-20"
+        >
+          <div
+            data-testid="poe2-timeless-canvas-hud"
+            className="pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-[var(--radius)] border border-[var(--hair)] bg-[color-mix(in_srgb,var(--plate)_92%,transparent)] px-3 py-1.5 text-xs text-[var(--ink)] shadow-[0_8px_24px_rgba(0,0,0,0.55)] backdrop-blur-sm"
+          >
+            <Sparkles size={13} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+            <span className="min-w-0 truncate font-medium text-[var(--lit)]">
+              {poe2FinderPreview.previewSeed
+                ? uiText(
+                    locale,
+                    `大画布实时预览 · 种子 #${poe2FinderPreview.previewSeed.seed}（悬停节点看词缀，点「装备」前不改构筑）`,
+                    `Live Canvas Preview · Seed #${poe2FinderPreview.previewSeed.seed} (hover nodes to inspect; build unchanged until Equip)`,
+                    `大畫布即時預覽 · 種子 #${poe2FinderPreview.previewSeed.seed}（懸停節點看詞綴，點「裝備」前不改構築）`,
+                  )
+                : uiText(
+                    locale,
+                    `插槽 #${poe2FinderPreview.socketNodeId} 大圈 · 点击圆圈内核心天赋可直接增减目标`,
+                    `Socket #${poe2FinderPreview.socketNodeId} radius · Click notables in circle to toggle targets`,
+                    `插槽 #${poe2FinderPreview.socketNodeId} 大圈 · 點擊圓圈內核心天賦可直接增減目標`,
+                  )}
+            </span>
+            <button
+              type="button"
+              data-testid="poe2-timeless-canvas-center-btn"
+              onClick={() => focusPoe2FinderCanvas(poe2FinderPreview.socketNodeId, 'socket_radius')}
+              className="shrink-0 rounded-[var(--small)] border border-[var(--hair)] bg-[var(--fade)] px-2 py-0.5 text-[11px] font-semibold text-[var(--lit)] hover:border-[var(--accent)]"
+            >
+              {uiText(locale, '居中大圈', 'Center Socket', '置中大圈')}
+            </button>
+          </div>
+        </div>
+      )}
       {anointOpen && <Suspense fallback={null}><AnointSelectorModal onClose={closeAnoint} /></Suspense>}
       {tattooOpen && build.game === 'poe1' && <Suspense fallback={null}><TattooNodeModal onClose={closeTattoo} /></Suspense>}
       {finderSocket !== null && build.game === 'poe1' && <Suspense fallback={null}><TimelessFinder socketNodeId={finderSocket || undefined} onClose={closeFinder} /></Suspense>}
@@ -4102,7 +4293,7 @@ export function PassiveTreeCanvas() {
       />
 
       {/* Mobile & Compact Tablet Top Overlay (< xl) */}
-      <div data-testid="mobile-tree-top-overlay" className="flex xl:hidden flex-col gap-1.5 absolute top-2 left-2 right-2 z-20 pointer-events-none">
+      <div data-testid="mobile-tree-top-overlay" className={`flex xl:hidden flex-col gap-1.5 absolute top-2 left-2 right-2 z-20 pointer-events-none ${poe2FinderTarget !== null ? 'lg:hidden' : ''}`}>
         <div className="pob-tree-search flex items-center gap-1.5 pointer-events-auto">
           <div className="relative flex-1 min-w-0">
             <Search className="pob-search-icon w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -4413,7 +4604,7 @@ export function PassiveTreeCanvas() {
       </div>
 
       {/* Desktop Top Overlay Controls (xl+) */}
-      <div data-testid="tree-top-bar" style={toolsMenuOpen ? { zIndex: 40 } : undefined} className="hidden xl:flex absolute top-2.5 left-2.5 right-2.5 z-20 items-center justify-between gap-1.5 flex-nowrap pointer-events-none max-h-10">
+      <div data-testid="tree-top-bar" style={toolsMenuOpen ? { zIndex: 40 } : undefined} className={`${poe2FinderTarget !== null ? 'hidden' : 'hidden xl:flex'} absolute top-2.5 left-2.5 right-2.5 z-20 items-center justify-between gap-1.5 flex-nowrap pointer-events-none max-h-10`}>
         {/* Bilingual Search with Jump-to-Match */}
         <div className="pob-tree-search flex items-center gap-1.5 min-w-0 shrink pointer-events-auto">
           <div className="relative shrink-0">

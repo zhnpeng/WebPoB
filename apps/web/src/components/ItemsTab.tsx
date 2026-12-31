@@ -1975,6 +1975,11 @@ export function ItemsTab() {
                   initialConqueror={poe2FinderInit?.conqueror}
                   initialExactSeed={poe2FinderInit?.seed}
                   initialDesecratedOverrides={poe2FinderInit?.desecratedOverrides}
+                  onDockOnTree={handoff => {
+                    setPoe2FinderInit(null);
+                    setJewelTool(null);
+                    useWebPobStore.getState().openPoe2TimelessFinderOnTree(handoff);
+                  }}
                   onClose={() => {
                     if (jewelTool === 'workshop') setPoe2FinderInit(null);
                     else closeJewelTool();

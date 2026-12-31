@@ -299,7 +299,11 @@ export function poe2KeystoneTable() {
   return keystoneTable;
 }
 
-export function resolveActivePoe2TimelessContexts(build: Build, tree: PassiveTreeData) {
+export function resolveActivePoe2TimelessContexts(
+  build: Build,
+  tree: PassiveTreeData,
+  opts?: { forceSocketNodeIds?: readonly number[] },
+) {
   if (build.game !== 'poe2') return [];
   // Skip graph pruning for builds without a Timeless Jewel.
   if (!Object.values(build.tree.socketedJewels ?? {}).some(id => {
@@ -308,6 +312,9 @@ export function resolveActivePoe2TimelessContexts(build: Build, tree: PassiveTre
   })) return [];
   const allocated = new Set([...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)]);
   prunePoe2OrphanAllocations(build, tree, allocated);
+  for (const forcedId of opts?.forceSocketNodeIds ?? []) {
+    if (tree.nodes[forcedId]?.kind === 'jewel') allocated.add(forcedId);
+  }
   const ignoreJewelLimits = Boolean(build.config.rawInputs?.ignoreJewelLimits) &&
     Boolean(getPoe2TimelessTreeSolverData(tree.version));
   const jewels = filterActiveHistoricJewels(resolveActiveSocketedJewels(build, tree, allocated), 'poe2', ignoreJewelLimits);
