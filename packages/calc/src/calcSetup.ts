@@ -911,7 +911,7 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
       db.setMultiplier('Intensity', intensity.resolve(cfg, { maxOverride: limit }).value);
     }
   } else {
-    primePoe2GemTags(db, auraEnemyDb, cfg.rawInputs);
+    primePoe2GemTags(db, auraEnemyDb, cfg.rawInputs, build);
   }
   let demonFormActive = false;
   // Pre-set stance & stage multipliers from enabled persistent skills before evaluateAurasAndWatchersEye

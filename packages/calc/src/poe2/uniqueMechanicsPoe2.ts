@@ -642,12 +642,13 @@ export function evaluatePerSocketItemModifiers(
         parseDirectPerSocketFallback(Number(match[1]), match[2] ?? '', match[3]!.trim(), src), count);
       const sourceId = `mech:poe2.per_socket:${slot}:${item.id}`;
       const filtered = parsed.filter(mod => opts?.skipDuplicateCheck || !getRawModsForStat(db, mod.name).some(existing =>
-        (existing.sourceId ? existing.sourceId === sourceId :
-          existing.source.includes(item.name) && existing.source.includes(slot)) &&
+        (existing.sourceId === sourceId ||
+          (existing.sourceSlot === slot && existing.source.includes(item.name)) ||
+          (existing.source.includes(item.name) && existing.source.includes(slot))) &&
         existing.type === mod.type && existing.value === mod.value &&
         existing.flags === mod.flags && existing.keywordFlags === mod.keywordFlags &&
         existing.target === mod.target && JSON.stringify(existing.tags) === JSON.stringify(mod.tags)
-      )).map(mod => ({ ...mod, sourceId: mod.sourceId ?? sourceId }));
+      )).map(mod => ({ ...mod, sourceId: mod.sourceId ?? sourceId, sourceSlot: mod.sourceSlot ?? slot }));
 
       if (filtered.length > 0) {
         scaledLines.push(`${clause} × ${count}`);

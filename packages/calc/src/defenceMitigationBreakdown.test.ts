@@ -165,8 +165,8 @@ describe('Incoming hit and per-type mitigation', () => {
       mod('RecoupRecoveryAmount', 50, 'INC'), mod('3SecondRecoup', true, 'FLAG'),
     ]);
     expect(summary.activeBuffers).toMatchObject([
-      { kind: 'guard', labelEn: 'Steelskin', stacking: 'buffer', value: '70% · 2,209', hitImpactEn: 'Absorbs 700' },
-      { kind: 'mom', stacking: 'additive_capped', hitImpactEn: 'Absorbs 30', sources: [{ value: 20 }] },
+      { kind: 'guard', labelEn: 'Steelskin', stacking: 'buffer', value: '70% · 2,209', hitImpactEn: 'Absorbs 770' },
+      { kind: 'mom', stacking: 'additive_capped', hitImpactEn: 'Absorbs 23', sources: [{ value: 20 }] },
       { kind: 'prevented_life_loss', value: '25% · ≤50% → 40%', hitImpactEn: 'Lost over 4s · 25% · ≤50% → 32%' },
       { kind: 'recoup', stacking: 'additive_signed', value: '30% / 15% / 6%', hitImpactEn: 'Recover 330 / 165 / 66 over 3s' },
       { kind: 'es_bypass', labelEn: 'ES Bypass · Non-Chaos', value: '50%' },
@@ -299,15 +299,15 @@ describe('Incoming hit and per-type mitigation', () => {
     expect(guaranteed.summary.survivesSingleHit).toBe(true);
   });
 
-  it('depletes Ward, Steelskin, ES, mana and life in order without rounding intermediate amounts', () => {
+  it('depletes Steelskin, Ward, ES, mana and life in upstream PoE 1 order', () => {
     const { summary } = simulate('poe1', { rawInputs: physical(1100), activeGuardSkill: 'Steelskin' }, [
       mod('Ward', 100), mod('EnergyShield', 100, 'OVERRIDE'), mod('DamageTakenFromManaBeforeLife', 20),
       mod('LifeLossPrevented', 25),
     ]);
     const pools = summary.pools;
     expect(pools).toMatchObject({
-      wardBefore: 100, wardRemaining: 0, guardBefore: 2209, guardRemaining: 1509,
-      esBefore: 100, esRemaining: 0, manaRemaining: pools.manaBefore - 40, lifeRemaining: 3880,
+      wardBefore: 100, wardRemaining: 0, guardBefore: 2209, guardRemaining: 1439,
+      esBefore: 100, esRemaining: 0, manaRemaining: pools.manaBefore - 26, lifeRemaining: 3922,
     });
   });
 
@@ -778,8 +778,8 @@ describe('Survive Lab stress inputs', () => {
     expect(burst).toMatchObject({ survivesSingleHit: true, survivesAllHits: false, hitsSurvived: 3, hitIntervalSec: 0.35 });
     const [first, second, third, last] = burst.multiHitSteps!;
     expect(first!.wardRemaining).toBe(0);
-    expect(first!.guardRemaining).toBeCloseTo(1084.94);
-    expect(first!.esRemaining).toBeCloseTo(1018.26);
+    expect(first!.guardRemaining).toBe(384);
+    expect(first!.esRemaining).toBeCloseTo(1500);
     expect(second!.guardRemaining).toBe(0);
     expect(second!.esRemaining).toBe(0);
     expect(third!.manaRemaining).toBeLessThan(second!.manaRemaining);
@@ -824,7 +824,11 @@ describe('Survive Lab stress inputs', () => {
     expect(night.multiHitSteps!.slice(0, 3).map(s => s.nightguardReservedOnHit)).toEqual([100, 100, 0]);
     expect(night.pools.nightguardRemaining).toBe(50);
     const ward = simulate('poe1', { rawInputs }, [mod('Ward', 100)]).summary;
-    expect(ward.multiHitSteps!.slice(0, 3).map(s => s.lifeRemaining)).toEqual([4000, 3900, 3900]);
+    expect(ward.multiHitSteps!.slice(0, 3).map(s => s.lifeRemaining)).toEqual([4000, 3900, 3800]);
+    const wardRecovered2s = simulate('poe1', { rawInputs: { ...rawInputs, enemyHitIncludeRecovery: true } }, [mod('Ward', 100)]).summary;
+    expect(wardRecovered2s.multiHitSteps!.slice(0, 3).map(s => s.lifeRemaining)).toEqual([4000, 4000, 4000]);
+    const wardRecovered15s = simulate('poe1', { rawInputs: { ...rawInputs, enemyHitIntervalSec: 1.5, enemyHitIncludeRecovery: true } }, [mod('Ward', 100)]).summary;
+    expect(wardRecovered15s.multiHitSteps!.slice(0, 3).map(s => s.lifeRemaining)).toEqual([4000, 3900, 3900]);
   });
 
   it('applies signed Runic Ward regeneration between hits and never resets it on a timer', () => {

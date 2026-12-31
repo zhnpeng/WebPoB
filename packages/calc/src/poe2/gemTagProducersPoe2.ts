@@ -24,15 +24,17 @@ export function confluxOption(raw: BuildConfig['rawInputs']): number {
 // ConfigOptions.lua defaults an active Into the Breach to ten flames.
 // Explicit zero and the red/blue Lucid Dreaming choices suppress purple gain.
 function primeBreachFlames(build: Build, db: ModDB) {
+  const tree = getTreeForGame('poe2', build.tree.treeVersion);
+  const waking = tree.nodes[50098];
+  const reachable = resolveActiveTreeReachability(build, tree, { mode: build.activeWeaponSet }).reachable;
+  if (!waking || waking.ascendancyId !== build.ascendancyId || !reachable.has(50098)) return;
   if (!build.skills.some(group => group.enabled && group.gems.some(gem =>
     gem.gemId === 'poe2_intothebreach' && gem.enabled && (gem.enableGlobalSlots?.[1] ?? gem.enableGlobal1) !== false) &&
     isSkillGroupValidForActiveWeaponSet(build, group))) return;
   const configured = CONFIG_FIELDS.poe2.purpleFlameStacks.resolve(build.config);
   db.setMultiplier('PurpleFlamesCount', configured.state === 'absent' ? 10 : configured.value);
-  const tree = getTreeForGame('poe2', build.tree.treeVersion);
   const lucid = tree.nodes[52395];
-  if (!lucid || lucid.ascendancyId !== build.ascendancyId ||
-      !resolveActiveTreeReachability(build, tree, { mode: build.activeWeaponSet }).reachable.has(lucid.id)) return;
+  if (!lucid || lucid.ascendancyId !== build.ascendancyId || !reachable.has(lucid.id)) return;
   const choice = getSelectedPassiveVariantEffect(lucid, build.tree.masteryEffects?.[lucid.id]);
   const stats = choice?.stats ?? build.tree.nodeOverrides?.[lucid.id]?.stats;
   for (const line of stats ?? []) {

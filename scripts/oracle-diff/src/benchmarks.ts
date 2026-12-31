@@ -371,7 +371,260 @@ Implicits: 0
   });
 }
 
+function round5PhaseDefenceAndPresentationBenchmarks(): OracleBenchmarkCase[] {
+  return [
+    {
+      id: 'poe1_r5_max_power_charges_dual_curse',
+      title: 'PoE 1 — Pre-curse charge settlement grants +1 Curse Limit at maximum Power Charges (Flammability + Conductivity)',
+      game: 'poe1',
+      xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" slot="Body Armour" mainActiveSkill="1" mainActiveSkillCalcs="1">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+    <Skill enabled="true" slot="Gloves" mainActiveSkill="1">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFlammability" skillId="Flammability" nameSpec="Flammability" level="20" quality="0" enabled="true"/>
+    </Skill>
+    <Skill enabled="true" slot="Boots" mainActiveSkill="1">
+      <Gem gemId="Metadata/Items/Gems/SkillGemConductivity" skillId="Conductivity" nameSpec="Conductivity" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Curse Amulet
+Paua Amulet
+Implicits: 0
++400 to all Attributes
+You can apply an additional Curse while at maximum Power Charges
+</Item><ItemSet id="1"><Slot name="Amulet" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="usePowerCharges" boolean="true"/>
+    <Input name="enemyFireResist" number="50"/>
+    <Input name="enemyLightningResist" number="50"/>
+  </ConfigSet></Config>
+</PathOfBuilding>`,
+    },
+    {
+      id: 'poe1_r5_zero_power_charges_curse_limit',
+      title: 'PoE 1 — Curse Limit equal to 0 Maximum Power Charges blocks all curses',
+      game: 'poe1',
+      xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" slot="Body Armour" mainActiveSkill="1" mainActiveSkillCalcs="1">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+    <Skill enabled="true" slot="Gloves" mainActiveSkill="1">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFlammability" skillId="Flammability" nameSpec="Flammability" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Zero Charge Amulet
+Paua Amulet
+Implicits: 0
++400 to all Attributes
+Your Curse Limit is equal to your maximum Power Charges
+-3 to Maximum Power Charges
+</Item><ItemSet id="1"><Slot name="Amulet" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="usePowerCharges" boolean="true"/>
+    <Input name="enemyFireResist" number="50"/>
+  </ConfigSet></Config>
+</PathOfBuilding>`,
+    },
+    {
+      id: 'poe1_r5_guard_before_ward_steelskin',
+      title: 'PoE 1 — Steelskin Guard absorbs before Ward on 400 Physical hit',
+      game: 'poe1',
+      xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" slot="Body Armour" mainActiveSkill="1" mainActiveSkillCalcs="1">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+    <Skill enabled="true" slot="Gloves" mainActiveSkill="1">
+      <Gem gemId="Metadata/Items/Gems/SkillGemQuickGuard" skillId="QuickGuard" nameSpec="Steelskin" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Ward Probe
+Paua Amulet
+Implicits: 0
++400 to all Attributes
++100 to Ward
+</Item><ItemSet id="1"><Slot name="Amulet" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="conditionUnbrokenWard" boolean="true"/>
+    <Input name="enemyDamageType" string="Melee"/>
+    <Input name="enemyPhysicalDamage" number="400"/>
+    <Input name="enemyFireDamage" number="0"/>
+    <Input name="enemyColdDamage" number="0"/>
+    <Input name="enemyLightningDamage" number="0"/>
+    <Input name="enemyChaosDamage" number="0"/>
+  </ConfigSet></Config>
+</PathOfBuilding>`,
+    },
+    {
+      id: 'poe1_r5_mom_per_type_ceil',
+      title: 'PoE 1 — Mind Over Matter per-type ceil split on 101 Physical hit',
+      game: 'poe1',
+      xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" slot="Body Armour" mainActiveSkill="1" mainActiveSkillCalcs="1">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+MoM Probe
+Paua Amulet
+Implicits: 0
++400 to all Attributes
+40% of Damage is taken from Mana before Life
+</Item><ItemSet id="1"><Slot name="Amulet" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyDamageType" string="Melee"/>
+    <Input name="enemyPhysicalDamage" number="101"/>
+    <Input name="enemyFireDamage" number="0"/>
+    <Input name="enemyColdDamage" number="0"/>
+    <Input name="enemyLightningDamage" number="0"/>
+    <Input name="enemyChaosDamage" number="0"/>
+  </ConfigSet></Config>
+</PathOfBuilding>`,
+    },
+    {
+      id: 'poe1_r5_inferno_commandment_show_avg',
+      title: 'PoE 1 — Commandment of Inferno glove enchantment displays single-hit AverageDamage in CombinedDPS',
+      game: 'poe1',
+      xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" slot="Gloves" mainActiveSkill="1" mainActiveSkillCalcs="1">
+      <Gem skillId="EnchantmentOfInfernoOnKill4" nameSpec="Commandment of Inferno" level="1" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Test Attributes
+Paua Amulet
+Implicits: 0
++400 to all Attributes
+</Item><ItemSet id="1"><Slot name="Amulet" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding>`,
+    },
+    {
+      id: 'poe2_r5_storm_caster_limit_0',
+      title: 'PoE 2 — Storm Caster baseline (Speed 0, HitSpeed 5, CombinedDPS = AverageDamage, FullDPS = TotalDPS)',
+      game: 'poe2',
+      xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" slot="Body Armour" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem skillId="ByrnabasTornadoColdPlayer" variantId="ByrnabasTornadoCold" nameSpec="Storm Caster" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Life Amulet
+Azure Amulet
+Implicits: 0
++100 to maximum Life
+</Item><ItemSet id="1"><Slot name="Amulet" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding2>`,
+    },
+    {
+      id: 'poe2_r5_storm_caster_limit_1',
+      title: 'PoE 2 — Storm Caster with +1 to Limit of Storm Skills keeps single-target HitSpeed 5',
+      game: 'poe2',
+      xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" slot="Body Armour" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem skillId="ByrnabasTornadoColdPlayer" variantId="ByrnabasTornadoCold" nameSpec="Storm Caster" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Storm Amulet
+Azure Amulet
+Implicits: 0
++100 to maximum Life
++1 to Limit of Storm Skills
+</Item><ItemSet id="1"><Slot name="Amulet" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding2>`,
+    },
+    {
+      id: 'poe2_r5_supporting_fire_command_damage',
+      title: 'PoE 2 — Supporting Fire action 1 applies 100% increased Minion Command Skill Damage',
+      game: 'poe2',
+      xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" slot="Body Armour" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemAscendancySupportingFire" variantId="SupportingFire" skillId="SupportingFirePlayer" nameSpec="Supporting Fire" level="20" quality="0" enabled="true" skillMinionSkill="1"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: NORMAL
+Gothic Sword
+Implicits: 0
+</Item><Item id="2">
+Rarity: RARE
+Command Amulet
+Azure Amulet
+Implicits: 0
++400 to all Attributes
+Minions deal 100% increased Damage with Command Skills
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/><Slot name="Amulet" itemId="2"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding2>`,
+    },
+    {
+      id: 'poe2_r5_toxic_pustules_single_app',
+      title: 'PoE 2 — Unsourced Toxic Pustules uses single-application 50% roll average for Poison preview',
+      game: 'poe2',
+      xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" slot="Body Armour" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemTriggeredToxicPustuleOnPoison" variantId="TriggeredToxicPustuleOnPoison" skillId="TriggeredToxicPustuleOnPoisonPlayer" nameSpec="Toxic Pustules" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: NORMAL
+Gothic Sword
+Implicits: 0
+</Item><Item id="2">
+Rarity: RARE
+Test Attributes
+Azure Amulet
+Implicits: 0
++400 to all Attributes
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/><Slot name="Amulet" itemId="2"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding2>`,
+    },
+  ];
+}
+
 export const ORACLE_BENCHMARKS: OracleBenchmarkCase[] = [
+  ...round5PhaseDefenceAndPresentationBenchmarks(),
   ...round4ActionBenchmarks(),
   reapBloodCharges,
   reapWithVaalReapBuff,

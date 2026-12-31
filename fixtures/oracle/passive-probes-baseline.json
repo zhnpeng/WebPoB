@@ -30825,10 +30825,10 @@
     },
     "counts": {
       "NO_SIGNAL": 981,
-      "PASS": 311,
-      "DELTA_GAP": 54,
+      "PASS": 319,
+      "DELTA_GAP": 49,
       "UPSTREAM_UNSUPPORTED": 8,
-      "ZERO_MISMATCH": 16
+      "ZERO_MISMATCH": 13
     },
     "fieldSets": [
       [
@@ -34948,7 +34948,7 @@
         "webSkill": "Spark",
         "status": "NO_SIGNAL",
         "compared": 26,
-        "controlGaps": 1,
+        "controlGaps": 0,
         "changes": {},
         "fieldSet": 0
       },
@@ -43564,7 +43564,7 @@
         "webSkill": "Mace Strike",
         "status": "NO_SIGNAL",
         "compared": 26,
-        "controlGaps": 2,
+        "controlGaps": 0,
         "changes": {},
         "fieldSet": 0
       },
@@ -49470,17 +49470,17 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Mace Strike",
-        "status": "DELTA_GAP",
+        "status": "PASS",
         "compared": 26,
-        "controlGaps": 2,
+        "controlGaps": 0,
         "changes": {
           "BlockChance": [
             3,
-            4
+            3
           ],
           "SpellBlockChance": [
             3,
-            4
+            3
           ]
         },
         "fieldSet": 0,
@@ -49488,13 +49488,13 @@
           "BlockChance": [
             34,
             37,
-            33,
+            34,
             37
           ],
           "SpellBlockChance": [
             34,
             37,
-            33,
+            34,
             37
           ]
         }
@@ -55098,17 +55098,17 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Mace Strike",
-        "status": "DELTA_GAP",
+        "status": "PASS",
         "compared": 26,
         "controlGaps": 0,
         "changes": {
           "BlockChance": [
             10,
-            9
+            10
           ],
           "SpellBlockChance": [
             10,
-            9
+            10
           ]
         },
         "fieldSet": 0,
@@ -55117,13 +55117,13 @@
             28,
             38,
             28,
-            37
+            38
           ],
           "SpellBlockChance": [
             28,
             38,
             28,
-            37
+            38
           ]
         }
       },
@@ -56997,17 +56997,17 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Mace Strike",
-        "status": "DELTA_GAP",
+        "status": "PASS",
         "compared": 26,
         "controlGaps": 0,
         "changes": {
           "BlockChance": [
             4,
-            3
+            4
           ],
           "SpellBlockChance": [
             4,
-            3
+            4
           ]
         },
         "fieldSet": 0,
@@ -57016,13 +57016,13 @@
             26,
             30,
             26,
-            29
+            30
           ],
           "SpellBlockChance": [
             26,
             30,
             26,
-            29
+            30
           ]
         }
       },
@@ -57364,17 +57364,17 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Spark",
-        "status": "ZERO_MISMATCH",
+        "status": "PASS",
         "compared": 26,
         "controlGaps": 0,
         "changes": {
           "TotalDPS": [
             61.701786,
-            0
+            61.86
           ],
           "Speed": [
             0.357143,
-            0
+            0.36
           ]
         },
         "fieldSet": 0,
@@ -57383,13 +57383,13 @@
             98.878571428571,
             160.58035714286,
             98.97,
-            98.97
+            160.83
           ],
           "Speed": [
             1.4285714285714,
             1.7857142857143,
             1.43,
-            1.43
+            1.79
           ]
         }
       },
@@ -64156,17 +64156,17 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Mace Strike",
-        "status": "DELTA_GAP",
+        "status": "PASS",
         "compared": 26,
         "controlGaps": 0,
         "changes": {
           "BlockChance": [
             3,
-            2
+            3
           ],
           "SpellBlockChance": [
             3,
-            2
+            3
           ]
         },
         "fieldSet": 0,
@@ -64175,13 +64175,13 @@
             26,
             29,
             26,
-            28
+            29
           ],
           "SpellBlockChance": [
             26,
             29,
             26,
-            28
+            29
           ]
         }
       },
@@ -66478,17 +66478,17 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Mace Strike",
-        "status": "DELTA_GAP",
+        "status": "PASS",
         "compared": 26,
-        "controlGaps": 2,
+        "controlGaps": 0,
         "changes": {
           "BlockChance": [
             2,
-            3
+            2
           ],
           "SpellBlockChance": [
             2,
-            3
+            2
           ]
         },
         "fieldSet": 0,
@@ -66496,13 +66496,13 @@
           "BlockChance": [
             29,
             31,
-            28,
+            29,
             31
           ],
           "SpellBlockChance": [
             29,
             31,
-            28,
+            29,
             31
           ]
         }
@@ -67033,13 +67033,13 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Spark",
-        "status": "DELTA_GAP",
+        "status": "PASS",
         "compared": 26,
         "controlGaps": 0,
         "changes": {
           "TotalDPS": [
             50.217857,
-            4.42
+            50.37
           ]
         },
         "fieldSet": 0,
@@ -67048,7 +67048,7 @@
             88.367857142857,
             138.58571428571,
             88.37,
-            92.79
+            138.74
           ]
         }
       },
@@ -70319,7 +70319,7 @@
         "webSkill": "Mace Strike",
         "status": "PASS",
         "compared": 26,
-        "controlGaps": 2,
+        "controlGaps": 0,
         "changes": {
           "BlockChance": [
             3,
@@ -70335,14 +70335,14 @@
           "BlockChance": [
             29,
             32,
-            28,
-            31
+            29,
+            32
           ],
           "SpellBlockChance": [
             29,
             32,
-            28,
-            31
+            29,
+            32
           ]
         }
       },
@@ -79198,11 +79198,11 @@
         "webSkill": "Mace Strike",
         "status": "DELTA_GAP",
         "compared": 26,
-        "controlGaps": 2,
+        "controlGaps": 0,
         "changes": {
           "TotalDPS": [
             23.275898,
-            22.58
+            23.4
           ]
         },
         "fieldSet": 0,
@@ -79211,7 +79211,7 @@
             81.042571513584,
             104.31846961472,
             81.01,
-            103.59
+            104.41
           ]
         }
       },
@@ -79290,7 +79290,7 @@
         "webSkill": "Mace Strike",
         "status": "PASS",
         "compared": 26,
-        "controlGaps": 2,
+        "controlGaps": 0,
         "changes": {
           "BlockChance": [
             3,
@@ -79306,14 +79306,14 @@
           "BlockChance": [
             29,
             32,
-            28,
-            31
+            29,
+            32
           ],
           "SpellBlockChance": [
             29,
             32,
-            28,
-            31
+            29,
+            32
           ]
         }
       },
@@ -84032,13 +84032,13 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Spark",
-        "status": "ZERO_MISMATCH",
+        "status": "PASS",
         "compared": 26,
         "controlGaps": 0,
         "changes": {
           "TotalDPS": [
             183.805143,
-            0
+            183.81
           ]
         },
         "fieldSet": 0,
@@ -84047,7 +84047,7 @@
             91.902571428571,
             275.70771428571,
             91.9,
-            91.9
+            275.71
           ]
         }
       },
@@ -86161,7 +86161,7 @@
         "webSkill": "Mace Strike",
         "status": "NO_SIGNAL",
         "compared": 26,
-        "controlGaps": 2,
+        "controlGaps": 0,
         "changes": {},
         "fieldSet": 0
       },
@@ -86809,13 +86809,13 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Spark",
-        "status": "ZERO_MISMATCH",
+        "status": "DELTA_GAP",
         "compared": 26,
-        "controlGaps": 1,
+        "controlGaps": 0,
         "changes": {
           "TotalDPS": [
             -190.874571,
-            0
+            76.35
           ]
         },
         "fieldSet": 0,
@@ -86823,8 +86823,8 @@
           "TotalDPS": [
             286.31185714286,
             95.437285714286,
-            95.44,
-            95.44
+            286.31,
+            362.66
           ]
         }
       },
@@ -91726,7 +91726,7 @@
         "webSkill": "Mace Strike",
         "status": "PASS",
         "compared": 26,
-        "controlGaps": 2,
+        "controlGaps": 0,
         "changes": {
           "BlockChance": [
             3,
@@ -91742,14 +91742,14 @@
           "BlockChance": [
             29,
             32,
-            28,
-            31
+            29,
+            32
           ],
           "SpellBlockChance": [
             29,
             32,
-            28,
-            31
+            29,
+            32
           ]
         }
       },
@@ -92818,7 +92818,7 @@
         "webSkill": "Mace Strike",
         "status": "NO_SIGNAL",
         "compared": 26,
-        "controlGaps": 2,
+        "controlGaps": 0,
         "changes": {},
         "fieldSet": 0
       },
@@ -96559,7 +96559,7 @@
         "webSkill": "Spark",
         "status": "NO_SIGNAL",
         "compared": 26,
-        "controlGaps": 2,
+        "controlGaps": 0,
         "changes": {},
         "fieldSet": 0
       },
