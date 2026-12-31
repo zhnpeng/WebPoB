@@ -1,0 +1,97 @@
+{
+  "source": "Synthetic clipboard and configuration inputs with independent English PoB references",
+  "shards": [
+    {
+      "game": "poe1",
+      "treeVersion": "3_30",
+      "file": "poe1/3_30.json",
+      "pobCommit": "55021d35f0c4c60a34a5abc3408966fe219a4174",
+      "cases": [
+        {
+          "caseId": "poe1_loc_max_power_charge_dual_curse",
+          "oracleIds": [
+            "poe1_loc_max_power_charge_dual_curse"
+          ]
+        },
+        {
+          "caseId": "poe1_loc_zero_power_charge_curse_limit",
+          "oracleIds": [
+            "poe1_loc_zero_power_charge_curse_limit"
+          ]
+        },
+        {
+          "caseId": "poe1_loc_steelskin_ward_mom_mitigation",
+          "oracleIds": [
+            "poe1_loc_steelskin_ward_mom_mitigation"
+          ]
+        },
+        {
+          "caseId": "poe1_loc_inferno_glove_enchant",
+          "oracleIds": [
+            "poe1_loc_inferno_glove_enchant"
+          ]
+        },
+        {
+          "caseId": "poe1_loc_militant_faith_dominus",
+          "oracleIds": [
+            "poe1_loc_militant_faith_dominus"
+          ]
+        }
+      ]
+    },
+    {
+      "game": "poe2",
+      "treeVersion": "1_0",
+      "file": "poe2/1_0.json",
+      "pobCommit": "1c42e596f2306aa6a456bae393bdf51070f0472b",
+      "cases": [
+        {
+          "caseId": "poe2_loc_undying_hate_kulemak",
+          "oracleIds": [
+            "poe2_loc_undying_hate_kulemak"
+          ]
+        },
+        {
+          "caseId": "poe2_loc_undying_hate_tecrod",
+          "oracleIds": [
+            "poe2_loc_undying_hate_tecrod"
+          ]
+        },
+        {
+          "caseId": "poe2_loc_skyfall_3894_tri_pool",
+          "oracleIds": [
+            "poe2_loc_skyfall_3894_tri_pool"
+          ]
+        },
+        {
+          "caseId": "poe2_loc_skyfall_1823_helmet_es",
+          "oracleIds": [
+            "poe2_loc_skyfall_1823_helmet_es"
+          ]
+        },
+        {
+          "caseId": "poe2_loc_fb77_waistgate_lethal_draw_trinity_rotation",
+          "oracleIds": [
+            "poe2_loc_fb77_waistgate_lethal_draw_trinity_rotation_dual",
+            "poe2_loc_fb77_waistgate_lethal_draw_trinity_rotation_onslaught",
+            "poe2_loc_fb77_waistgate_lethal_draw_trinity_rotation_parry",
+            "poe2_loc_fb77_waistgate_lethal_draw_trinity_rotation_zero",
+            "poe2_loc_fb77_waistgate_lethal_draw_trinity_rotation"
+          ]
+        },
+        {
+          "caseId": "poe2_loc_issue78_dueling_wand_and_storm_caster",
+          "oracleIds": [
+            "poe2_loc_issue78_dueling_wand_and_storm_caster"
+          ]
+        },
+        {
+          "caseId": "poe2_loc_issue78_dueling_wand_and_storm_caster_wand",
+          "oracleIds": [
+            "poe2_loc_issue78_dueling_wand_and_storm_caster_wand"
+          ]
+        }
+      ]
+    }
+  ]
+}

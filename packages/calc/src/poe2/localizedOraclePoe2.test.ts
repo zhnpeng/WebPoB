@@ -1,0 +1,125 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { getTreeForGame } from '@webpob/data';
+import { ModFlag } from '@webpob/core';
+import { runCalcSetup } from '../calcSetup.js';
+import { runCalcDefence } from '../calcDefence.js';
+import { prepareTriggerActivation } from '../calcOffence.js';
+import { getActiveEquippedItems } from '../calcSharedHelpers.js';
+import { resolveActiveFlaskSlots } from '../equipmentAndFlasks.js';
+import { calculateBuild } from '../engine.js';
+import { discoverGrantedSkills } from '../grantedSkills.js';
+import { localizedCase, locales, pasteBuild, registerLocalizedItems } from '../localizedOracleFixtures.js';
+import { registerOracleData } from '../oracleTestFixtures.js';
+import { evaluateTimelessJewels } from '../timelessTreeRuntime.js';
+
+beforeAll(registerOracleData);
+beforeAll(registerLocalizedItems);
+
+const rotation = 'poe2_loc_fb77_waistgate_lethal_draw_trinity_rotation';
+const issue78 = 'poe2_loc_issue78_dueling_wand_and_storm_caster';
+
+describe.each(locales)('PoE 2 1.0 clipboard / %s', lang => {
+  it.each([
+    ['3894_tri_pool', 1285, 4036, 58, 10678.06],
+    ['1823_helmet_es', 1250, 3929, 95, 10604.07],
+  ] as const)('applies Skyfall %s once on either input path', (suffix, life, mana, energyShield, dps) => {
+    const entry = localizedCase('poe2_loc_skyfall_' + suffix);
+    for (const amulet of [false, true]) {
+      const build = pasteBuild(entry, lang, amulet);
+      expect(build.items[build.equipped.Helmet!]!.explicits).toEqual(['+400 to maximum Mana']);
+      const { offence, defence } = calculateBuild(build);
+      expect(defence).toMatchObject({ life, mana, energyShield });
+      expect(offence.totalDps).toBe(dps);
+      if (amulet) delete build.equipped.Amulet;
+      else build.config.customMods = build.config.customMods!.split('\n')[0]!;
+      expect(calculateBuild(build).defence).toMatchObject({ life: 1250, mana: 3929, energyShield: 56 });
+    }
+  });
+
+  it.each(['3894_tri_pool', '1823_helmet_es'])('matches the connected passive path for %s', suffix => {
+    const entry = localizedCase('poe2_loc_skyfall_' + suffix);
+    const build = pasteBuild(entry, lang);
+    const path = entry.sample.passivePath!;
+    const tree = getTreeForGame('poe2', '1_0');
+    expect(build.tree.allocatedNodeIds).toContain(path[0]);
+    for (let i = 1; i < path.length; i++) expect(tree.nodes[path[i - 1]!]!.adjacent).toContain(path[i]);
+    build.tree.allocatedNodeIds.push(...path.slice(1, -1));
+    const pools = () => {
+      const { defence, offence } = calculateBuild(build);
+      return [defence.life, defence.mana, defence.energyShield, offence.totalDps];
+    };
+    const custom = pools();
+    build.config.customMods = build.config.customMods.split('\n')[0]!;
+    expect(pools()).not.toEqual(custom);
+    build.tree.allocatedNodeIds.push(path.at(-1)!);
+    expect(pools()).toEqual(custom);
+  });
+
+  it('replays dual flasks, Onslaught, off-hand Parry, five Frenzy charges and 300 resonance', () => {
+    const phase = (suffix: string) => pasteBuild(localizedCase(rotation + suffix), lang);
+    const dual = phase('_dual');
+    const haste = phase('_onslaught');
+    const parry = phase('_parry');
+    const zero = phase('_zero');
+    const full = phase('');
+    expect(resolveActiveFlaskSlots(dual).activeFlasks.map(f => f.slot)).toEqual(['Flask 1', 'Flask 2']);
+    const one = structuredClone(dual);
+    delete one.equipped.Belt;
+    expect(resolveActiveFlaskSlots(one).activeFlasks.map(f => f.slot)).toEqual(['Flask 1']);
+    expect(dual.items[dual.equipped['Flask 2']!]!).toMatchObject({
+      quality: 20, explicits: ['150% increased Amount Recovered'],
+    });
+    parry.activeWeaponSet = 2;
+    expect(getActiveEquippedItems(parry).map(row => row.item.name)).toContain('Greentusk');
+    parry.activeWeaponSet = 1;
+    expect(getActiveEquippedItems(parry).map(row => row.item.name)).toContain('Doomfletch');
+    const { auraEnemyDb } = runCalcSetup(parry);
+    expect(auraEnemyDb.more('DamageTaken', ModFlag.Attack)).toBe(1.5);
+    expect(auraEnemyDb.flag('CannotEvade')).toBe(true);
+    expect(runCalcSetup(full).db.getEvalContext().stats.FrenzyCharges).toBe(5);
+    expect(zero.config.rawInputs!.configResonanceCount).toBe(0);
+    expect(full.config.rawInputs!.configResonanceCount).toBe(300);
+    const phases = [one, dual, haste, parry, zero, full].map(b => calculateBuild(b).offence);
+    for (let i = 1; i < phases.length; i++) expect(phases[i]!.totalDps).toBeGreaterThan(phases[i - 1]!.totalDps);
+    expect(phases[5]!.speed).toBeGreaterThan(phases[4]!.speed);
+    expect(phases[5]!.totalDps).toBe(50613.31);
+  });
+
+  it('links both wand grants and previews fractured Elemental Discharge without inventing hits', () => {
+    const build = pasteBuild(localizedCase(issue78 + '_wand'), lang);
+    const wand = build.items[build.equipped['Weapon 1']!]!;
+    expect(wand.grantedSkills?.map(g => g.name)).toEqual(['Spellslinger', 'Elemental Discharge']);
+    expect(wand.modLines).toContainEqual({
+      bucket: 'explicit', line: 'Trigger Elemental Discharge when you Consume Ignite', fractured: true,
+    });
+    expect(discoverGrantedSkills(build).map(g => [g.gem?.id, g.alreadyLinkedGroupId])).toEqual([
+      ['poe2_spellslinger', build.skills[0]!.id],
+      ['TriggeredElementalDischargeOnConsumeIgnitePlayer', build.skills[1]!.id],
+    ]);
+    build.mainSkillGroupId = build.skills[1]!.id;
+    expect(calculateBuild(build).offence).toMatchObject({ averageHit: 930.05, speed: 0, hitDps: 0 });
+  });
+
+  it('applies the storm ring to the enemy only and counts five hits per second', () => {
+    const build = pasteBuild(localizedCase(issue78), lang);
+    expect(build.config.rawInputs!.conditionEnemyInYourStorm).toBe(true);
+    const setup = runCalcSetup(build);
+    const activation = prepareTriggerActivation(build, setup, runCalcDefence(build, setup));
+    const storm = Object.values(activation.byKey).find(n => n.grantOwnerKey?.includes('ByrnabasTornadoColdPlayer'));
+    expect(storm?.events).toMatchObject({ uses: 0, hits: 5 });
+    const { offence, defence } = calculateBuild(build);
+    expect(offence).toMatchObject({ speed: 0, averageHit: 85.88, hitDps: 429.41, fullDps: 429.41, totalDps: 85.88 });
+    expect(defence).toMatchObject({ fireResist: -50, coldResist: -50, lightningResist: -50, effectiveHitPool: 949 });
+    delete build.equipped['Ring 1'];
+    expect(calculateBuild(build).offence).toMatchObject({ totalDps: 59.64, hitDps: 298.2 });
+  });
+
+  it.each([['Kulemak', 'Sacrifice of Loyalty'], ['Tecrod', 'Sacrifice of Blood']])(
+    'conquers Eldritch Battery for %s', (conqueror, keystoneName) => {
+      const build = pasteBuild(localizedCase('poe2_loc_undying_hate_' + conqueror.toLowerCase()), lang);
+      const jewel = build.items[build.tree.socketedJewels![36130]!]!;
+      const result = evaluateTimelessJewels([{ nodeId: 36130, jewel }], getTreeForGame('poe2', '1_0'),
+        new Set(build.tree.allocatedNodeIds));
+      expect(result.replacedKeystones).toMatchObject([{ replacedNodeId: 57513, conqueror, keystoneName }]);
+    });
+});

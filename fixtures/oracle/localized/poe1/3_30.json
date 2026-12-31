@@ -1,0 +1,207 @@
+[
+  {
+    "caseId": "poe1_loc_max_power_charge_dual_curse",
+    "title": "Full Power Charges and two curses",
+    "locales": {
+      "en": {
+        "customMods": "+400 to all Attributes",
+        "clipboard": [
+          "Item Class: Amulets\nRarity: Rare\nStar Knot\nPaua Amulet\n--------\nYou can apply an additional Curse while at maximum Power Charges"
+        ]
+      },
+      "zh-CN": {
+        "customMods": "+400 全属性",
+        "clipboard": [
+          "物品种类：项链\n稀有度：稀有\n星结\n海灵护身符\n--------\n满暴击球时，你能施加一个额外诅咒"
+        ]
+      },
+      "zh-TW": {
+        "customMods": "+400點全部能力值",
+        "clipboard": [
+          "物品種類：項鍊\n稀有度：稀有\n星結\n海靈護身符\n--------\n滿暴擊球時，你可以套用一個額外詛咒"
+        ]
+      }
+    },
+    "xml": "<PathOfBuilding>\n  <Build level=\"90\" targetVersion=\"3_0\" className=\"Witch\" ascendClassName=\"None\" bandit=\"None\" mainSocketGroup=\"1\"/>\n  <Tree activeSpec=\"1\"><Spec treeVersion=\"3_30\" classId=\"3\" ascendClassId=\"0\" nodes=\"54447\"/></Tree>\n  <Skills activeSkillSet=\"1\"><SkillSet id=\"1\">\n    <Skill enabled=\"true\" slot=\"Body Armour\" mainActiveSkill=\"1\" mainActiveSkillCalcs=\"1\">\n      <Gem gemId=\"Metadata/Items/Gems/SkillGemFireball\" skillId=\"Fireball\" nameSpec=\"Fireball\" level=\"20\" quality=\"0\" enabled=\"true\"/>\n    </Skill>\n    <Skill enabled=\"true\" slot=\"Gloves\" mainActiveSkill=\"1\">\n      <Gem gemId=\"Metadata/Items/Gems/SkillGemFlammability\" skillId=\"Flammability\" nameSpec=\"Flammability\" level=\"20\" quality=\"0\" enabled=\"true\"/>\n    </Skill>\n    <Skill enabled=\"true\" slot=\"Boots\" mainActiveSkill=\"1\">\n      <Gem gemId=\"Metadata/Items/Gems/SkillGemConductivity\" skillId=\"Conductivity\" nameSpec=\"Conductivity\" level=\"20\" quality=\"0\" enabled=\"true\"/>\n    </Skill>\n  </SkillSet></Skills>\n  <Items activeItemSet=\"1\"><Item id=\"1\">\nRarity: RARE\nStar Knot\nPaua Amulet\nImplicits: 0\nYou can apply an additional Curse while at maximum Power Charges\n</Item><ItemSet id=\"1\"><Slot name=\"Amulet\" itemId=\"1\"/></ItemSet></Items>\n  <Config activeConfigSet=\"1\"><ConfigSet id=\"1\">\n    <Input name=\"usePowerCharges\" boolean=\"true\"/>\n    <Input name=\"enemyFireResist\" number=\"50\"/>\n    <Input name=\"enemyLightningResist\" number=\"50\"/>\n  <Input name=\"customMods\" string=\"+400 to all Attributes\"/></ConfigSet></Config>\n</PathOfBuilding>",
+    "steps": [
+      {
+        "oracleId": "poe1_loc_max_power_charge_dual_curse",
+        "expected": {
+          "Life": 1325,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 5369.619001,
+          "TotalDPS": 2867.956667,
+          "FullDPS": 0,
+          "AverageDamage": 2150.9675,
+          "Speed": 1.333333
+        }
+      }
+    ]
+  },
+  {
+    "caseId": "poe1_loc_zero_power_charge_curse_limit",
+    "title": "Zero maximum Power Charges and zero curses",
+    "locales": {
+      "en": {
+        "customMods": "+400 to all Attributes",
+        "clipboard": [
+          "Item Class: Amulets\nRarity: Rare\nStar Knot\nPaua Amulet\n--------\nYour Curse Limit is equal to your maximum Power Charges\n-3 to Maximum Power Charges"
+        ]
+      },
+      "zh-CN": {
+        "customMods": "+400 全属性",
+        "clipboard": [
+          "物品种类：项链\n稀有度：稀有\n星结\n海灵护身符\n--------\n你的诅咒上限等于你的暴击球数量上限\n暴击球数量上限 -3"
+        ]
+      },
+      "zh-TW": {
+        "customMods": "+400點全部能力值",
+        "clipboard": [
+          "物品種類：項鍊\n稀有度：稀有\n星結\n海靈護身符\n--------\n你的詛咒上限等於你的暴擊球數量上限\n-3 最大暴擊球數量"
+        ]
+      }
+    },
+    "xml": "<PathOfBuilding>\n  <Build level=\"90\" targetVersion=\"3_0\" className=\"Witch\" ascendClassName=\"None\" bandit=\"None\" mainSocketGroup=\"1\"/>\n  <Tree activeSpec=\"1\"><Spec treeVersion=\"3_30\" classId=\"3\" ascendClassId=\"0\" nodes=\"54447\"/></Tree>\n  <Skills activeSkillSet=\"1\"><SkillSet id=\"1\">\n    <Skill enabled=\"true\" slot=\"Body Armour\" mainActiveSkill=\"1\" mainActiveSkillCalcs=\"1\">\n      <Gem gemId=\"Metadata/Items/Gems/SkillGemFireball\" skillId=\"Fireball\" nameSpec=\"Fireball\" level=\"20\" quality=\"0\" enabled=\"true\"/>\n    </Skill>\n    <Skill enabled=\"true\" slot=\"Gloves\" mainActiveSkill=\"1\">\n      <Gem gemId=\"Metadata/Items/Gems/SkillGemFlammability\" skillId=\"Flammability\" nameSpec=\"Flammability\" level=\"20\" quality=\"0\" enabled=\"true\"/>\n    </Skill>\n  </SkillSet></Skills>\n  <Items activeItemSet=\"1\"><Item id=\"1\">\nRarity: RARE\nStar Knot\nPaua Amulet\nImplicits: 0\nYour Curse Limit is equal to your maximum Power Charges\n-3 to Maximum Power Charges\n</Item><ItemSet id=\"1\"><Slot name=\"Amulet\" itemId=\"1\"/></ItemSet></Items>\n  <Config activeConfigSet=\"1\"><ConfigSet id=\"1\">\n    <Input name=\"usePowerCharges\" boolean=\"true\"/>\n    <Input name=\"enemyFireResist\" number=\"50\"/>\n  <Input name=\"customMods\" string=\"+400 to all Attributes\"/></ConfigSet></Config>\n</PathOfBuilding>",
+    "steps": [
+      {
+        "oracleId": "poe1_loc_zero_power_charge_curse_limit",
+        "expected": {
+          "Life": 1325,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 2848.596511,
+          "TotalDPS": 1608.566667,
+          "FullDPS": 0,
+          "AverageDamage": 1206.425,
+          "Speed": 1.333333
+        }
+      }
+    ]
+  },
+  {
+    "caseId": "poe1_loc_steelskin_ward_mom_mitigation",
+    "title": "Steelskin, Ward and Mind over Matter",
+    "locales": {
+      "en": {
+        "customMods": "+400 to all Attributes",
+        "clipboard": [
+          "Item Class: Amulets\nRarity: Rare\nStar Knot\nPaua Amulet\n--------\n+100 to Ward\n40% of Damage is taken from Mana before Life"
+        ]
+      },
+      "zh-CN": {
+        "customMods": "+400 全属性",
+        "clipboard": [
+          "物品种类：项链\n稀有度：稀有\n星结\n海灵护身符\n--------\n结界 +100\n40% 的伤害优先从魔力扣除"
+        ]
+      },
+      "zh-TW": {
+        "customMods": "+400點全部能力值",
+        "clipboard": [
+          "物品種類：項鍊\n稀有度：稀有\n星結\n海靈護身符\n--------\n結界 +100\n生命值所受的 40% 傷害由魔力扣除"
+        ]
+      }
+    },
+    "xml": "<PathOfBuilding>\n  <Build level=\"90\" targetVersion=\"3_0\" className=\"Witch\" ascendClassName=\"None\" bandit=\"None\" mainSocketGroup=\"1\"/>\n  <Tree activeSpec=\"1\"><Spec treeVersion=\"3_30\" classId=\"3\" ascendClassId=\"0\" nodes=\"54447\"/></Tree>\n  <Skills activeSkillSet=\"1\"><SkillSet id=\"1\">\n    <Skill enabled=\"true\" slot=\"Body Armour\" mainActiveSkill=\"1\" mainActiveSkillCalcs=\"1\">\n      <Gem gemId=\"Metadata/Items/Gems/SkillGemFireball\" skillId=\"Fireball\" nameSpec=\"Fireball\" level=\"20\" quality=\"0\" enabled=\"true\"/>\n    </Skill>\n    <Skill enabled=\"true\" slot=\"Gloves\" mainActiveSkill=\"1\">\n      <Gem gemId=\"Metadata/Items/Gems/SkillGemQuickGuard\" skillId=\"QuickGuard\" nameSpec=\"Steelskin\" level=\"20\" quality=\"0\" enabled=\"true\"/>\n    </Skill>\n  </SkillSet></Skills>\n  <Items activeItemSet=\"1\"><Item id=\"1\">\nRarity: RARE\nStar Knot\nPaua Amulet\nImplicits: 0\n+100 to Ward\n40% of Damage is taken from Mana before Life\n</Item><ItemSet id=\"1\"><Slot name=\"Amulet\" itemId=\"1\"/></ItemSet></Items>\n  <Config activeConfigSet=\"1\"><ConfigSet id=\"1\">\n    <Input name=\"conditionUnbrokenWard\" boolean=\"true\"/>\n    <Input name=\"enemyDamageType\" string=\"Melee\"/>\n    <Input name=\"enemyPhysicalDamage\" number=\"400\"/>\n    <Input name=\"enemyFireDamage\" number=\"0\"/>\n    <Input name=\"enemyColdDamage\" number=\"0\"/>\n    <Input name=\"enemyLightningDamage\" number=\"0\"/>\n    <Input name=\"enemyChaosDamage\" number=\"0\"/>\n  <Input name=\"customMods\" string=\"+400 to all Attributes\"/><Input name=\"enemyCritChance\" number=\"0\"/><Input name=\"enemyHitCount\" number=\"2\"/><Input name=\"enemyHitIntervalSec\" number=\"0\"/></ConfigSet></Config>\n</PathOfBuilding>",
+    "steps": [
+      {
+        "oracleId": "poe1_loc_steelskin_ward_mom_mitigation",
+        "expected": {
+          "Life": 1325,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 100,
+          "CombinedDPS": 2848.596511,
+          "TotalDPS": 1608.566667,
+          "FullDPS": 0,
+          "AverageDamage": 1206.425,
+          "Speed": 1.333333
+        }
+      }
+    ]
+  },
+  {
+    "caseId": "poe1_loc_inferno_glove_enchant",
+    "title": "Commandment of Inferno on kill",
+    "locales": {
+      "en": {
+        "customMods": "+400 to all Attributes",
+        "clipboard": [
+          "Item Class: Gloves\nRarity: Rare\nFlame Grasp\nWool Gloves\n--------\n{enchant}Trigger Commandment of Inferno on Kill"
+        ]
+      },
+      "zh-CN": {
+        "customMods": "+400 全属性",
+        "clipboard": [
+          "物品种类：手套\n稀有度：稀有\n烈焰之握\n羊毛手套\n--------\n{enchant}击败敌人时触发炼狱之诫"
+        ]
+      },
+      "zh-TW": {
+        "customMods": "+400點全部能力值",
+        "clipboard": [
+          "物品種類：手套\n稀有度：稀有\n烈焰之握\n羊毛手套\n--------\n{enchant}擊殺時觸發煉獄之誡"
+        ]
+      }
+    },
+    "xml": "<PathOfBuilding>\n  <Build level=\"90\" targetVersion=\"3_0\" className=\"Witch\" ascendClassName=\"None\" bandit=\"None\" mainSocketGroup=\"1\"/>\n  <Tree activeSpec=\"1\"><Spec treeVersion=\"3_30\" classId=\"3\" ascendClassId=\"0\" nodes=\"54447\"/></Tree>\n  <Skills activeSkillSet=\"1\"><SkillSet id=\"1\">\n    <Skill enabled=\"true\" slot=\"Gloves\" mainActiveSkill=\"1\" mainActiveSkillCalcs=\"1\">\n      <Gem skillId=\"EnchantmentOfInfernoOnKill4\" nameSpec=\"Commandment of Inferno\" level=\"1\" quality=\"0\" enabled=\"true\"/>\n    </Skill>\n  </SkillSet></Skills>\n  <Items activeItemSet=\"1\"><Item id=\"1\">\nRarity: RARE\nFlame Grasp\nWool Gloves\nImplicits: 1\n{enchant}Trigger Commandment of Inferno on Kill\n</Item><ItemSet id=\"1\"><Slot name=\"Gloves\" itemId=\"1\"/></ItemSet></Items>\n  <Config activeConfigSet=\"1\"><ConfigSet id=\"1\"><Input name=\"customMods\" string=\"+400 to all Attributes\"/></ConfigSet></Config>\n</PathOfBuilding>",
+    "steps": [
+      {
+        "oracleId": "poe1_loc_inferno_glove_enchant",
+        "expected": {
+          "Life": 1325,
+          "Mana": 790,
+          "EnergyShield": 10,
+          "Ward": 0,
+          "CombinedDPS": 2200.41875,
+          "TotalDPS": 219.339987,
+          "FullDPS": 0,
+          "AverageDamage": 2200.41875,
+          "Speed": 0.099681
+        }
+      }
+    ]
+  },
+  {
+    "caseId": "poe1_loc_militant_faith_dominus",
+    "title": "Militant Faith and two Devotion stats",
+    "locales": {
+      "en": {
+        "customMods": "+100 to Dexterity",
+        "clipboard": [
+          "Item Class: Jewels\nRarity: Unique\nMilitant Faith\nTimeless Jewel\n--------\nCarved to glorify 4096 new faithful converted by High Templar Dominus\n+2% to all Elemental Resistances per 10 Devotion\n4% increased Elemental Damage per 10 Devotion"
+        ]
+      },
+      "zh-CN": {
+        "customMods": "+100 敏捷",
+        "clipboard": [
+          "物品种类：珠宝\n稀有度：传奇\n好战的信仰\n永恒珠宝\n--------\n赞颂 4096 名被大圣堂武僧多米纳斯转化的新信徒\n每 10 点奉献使所有元素抗性 +2%\n每 10 点奉献使元素伤害提高 4%"
+        ]
+      },
+      "zh-TW": {
+        "customMods": "+100 敏捷",
+        "clipboard": [
+          "物品種類：珠寶\n稀有度：傳奇\n激進的信仰\n永恆珠寶\n--------\n贊頌 4096 名被大聖堂武僧多米納斯轉化的新信徒\n每 10 點奉獻使所有元素抗性 +2%\n每 10 點奉獻使元素傷害提高 4%"
+        ]
+      }
+    },
+    "xml": "<PathOfBuilding>\n<Build level=\"90\" targetVersion=\"3_0\" className=\"Templar\" ascendClassName=\"None\" bandit=\"None\" mainSocketGroup=\"1\"/>\n<Tree activeSpec=\"1\"><Spec treeVersion=\"3_30\" classId=\"5\" ascendClassId=\"0\" nodes=\"61525,26196,10575,15064,494,6712,11730,13164,19732,37999,29199,31931,44908,35556,39916,20228,58402,17735,27564,14151,63965,63306,15631,36949,10031,40766,41251,55993,29061,60472,23027,26270,46897,35958,40508\"><Sockets><Socket nodeId=\"26196\" itemId=\"1\"/></Sockets></Spec></Tree>\n<Skills activeSkillSet=\"1\"><SkillSet id=\"1\"><Skill enabled=\"true\" mainActiveSkill=\"1\" slot=\"Body Armour\"><Gem gemId=\"Metadata/Items/Gems/SkillGemArc\" skillId=\"Arc\" nameSpec=\"Arc\" level=\"20\" quality=\"0\" enabled=\"true\"/></Skill></SkillSet></Skills>\n<Items activeItemSet=\"1\"><Item id=\"1\">\nRarity: UNIQUE\nMilitant Faith\nTimeless Jewel\nLimited to: 1 Historic\nRadius: Large\nImplicits: 0\nCarved to glorify 4096 new faithful converted by High Templar Dominus\n+2% to all Elemental Resistances per 10 Devotion\n4% increased Elemental Damage per 10 Devotion\nPassives in radius are Conquered by the Templars\nHistoric\n</Item><ItemSet id=\"1\"/></Items>\n<Config activeConfigSet=\"1\"><ConfigSet id=\"1\"><Input name=\"customMods\" string=\"+100 to Dexterity\"/></ConfigSet></Config></PathOfBuilding>",
+    "steps": [
+      {
+        "oracleId": "poe1_loc_militant_faith_dominus",
+        "expected": {
+          "Life": 1419,
+          "Mana": 614,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 2276.3,
+          "TotalDPS": 2276.3,
+          "FullDPS": 0,
+          "AverageDamage": 1365.78,
+          "Speed": 1.666667
+        }
+      }
+    ]
+  }
+]
