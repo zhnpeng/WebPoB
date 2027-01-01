@@ -657,6 +657,7 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
         if (rawKey.startsWith('conditionEnemy') && rawKey.length > 'conditionEnemy'.length) {
           const enemyVar = rawKey.slice('conditionEnemy'.length);
           if (build.game === 'poe2' && enemyVar === 'InYourStorm') continue;
+          if (build.game === 'poe2' && enemyVar === 'Intimidated' && cfg.enemyIntimidated !== undefined) continue;
           // PoE 2 Exposure conditions are gated on CanApply<El>Exposure in applyPoe2ExposureCfg (CalcPerform.lua:472-485)
           if (
             build.game === 'poe2' &&
