@@ -20,6 +20,7 @@ import {
   isClientItemHeaderOrMetaLine,
   isStructuredClientItemHeader,
   matchClientKeyValueHeader,
+  matchClientStateOrInfluenceLine,
   normalizeStatLineToEn,
   normalizeStatLineToPoe2En,
   parseClientRarity,
@@ -51,6 +52,7 @@ import {
   type GameId,
   type GemInstance,
   type Item,
+  type ItemModLine,
   type ItemSetSpec,
   type Mod,
   type ModTag,
@@ -111,7 +113,7 @@ import {
  * Computes Desktop Path of Building's exact `ItemClass.name` (`Item.lua:568-592, 1132-1165, 1491-1493`)
  * from the serialized `<Item>` text so `<Skill source="Item:<id>:<name>">` matches `item.modSource`.
  */
-function resolveDesktopItemTitleFromPobText(item: Item, itemText: string): string {
+function resolveDesktopItemTitleFromPobText(item: Item, itemText: string, game: GameId): string {
   const rawLines = itemText
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -124,6 +126,14 @@ function resolveDesktopItemTitleFromPobText(item: Item, itemText: string): strin
   const titleLine = rawLines[titleIdx] ?? (item.name || item.baseName || '?');
   if (rarity === 'NORMAL' || rarity === 'MAGIC') {
     return titleLine.replace(/ \(.+\)/, '');
+  }
+  if (game === 'poe2') {
+    const implicitsIdx = rawLines.findIndex(line => matchClientKeyValueHeader(line)?.key === 'implicits');
+    if (implicitsIdx > titleIdx && rawLines.slice(titleIdx + 1, implicitsIdx)
+      .some(line => /^\{(?:base|variant|version|group):/i.test(line))) {
+      // A selectable base can replace the base written directly below the title.
+      return titleLine + ', ' + item.baseName.replace(/ \(.+\)/, '');
+    }
   }
   const baseLine = rawLines[titleIdx + 1];
   if (baseLine && !isClientItemHeaderOrMetaLine(baseLine) && !baseLine.startsWith('{ ')) {
@@ -145,6 +155,23 @@ function getItemAltVariants(text: string, attrs: Record<string, string> = {}): n
     if (Number.isSafeInteger(value) && value > 0) slots[i] = value;
   });
   return slots;
+}
+
+function getItemParseOptions(text: string, attrs: Record<string, string>, game: GameId): ParseItemOptions {
+  const variant = attrs.variant !== undefined ? Number(attrs.variant) : undefined;
+  const variantAlts = getItemAltVariants(text, attrs);
+  const grantSkillIds = game === 'poe2' ? parseItemGrantIds(attrs.webpobGrantIds) : undefined;
+  return {
+    ...(variant !== undefined && Number.isFinite(variant) ? { variant } : {}),
+    ...(variantAlts.length ? { variantAlts } : {}),
+    grantSkillIds,
+  };
+}
+
+function normalizeItemAltVariantHeaders(text: string): string {
+  // Accept numeric suffixes as well as PoB's "Two" through "Five".
+  return text.replace(/^(Selected Alt Variant)\s*([2-5])(?=\s*[:：])/gim,
+    (_, prefix, n) => prefix + CLIENT_ALT_VARIANT_SUFFIXES[Number(n) - 1]);
 }
 
 function matchPassiveVariantEffectFromOverride(
@@ -184,8 +211,11 @@ function normalizePoe1CustomMods(text: string): string {
 }
 
 function itemSourceTagKey(line: string, game: GameId): string {
-  const cleaned = interpolateModRanges(inspectModProvenanceTags(line, game).strippedLine).trim();
-  const normalized = normalizeStatLineToEn(cleaned, game);
+  return normalizedItemModKey(interpolateModRanges(inspectModProvenanceTags(line, game).strippedLine), game);
+}
+
+function normalizedItemModKey(line: string, game: GameId): string {
+  const normalized = normalizeStatLineToEn(line.trim(), game);
   const key = game === 'poe2'
     ? normalizePoe2MinionLife(normalizeStatLineToPoe2En(normalized, { item: true }), 'export')
     : normalized;
@@ -263,9 +293,67 @@ export function recoverItemModSourceTagQueues(item: Item, game: GameId): Map<str
   return sources;
 }
 
+function isVariantItemText(raw: string): boolean {
+  return /^Rarity:\s+/im.test(raw) && /^Implicits?\s*:\s*\d+/im.test(raw) &&
+    (/^(?:Variant|Selected Variant|Selected Variant Group|Has Alt Variant|Selected Alt Variant|Version|Selected Version|Base Variant|Selected Base Variant|Allow Duplicate Variants)\s*:/im.test(raw) ||
+      /\{(?:variant|group|version|base|disabled)(?::[^}]*)?\}/i.test(raw));
+}
+
+function sameLines(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((line, index) => line === b[index]);
+}
+
+function isJewelHeader(line: string): boolean {
+  const key = matchClientKeyValueHeader(line)?.key;
+  return key === 'limitedTo' || key === 'radius' || matchClientStateOrInfluenceLine(line) === 'historic';
+}
+
+function poe2VariantModKey(line: string): string {
+  const rolled = interpolateModRanges(inspectModProvenanceTags(line, 'poe2').strippedLine);
+  return normalizedItemModKey(rolled.replace(/\{[^}]*\}/g, ''), 'poe2');
+}
+
+function poe2VariantMods(lines: readonly string[]): string[] {
+  return lines.flatMap(line => line.split(/\r?\n/))
+    .filter(line => !isJewelHeader(line))
+    .map(poe2VariantModKey)
+    .filter(Boolean)
+    .sort();
+}
+
+function poe2VariantProvenance(lines: readonly ItemModLine[] = []): string[] {
+  return lines.filter(mod => !isJewelHeader(mod.line)).map(mod => JSON.stringify([
+    poe2VariantModKey(mod.line), mod.bucket, !!mod.crafted, !!mod.fractured, !!mod.desecrated,
+    !!mod.mutated, !!mod.veiled, !!mod.unscalable, !!mod.bloodforged, mod.forgemarkId, mod.forgemarkSide,
+  ])).sort();
+}
+
+function matchesPoe2VariantItem(item: Item, parsed: Item): boolean {
+  const fields = ['name', 'baseName', 'baseTypeId', 'rarity', 'quality', 'catalyst', 'catalystQuality',
+    'sockets', 'socketCount', 'jewelSocketCount', 'levelReq', 'itemLevel', 'spiritBase', 'charmSlots'] as const;
+  const flags = ['corrupted', 'doubleCorrupted', 'mirrored', 'sanctified', 'fractured'] as const;
+  // Workshop includes the equip-limit header in its flat modifiers. The parser skips it.
+  return fields.every(key => item[key] === parsed[key]) &&
+    flags.every(key => Boolean(item[key]) === Boolean(parsed[key])) &&
+    sameLines(item.runes ?? [], parsed.runes ?? []) &&
+    sameLines(poe2VariantMods(item.implicits), poe2VariantMods(parsed.implicits)) &&
+    sameLines(poe2VariantMods(item.explicits), poe2VariantMods(parsed.explicits)) &&
+    sameLines(poe2VariantProvenance(item.modLines), poe2VariantProvenance(parsed.modLines));
+}
+
 /** Item parsing keeps source annotations in rawText and calculation mods tag-free. */
-function formatItemWithSourceTags(item: Item, game: GameId): string {
+function formatItemWithSourceTags(item: Item, game: GameId, attrs: Record<string, string>): string {
+  const rawText = item.rawText;
+  const hasVariantText = game === 'poe2' && rawText && isVariantItemText(rawText);
+  if (hasVariantText) {
+    const candidateRaw = normalizeItemAltVariantHeaders(rawText.replace(/^Implicit(?=\s*:)/gim, 'Implicits'));
+    // XML selections can override the saved choices, even on grouped items.
+    const parsed = parseItemText(candidateRaw, item.id, game, getItemParseOptions(candidateRaw, attrs, game));
+    if (parsed && matchesPoe2VariantItem(item, parsed)) return candidateRaw;
+  }
   const itemText = formatItemToPobText(item, game);
+  // A stale template must not restore provenance removed from the structured modifiers.
+  if (hasVariantText && item.modLines) return itemText;
   const sources = recoverItemModSourceTagQueues(item, game);
   if (sources.size === 0) return itemText;
   const keyFor = (line: string) => itemSourceTagKey(line, game);
@@ -772,29 +860,36 @@ export function buildToPobXml(build: Build): string {
   const serializedItemXmlLines = itemEntries.map((item, index) => {
     const numId = index + 1;
     const itemVariant = item.variant ?? item.selectedVariant;
-    const variantAttr = itemVariant !== undefined ? ` variant="${itemVariant}"` : '';
+    const attrs: Record<string, string> = {};
+    if (itemVariant !== undefined) attrs.variant = String(itemVariant);
     const selections = item.variantAlts ?? getItemAltVariants(item.rawText ?? '');
-    const headers: string[] = [];
-    let altAttrs = '';
     selections.slice(0, CLIENT_ALT_VARIANT_SUFFIXES.length).forEach((value, i) => {
       if (!Number.isSafeInteger(value) || value <= 0) return;
-      altAttrs += ' variantAlt' + (i ? i + 1 : '') + '="' + value + '"';
-      headers.push('Selected Alt Variant' + CLIENT_ALT_VARIANT_SUFFIXES[i] + ': ' + value);
+      attrs['variantAlt' + (i ? i + 1 : '')] = String(value);
     });
-    if (item.league) headers.push('League: ' + item.league.replace(/[\r\n]+/g, ' '));
-    const itemText = formatItemWithSourceTags(item, build.game);
-    const desktopTitle = resolveDesktopItemTitleFromPobText(item, itemText);
+    const grantIds = build.game === 'poe2' && itemGrantIdOverrides(item.grantedSkills);
+    if (grantIds) attrs.webpobGrantIds = grantIds;
+    const itemText = formatItemWithSourceTags(item, build.game, attrs);
+    const desktopTitle = resolveDesktopItemTitleFromPobText(item, itemText, build.game);
     desktopItemTitleById.set(item.id, desktopTitle);
     desktopModSourceById.set(item.id, `Item:${numId}:${desktopTitle}`);
-    const body = escapeXml(headers.length ? itemText
-      .split('\n').filter(line => {
-        const header = matchClientKeyValueHeader(line);
-        return header?.key !== 'league' && header?.key !== 'selectedAltVariant';
-      }).join('\n')
-      .replace(/^Implicits:/m, () => headers.join('\n') + '\nImplicits:') : itemText);
-    const grantIds = build.game === 'poe2' && itemGrantIdOverrides(item.grantedSkills);
-    const grantAttr = grantIds ? ` webpobGrantIds="${escapeXml(grantIds)}"` : '';
-    return `    <Item id="${numId}"${variantAttr}${altAttrs}${grantAttr}>\n${body}\n    </Item>`;
+    const itemLines = itemText.split('\n');
+    const itemHeaders = itemLines.map(matchClientKeyValueHeader);
+    const usesGroupHeaders = build.game === 'poe2' && itemHeaders.some(header => header?.key === 'selectedVariantGroup');
+    const textAlts = getItemAltVariants(itemText);
+    const xmlAlts = getItemAltVariants(itemText, attrs);
+    const syncAlts = !usesGroupHeaders && xmlAlts.some((value, i) => textAlts[i] !== value);
+    const league = item.league?.replace(/[\r\n]+/g, ' ');
+    const syncLeague = itemHeaders.filter(header => header?.key === 'league').at(-1)?.value !== league;
+    const headers = syncAlts ? xmlAlts.flatMap((value, i) =>
+      ['Selected Alt Variant' + CLIENT_ALT_VARIANT_SUFFIXES[i] + ': ' + value]) : [];
+    if (syncLeague && league) headers.push('League: ' + league);
+    const body = syncAlts || syncLeague ? itemLines.filter((_, i) => {
+      const key = itemHeaders[i]?.key;
+      return !(syncAlts && key === 'selectedAltVariant') && !(syncLeague && key === 'league');
+    }).join('\n').replace(/^Implicits\s*:/im, marker => [...headers, marker].join('\n')) : itemText;
+    const itemAttrs = Object.entries(attrs).map(([key, value]) => ` ${key}="${escapeXml(value)}"`).join('');
+    return `    <Item id="${numId}"${itemAttrs}>\n${escapeXml(body)}\n    </Item>`;
   });
   const parseItemGrantCandidates = (
     item: Item,
@@ -2177,23 +2272,10 @@ export function xmlToBuild(xml: string): Build {
     const numId = attrs.id ?? String(numIdToItemId.size + 1);
     const body = unescapeXml(itemEl.innerXml).trim();
     const itemId = `imp_item_${numId}`;
-    const variantNum = attrs.variant !== undefined ? Number(attrs.variant) : undefined;
-    const variantAlts = getItemAltVariants(body, attrs);
-    const grantSkillIds = game === 'poe2' ? parseItemGrantIds(attrs.webpobGrantIds) : undefined;
-    const itemOptions: ParseItemOptions | undefined =
-      (variantNum !== undefined && Number.isFinite(variantNum)) || variantAlts.length > 0 || grantSkillIds
-        ? {
-            grantSkillIds,
-            ...(variantNum !== undefined && Number.isFinite(variantNum) ? { variant: variantNum } : {}),
-            ...(variantAlts.length > 0 ? { variantAlts } : {}),
-          }
-        : undefined;
-    // Accept numeric suffixes as well as PoB's "Two" through "Five".
-    const normalizedBody = body.replace(/^(Selected Alt Variant)\s*([2-5])(?=\s*[:：])/gim,
-      (_, prefix, n) => prefix + CLIENT_ALT_VARIANT_SUFFIXES[Number(n) - 1]);
-    const parsed = parseItemText(normalizedBody, itemId, game, itemOptions);
+    const itemOptions = getItemParseOptions(body, attrs, game);
+    const parsed = parseItemText(normalizeItemAltVariantHeaders(body), itemId, game, itemOptions);
     if (parsed) {
-      if (variantAlts.length) parsed.variantAlts = variantAlts;
+      if (itemOptions.variantAlts) parsed.variantAlts = itemOptions.variantAlts;
       if (attrs.league) parsed.league = attrs.league;
       items[itemId] = parsed;
       numIdToItemId.set(numId, itemId);

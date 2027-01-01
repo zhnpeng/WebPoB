@@ -1,10 +1,126 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import type { Item } from '@webpob/core';
 import { createEmptyBuild, type CompactUniquesPayload } from '@webpob/data';
-import { buildToPobXml, xmlToBuild } from '../pobCode.js';
+import { buildToPobXml, encodeBuildToPobCode, importBuildFromCode, xmlToBuild } from '../pobCode.js';
 import { formatItemToPobText, parseItemText } from '../itemParser.js';
 import { parseCharacterJsonToBuild } from '../characterImporter.js';
 import { parseWeGamePoe2Build } from './wegameImporter.js';
+
+describe('PoE 2 selectable item XML round-trips', () => {
+  const socketNodeId = 38615;
+  const seed = 'Glorifying the defilement of 101 souls in tribute to Amanamu';
+  const conquest = 'Passives in radius are Conquered by the Abyssals';
+  const armour = (value: number) => 'Conquered Small Passive Skills also grant ' + value + '% increased Armour';
+  const intelligence = 'Conquered Notable Passive Skills also grant +13 to Intelligence';
+  const damage = '12% increased Damage';
+  const limit = 'Limited to: 1 Historic';
+  const jewelText = (...rows: string[]) => [
+    'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Selected Variant: 1', 'Radius: Very Large',
+    limit, 'Implicits: 0', seed, conquest, ...rows,
+  ].join('\n');
+  const shareJewel = (item: Item) => {
+    const build = createEmptyBuild('poe2');
+    build.tree.allocatedNodeIds = [socketNodeId];
+    build.tree.socketedJewels = { [socketNodeId]: item.id };
+    build.items[item.id] = item;
+    const shared = importBuildFromCode(encodeBuildToPobCode(build));
+    return shared.build.items[shared.build.tree.socketedJewels![socketNodeId]!]!;
+  };
+
+  it.each([
+    { sourceTag: '{variant:1}', edited: 4, remainingRows: [] },
+    { sourceTag: '{variant:1,2}', edited: 3, remainingRows: ['{variant:2}' + armour(4)] },
+  ])('keeps both choices when Workshop edits a $sourceTag Timeless modifier', ({ sourceTag, edited, remainingRows }) => {
+    const originalRow = sourceTag + armour(4);
+    const source = jewelText(originalRow, '{variant:2}' + intelligence, '{variant:2}' + damage);
+    const raw = source.replace(originalRow, [...remainingRows, '{variant:1}' + armour(edited)].join('\n'));
+    const item = parseItemText(source, 'timeless', 'poe2')!;
+    item.rawText = raw;
+    item.explicits = [limit, seed, conquest, armour(edited)];
+    item.modLines = item.modLines?.map(mod => mod.line === armour(4) ? { ...mod, line: armour(edited) } : mod);
+    const restored = shareJewel(item);
+    expect(restored).toMatchObject({
+      name: 'Undying Hate', baseName: 'Timeless Jewel', variant: 1, explicits: [seed, conquest, armour(edited)],
+      rawText: raw,
+    });
+    expect(parseItemText(restored.rawText!, 'alternate', 'poe2', { variant: 2 })?.explicits)
+      .toEqual([seed, conquest, ...(remainingRows.length ? [armour(4)] : []), intelligence, damage]);
+  });
+
+  it('preserves grouped version and base selectors while syncing the league', () => {
+    const raw = [
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'League: Previous',
+      'Version: Current', 'Selected Version: 1', 'Variant: One', 'Variant: Two', 'Variant: Three',
+      'Selected Variant Group: 1=1', 'Selected Variant Group: 2=3',
+      'Base Variant: Original', 'Selected Base Variant: 1', 'Allow Duplicate Variants: true',
+      'Implicits: 0', seed, conquest, '{group:1}{variant:1}{desecrated}' + armour(3),
+      '{group:1}{variant:2}' + armour(4), '{group:2}{variant:3}{base:1}{version:1}{range:0.5}+(10-20) to maximum Life',
+      '{disabled}' + damage,
+    ].join('\n');
+    const item = parseItemText(raw, 'timeless', 'poe2')!;
+    item.league = 'Current';
+    const restored = shareJewel(item);
+    expect(restored).toMatchObject({
+      variant: 1, variantAlts: [3], league: 'Current',
+      explicits: [seed, conquest, armour(3), '+15 to maximum Life'],
+      rawText: raw.replace('League: Previous\n', '').replace('Implicits: 0', 'League: Current\nImplicits: 0'),
+    });
+    expect(restored.modLines).toContainEqual({ line: armour(3), bucket: 'explicit', desecrated: true });
+  });
+
+  it('normalizes legacy headers and honors the selections saved in XML attributes', () => {
+    const raw = jewelText('{variant:1}' + armour(3), '{variant:2}' + armour(4), '{variant:3}' + damage,
+      '{variant:4}' + intelligence)
+      .replace('Implicits: 0', 'Selected Alt Variant: 3\nSelected Alt Variant 2: 2\nImplicit: 0');
+    const variantAlts: number[] = [];
+    variantAlts[1] = 4;
+    const item = parseItemText(raw, 'timeless', 'poe2', { variant: 2, variantAlts: [3, 4] })!;
+    item.variantAlts = variantAlts;
+    const restored = shareJewel(item);
+    expect(restored.explicits).toEqual([seed, conquest, armour(4), damage, intelligence]);
+    expect(restored.rawText).toBe(raw.replace('Variant 2: 2', 'Variant Two: 4').replace('Implicit:', 'Implicits:'));
+  });
+
+  it('exports structured explicit edits when the selectable raw text is stale', () => {
+    const item = parseItemText(jewelText('{variant:1}' + armour(4), '{variant:2}' + damage), 'timeless', 'poe2')!;
+    item.explicits.push(armour(4));
+    const restored = shareJewel(item);
+    expect(restored.explicits).toEqual([seed, conquest, armour(4), armour(4)]);
+    expect(restored.rawText).not.toContain('{variant:2}');
+  });
+
+  it('uses the selected base in Desktop PoB item-granted skill sources', () => {
+    const raw = [
+      'Rarity: UNIQUE', 'Synthetic Maul', 'Fortified Hammer',
+      'Base Variant: Original', 'Base Variant: Alternate', 'Selected Base Variant: 2',
+      '{base:1}Fortified Hammer', '{base:2}Pointed Maul', 'Implicits: 0',
+      'Grants Level 3 Anchor Drop',
+    ].join('\n');
+    const item = parseItemText(raw, 'maul', 'poe2')!;
+    const build = createEmptyBuild('poe2');
+    build.items.maul = item;
+    build.equipped['Weapon 1'] = item.id;
+    build.skills = [{ id: 'anchor', label: 'Anchor Drop', source: 'Item:maul', enabled: true, gems: [] }];
+    const restored = importBuildFromCode(encodeBuildToPobCode(build));
+    expect(restored.xml).toContain('source="Item:1:Synthetic Maul, Pointed Maul"');
+    expect(restored.build.items[restored.build.equipped['Weapon 1']!]!).toMatchObject({ baseName: 'Pointed Maul', rawText: raw });
+  });
+
+  it('exports structured quality and provenance edits when the selectable raw text is stale', () => {
+    const raw = jewelText('{variant:1}{desecrated}' + armour(4), '{variant:2}' + damage);
+    const source = parseItemText(raw, 'timeless', 'poe2')!;
+    const withQuality = shareJewel({ ...source, quality: 20 });
+    expect(withQuality.quality).toBe(20);
+    expect(withQuality.rawText).not.toContain('{variant:2}');
+
+    const modLines = source.modLines!.map(mod => ({ ...mod, desecrated: undefined }));
+    const withProvenance = shareJewel({ ...source, modLines });
+    expect(withProvenance.explicits).toEqual(source.explicits);
+    expect(withProvenance.modLines?.find(mod => mod.line === armour(4))?.desecrated).toBeUndefined();
+    expect(withProvenance.rawText).not.toContain('{variant:2}');
+  });
+});
 
 describe('PoE 2 augment socket variants', () => {
   const parse = (variant: number, header = '') => parseItemText([
