@@ -252,6 +252,56 @@ it.each([['en', 'en'], ['zh-CN', 'zhCn'], ['zh-TW', 'zhTw']] as const)('offers a
   }
 });
 
+it.each([
+  ['en', 'selectable variants with repeated rolls', 'out-of-range corrupted'],
+  ['zh-CN', '多变体与重复词缀', '腐化或自定义词缀'],
+  ['zh-TW', '多變體與重複詞綴', '腐化或自訂詞綴'],
+] as const)('explains selectable-variant stash preservation accurately in %s', async (language, expectedText, forbiddenText) => {
+  locale = language;
+  try {
+    const socketNodeId = 38615;
+    const tree = hydrateCompactTree(readData('poe2-tree-1_0.json'));
+    registerTreeData(tree);
+    build = createEmptyBuild('poe2');
+    build.classId = 'Witch';
+    const allocated = new Set([tree.classStartNodeIds.Witch!]);
+    for (const nodeId of findShortestPathToNode(tree, allocated, socketNodeId)) allocated.add(nodeId);
+    const jewel = parseItemText([
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel',
+      'Selected Variant: 1', 'Has Alt Variant: true', 'Selected Alt Variant: 1', 'Allow Duplicate Variants: true',
+      'Implicits: 0',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu',
+      'Passives in radius are Conquered by the Abyssals',
+      '{variant:1}Conquered Small Passive Skills also grant 4% increased Armour',
+      '{variant:2}{desecrated}Conquered Attribute Passive Skills also grant +5 to Tribute',
+    ].join('\n'), 'imp_item_1', 'poe2')!;
+    build.items = { imp_item_1: jewel };
+    build.tree = { ...build.tree, treeVersion: '1_0', allocatedNodeIds: [...allocated], socketedJewels: { [socketNodeId]: 'imp_item_1' } };
+
+    hooks.slots = [];
+    const render = () => {
+      hooks.cursor = 0;
+      hooks.effects = [];
+      const elements = workshopElements(Poe2JewelWorkshopModal({ socketNodeId, onClose: vi.fn() }));
+      return (id: string) => elements.find(element => element.props['data-testid'] === `poe2-workshop-${id}`);
+    };
+    render();
+    hooks.effects.find(effect => effect.deps.length === 0)!.run();
+    await Promise.resolve();
+
+    let view = render();
+    expect(view('stash-preserve-notice')).toBeUndefined();
+    view('desecrated-small-value')!.props.onChange({ currentTarget: { value: '3' } });
+    view = render();
+    const notice = view('stash-preserve-notice')!;
+    expect(notice).toBeDefined();
+    expect(String(notice.props.children)).toContain(expectedText);
+    expect(String(notice.props.children)).not.toContain(forbiddenText);
+  } finally {
+    locale = 'en';
+  }
+});
+
 it('hands the clamped Workshop grants to the Finder only for Undying Hate', async () => {
   const { render, onOpenTimelessFinder } = await openTimelessWorkshop('1_0', 38615);
   render()('kind')!.props.onChange({ target: { value: 'Undying Hate' } });

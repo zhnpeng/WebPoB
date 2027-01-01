@@ -20,7 +20,7 @@ import { isPoe2BasicOnlyJewelSocket, isPoe2SinisterJewelSocketId } from '../../u
 import {
   adornedModes, buildPoe2WorkshopItem, buildTimeLostExplicitLines, canAddTimeLostMod, clampAdornedEffect, clampDesecratedPassiveGrant,
   clampSeed, clampTimeLostRoll, defaultRoll, defaultTimeLostRolls, defaultWorkshopParameters,
-  doesPoe2WorkshopEditPreserveSourceInStash, filterTimeLostMods,
+  doesPoe2WorkshopEditPreserveSourceInStash, filterTimeLostMods, getPoe2WorkshopStashPreserveReason,
   fleshDownsides, identifyUnsupportedPoe2WorkshopJewel, isSamePoe2WorkshopTargetIdentity,
   mergePoe2WorkshopItemWithSource, parsePoe2WorkshopJewelItem, rings, ringZh, seedBounds,
   timeLostCounts, timeLostLabel, timeLostRadii,
@@ -194,12 +194,12 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
     }),
     [item, currentAtSocket, editor.edited, tree, rolls, parameters],
   );
-  const willPreserveEditedSourceInStash = Boolean(
+  const stashPreserveReason =
     (editor.edited || editor.unsupported) &&
     currentAtSocket &&
-    doesPoe2WorkshopEditPreserveSourceInStash(effectiveItem, item) &&
-    isSamePoe2WorkshopTargetIdentity(currentAtSocket, kind, base, tree),
-  );
+    isSamePoe2WorkshopTargetIdentity(currentAtSocket, kind, base, tree)
+      ? getPoe2WorkshopStashPreserveReason(effectiveItem, item)
+      : null;
   const geometry = useMemo(() => resolveJewelRadiusSpec(effectiveItem, 'poe2', tree, tree.nodes[socket], allocated), [effectiveItem, tree, socket, allocated]);
   const affected = (geometry?.affectedNodeIds ?? []).map(id => tree.nodes[id]!);
   const seedValid = Number.isInteger(seed) && seed >= minSeed && seed <= maxSeed;
@@ -601,13 +601,19 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
           {text('范围内天赋', 'Passives in radius')}: {affected.length} · {text('核心天赋', 'Notables')}: {notableCountInRadius}<br />
           {text('已分配核心 / 小天赋', 'Allocated notables / small passives')}: {allocatedNotableCount} / {affected.filter(node => node.kind === 'small' && allocated.has(node.id)).length}
         </div>}
-        {willPreserveEditedSourceInStash && (
+        {stashPreserveReason && (
           <p role="status" data-testid="poe2-workshop-stash-preserve-notice" className="rounded border border-amber-500/40 bg-amber-950/30 p-2 text-xs text-amber-200">
-            {text(
-              '原导入珠宝包含工坊范围外的腐化或自定义词缀：保存后将创建新珠宝，并将原珠宝保留在构筑暂存箱中。',
-              'The imported jewel has out-of-range corrupted or custom modifiers: saving will create a replacement jewel and keep the original in Build Stash.',
-              '原匯入珠寶包含工坊範圍外的腐化或自訂詞綴：儲存後將建立新珠寶，並將原珠寶保留在流派暫存箱中。',
-            )}
+            {stashPreserveReason === 'variant_replacement'
+              ? text(
+                  '原导入珠宝包含多变体与重复词缀：保存后将创建新的独立珠宝以保留当前改动，并将原多变体珠宝完整保留在构筑暂存箱中。',
+                  'The imported jewel contains selectable variants with repeated rolls: saving will create a separate replacement jewel for your edit and keep the original multi-variant jewel intact in Build Stash.',
+                  '原匯入珠寶包含多變體與重複詞綴：儲存後將建立新的獨立珠寶以保留目前改動，並將原多變體珠寶完整保留在流派暫存箱中。',
+                )
+              : text(
+                  '原导入珠宝包含工坊范围外的腐化或自定义词缀：保存后将创建新珠宝，并将原珠宝保留在构筑暂存箱中。',
+                  'The imported jewel has out-of-range corrupted or custom modifiers: saving will create a replacement jewel and keep the original in Build Stash.',
+                  '原匯入珠寶包含工坊範圍外的腐化或自訂詞綴：儲存後將建立新珠寶，並將原珠寶保留在流派暫存箱中。',
+                )}
           </p>
         )}
         <div data-testid="poe2-workshop-worker-preview" data-ready={preview !== null} role="status" className="text-sm text-emerald-300">

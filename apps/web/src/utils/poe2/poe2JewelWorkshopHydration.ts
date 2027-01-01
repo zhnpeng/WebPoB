@@ -985,10 +985,20 @@ function hydrateTimelessGrants(item: Item): Partial<WorkshopParameters> {
   return grants;
 }
 
-const stashPreservingWorkshopItems = new WeakSet<Item>();
+const stashPreservingWorkshopItems = new WeakMap<Item, 'variant_replacement'>();
+
+export type Poe2WorkshopStashPreserveReason = 'custom' | 'variant_replacement';
+
+export function getPoe2WorkshopStashPreserveReason(
+  effectiveItem: Item,
+  builtItem: Item,
+): Poe2WorkshopStashPreserveReason | null {
+  if (effectiveItem === builtItem) return 'custom';
+  return stashPreservingWorkshopItems.get(effectiveItem) ?? null;
+}
 
 export function doesPoe2WorkshopEditPreserveSourceInStash(effectiveItem: Item, builtItem: Item): boolean {
-  return effectiveItem === builtItem || stashPreservingWorkshopItems.has(effectiveItem);
+  return getPoe2WorkshopStashPreserveReason(effectiveItem, builtItem) !== null;
 }
 
 export function mergePoe2WorkshopItemWithSource(
@@ -1352,7 +1362,7 @@ export function mergePoe2WorkshopItemWithSource(
   merged.rawText = limit && !/^(?:Limited to|仅限|僅限)\s*:/im.test(raw)
     ? raw.replace(/^Implicits:/m, `${limit}\nImplicits:`)
     : raw;
-  if (preserveSourceInStash) stashPreservingWorkshopItems.add(merged);
+  if (preserveSourceInStash) stashPreservingWorkshopItems.set(merged, 'variant_replacement');
   return merged;
 }
 

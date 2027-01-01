@@ -187,15 +187,28 @@ export function scorePoe2TimelessModsInWorker(
     // so obsolete score requests never stack ahead of explicit Search.
     if (poe2ActiveScore || poe2ActiveSearchCount > 0) {
       dropQueuedPoe2Score(new Error('Superseded by newer PoE 2 Timeless scoring request'));
+      const deadline = Date.now() + timeoutMs;
       const queued: QueuedPoe2Score = {
         key,
         request: { type: 'SCORE_POE2_TIMELESS_MODS', build, options, locale },
         signal,
-        timeoutMs,
+        deadline,
+        timer: setTimeout(() => {
+          if (poe2QueuedScore !== queued) return;
+          const stalledWorker = poe2TimelessWorker;
+          if (stalledWorker && poe2ActiveSearchCount === 0) {
+            resetPoe2TimelessWorker(stalledWorker, new TimelessTimeoutError());
+          } else {
+            dropQueuedPoe2Score(new TimelessTimeoutError());
+          }
+        }, timeoutMs),
         resolve,
         reject,
         cancel() {
-          if (poe2QueuedScore === queued) poe2QueuedScore = null;
+          if (poe2QueuedScore === queued) {
+            poe2QueuedScore = null;
+            clearTimeout(queued.timer);
+          }
           signal?.removeEventListener('abort', queued.cancel);
           reject(signal?.reason);
         },
@@ -254,7 +267,8 @@ interface QueuedPoe2Score {
   key: string;
   request: DistributiveOmit<Extract<CalcWorkerRequest, { type: 'SCORE_POE2_TIMELESS_MODS' }>, 'requestId'>;
   signal?: AbortSignal;
-  timeoutMs: number;
+  deadline: number;
+  timer: ReturnType<typeof setTimeout>;
   resolve: (value: Record<string, Poe2TimelessModImpact>) => void;
   reject: (error: unknown) => void;
   cancel: () => void;
@@ -273,6 +287,7 @@ function dropQueuedPoe2Score(reason: unknown): void {
   if (!poe2QueuedScore) return;
   const queued = poe2QueuedScore;
   poe2QueuedScore = null;
+  clearTimeout(queued.timer);
   queued.signal?.removeEventListener('abort', queued.cancel);
   queued.reject(reason);
 }
@@ -281,6 +296,7 @@ function flushQueuedPoe2Score(): void {
   if (poe2ActiveScore || poe2ActiveSearchCount > 0 || !poe2QueuedScore) return;
   const next = poe2QueuedScore;
   poe2QueuedScore = null;
+  clearTimeout(next.timer);
   next.signal?.removeEventListener('abort', next.cancel);
   if (next.signal?.aborted) {
     next.reject(next.signal.reason);
@@ -291,7 +307,8 @@ function flushQueuedPoe2Score(): void {
     next.resolve(cached);
     return;
   }
-  startActivePoe2Score(next.key, next.request, next.signal, next.timeoutMs, next.resolve, next.reject);
+  const remaining = Math.max(1, next.deadline - Date.now());
+  startActivePoe2Score(next.key, next.request, next.signal, remaining, next.resolve, next.reject);
 }
 
 function subscribeToActivePoe2Score(
@@ -317,8 +334,13 @@ function subscribeToActivePoe2Score(
     if (settled) return;
     settled = true;
     cleanup();
-    resetPoe2TimelessWorker(active.worker, new TimelessTimeoutError());
-    reject(new TimelessTimeoutError());
+    const timeoutErr = new TimelessTimeoutError();
+    reject(timeoutErr);
+    // Only reset the worker if no other caller (such as an explicit Search with a longer deadline)
+    // is still waiting on this in-flight score.
+    if (active.waiters.size === 0 && poe2ActiveSearchCount === 0) {
+      resetPoe2TimelessWorker(active.worker, timeoutErr);
+    }
   }, timeoutMs);
   const waiter: ActivePoe2ScoreWaiter = {
     onResult(result) {

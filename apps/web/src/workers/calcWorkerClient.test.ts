@@ -230,6 +230,77 @@ describe('dedicated PoE 2 Timeless worker lifecycle', () => {
     await expect(reuseSearch).resolves.toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('bounds a queued score behind a stalled aborted score and never cuts short an overlapping 120s Search', async () => {
+    const client = await import('./calcWorkerClient');
+    const heroicOpts = { jewelKey: 'heroicTragedy', socketNodeId: 38615 } as const;
+    const undyingOpts = { jewelKey: 'undyingHate', socketNodeId: 38615 } as const;
+
+    // 1. Stalled aborted score followed by a queued score: queued score times out at 60s and resets the stalled worker.
+    const c1 = new AbortController();
+    const stalled = client.scorePoe2TimelessModsInWorker(build, heroicOpts, 'en', c1.signal);
+    const worker1 = current();
+    c1.abort(new Error('jewel changed'));
+    await expect(stalled).rejects.toThrow('jewel changed');
+    expect(vi.getTimerCount()).toBe(0);
+
+    const queued = client.scorePoe2TimelessModsInWorker(build, undyingOpts, 'en');
+    const queuedTimedOut = expect(queued).rejects.toBeInstanceOf(TimelessTimeoutError);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(worker1.terminate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await queuedTimedOut;
+    expect(worker1.terminate).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Next score recovers cleanly on a fresh worker.
+    const recovered = client.scorePoe2TimelessModsInWorker(build, heroicOpts, 'en');
+    expect(current()).not.toBe(worker1);
+    current().replyTimeless();
+    await expect(recovered).resolves.toEqual({});
+
+    // 2. Active score started 59,900 ms earlier with its waiter still subscribed + overlapping 120s ranked Search:
+    // background score times out at 60,000 ms WITHOUT killing the worker or aborting Search's 120s budget!
+    const bgScore = client.scorePoe2TimelessModsInWorker(build, undyingOpts, 'en');
+    const bgTimedOut = expect(bgScore).rejects.toBeInstanceOf(TimelessTimeoutError);
+    const worker2 = current();
+    await vi.advanceTimersByTimeAsync(59_900);
+    const rankedSearch = client.searchPoe2TimelessJewelsInWorker(
+      build,
+      { jewelKey: 'undyingHate', socketNodeId: 38615, conqueror: 'any', scope: 'allocated', desiredMods: [], rankBy: 'ehp' },
+      'en',
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    await bgTimedOut;
+    expect(worker2.terminate).not.toHaveBeenCalled();
+
+    // Score finishes 2s later -> ranked Search receives modImpacts, dispatches SEARCH, and resolves cleanly.
+    await vi.advanceTimersByTimeAsync(2_000);
+    const scoreReq = worker2.requests.at(-1)!;
+    const impacts = { abyss_notable_25: { dpsDeltaPct: 0, ehpDeltaPct: 5, dpsDelta: 0, ehpDelta: 600, lifeDelta: 0 } };
+    worker2.onmessage?.({ data: { type: 'SCORE_POE2_TIMELESS_MODS_RESULT', requestId: scoreReq.requestId, modImpacts: impacts } });
+    const searchReq = worker2.requests.at(-1)!;
+    expect(searchReq.type).toBe('SEARCH_POE2_TIMELESS_JEWEL');
+    expect(searchReq.type === 'SEARCH_POE2_TIMELESS_JEWEL' ? searchReq.options.modImpacts : undefined).toEqual(impacts);
+    worker2.replyTimeless();
+    await expect(rankedSearch).resolves.toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // 3. A queued background score timing out at 60s while an active Search is running MUST NOT kill the active Search.
+    const activeSearch = client.searchPoe2TimelessJewelsInWorker(
+      build,
+      { jewelKey: 'heroicTragedy', socketNodeId: 38615, conqueror: 'any', scope: 'allocated', desiredMods: [] },
+      'en',
+    );
+    const waitingScore = client.scorePoe2TimelessModsInWorker(build, { jewelKey: 'heroicTragedy', socketNodeId: 999 }, 'en');
+    const waitingTimedOut = expect(waitingScore).rejects.toBeInstanceOf(TimelessTimeoutError);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await waitingTimedOut;
+    expect(worker2.terminate).not.toHaveBeenCalled();
+    worker2.replyTimeless();
+    await expect(activeSearch).resolves.toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
 
 describe('shared calculation worker lifecycle', () => {
