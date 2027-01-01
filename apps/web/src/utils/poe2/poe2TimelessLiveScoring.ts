@@ -2,6 +2,7 @@ import {
   calculateBuild,
   countAllocatedPoe2SocketTribute,
   estimatePoe2SocketTribute,
+  evaluateCustomModLinesBatch,
   filterActiveHistoricJewels,
   getJewelRadiusPx,
   listPoe2TimelessFinderJewels,
@@ -246,11 +247,12 @@ export function scorePoe2TimelessModImpacts(params: {
       if (targetTribute > 0) baseBuild = withCustomMods(baseBuild, `+${targetTribute} to Tribute`);
     }
   }
-  const baseline = calculateBuild(baseBuild);
-  return Object.fromEntries(listPoe2TimelessModRawStats(jewelKey, tree.version, dataset).map(entry => {
-    const output = calculateBuild(withCustomMods(baseBuild, entry.rawStatsEn.join('\n')));
-    return [entry.id, measureImpact(output, baseline, 0)];
-  }));
+  const poolEntries = listPoe2TimelessModRawStats(jewelKey, tree.version, dataset);
+  const { baseline, outputs } = evaluateCustomModLinesBatch(
+    baseBuild,
+    poolEntries.map(entry => ({ id: entry.id, lines: entry.rawStatsEn })),
+  );
+  return Object.fromEntries(poolEntries.map(entry => [entry.id, measureImpact(outputs[entry.id]!, baseline, 0)]));
 }
 
 function getDesiredMods(
@@ -340,7 +342,7 @@ export function runPoe2TimelessLiveSearch(params: {
     ? planNotableAllocations(build, tree, options.socketNodeId, targets)
     : build;
   const evalAllocated = getPoe2ActiveAllocatedNodeSet(evalBaseBuild);
-  const baseline = calculateBuild(evalBaseBuild);
+  const baseline = calculateBuild(evalBaseBuild, { skipBreakdowns: true });
   const jewel = listPoe2TimelessFinderJewels('en', dataset).find(entry => entry.id === options.jewelKey);
   if (!jewel?.conquerors.length) throw new Error('Unknown PoE 2 Timeless Jewel');
 
@@ -357,7 +359,7 @@ export function runPoe2TimelessLiveSearch(params: {
       dataset,
     });
     const preview = equipPoe2TimelessFinderItem(evalBaseBuild, options.socketNodeId, item, dataset, tree);
-    const output = calculateBuild(preview);
+    const output = calculateBuild(preview, { skipBreakdowns: true });
     return {
       ...measureImpact(output, baseline, 1),
       strDexIntDelta: {
@@ -420,7 +422,7 @@ export function runPoe2TimelessLiveSearch(params: {
   const startMs = performance.now();
   const maxLive = rankBy === 'score' ? 20 : 30;
   for (const [index, match] of items.slice(0, maxLive).entries()) {
-    if (index >= 5 && performance.now() - startMs >= (params.budgetMs ?? 3500)) break;
+    if (index >= 5 && performance.now() - startMs >= (params.budgetMs ?? 6000)) break;
     match.impact = index === 0 && firstSeedCachedImpact
       ? firstSeedCachedImpact
       : resolveConquerorImpact(match.seed, conqueror);
