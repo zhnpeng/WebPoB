@@ -1204,6 +1204,13 @@ function hydrateCompiledMods(
     ) {
       value = Math.round((m.v - 100) * 1000) / 1000;
     }
+    // Recover scopes dropped by the compact 1.0 support export.
+    if (context.gemId === 'poe2_overreachsupport' && m.n === 'Accuracy') {
+      m = { ...m, tags: [{ type: 'Condition', var: 'MultiplierThreshold:enemyDistance:20:upper' }] };
+    }
+    if (context.gemId === 'poe2_cracklingbarriersupport' && /^Lightning(Min|Max)$/.test(m.n)) {
+      m = { ...m, n: 'Thorns' + m.n };
+    }
     return canonicalizeCompiledGemMod({
       name: m.n,
       type: m.t,
@@ -1915,6 +1922,11 @@ function synthesizeGemDefinition(
   );
   const extraSkillMods = UPSTREAM_MISSING_SKILL_COMPILED_MODS[game][entry.id];
   const compiledMods = (() => {
+    if (!rawCompiledMods && (entry.id === 'poe2_vampirismsupport' || entry.id === 'poe2_silashungersupport')) {
+      // A source makes the boost available. It does not select a boosted hit.
+      return [{ name: 'Condition:HasVampiricBoostSource', type: 'FLAG' as const, value: true, flags: 0, keywordFlags: 0,
+        tags: [{ type: 'SkillType' as const, skillType: 'Strike' }] }];
+    }
     if (!extraSkillMods || extraSkillMods.length === 0) return rawCompiledMods;
     const merged = rawCompiledMods ? [...rawCompiledMods] : [];
     for (const em of extraSkillMods) {
@@ -2079,7 +2091,10 @@ function synthesizeGemDefinition(
   };
 
   if (entry.cat === 'support') {
-    const officialStats = Array.isArray(entry.st) ? entry.st : [];
+    // These compact display lines are stale. The native effects only change
+    // projectile behaviour and dodge reloads, respectively.
+    const officialStats = entry.id === 'poe2_gambleshotsupport' || entry.id === 'poe2_combatreloadsupport'
+      ? [] : Array.isArray(entry.st) ? entry.st : [];
     return {
       id: entry.id,
       name: localizedName,
@@ -2121,7 +2136,8 @@ function synthesizeGemDefinition(
     } : {}),
     ...(isAura && !(game === 'poe1' && (hasSpellHitDamage || stypeSet.has('damage')))
       ? {
-          ...(entry.mrp !== undefined || (game === 'poe1' && !entry.mrf)
+          ...(entry.mrp !== undefined || (game === 'poe1' && entry.mrf === undefined &&
+            (!entry.stypes?.length || stypeSet.has('hasreservation')))
             ? { manaReservationPct: entry.mrp ?? 35 }
             : {}),
           ...(entry.mrf !== undefined ? { manaReservationFlat: entry.mrf } : {}),

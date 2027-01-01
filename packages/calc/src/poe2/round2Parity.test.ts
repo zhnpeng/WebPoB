@@ -165,3 +165,226 @@ describe('1.0 grants, activation and equipment', () => {
     expect(d.energyShield).toBe(Math.round(d.str * 2.5));
   });
 });
+
+describe('1.0 primary and triggered effects at 1c42e596', () => {
+  it.each([
+    ['RollingSlam', 'Giant Maul'], ['BitterDead', 'Giant Maul'], ['FrostflameNova', 'Giant Maul'],
+    ['VolatileDead', 'Giant Maul'], ['FungalTerrain', 'Giant Maul'], ['ChayulasGrasp', 'Giant Maul'],
+    ['CracklingPalm', undefined], ['GelidPalm', undefined],
+  ] as const)('waits for explicit selection of the damaging part of %s', (effect, weapon) => {
+    const b = skill(effect, weapon);
+    b.config.enemyEvasion = 0;
+    const primary = calculateBuild(b).offence;
+    expect(primary.averageHit).toBe(0);
+    b.skills[0]!.gems[0]!.statSetIndex = 2;
+    const secondary = calculateBuild(b).offence;
+    expect(secondary.averageHit).toBeGreaterThan(0);
+    if (effect.endsWith('Palm')) {
+      expect(primary.critChance).toBe(5);
+      expect(secondary.critChance).toBe(15);
+    }
+  });
+
+  it.each(['BloodhoundsMark', 'CurseOfRepulsion', 'SummonMistRaven', 'ShadowIllusion',
+    'FrostflameReservation', 'HonourboundBladeEmpowerment', 'SummonSpiralingConspiracy',
+    'ToxicDomain', 'Nightmare', 'MutewindTempest'])(
+    'keeps %s independent of the equipped weapon', effect => {
+      const out = calculateBuild(skill(effect, 'Giant Maul')).offence;
+      expect(out).toMatchObject({ averageHit: 0, critChance: 0, hitDps: 0 });
+      expect(out.totalDps).toBe(effect === 'SummonSpiralingConspiracy' ? 815.82 : 0);
+    });
+
+  it.each(['HeartOfIce', 'VividStampede', 'Radiance', 'EternalScreams', 'Flamewalker'])(
+    'keeps the single event or damage over time on %s without a trigger clock', effect => {
+      const out = calculateBuild(skill(effect, 'Giant Maul')).offence;
+      expect(out.speed).toBe(0);
+      expect(out.totalDps).toBeGreaterThan(0);
+    });
+
+  it.each([
+    ['ElementalExpressionTriggered', 32.90], ['BrinerotConduit', 1.92],
+  ] as const)('uses the selected trigger rate and damage profile for %s', (effect, hitDps) => {
+    const b = skill(effect, 'Gothic Sword');
+    b.config.customMods = '+400 to all Attributes';
+    expect(calculateBuild(b).offence.hitDps).toBe(0);
+    b.skills[0]!.gems[0]!.statSetIndex = 2;
+    expect(calculateBuild(b).offence.hitDps).toBe(hitDps);
+  });
+
+  it('uses the server tick cap and the unsourced critical event rate', () => {
+    expect(calculateBuild(skill('BlazingGlare')).offence.speed).toBe(0.98);
+    expect(calculateBuild(skill('UniqueBreachLightningBolt')).offence.speed).toBe(0.05);
+  });
+
+  it('rounds modified spell endpoints for 1.0 only', () => {
+    const b = skill('Spark');
+    b.config.customMods = '13% increased Spell Damage';
+    const lightning = () => calculateBuild(b).offence.damageByType.Lightning;
+    const current = lightning();
+    b.tree.treeVersion = '0_5';
+    const legacy = lightning();
+    expect(current).toMatchObject({ min: 6, max: 122, average: 64 });
+    expect(legacy.average).toBe(64.13);
+  });
+
+  it.each([
+    ['Earthquake', 'Giant Maul', 'poe2_fistofkalguursupport', 'conditionRunicallyBoosted'],
+    ['Melee1HMace', 'Flanged Mace', 'poe2_silashungersupport', 'conditionVampiricallyBoosted'],
+    ['Melee1HMace', 'Flanged Mace', 'poe2_vampirismsupport', 'conditionVampiricallyBoosted'],
+    ['GatheringStorm', 'Bladed Quarterstaff', 'poe2_windowofopportunitysupport', 'conditionPerfectTiming'],
+    ['GatheringStorm', 'Bladed Quarterstaff', 'poe2_windowofopportunitysupporttwo', 'conditionPerfectTiming'],
+  ] as const)('requires a boosted or timed hit for %s with %s and %s', (effect, weapon, gemId, condition) => {
+    const b = skill(effect, weapon);
+    const hit = () => calculateBuild(b).offence.averageHit;
+    const plain = hit();
+    b.skills[0]!.gems.push({ instanceId: 'support', gemId, enabled: true, level: 1, quality: 0 });
+    expect(hit()).toBe(plain);
+    b.config.rawInputs = { [condition]: true };
+    expect(hit()).toBeGreaterThan(plain);
+  });
+
+  it.each([
+    ['Bonestorm', 'Giant Maul', 'poe2_cracklingbarriersupport'],
+    ['LightningArrow', 'Heavy Bow', 'poe2_gambleshotsupport'],
+    ['RapidShotAmmo', 'Esoteric Crossbow', 'poe2_combatreloadsupport'],
+  ] as const)('keeps ordinary %s hits independent of secondary support mechanics', (effect, weapon, gemId) => {
+    const b = skill(effect, weapon);
+    const plain = calculateBuild(b).offence;
+    expect(plain.totalDps).toBeGreaterThan(0);
+    b.skills[0]!.gems.push({ instanceId: 'support', gemId, enabled: true, level: 1, quality: 0 });
+    expect(calculateBuild(b).offence).toMatchObject({ averageHit: plain.averageHit, speed: plain.speed });
+  });
+
+  it('includes the edge of Overreach’s close range accuracy penalty', () => {
+    const b = skill('Melee1HMace', 'Bandit Mace');
+    b.config.customMods = '+400 to all Attributes';
+    b.skills[0]!.gems.push({ instanceId: 'reach', gemId: 'poe2_overreachsupport', enabled: true, level: 1, quality: 0 });
+    b.config.rawInputs = { enemyDistance: 20 };
+    const close = calculateBuild(b).offence.hitChance;
+    b.config.rawInputs.enemyDistance = 21;
+    expect(calculateBuild(b).offence.hitChance).toBeGreaterThan(close);
+  });
+
+  it.each([
+    ['Melee1HMace', 'Bandit Mace', 'poe2_supporthollowformplayer', 'speed', 0.7],
+    ['LightningArrow', 'Heavy Bow', 'poe2_supportmiragedeadeyeplayer', 'averageHit', 0.5],
+  ] as const)('applies the clone penalty for %s only once', (effect, weapon, gemId, stat, ratio) => {
+    const b = skill(effect, weapon);
+    b.config.customMods = '+400 to all Attributes';
+    const plain = calculateBuild(b).offence[stat];
+    b.skills[0]!.gems.push({ instanceId: 'clone', gemId, enabled: true, level: 20, quality: 0 });
+    expect(calculateBuild(b).offence[stat] / plain).toBeCloseTo(ratio, 2);
+  });
+
+  it('scopes damage per attribute and the weapon critical restriction to attacks', () => {
+    const b = skill('Spark', 'Giant Maul');
+    const plain = calculateBuild(b).offence;
+    b.items[b.equipped['Weapon 1']!]!.explicits = [
+      'Adds 1 to 10 Lightning Damage to Attacks per 20 Intelligence',
+      'Hits with this Weapon have no Critical Damage Bonus',
+    ];
+    b.config.customMods = '+400 to Intelligence';
+    expect(calculateBuild(b).offence).toMatchObject({ averageHit: plain.averageHit, critMultiplier: plain.critMultiplier });
+  });
+
+  it('converts only corrupted skill costs to life', () => {
+    const b = skill('Spark');
+    b.config.customMods = 'Skills from Corrupted Gems have 50% of Mana Costs Converted to Life Costs';
+    const ordinary = calculateBuild(b).offence;
+    expect(ordinary.lifeCost ?? 0).toBe(0);
+    b.skills[0]!.gems[0]!.corrupted = true;
+    expect(calculateBuild(b).offence).toMatchObject({ lifeCost: ordinary.manaCost / 2, manaCost: ordinary.manaCost / 2 });
+  });
+
+  it('respects an explicit recent-cast override for regeneration', () => {
+    const b = skill('Spark', 'Attuned Wand\nImplicits: 0\nRegenerate 7 Life per second if you have cast a Spell Recently');
+    expect(calculateBuild(b).defence.lifeRegen).toBe(7);
+    b.config.rawInputs = { conditionCastSpellRecently: false };
+    expect(calculateBuild(b).defence.lifeRegen).toBe(0);
+  });
+
+  it('requires both an available charm slot and an active charm', () => {
+    const b = skill('Spark');
+    b.items.charm = { id: 'charm', name: 'Test Charm', baseName: 'Ruby Charm', slotType: 'Charm 1',
+      rarity: 'NORMAL', quality: 0, implicits: ['Used when you take Fire damage from a Hit'], explicits: [] };
+    b.equipped['Charm 1'] = 'charm';
+    b.activeFlaskSlots = { 'Charm 1': true };
+    const resist = () => calculateBuild(b).defence.fireResist;
+    const noSlot = resist();
+    b.config.rawInputs = { __questCharmSlots: 1 };
+    expect(resist()).toBe(noSlot + 25);
+    b.activeFlaskSlots['Charm 1'] = false;
+    expect(resist()).toBe(noSlot);
+  });
+
+  it('keeps raw regeneration when regeneration recovery is suppressed', () => {
+    const b = skill('Spark');
+    b.config.customMods = '3 Life Regeneration per second\nLife Recovery from Regeneration is not applied';
+    expect(calculateBuild(b).defence).toMatchObject({ lifeRegen: 3, lifeRegenRecovery: 0, netLifeRegen: 0 });
+  });
+
+  it('separates raw, transferred and net regeneration on the reconnected Tecrod path', () => {
+    const xml = snapshots.find(s => s.id === 'poe2_timeless_tecrod_lifetap_inc_and_zo_degen')!.xml;
+    const b = xmlToBuild(xml.replace('treeVersion="0_5"', 'treeVersion="1_0"')
+      .replace('Socket nodeId="7960"', 'Socket nodeId="47055"'));
+    b.tree.allocatedNodeIds = [54447, 44871, 56216, 9485, 60685, 42736, 4203, 49046, 8569, 46034, 41029,
+      25557, 4059, 10382, 48736, 61403, 14446, 58022, 5186, 6800, 32438, 47055, 56349,
+      9654, 14354, 17386, 34570, 46213, 48343, 49123, 49308, 55625];
+    expect(calculateBuild(b).defence).toMatchObject({ lifeRegen: 17, lifeRegenRecovery: 0, netLifeRegen: -5, esRegen: 12 });
+  });
+
+  it('uses energy shield before the maximum override for regeneration', () => {
+    const b = skill('Spark', undefined, undefined, 'Arcane Raiment\nImplicits: 0');
+    const es = calculateBuild(b).defence.energyShield;
+    expect(es).toBeGreaterThan(0);
+    b.config.customMods = 'Cannot have Energy Shield\nRegenerate 0.05 Life per second per Maximum Energy Shield';
+    expect(calculateBuild(b).defence).toMatchObject({ energyShield: 0, lifeRegen: Math.round(es / 2) / 10 });
+  });
+});
+
+describe('1.0 passive defaults without configured choices', () => {
+  it('counts native slotted gems for Virtuous Barrier', () => {
+    const b = skill('Spark');
+    b.skills[0]!.slot = 'Body Armour';
+    b.classId = 'Mercenary';
+    b.ascendancyId = 'Gemling Legionnaire';
+    b.tree.allocatedNodeIds = [50986, 55536, 34882];
+    expect(calculateBuild(b).defence.manaRegen).toBe(17);
+    b.tree.allocatedNodeIds.push(11641);
+    expect(calculateBuild(b).defence.manaRegen).toBe(21.2);
+  });
+
+  it('charges both unchosen Cadigan grants once, including an existing group', () => {
+    const b = skill('Spark', 'Flanged Mace');
+    b.classId = 'Shadow';
+    b.ascendancyId = 'Infiltrator';
+    b.tree.allocatedNodeIds = [44683, 45406, 13317, 15622];
+    expect(calculateBuild(b).defence.spiritReserved).toBe(60);
+    b.skills.push({ id: 'ward', label: 'Leylines', enabled: true, source: 'Tree:15622',
+      gems: [{ instanceId: 'ward', gemId: 'poe2_leylines', level: 1, quality: 0, enabled: true }] });
+    expect(calculateBuild(b).defence.spiritReserved).toBe(60);
+    b.skills[1]!.enabled = false;
+    expect(calculateBuild(b).defence.spiritReserved).toBe(30);
+  });
+
+  it('removes the default purple flame when Lucid Dreaming has no selected colour', () => {
+    const b = skill('Spark');
+    b.classId = 'Monk';
+    b.ascendancyId = 'Acolyte of Chayula';
+    b.tree.allocatedNodeIds = [44683, 74, 1347, 50098, 11771];
+    expect(calculateBuild(b).offence.totalDps).toBe(286.31);
+    b.tree.allocatedNodeIds.push(52395);
+    expect(calculateBuild(b).offence.totalDps).toBe(95.44);
+  });
+
+  it('does not assume a Vampiric Boost when allocating Determination', () => {
+    const b = skill('Melee1HMace', 'Flanged Mace');
+    b.classId = 'Duelist';
+    b.ascendancyId = 'Master at Arms';
+    b.tree.allocatedNodeIds = [50986, 62386, 34463, 50042];
+    const plain = calculateBuild(b).offence.averageHit;
+    expect(plain).toBeGreaterThan(0);
+    b.tree.weaponSet1NodeIds = [46444];
+    expect(calculateBuild(b).offence.averageHit).toBe(plain);
+  });
+});

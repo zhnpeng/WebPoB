@@ -16,6 +16,17 @@ function read<T>(file: string): T {
 const chinese = (line?: string) => !!line && /\p{Script=Han}/u.test(line) && !/[a-z]/i.test(line);
 const pack = read<LocaleOverlayPack>('poe1-i18n-zh-TW');
 
+it('keeps non-reserving auras distinct from their reserving counterparts', () => {
+  const gems = registerGemsData('poe1', read<CompactGemsPayload>('poe1-gems'));
+  for (const name of ['Rejuvenation Totem', 'War Banner', 'Gluttony of Elements', 'Vaal Grace']) {
+    const aura = gems.find(g => g.name.en === name)!;
+    expect(aura.isAuraOrBuff, name).toBe(true);
+    expect(aura.manaReservationPct, name).toBeUndefined();
+    expect(aura.manaReservationFlat, name).toBeUndefined();
+  }
+  expect(gems.find(g => g.name.en === 'Grace')?.manaReservationPct).toBe(50);
+});
+
 it('aligns Bastion of Elements on both loaded trees when the TW pack arrives late', () => {
   const trees = ['3_28', '3_30'].map(version => hydrateCompactTree(read<CompactTreePayload>('poe1-tree-' + version)));
   trees.forEach(registerTreeData);

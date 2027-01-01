@@ -2,6 +2,8 @@ import { advanceTo, applyHit, hitTypes, initialHitState, lifeHitPool, recoupTota
   type RecoupRule, type Resource } from './resourceHitKernel.js';
 import { compilePoe1HitRules } from './poe1/resourceHitPoe1.js';
 import { compilePoe2HitRules } from './poe2/resourceHitPoe2.js';
+import { includeSlottedMotes } from './poe2/gemTagProducersPoe2.js';
+import { applyPoe2EquipmentScopes } from './poe2/uniqueMechanicsPoe2.js';
 import { companionPool } from './poe2/poe2Sync2779Mechanics.js';
 import { evaluateModTags } from './modTagEval.js';
 import { evaluateAttributesTwoPass } from './modDb.js';
@@ -70,6 +72,7 @@ export interface CalcDefenceResult {
   guardSkillName?: string;
   defence: Omit<CalcDefenceOutput, 'charmEmpowerments'> & Partial<RechargeOutput> & {
     lifeReserved: number;
+    lifeRegenRecovery?: number;
     selfStunChance?: number;
     charmEmpowerments?: ActiveCharmEmpowerment[];
   };
@@ -360,6 +363,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   }
   const charmEmpowerments = build.game === 'poe2' ? applyPoe2CharmEmpowerments(build, db) : undefined;
   if (build.game === 'poe2') {
+    if (build.tree.treeVersion === '1_0') {
+      applyPoe2EquipmentScopes(build, db);
+      includeSlottedMotes(build, db);
+    }
     applyPoe2SocketedMultipliers(build, db, nonFlaskEquippedForUniques);
     primePoe2UniqueConditions(db, auraEnemyDb);
     applyPoe2SelfChillSlowPotency(db);
@@ -1641,6 +1648,11 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const energyShield = esZeroOverride
     ? 0
     : Math.round(clampedEsEvalTotal + extraEsFromLife + extraEsFromMana + extraSlotEs + poe2EsTotalExtra);
+  if (build.game === 'poe2') {
+    db.setStat('EnergyShieldBeforeOverride', esZeroOverride
+      ? Math.round(db.sum('BASE', 'EnergyShield') * (1 + esEval.incPct / 100) * esEval.moreMultiplier)
+      : energyShield);
+  }
   const ward =
     build.game === 'poe1'
       ? Math.max(0, Math.floor(wardEval.total + extraSlotWard))
@@ -1987,6 +1999,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   let esRecoveryFromLife = 0;
   let poe2OverflowEsRecovery = 0;
   let lifeRegen = 0;
+  let rawLifeRegen = 0;
+  const lifeRecovery = build.game === 'poe2' ? db.sum('BASE', 'LifeRecovery') * lifeRecoveryRateMod : 0;
+  const overflowLifeRecovery = build.game === 'poe2' ? db.sum('BASE', 'OverflowLifeRecovery') : 0;
   if (db.flag('NoLifeRegen') || db.flag('CannotGainLife') || db.flag('CannotRecoverLifeOutsideLeech')) {
     lifeRegen = 0;
   } else if (build.game === 'poe1' && db.flag('ZealotsOath')) {
@@ -2024,6 +2039,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         ? Math.round(lifeRegenRaw * 10) / 10
         : Math.round(lifeRegenRaw * lifeRecoveryRateMod * 10) / 10;
     // Upstream PoB 2 `ModCache.lua:7441` & `CalcDefence.lua:1746-1755`:
+    rawLifeRegen = computedLifeRegen;
     // `LifeRegenRecovery = (UnaffectedByLifeRegen ? 0 : regenRate) - degenRate + recoveryRate + overflowRecovery`,
     // and on FullLife `Zealot's Oath` moves `LifeRegenRecovery - recoveryRate` (net regen after degen) into `OverflowEnergyShieldRecovery`.
     const poe2LifeDegenBase =
@@ -2035,12 +2051,12 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         ? poe2LifeDegenBase * Math.max(0, 1 + db.sum('INC', 'LifeDegen') / 100) * db.more('LifeDegen')
         : 0;
     const poe2NetLifeRegenForZo =
-      (db.flag('UnaffectedByLifeRegen') ? 0 : computedLifeRegen) - poe2LifeDegenRate;
+      (db.flag('UnaffectedByLifeRegen') ? 0 : computedLifeRegen) - poe2LifeDegenRate + overflowLifeRecovery;
     if (
       build.game === 'poe2' &&
       db.flag('ZealotsOath') &&
       Boolean(db.getEvalContext().conditions.FullLife) &&
-      poe2NetLifeRegenForZo > 0
+      poe2NetLifeRegenForZo + lifeRecovery > 0
     ) {
       poe2OverflowEsRecovery += poe2NetLifeRegenForZo;
       lifeRegen = 0;
@@ -2150,11 +2166,13 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const bleedImmune = db.flag(['BleedImmune', 'BleedingImmune']);
   const poisonImmune = db.flag('PoisonImmune');
   const stunImmune = db.flag(['StunImmune', 'CannotBeStunned', 'CannotBeLightStunned']);
+  const netLifeRegen = (db.flag('UnaffectedByLifeRegen') ? 0 : lifeRegen) - lifeDegen;
   const defence: CalcDefenceResult['defence'] = {
     lifeReservedPct: life ? roundHit(100 * (life - lifeUnreserved) / life) : 0,
     manaReserved: mana - manaUnreserved, manaReservedPct: mana ? roundHit(100 * (mana - manaUnreserved) / mana) : 0,
     lifeDegen, esDegen, manaDegen,
-    netLifeRegen: (db.flag('UnaffectedByLifeRegen') ? 0 : lifeRegen) - lifeDegen,
+    netLifeRegen,
+    ...(build.game === 'poe2' ? { lifeRegenRecovery: poe2OverflowEsRecovery !== 0 ? 0 : netLifeRegen + lifeRecovery + overflowLifeRecovery } : {}),
     netEsRegen: esRegen - esDegen,
     netManaRegen,
     enemyAccuracy: enemyAcc, deflectEffectPct: deflectEffect,
@@ -2183,7 +2201,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     life,
     lifeReserved: lifeReservedForStats,
     lifeUnreserved,
-    lifeRegen,
+    lifeRegen: build.game === 'poe2' && build.tree.treeVersion === '1_0' ? rawLifeRegen : lifeRegen,
     energyShield,
     esRegen,
     ...(recharge
