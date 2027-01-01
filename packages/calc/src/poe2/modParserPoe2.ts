@@ -2131,7 +2131,7 @@ const rules: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^Spells Cast by Totems have (\d+)% increased Cast Speed$/i,
-    build: (m, src) => [mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Spell, KeywordFlag.Totem)],
+    build: (m, src) => [mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Spell | ModFlag.Cast, KeywordFlag.Totem)],
   },
   {
     pattern: /^(\d+)% increased (Trap|Mine) Throwing Speed$/i,
@@ -4307,7 +4307,7 @@ const rules: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^Spells Cast by Totems have (\d+)% increased Cast Speed$/i,
-    build: (m, src) => [mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Cast, KeywordFlag.Totem)],
+    build: (m, src) => [mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Spell | ModFlag.Cast, KeywordFlag.Totem)],
   },
   {
     pattern: /^Attacks used by (?:Totems|Ballistas) have (\d+)% increased Attack Speed$/i,
@@ -4919,7 +4919,7 @@ const rules: readonly Poe2ParserRule[] = [
     pattern: /^Spells Cast by Totems have (\d+)% increased Cast Speed per Summoned Totem$/i,
     build: (m, src) => [
       {
-        ...mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Cast, KeywordFlag.Totem),
+        ...mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Spell | ModFlag.Cast, KeywordFlag.Totem),
         tags: [{ type: 'Multiplier', var: 'ActiveTotem' }],
       },
     ],

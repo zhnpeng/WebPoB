@@ -3470,7 +3470,7 @@ export function computeGroupOffence(
   const standaloneStorm = hailstorm && activeDef.id === 'poe2_apocalypsecoldplayer';
   const standaloneTrigger = build.game === 'poe2' && triggerRate === undefined &&
     effectiveSkillTypeSet.has('inbuilttrigger') && !chosenActiveInst?.fromItem &&
-    activeDef.altIds?.some(id => /^(?:Apocalypse(?:Fire|Lightning|Cold)|ElementalStorm|TheStarsAnswerComet)Player$/.test(id));
+    activeDef.altIds?.some(id => /^(?:Apocalypse(?:Fire|Lightning|Cold)|ElementalStorm|TheStarsAnswerComet|ValakosCharge)Player$/.test(id));
   const instantSpell = build.game === 'poe1' && Boolean(chosenActiveInst?.skillIdAttr) && !isAttack && triggerRate === undefined &&
     effectiveSkillTypeSet.has('instant') && !isTrapSkill && !isMineSkill &&
     (effectiveSkillTypeSet.has('blink') || activeSkillData?.hitFrequency || effectiveSkillTypeSet.has('herald'));

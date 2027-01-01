@@ -104,13 +104,23 @@ describe('1.0 passive scope', () => {
     }
   });
 
-  it.each([27096, 62609])('does not apply attack speed to totem placement for %i', id => {
+  it.each([27096, 62609])('does not apply attack or spell-totem cast speed to melee totem placement for %i', id => {
     const b = skill('ShockwaveTotem', 'Wooden Club');
     b.classId = id === 27096 ? 'Druid' : 'Warrior';
     b.tree.allocatedNodeIds = id === 27096
       ? [61525, 42761, 11335, 5571, 50084, 45923, 52319, 48305, 37629, 55933, 32194, 28002, 49938, 30494, 11741, 39131, 47931, 63170, 65192, 33423, id]
       : [47175, 3936, 13397, 1207, 38323, 22928, 27373, 16725, 54811, 57703, 16845, 22975, 27439, 8600, 31650, 16051, id];
     expect(calculateBuild(b).offence.speed).toBe(1.67);
+  });
+
+  it.each([[2575, 1.8], [37523, 2.17]] as const)('preserves generic cast and totem skill speed on totem placement for %i', (id, expectedSpeed) => {
+    const b = skill('ShockwaveTotem', 'Wooden Club');
+    b.classId = id === 2575 ? 'Warrior' : 'Mercenary';
+    if (id === 37523) b.ascendancyId = 'Tactician';
+    b.tree.allocatedNodeIds = id === 2575
+      ? [47175, 3936, 13397, 1207, 38323, 6015, 35426, 48631, 22616, 14654, 58295, 1170, 53785, 23307, 56757, 11292, id]
+      : [50986, 36252, 12054, id];
+    expect(calculateBuild(b).offence.speed).toBe(expectedSpeed);
   });
 });
 

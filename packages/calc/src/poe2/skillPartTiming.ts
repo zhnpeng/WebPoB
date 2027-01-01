@@ -39,7 +39,7 @@ export function applyPoe2PartTiming(
   if ((id === 'frozenlocus' && partName === 'Crystal') ||
       (id === 'hollowfocus' && partName === 'Bells') ||
       (id === 'ascendancyelementalstorm' && partName === 'Elemental Storm') ||
-      (gem.skillTypes?.includes('NoAttackOrCastTime') && gem.skillTypes.includes('Persistent') &&
+      (!gem.castTime && gem.skillTypes?.includes('NoAttackOrCastTime') && gem.skillTypes.includes('Persistent') &&
         partName === gem.name.en)) {
     data.activationOnly = true;
   }

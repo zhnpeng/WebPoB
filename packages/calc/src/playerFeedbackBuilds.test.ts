@@ -211,6 +211,8 @@ const revisedMetrics: Record<string, Partial<CommunityBuildExpected>> = {
   'community-poe2-gemling-plague-bearer-grenade': { totalDps: 229_992.25, fullDps: 249_311.37 },
   'community-poe2-gemling-low-tolerance-gas-grenade': { totalDps: 285_158.85, fullDps: 285_158.85 },
   'community-poe2-knight-agnar-weaponset2': { totalDps: 2_155_646.70 },
+  // Unmounted equipment Spirit reservation grants reserve 194/200 Spirit (pinned PoB2 1c42e596 TotalEHP = 121605.43).
+  'community-poe2-knight-squire-companion': { effectiveHitPool: 122_021 },
 };
 const corpus = readJson<CommunityCorpusFile>(corpusPath);
 for (const entry of corpus.builds) {

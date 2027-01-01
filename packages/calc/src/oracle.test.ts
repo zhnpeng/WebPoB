@@ -166,9 +166,9 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
     expect(ids.size).toBe(191);
     expect(canonicalDigest([...ids].sort())).toBe('d1e733a559bbc6e592d7d974c322e6fa5f7ce3033d23a301c50b25cf3363c04f');
     expect(canonicalDigest(ledger.promotions.map(r => [r.id, r.archive])))
-      .toBe('311bb972105a8b78ddcb958f7faa468cb53f9d68768f747b9e3f0c85d3492de7');
+      .toBe('a8985b11023b82a53bb0f8fd0b6828dfbe59c5f1edecd5993f5112d816b55a63');
     expect(canonicalDigest(ledger.contracts.map(r => [r.id, r.current?.xml])))
-      .toBe('8bbb542eaee83795575cc3fdd86f409677f4aa445e8fc33a5195bd879b23f455');
+      .toBe('38650fe56b903dfbc613f71ca7dc7e4aedfd066e1e8671fd3c96ca8b18bc7467');
     expect(ledger.contracts.length + ledger.promotions.length).toBe(ids.size);
     for (const row of [...ledger.contracts, ...ledger.promotions]) {
       expect(row.treeVersion).toBe('0_5');

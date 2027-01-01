@@ -53,8 +53,9 @@ export function verifyTarget(id: string, xml: string, stdout: string, output: {
   const expected = promotions.get(id);
   const line = stdout.split('\n').find(s => s.startsWith('__POE2_TARGET__\t'));
   const [, version, effect, part, actor, allocated, rate, block, action, tribute] = line?.trim().split('\t') ?? [];
+  const expectedPart = expected?.effect === 'SiegeBallistaProjectilePlayer' ? 1 : expected?.statSet;
   if (!expected || version !== '1_0' || effect !== expected.effect ||
-      Number(part) !== expected.statSet || actor !== expected.actor) {
+      Number(part) !== expectedPart || actor !== expected.actor) {
     throw new Error(`Wrong tree, effect, stat set or actor for ${id}: ${line}`);
   }
   if (!xml.includes('treeVersion="1_0"')) throw new Error(`Wrong input tree for ${id}`);

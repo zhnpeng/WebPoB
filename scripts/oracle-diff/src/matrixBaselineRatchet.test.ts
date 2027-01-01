@@ -95,13 +95,13 @@ describe('versioned Oracle matrix', () => {
     }));
     // PASS, GAP, MINOR_GAP, ZERO_MISMATCH, SKIP, ERROR
     expect(counts).toEqual([
-      ['poe1', 'skills', 532, 86, 1, 29, 178, 0],
-      ['poe1', 'supports', 267, 28, 0, 10, 1, 0],
-      ['poe1', 'uniques', 1196, 82, 0, 26, 0, 0],
+      ['poe1', 'skills', 543, 90, 1, 14, 178, 0],
+      ['poe1', 'supports', 275, 28, 0, 2, 1, 0],
+      ['poe1', 'uniques', 1198, 82, 0, 24, 0, 0],
       ['poe1', 'mechanics', 14, 0, 0, 0, 0, 0],
-      ['poe2', 'skills', 364, 16, 0, 58, 180, 0],
+      ['poe2', 'skills', 376, 19, 0, 43, 180, 0],
       ['poe2', 'supports', 692, 12, 4, 0, 51, 0],
-      ['poe2', 'uniques', 479, 16, 1, 13, 0, 0],
+      ['poe2', 'uniques', 484, 16, 1, 8, 0, 0],
       ['poe2', 'mechanics', 11, 0, 0, 0, 0, 0],
     ]);
   });

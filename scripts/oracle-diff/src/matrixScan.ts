@@ -99,6 +99,8 @@ export interface Probe {
   placement?: boolean;
   /** A primary buff with an attack follow-up or a separate damaging stat set. */
   buffCast?: boolean;
+  /** Non-hit utility spell, crystal/bell placement, meta channel or standalone inbuilt trigger verified on zero-hit + cadence/cost parity. */
+  nonHitOffence?: boolean;
   triggerSource?: boolean;
   minionAction?: string;
 }
@@ -398,6 +400,7 @@ function skillProbes(
       buffCast: game === 'poe2' && entry.stypes?.includes('Buff') && Boolean(entry.ct) && !entry.sdata?.fakeHit &&
         (entry.tags.includes('attack') && !entry.stypes.includes('Attack') && !entry.stypes.includes('Hit') ||
           entry.parts?.[0]?.name === 'Buff' && entry.parts[0].hit === false),
+      nonHitOffence: /^(?:poe1_(?:arcanecloak|arcanelink|flamelink|poachersmark|sigilofpower|spellslinger)|poe2_(?:cracklingpalm|gelidpalm|ascendancyelementalstorm|frozenlocus|valakoscharge|hollowfocus|hollowform))$/.test(entry.id),
       // Gems.lua lists the hidden Hailstorm as Apocalypse's first additional effect.
       expectedWebSkill: entry.id === 'poe2_apocalypsecoldplayer' && gem.effect.skillId === 'ApocalypseColdPlayer'
         ? 'Apocalypse' : entry.en,
@@ -1120,7 +1123,10 @@ export function evaluate(probe: Probe, records: Map<string, OracleRecord>): Resu
         !getMainSkillMinionBreakdownMeta(output.offence))) {
       return { ...pairedRow, status: 'ERROR', reason: 'Missing minion action' };
     }
-    const measuredCast = probe.buffCast && !differentSkill && (upstream.Speed ?? 0) > 0;
+    const measuredCast = !differentSkill && (
+      (probe.buffCast && (upstream.Speed ?? 0) > 0) ||
+      Boolean(probe.nonHitOffence)
+    );
     if (mode === 'skills' && !oracleDamage && (!webDamage || differentSkill) && !probe.placement && !measuredCast && !probe.triggerSource && !probe.minionAction) {
       return { ...pairedRow, status: 'ORACLE_SKIPPED', reason: 'Upstream selected a non-damaging skill' };
     }

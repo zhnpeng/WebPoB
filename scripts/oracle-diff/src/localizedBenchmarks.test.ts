@@ -132,11 +132,8 @@ const producerDiffs: Record<string, Record<string, number>> = {
   // Legacy generic aura reservation charges 35% for this non-reserving totem.
   poe1_loc_rejuvenation_totem: { ManaUnreserved: 513 },
   poe1_loc_rejuvenation_totem_bare: { ManaUnreserved: 513 },
-  poe1_loc_weapon_trigger_rotation: { ManaCost: 26 },
-  poe1_loc_weapon_trigger_rotation_attack_off: { ManaCost: 26 },
-  poe1_loc_weapon_trigger_rotation_swap: { SkillTriggerRate: 2.21, Speed: 2.21, TotalDPS: 1186.58, CombinedDPS: 1186.58 },
-  poe1_loc_automation_disgorged_automation: { SkillTriggerRate: 0, Speed: 1.33, TotalDPS: 297.19, CombinedDPS: 297.19 },
-  poe1_loc_automation_disgorged_manual: { Speed: 1.33, TotalDPS: 297.19, CombinedDPS: 297.19 },
+  poe1_loc_automation_disgorged_automation: { TotalDPS: 297.19, CombinedDPS: 297.19 },
+  poe1_loc_automation_disgorged_manual: { TotalDPS: 297.19, CombinedDPS: 297.19 },
 };
 
 function compareWeb(id: string, field: string, actual: number, expected: number) {

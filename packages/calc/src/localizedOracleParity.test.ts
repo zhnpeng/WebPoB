@@ -101,7 +101,9 @@ it.each(locales)('tracks weapon, slot and attack activation in %s', locale => {
   const lua = localizedCase(sample).step.expected;
   expect(lua.ManaCost).toBe(0);
   expect(lua.SkillTriggerRate).toBeGreaterThan(0);
-  expect(calculateBuild(active).offence.triggerRate).toBeCloseTo(lua.SkillTriggerRate!, 2);
+  const activeOut = calculateBuild(active);
+  expect(activeOut.offence.manaCost).toBe(0);
+  expect(activeOut.offence.triggerRate).toBeCloseTo(lua.SkillTriggerRate!, 2);
   for (const state of ['_wrong_slot', '_attack_off']) {
     const build = make(state);
     expect(calculateBuild(build).offence.triggerRate ?? 0).toBe(0);
@@ -127,7 +129,9 @@ it.each(locales)('keeps Gluttony case-sensitive and caps trap placement and Spid
   for (const suffix of ['_automation', '_manual']) {
     const row = localizedCase(id + suffix);
     expect(row.step.expected.SkillTriggerRate).toBe(suffix === '_manual' ? 0 : 3.030303);
-    expect(calculateBuild(pasteBuild(row, locale)).offence.mainSkillName.en).toBe('Bladefall of Trarthus');
+    const bladefallOut = calculateBuild(pasteBuild(row, locale)).offence;
+    expect(bladefallOut.mainSkillName.en).toBe('Bladefall of Trarthus');
+    expect(bladefallOut.triggerRate ?? 0).toBeCloseTo(row.step.expected.SkillTriggerRate!, 2);
   }
   const trap = (suffix: string) => pasteBuild(localizedCase('poe1_loc_invention_web' + suffix), locale);
   const base = calculateBuild(trap('')).offence.averageHit;
@@ -136,12 +140,10 @@ it.each(locales)('keeps Gluttony case-sensitive and caps trap placement and Spid
     expect(offence.areaOfEffectMod ?? 1).toBeCloseTo(multiplier, 6);
     expect(offence.averageHit / base).toBeCloseTo(multiplier, 4);
   }
-  if (process.env.ORACLE_STRICT_PRODUCERS) {
-    const removed = trap('_web12');
-    removed.skills[1]!.enabled = false;
-    const restored = xmlToBuild(buildToPobXml(removed));
-    expect(runCalcSetup(restored).auraEnemyDb.sum('INC', 'DamageTaken')).toBe(0);
-  }
+  const removed = trap('_web12');
+  removed.skills[1]!.enabled = false;
+  const restored = xmlToBuild(buildToPobXml(removed));
+  expect(runCalcSetup(restored).auraEnemyDb.sum('INC', 'DamageTaken')).toBe(0);
   for (const [suffix, stacks] of [['', 0], ['_web3', 3], ['_web12', 4]] as const) {
     const { auraEnemyDb } = runCalcSetup(trap(suffix));
     expect(auraEnemyDb.getEvalContext().multipliers.SpiderWeb).toBe(stacks);

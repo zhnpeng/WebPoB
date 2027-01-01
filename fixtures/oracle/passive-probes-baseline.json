@@ -13,10 +13,10 @@
       "poe1-bases.json": "ba4783e4ab6fdb88ea023a0f657e5be48d037bcfab0389ee43a343532b5fc419"
     },
     "counts": {
-      "PASS": 245,
+      "PASS": 249,
       "NO_SIGNAL": 424,
       "DELTA_GAP": 22,
-      "ZERO_MISMATCH": 8,
+      "ZERO_MISMATCH": 4,
       "UPSTREAM_UNSUPPORTED": 16
     },
     "fieldSets": [
@@ -1369,21 +1369,21 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Fireball",
-        "status": "ZERO_MISMATCH",
+        "status": "PASS",
         "compared": 26,
         "controlGaps": 0,
         "changes": {
           "TotalDPS": [
             -50.85,
-            0
+            -50.84
           ],
           "CritChance": [
             -5,
-            0
+            -5
           ],
           "IgniteDPS": [
             -191.56338,
-            0
+            -191.57
           ]
         },
         "fieldSet": 1,
@@ -1392,19 +1392,19 @@
             2084.85,
             2034,
             2084.7,
-            2084.7
+            2033.86
           ],
           "CritChance": [
             5,
             0,
             5,
-            5
+            0
           ],
           "IgniteDPS": [
             1508.6617401953,
             1317.0983606557,
             1508.59,
-            1508.59
+            1317.02
           ]
         }
       },
@@ -3383,13 +3383,13 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Fireball",
-        "status": "ZERO_MISMATCH",
+        "status": "PASS",
         "compared": 26,
         "controlGaps": 0,
         "changes": {
           "TotalDPS": [
             138.033333,
-            0
+            137.88
           ]
         },
         "fieldSet": 1,
@@ -3398,7 +3398,7 @@
             1962.5333333333,
             2100.5666666667,
             1962.45,
-            1962.45
+            2100.33
           ]
         }
       },
@@ -6242,13 +6242,13 @@
         ],
         "actor": "player",
         "webSkill": "Fireball",
-        "status": "ZERO_MISMATCH",
+        "status": "PASS",
         "compared": 26,
         "controlGaps": 0,
         "changes": {
           "EffectiveMovementSpeedMod": [
             0.01,
-            0
+            0.01
           ],
           "TotalDPS": [
             118.537,
@@ -6265,7 +6265,7 @@
             1,
             1.01,
             1,
-            1
+            1.01
           ],
           "TotalDPS": [
             543.382,
@@ -14936,11 +14936,11 @@
         "changes": {
           "LifeRegen": [
             26.6,
-            26.6
+            13.3
           ],
           "ManaRegen": [
             11,
-            11
+            5.5
           ],
           "TotalDPS": [
             28.7,
@@ -14957,13 +14957,13 @@
             0,
             26.6,
             0,
-            26.6
+            13.3
           ],
           "ManaRegen": [
             19.2,
             30.2,
             19.2,
-            30.2
+            24.7
           ],
           "TotalDPS": [
             482.775,
@@ -19583,17 +19583,17 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Fireball",
-        "status": "ZERO_MISMATCH",
+        "status": "PASS",
         "compared": 26,
         "controlGaps": 0,
         "changes": {
           "TotalDPS": [
             70.725,
-            0
+            70.77
           ],
           "IgniteDPS": [
             49.537343,
-            0
+            49.6
           ]
         },
         "fieldSet": 1,
@@ -19602,13 +19602,13 @@
             1769.4916666667,
             1840.2166666667,
             1769.43,
-            1769.43
+            1840.2
           ],
           "IgniteDPS": [
             1240.0298441306,
             1289.5671873997,
             1240.03,
-            1240.03
+            1289.63
           ]
         }
       },
@@ -30832,18 +30832,18 @@
       "poe2-constants.json": "e00a82f5c33b5009034ad9f692a75959f45a69c57368e0fd337a0b145e56db9f",
       "poe2-stat-matcher.json": "4a82179a30aab814df9891d77b492fd43a2b324178aa7d8e094a0ace96908aca",
       "poe2-passive-mods.json": "9e87048f6b9319fae68e1b45858d6b3de9b59b868b565357415a5461475390c1",
-      "poe2-passive-mods-1_0.json": "c4f4b15c71602932d4c116e002f6f3902c5c8bf42a9fc13d72add3687f58f295",
+      "poe2-passive-mods-1_0.json": "09293de390d3e309036ad50277e2eb6df98d0e1f6e5cf063edaa615b8a1c7ef1",
       "i18n-item-templates.json": "ae89fe2efeb7d9972e431bea2c0b36eade5319ddf43ef07d071569db3ed85d1c",
       "poe2-tree-1_0.json": "e5f35c7b50cacfd5a5020f19095a841eadc74ea2b2b2161b854145f2d3f999fa",
       "poe2-gems.json": "1927f12c6f4560d71d9f2b5fcce1fb40989dd3c1da680ec00954f68e4a3c2e16",
       "poe2-bases.json": "b8e1ec436c9fba83c9bb3aad4a2a9676604f9ab1f9b66c2b58b325b4cd1cc02a"
     },
     "counts": {
-      "NO_SIGNAL": 980,
-      "PASS": 322,
-      "DELTA_GAP": 50,
+      "NO_SIGNAL": 986,
+      "PASS": 324,
+      "DELTA_GAP": 48,
       "UPSTREAM_UNSUPPORTED": 8,
-      "ZERO_MISMATCH": 10
+      "ZERO_MISMATCH": 4
     },
     "fieldSets": [
       [
@@ -41438,7 +41438,7 @@
         "changes": {
           "TotalDPS": [
             6.7158,
-            6.73
+            6.72
           ]
         },
         "fieldSet": 0,
@@ -41446,8 +41446,8 @@
           "TotalDPS": [
             31.941,
             38.6568,
-            31.87,
-            38.6
+            31.94,
+            38.66
           ]
         }
       },
@@ -41720,7 +41720,7 @@
         "webSkill": "Mace Strike",
         "status": "NO_SIGNAL",
         "compared": 27,
-        "controlGaps": 1,
+        "controlGaps": 0,
         "changes": {},
         "fieldSet": 0
       },
@@ -46637,24 +46637,11 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Mace Strike",
-        "status": "ZERO_MISMATCH",
+        "status": "NO_SIGNAL",
         "compared": 27,
-        "controlGaps": 1,
-        "changes": {
-          "TotalDPS": [
-            0,
-            34.8
-          ]
-        },
-        "fieldSet": 0,
-        "rawChanges": {
-          "TotalDPS": [
-            73.200899565098,
-            73.200899565098,
-            113.96,
-            148.76
-          ]
-        }
+        "controlGaps": 0,
+        "changes": {},
+        "fieldSet": 0
       },
       {
         "id": 13980,
@@ -50672,13 +50659,13 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Lightning Arrow",
-        "status": "DELTA_GAP",
+        "status": "PASS",
         "compared": 27,
         "controlGaps": 0,
         "changes": {
           "TotalDPS": [
             0.945,
-            0.79
+            0.95
           ]
         },
         "fieldSet": 0,
@@ -50686,8 +50673,8 @@
           "TotalDPS": [
             55.9125,
             56.8575,
-            55.99,
-            56.78
+            55.91,
+            56.86
           ]
         }
       },
@@ -51570,8 +51557,8 @@
           "TotalDPS": [
             24.0975,
             22.892625,
-            24.17,
-            22.96
+            24.1,
+            22.89
           ],
           "Speed": [
             1.2,
@@ -59509,24 +59496,11 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Shockwave Totem",
-        "status": "ZERO_MISMATCH",
+        "status": "NO_SIGNAL",
         "compared": 27,
-        "controlGaps": 1,
-        "changes": {
-          "Speed": [
-            0,
-            0.1
-          ]
-        },
-        "fieldSet": 0,
-        "rawChanges": {
-          "Speed": [
-            1.6666666666667,
-            1.6666666666667,
-            1.83,
-            1.93
-          ]
-        }
+        "controlGaps": 0,
+        "changes": {},
+        "fieldSet": 0
       },
       {
         "id": 27108,
@@ -62398,44 +62372,11 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Spark",
-        "status": "ZERO_MISMATCH",
+        "status": "NO_SIGNAL",
         "compared": 27,
         "controlGaps": 0,
-        "changes": {
-          "ManaRegen": [
-            0,
-            14.8
-          ],
-          "TotalDPS": [
-            0,
-            21.39
-          ],
-          "Speed": [
-            0,
-            0.31
-          ]
-        },
-        "fieldSet": 0,
-        "rawChanges": {
-          "ManaRegen": [
-            50.9,
-            50.9,
-            50.9,
-            65.7
-          ],
-          "TotalDPS": [
-            97.321428571429,
-            97.321428571429,
-            97.2,
-            118.59
-          ],
-          "Speed": [
-            1.4285714285714,
-            1.4285714285714,
-            1.43,
-            1.74
-          ]
-        }
+        "changes": {},
+        "fieldSet": 0
       },
       {
         "id": 29899,
@@ -74194,7 +74135,7 @@
         "webSkill": "Mace Strike",
         "status": "NO_SIGNAL",
         "compared": 27,
-        "controlGaps": 2,
+        "controlGaps": 0,
         "changes": {},
         "fieldSet": 0
       },
@@ -76476,34 +76417,11 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Mace Strike",
-        "status": "ZERO_MISMATCH",
+        "status": "NO_SIGNAL",
         "compared": 27,
-        "controlGaps": 1,
-        "changes": {
-          "TotalDPS": [
-            0,
-            19.52
-          ],
-          "Speed": [
-            0,
-            0.09
-          ]
-        },
-        "fieldSet": 0,
-        "rawChanges": {
-          "TotalDPS": [
-            81.042571513584,
-            81.042571513584,
-            97.09,
-            116.61
-          ],
-          "Speed": [
-            1.45,
-            1.45,
-            1.45,
-            1.54
-          ]
-        }
+        "controlGaps": 0,
+        "changes": {},
+        "fieldSet": 0
       },
       {
         "id": 42959,
@@ -86744,7 +86662,7 @@
         "webSkill": "Shockwave Totem",
         "status": "NO_SIGNAL",
         "compared": 27,
-        "controlGaps": 1,
+        "controlGaps": 0,
         "changes": {},
         "fieldSet": 0
       },
@@ -88272,7 +88190,7 @@
         "webSkill": "Shockwave Totem",
         "status": "PASS",
         "compared": 27,
-        "controlGaps": 1,
+        "controlGaps": 0,
         "changes": {
           "Evasion": [
             1,
@@ -89937,13 +89855,13 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Poisonburst Arrow",
-        "status": "DELTA_GAP",
+        "status": "PASS",
         "compared": 27,
         "controlGaps": 0,
         "changes": {
           "TotalDPS": [
             4.2525,
-            4.32
+            4.25
           ]
         },
         "fieldSet": 0,
@@ -89951,8 +89869,8 @@
           "TotalDPS": [
             28.035,
             32.2875,
-            28.05,
-            32.37
+            28.04,
+            32.29
           ]
         }
       },
@@ -94084,7 +94002,7 @@
         "webSkill": "Shockwave Totem",
         "status": "NO_SIGNAL",
         "compared": 27,
-        "controlGaps": 1,
+        "controlGaps": 0,
         "changes": {},
         "fieldSet": 0
       },
@@ -95475,7 +95393,7 @@
           ],
           "TotalDPS": [
             5.355,
-            5.4
+            5.36
           ]
         },
         "fieldSet": 0,
@@ -95495,8 +95413,8 @@
           "TotalDPS": [
             25.83,
             31.185,
-            25.89,
-            31.29
+            25.83,
+            31.19
           ]
         }
       },
@@ -96498,24 +96416,11 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Mace Strike",
-        "status": "ZERO_MISMATCH",
+        "status": "NO_SIGNAL",
         "compared": 27,
-        "controlGaps": 1,
-        "changes": {
-          "TotalDPS": [
-            0,
-            29.7
-          ]
-        },
-        "fieldSet": 0,
-        "rawChanges": {
-          "TotalDPS": [
-            73.200899565098,
-            73.200899565098,
-            101.96,
-            131.66
-          ]
-        }
+        "controlGaps": 0,
+        "changes": {},
+        "fieldSet": 0
       },
       {
         "id": 61197,
@@ -98027,24 +97932,11 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Shockwave Totem",
-        "status": "ZERO_MISMATCH",
+        "status": "NO_SIGNAL",
         "compared": 27,
-        "controlGaps": 1,
-        "changes": {
-          "Speed": [
-            0,
-            0.14
-          ]
-        },
-        "fieldSet": 0,
-        "rawChanges": {
-          "Speed": [
-            1.6666666666667,
-            1.6666666666667,
-            1.73,
-            1.87
-          ]
-        }
+        "controlGaps": 0,
+        "changes": {},
+        "fieldSet": 0
       },
       {
         "id": 62732,

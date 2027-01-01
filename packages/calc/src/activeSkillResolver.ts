@@ -7,6 +7,7 @@ import type { Poe2MetaGemResolution, ResolvedSkillPartStats } from './multiPartA
 /** Active skill, socketed support and item-granted skill selection and effective gem setup. */
 import {
   getWeaponSlotsForSet,
+  isSlotActiveForWeaponSet,
   KeywordFlag,
   ModFlag,
   type Build,
@@ -491,7 +492,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
   // Resolve slot item for PoE 1 matching socket quality bonus (`CalcSetup.lua:19-31`), Dialla's Malefaction,
   // `+N to Level/Quality of Socketed Gems`, and item-granted `Socketed Gems are Supported by Level X ...` pseudo-links
   const slotItem =
-    mainGroup.slot && build.equipped[mainGroup.slot]
+    mainGroup.slot && isSlotActiveForWeaponSet(mainGroup.slot, build.activeWeaponSet, build.game) && build.equipped[mainGroup.slot]
       ? build.items[build.equipped[mainGroup.slot]!]
       : undefined;
   const socketedRules = slotItem

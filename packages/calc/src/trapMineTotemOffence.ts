@@ -535,11 +535,11 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     compatibleSupportNames.has('multistrike') ||
     compatibleSupportNames.has('awakened multistrike') ||
     compatibleSupportNames.has('greater multistrike');
-  // Placement is a player cast. Attack and totem-specific speed only
-  // affect the separate UsedByTotem grant.
+  // Placement is a player cast. Attack and spell-totem-specific speed only
+  // affect the separate UsedByTotem grant; generic Cast/Skill Speed still applies.
   const placingTotem = build.game === 'poe2' && effectiveSkillTypeSet.has('summonstotem') &&
     !isAttack && !effectiveSkillTypeSet.has('hit') && !effectiveSkillTypeSet.has('meta');
-  const baseSpeedQueryFlags = placingTotem ? ModFlag.Cast :
+  const baseSpeedQueryFlags = placingTotem ? (effectiveSkillTypeSet.has('spell') ? ModFlag.Spell | ModFlag.Cast : ModFlag.Spell) :
     isAttack && hasMultistrikeSup && (activeDef.modFlags & ModFlag.Melee) !== 0
       ? flags | ModFlag.Melee
       : flags;
@@ -721,8 +721,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     : calcActionSpeedMod(skillDb, build.game, flags, kwFlags);
   let speedExact = totalUseTimeSec > 0 ? (1 / totalUseTimeSec) * actionSpeedMult : 0;
   let zeroSpeedReason: SpeedBreakdownMeta['zeroSpeedReason'];
-  if (build.game === 'poe2' && effectiveSkillTypeSet.has('noattackorcasttime') &&
-      (activeDef.castTime === 0 || effectiveSkillTypeSet.has('persistent'))) {
+  if (build.game === 'poe2' && !activeDef.castTime && effectiveSkillTypeSet.has('noattackorcasttime')) {
     speedExact = 0;
     zeroSpeedReason = 'no_use_time';
   } else if (baseTimeSec > 0 && combinedSpeedMult <= 0) {
@@ -1194,7 +1193,8 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   } else if (
     build.game === 'poe1' &&
     !isAttack &&
-    (mainGroup.slot === 'Weapon 1' || mainGroup.slot === 'Weapon 2')
+    (mainGroup.slot === 'Weapon 1' || mainGroup.slot === 'Weapon 2') &&
+    isSlotActiveForWeaponSet(mainGroup.slot, build.activeWeaponSet, build.game)
   ) {
     // PoE 1 Weapon-Triggered Spells: Mjolner (0.25s CD on hit, Lightning spells) & Cospri's Malice (0.25s CD on melee crit, Cold spells)
     const sockItemId = build.equipped[mainGroup.slot];

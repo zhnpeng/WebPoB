@@ -2099,10 +2099,6 @@ function synthesizeGemDefinition(
 
   const officialStats = Array.isArray(entry.st) ? entry.st : [];
 
-  const isFreeItemAura =
-    game === 'poe2' &&
-    /^(?:Purity of Fire|Purity of Ice|Purity of Lightning|Discipline|Malice|Impurity)$/i.test(entry.en.trim());
-
   return {
     id: entry.id,
     name: localizedName,
@@ -2129,7 +2125,7 @@ function synthesizeGemDefinition(
             ? { manaReservationPct: entry.mrp ?? 35 }
             : {}),
           ...(entry.mrf !== undefined ? { manaReservationFlat: entry.mrf } : {}),
-          spiritReservation: entry.sr ?? (game === 'poe2' ? (isFreeItemAura ? 0 : 30) : undefined),
+          spiritReservation: entry.sr ?? (game === 'poe2' ? (entry.stypes?.length ? 0 : 30) : undefined),
           stats:
             officialStats.length > 0
               ? officialStats
@@ -2144,6 +2140,7 @@ function synthesizeGemDefinition(
             );
             return {
               ...(entry.bd ? { baseDamage: entry.bd } : {}),
+              ...(entry.ct !== undefined && stypeSet.has('noattackorcasttime') ? { castTime: entry.ct } : {}),
               ...(entry.cc !== undefined ? { baseCritChance: entry.cc } : {}),
               attackDamageMultiplierPct: entry.am ?? (game === 'poe1' || hasIntrinsicBaseDmg ? 100 : 145),
               damageEffectivenessPct: entry.de ?? entry.am ?? (game === 'poe1' || hasIntrinsicBaseDmg ? 100 : 145),
