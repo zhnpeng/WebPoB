@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.99",
+      "tag": "v0.9.99",
+      "commit": "5916fd3e",
+      "deploymentId": "45c4e0f7-59ba-4746-a925-6e3927cf7196",
+      "previewUrl": "https://45c4e0f7.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 multi-grant item skills & Storm Caster DPS, dual-game charge/curse phase contract & multi-hit mitigation kernel, zero-divergence bilingual passive tree parsing, and lossless config/share-code round-trips",
+      "status": "active",
+      "deployedAt": "2027-01-01T01:04:33.095Z"
+    },
+    {
       "version": "0.9.98",
       "tag": "v0.9.98",
       "commit": "07eae256",
@@ -11,7 +22,7 @@
       "previewUrl": "https://58c130bd.webpob.pages.dev",
       "branch": "main",
       "notes": "Calibrated PoE 1 and PoE 2 active/support gem and conditional stage calculations, completed Simplified and Traditional Chinese Calcs breakdown source localization, and unified bilingual in-game item clipboard paste, share-code round-trips, and cross-realm Trade search normalization.",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-31T08:32:04.107Z"
     },
     {
@@ -1697,5 +1708,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-31T08:32:04.107Z"
+  "updatedAt": "2027-01-01T01:04:33.095Z"
 }
