@@ -156,4 +156,53 @@ Adds 12 to 60 Lightning Damage to Attacks during Effect
 20% of Lightning Damage Leeched as Life during Effect`,
   }),
   jewelControl(false, false), jewelControl(true, false), jewelControl(false, true), jewelControl(true, true),
+  {
+    id: 'poe1_r4_vivinsect_viscera_excluded',
+    game: 'poe1',
+    title: 'Vivinsect excludes Wickerman Viscera from Uncorrupted Item counts while applying Viscera Life',
+    xml: jewelControl(true, true).xml
+      .replace('<ItemSet ', `<Item id="5">\nRarity: NORMAL\nScorched Arm\nImplicits: 0\n+20 to maximum Life\n</Item>\n<ItemSet `)
+      .replace('</ItemSet>', '<Slot name="Arm" itemId="5"/></ItemSet>'),
+  },
+  {
+    id: 'poe1_r4_ci_glimpse_foulborn_saffells',
+    game: 'poe1',
+    title: 'Chaos Inoculation with Glimpse of Chaos and Foulborn Saffell Frame scales ES by sheet 0% ChaosResist',
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Shadow" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="6" ascendClassId="0" nodes="44683,38129,11334,15549,20546,3656,33783,4502,32710,49605,60440,11455"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Matrix Attributes
+Paua Amulet
+Implicits: 0
++400 to all Attributes
+</Item><Item id="2">
+Rarity: NORMAL
+Vaal Regalia
+Implicits: 0
+</Item><Item id="3">
+Rarity: UNIQUE
+Saffell's Frame
+Branded Kite Shield
+Implicits: 0
++4% to all maximum Resistances
+Maximum Energy Shield is increased by Chaos Resistance
+</Item><Item id="4">
+Rarity: UNIQUE
+Glimpse of Chaos
+Vaal Mask
+Implicits: 0
+Can be modified while Corrupted
+Can have up to 5 Implicit Modifiers while Item has this Modifier
+35% increased maximum Life and reduced Fire Resistance
+35% increased maximum Mana and reduced Cold Resistance
+35% increased Global maximum Energy Shield and reduced Lightning Resistance
+6% increased Quantity of Items found
+Chaos Resistance is Zero
+</Item>
+<ItemSet id="1"><Slot name="Amulet" itemId="1"/><Slot name="Body Armour" itemId="2"/><Slot name="Weapon 2" itemId="3"/><Slot name="Helmet" itemId="4"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding>`,
+  },
 ];

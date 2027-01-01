@@ -272,8 +272,23 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       }
     }
     const isJewelSlot = slot.includes('Jewel');
+    const rawBaseItemType = getBaseItemStats(rawItem.baseName, 0, build.game)?.itemType;
+    const isPoe1NonEquipmentCounterItem =
+      build.game === 'poe1' &&
+      (slot === 'Graft 1' ||
+        slot === 'Graft 2' ||
+        slot === 'Head' ||
+        slot === 'Body' ||
+        slot === 'Arm' ||
+        slot === 'Leg' ||
+        rawBaseItemType === 'Jewel' ||
+        rawBaseItemType === 'Flask' ||
+        rawBaseItemType === 'Tincture' ||
+        rawBaseItemType === 'Graft' ||
+        rawBaseItemType === 'Viscera');
+    const countsAsEquipment = !isJewelSlot && !isPoe1NonEquipmentCounterItem;
     const isCorrupted = (build.game === 'poe2' ? item : rawItem).corrupted;
-    if (!isJewelSlot) {
+    if (countsAsEquipment) {
       if (isCorrupted) corruptedEquippedCount++;
       else nonCorruptedEquippedCount++;
       const rarityKey = (rawItem.rarity ?? 'NORMAL').toUpperCase() as keyof typeof rarityCounts;
@@ -395,14 +410,16 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     }
     if (item.rawText || build.game === 'poe2') {
       const rt = item.rawText ?? '';
-      if (/^\s*Shaper Item\s*$/im.test(rt)) influenceCounts.ShaperItem!++;
-      if (/^\s*Elder Item\s*$/im.test(rt)) influenceCounts.ElderItem!++;
-      if (/^\s*Crusader Item\s*$/im.test(rt)) influenceCounts.CrusaderItem!++;
-      if (/^\s*Hunter Item\s*$/im.test(rt)) influenceCounts.HunterItem!++;
-      if (/^\s*Redeemer Item\s*$/im.test(rt)) influenceCounts.RedeemerItem!++;
-      if (/^\s*Warlord Item\s*$/im.test(rt)) influenceCounts.WarlordItem!++;
-      if (/^\s*Searing Exarch Item\s*$/im.test(rt)) influenceCounts.ExarchItem!++;
-      if (/^\s*Eater of Worlds Item\s*$/im.test(rt)) influenceCounts.EaterItem!++;
+      if (countsAsEquipment) {
+        if (/^\s*Shaper Item\s*$/im.test(rt)) influenceCounts.ShaperItem!++;
+        if (/^\s*Elder Item\s*$/im.test(rt)) influenceCounts.ElderItem!++;
+        if (/^\s*Crusader Item\s*$/im.test(rt)) influenceCounts.CrusaderItem!++;
+        if (/^\s*Hunter Item\s*$/im.test(rt)) influenceCounts.HunterItem!++;
+        if (/^\s*Redeemer Item\s*$/im.test(rt)) influenceCounts.RedeemerItem!++;
+        if (/^\s*Warlord Item\s*$/im.test(rt)) influenceCounts.WarlordItem!++;
+        if (/^\s*Searing Exarch Item\s*$/im.test(rt)) influenceCounts.ExarchItem!++;
+        if (/^\s*Eater of Worlds Item\s*$/im.test(rt)) influenceCounts.EaterItem!++;
+      }
       let reqStr = 0;
       let reqDex = 0;
       let reqInt = 0;

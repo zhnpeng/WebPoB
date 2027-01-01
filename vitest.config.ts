@@ -35,6 +35,7 @@ export default defineConfig({
   },
   test: {
     include: ['packages/**/src/**/*.test.ts', 'apps/**/src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts'],
+    setupFiles: [path.resolve(__dirname, 'scripts/vitest-ipc-yield.setup.ts')],
     environment: 'node',
     testTimeout: 15000,
     pool: 'forks',

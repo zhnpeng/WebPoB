@@ -132,10 +132,7 @@ const igniteDPSCeilings: Readonly<Record<string, number>> = {
   poe1_necromancer_mindless_aggression_srs_20: 15.344,
   poe1_minion_summon_raging_spirit: 15.388,
 };
-const chaosResistCeilings: Readonly<Record<string, number>> = {
-  poe1_ci_es_witch: 160.000,
-  poe1_ci_discipline_high_es_gear: 160.000,
-};
+const chaosResistCeilings: Readonly<Record<string, number>> = {};
 type DefenceMetric = 'TotalEHP' | 'PhysicalMaximumHitTaken' | 'ElementalMaximumHitTaken';
 const defenceCeilings = JSON.parse(fs.readFileSync(path.join(rootDir, 'fixtures/oracle/defence-ceilings.json'), 'utf8')) as
   Record<string, Partial<Record<DefenceMetric, number>>>;
@@ -353,7 +350,8 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
         expectWithinPct(out.defence.spirit, o.Spirit!, 0.5, 1);
         expectWithinPct(out.defence.spiritUnreserved, o.SpiritUnreserved!, 0.5, 1);
       }
-      expect(Math.abs(out.defence.chaosResist - Math.round(o.ChaosResist!))).toBeLessThanOrEqual(chaosResistCeilings[snap.id] ?? 0);
+      const oracleSheetChaosResist = out.defence.displayedChaosResist ?? out.defence.chaosResist;
+      expect(Math.abs(oracleSheetChaosResist - Math.round(o.ChaosResist!))).toBeLessThanOrEqual(chaosResistCeilings[snap.id] ?? 0);
       expect(out.defence.blockChance).toBe(Math.round(o.BlockChance!));
       if ((o.SpiritReserved ?? 0) > 0) {
         expect(out.defence.spiritReserved).toBe(Math.round(o.SpiritReserved!));

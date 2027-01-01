@@ -29,19 +29,66 @@ describe('PoE 1 equipment and final defence', () => {
     expect(offence.hitDps).toBeCloseTo(3690.936, 0);
   });
 
-  it('keeps CI mitigation independent of the zero resistance override', () => {
+  it('keeps CI mitigation independent of the zero resistance override and scales ES from sheet ChaosResist', () => {
     const b = build('jewels_both');
     const setup = runCalcSetup(b);
     setup.db.addMod({ name: 'ChaosInoculation', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'test' });
     setup.db.addMod({ name: 'ChaosResist', type: 'BASE', value: 250, flags: 0, keywordFlags: 0, source: 'test' });
-    expect(runCalcDefence(b, setup).defence).toMatchObject({ chaosResist: 100, displayedChaosResist: 0, chaosResistOvercap: 0 });
+    expect(runCalcDefence(b, setup).defence).toMatchObject({ chaosResist: 100, displayedChaosResist: 0, chaosResistOvercap: 0, energyShield: 74 });
+
+    const withFoulbornSaffell = build('jewels_both');
+    const setupZero = runCalcSetup(withFoulbornSaffell);
+    setupZero.db.addMod({ name: 'ChaosInoculation', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'test' });
+    setupZero.db.addMod({ name: 'EsIncreasedByChaosRes', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'test' });
+    expect(runCalcDefence(withFoulbornSaffell, setupZero).defence.energyShield).toBe(74);
+
+    const withoutGlimpse = build('jewels_ring');
+    const setupNeg = runCalcSetup(withoutGlimpse);
+    setupNeg.db.addMod({ name: 'EnergyShield', type: 'BASE', value: 200, flags: 0, keywordFlags: 0, source: 'test' });
+    setupNeg.db.addMod({ name: 'ChaosInoculation', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'test' });
+    setupNeg.db.addMod({ name: 'EsIncreasedByChaosRes', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'test' });
+    const baseNeg = runCalcSetup(withoutGlimpse);
+    baseNeg.db.addMod({ name: 'EnergyShield', type: 'BASE', value: 200, flags: 0, keywordFlags: 0, source: 'test' });
+    baseNeg.db.addMod({ name: 'ChaosInoculation', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'test' });
+    expect(runCalcDefence(withoutGlimpse, setupNeg).defence.energyShield)
+      .toBeLessThan(runCalcDefence(withoutGlimpse, baseNeg).defence.energyShield);
   });
 
-  it('counts corrupted active equipment independently from tree jewels', () => {
+  it('counts corrupted active equipment independently from tree jewels, Wickerman Viscera, and Grafts', () => {
     const b = build('jewels_both');
     for (const item of Object.values(b.items)) item.corrupted = item.id !== b.equipped['Ring 1'];
     expect(runCalcSetup(b).db.getEvalContext().multipliers).toMatchObject({ NonCorruptedItem: 1, CorruptedItem: 1 });
     expect(calculateBuild(b).defence.lifeRegen).toBe(15);
+
+    const withVisceraAndGraft = build('jewels_both');
+    const templateItem = withVisceraAndGraft.items[withVisceraAndGraft.equipped['Ring 1']!]!;
+    withVisceraAndGraft.items.viscera = {
+      ...templateItem,
+      id: 'viscera',
+      name: 'Scorched Arm',
+      baseName: 'Scorched Arm',
+      rarity: 'NORMAL',
+      implicits: [],
+      explicits: ['+20 to maximum Life'],
+      rawText: 'Rarity: NORMAL\nScorched Arm\nImplicits: 0\n+20 to maximum Life',
+      corrupted: false,
+    };
+    withVisceraAndGraft.items.graft = {
+      ...templateItem,
+      id: 'graft',
+      name: 'Battering Uulgraft',
+      baseName: 'Battering Uulgraft',
+      rarity: 'RARE',
+      implicits: [],
+      explicits: ['+15% to Fire Resistance'],
+      rawText: 'Rarity: RARE\nBattering Uulgraft\nImplicits: 0\n+15% to Fire Resistance\nCorrupted',
+      corrupted: true,
+    };
+    withVisceraAndGraft.equipped.Arm = 'viscera';
+    withVisceraAndGraft.equipped['Graft 1'] = 'graft';
+    expect(runCalcSetup(withVisceraAndGraft).db.getEvalContext().multipliers)
+      .toMatchObject({ NonCorruptedItem: 2, CorruptedItem: 0, UniqueItem: 2, NormalItem: 0, RareItem: 0 });
+    expect(calculateBuild(withVisceraAndGraft).defence).toMatchObject({ life: 1873, lifeRegen: 30 });
   });
 
   it.each([999, 1000, 1001])('checks the inclusive regen threshold at %i final ES', value => {

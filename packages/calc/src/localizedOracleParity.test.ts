@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises';
 import { beforeAll, expect, it } from 'vitest';
 import type { Build, Item } from '@webpob/core';
 import { getGemById, getLocalizedBaseName } from '@webpob/data';
@@ -80,7 +81,7 @@ for (const entry of localizedCases) {
   if (entry.id.endsWith('_rotation_parry')) variants.push('swap');
   if (entry.id.endsWith('_storm_caster_wand')) variants.push('discharge');
   for (const variant of variants) {
-    it(entry.id + ' / ' + variant + ' preserves all calculations and events across language and XML', () => {
+    it(entry.id + ' / ' + variant + ' preserves all calculations and events across language and XML', async () => {
       const make = (lang: typeof locales[number]) => {
         const build = pasteBuild(entry, lang, variant === 'amulet');
         if (variant === 'swap') build.activeWeaponSet = 2;
@@ -97,6 +98,7 @@ for (const entry of localizedCases) {
       }
       const expected = replay(reference, reference);
       for (const lang of locales) {
+        await setImmediate();
         const build = make(lang);
         const before = replay(build, reference);
         expect(before, lang).toEqual(expected);
@@ -104,7 +106,7 @@ for (const entry of localizedCases) {
         expect(replay(restored, reference), lang + ' first XML import').toEqual(before);
         expect(replay(xmlToBuild(buildToPobXml(restored)), reference), lang + ' second XML import').toEqual(before);
       }
-    });
+    }, 60_000);
   }
 }
 

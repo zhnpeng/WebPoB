@@ -678,9 +678,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   // Pool-Conversion Keystones & Faithguard (CI, Faithguard ES->Ward INC redirection, Iron Reflexes hybrid-safe conversion)
   if (build.game === 'poe1' && db.flag('EsIncreasedByChaosRes')) {
     const override = db.override('ChaosResist');
-    const maximum = db.override('MaxResist');
-    const cap = Math.min(90, maximum ?? db.sum('BASE', 'ChaosResistMax'));
-    const resistance = db.flag('ChaosInoculation') ? 100 : Math.min(cap, evalSignedResist('ChaosResist', override));
+    const maximum = db.override('ChaosResistMax') ?? db.override('AllResistMaxOverride') ?? db.override('MaxResist');
+    const bonus = db.flag('MaxBlockAppliesToMaxRes') ? db.sum('BASE', 'BlockChanceMax') : 0;
+    const cap = Math.trunc(maximum ?? Math.min(90, db.sum('BASE', 'ChaosResistMax') + bonus));
+    const resistance = clamp(evalSignedResist('ChaosResist', override), -200, cap);
     db.addMod({ name: 'EnergyShield', type: 'INC', value: resistance,
       flags: 0, keywordFlags: 0, source: 'Chaos Resistance as Energy Shield' });
   }
