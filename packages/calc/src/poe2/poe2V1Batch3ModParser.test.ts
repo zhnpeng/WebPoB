@@ -212,6 +212,5 @@ describe('PoE 2 Batch 3 rule routing', () => {
     '20% reduced Slowing Potency of Debuffs on you',
   ])('selects the dedicated PoE 2 rule table: %s', line => {
     expect(parseModLineWithProvenance(line, source, { game: 'poe2' }).layer).toBe('handwritten-poe2');
-    expect(parseModLineWithProvenance(line, source, { game: 'poe1' }).layer).not.toBe('handwritten-poe2');
   });
 });

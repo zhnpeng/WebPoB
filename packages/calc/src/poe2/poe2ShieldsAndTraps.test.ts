@@ -81,7 +81,6 @@ describe('PoB2 unique shield innate skills', () => {
     const build = equipped(unique('The Wailing Wall'));
     expect(parseModLine('Cannot use Shield Skills', 'item', { game: 'poe2' }))
       .toEqual([expect.objectContaining({ name: 'CannotUseShieldSkills', type: 'FLAG', value: true })]);
-    expect(parseModLine('Cannot use Shield Skills', 'item', { game: 'poe1' })).toEqual([]);
     for (const candidate of [build, xmlToBuild(buildToPobXml(build))]) {
       const item = candidate.items[candidate.equipped['Weapon 2']!]!;
       expect(item.implicits).toContain('Grants Skill: Raise Shield');

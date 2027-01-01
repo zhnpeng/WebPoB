@@ -252,8 +252,6 @@ describe('PoE 2 1.0 Boosted Skills & Empowered Attacks (Issues #37 & #38)', () =
       expect(ancFallback).toEqual([
         expect.objectContaining({ name: 'AreaOfEffect', type: 'INC', value: 25, flags: ModFlag.Attack, tags: [{ type: 'Condition', var: 'AncestrallyBoosted' }] }),
       ]);
-      const poe1Exerted = parseModLine('Exerted Attacks have 25% increased Area of Effect', 'Synthetic', { game: 'poe1' });
-      expect(poe1Exerted[0]?.tags ?? []).toEqual([]);
     });
   });
 

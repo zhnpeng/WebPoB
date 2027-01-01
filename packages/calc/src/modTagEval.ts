@@ -15,6 +15,8 @@ export interface ModEvalContext {
   summonSkillName?: string;
   skillId?: string;
   skillPart?: number | string;
+  /** Per-projectile event. An ordinary hit carries no return stage. */
+  projectileStage?: 'outbound' | 'return';
   slotName?: string;
   slotNumber?: number;
   modFlags?: number;
@@ -158,6 +160,9 @@ function inferDistanceRampFromSource(source: string): ReadonlyArray<readonly [nu
  * - `PerStat`: scales by `Math.floor(statVal / div + 0.0001)`, clamped by optional `limit`.
  */
 function evalSingleConditionVar(varExpr: string, ctx?: ModEvalContext): boolean {
+  if (varExpr === 'ReturningProjectile' && !ctx?.conditions.Poe1 && !ctx?.skillId?.startsWith('poe1_')) {
+    return ctx?.projectileStage === 'return';
+  }
   if (varExpr.startsWith('EnemyDistanceGt:')) {
     const thresh = Number(varExpr.slice('EnemyDistanceGt:'.length));
     if (ctx?.conditions[varExpr]) return true;
@@ -960,7 +965,11 @@ export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResul
         const raw = actorCtx
           ? resolveThresholdValue(tag.var, actorCtx, false)
           : resolveMultiplierValue(tag.var, ctx);
-        const div = tag.div && tag.div > 0 ? tag.div : 1;
+        // Compact Rage Vortex omits divVar. Damage and radius use separate gem stats.
+        const rageDivisor = tag.var === 'RageSacrificed'
+          ? ctx?.multipliers[mod.name === 'AreaOfEffect' ? 'RagePerRadius' : 'RagePerDamage'] : undefined;
+        const divisor = tag.div ?? rageDivisor;
+        const div = divisor && divisor > 0 ? divisor : 1;
         const scaledRaw = div !== 1 ? raw / div : raw;
         // PoB ModStore.lua:399-402: `noFloor` preserves fractional multipliers; also bridge
         // PoE 1 Focused Channelling (`ChannellingTime = 2.5`, `limit = 60, limitTotal = true`).

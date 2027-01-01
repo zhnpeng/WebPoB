@@ -190,3 +190,15 @@ describe('numeric storage and input ceilings', () => {
     expect(wounds.parseValue('21')).toBe(20);
   });
 });
+
+it('keeps PoE 1 skill overrides distinct from absent fields across worker copies', () => {
+  for (const key of ['inventionMineTrapPlacedDuration', 'MomentumSwiftnessStacks', 'steelWards', 'multiplierCritRecently', 'aspectOfTheSpiderWebStacks', 'sacrificedRageCount', 'voltaxicBurstSpellsQueued'] as const) {
+    const field = CONFIG_FIELDS.poe1[key];
+    expect(field.resolve(base).state).toBe('absent');
+    for (const count of [0, 3, 12]) {
+      const copy = structuredClone({ ...base, ...field.writeEdit(base, count) });
+      expect(field.resolve(copy)).toEqual({ value: count, sourceKey: key, state: count ? 'valid' : 'explicit_zero' });
+      expect(field.resolve(copy, { game: 'poe2' }).state).toBe('unsupported');
+    }
+  }
+});

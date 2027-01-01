@@ -40,6 +40,7 @@ export function primePoe1GemTags(db: ModDB, minionBaseDb: ModDB, raw: BuildConfi
   const effective = combat && raw?.conditionEffective !== false && conditions.Effective !== false;
   db.setCondition('Effective', effective);
   minionBaseDb.setCondition('Effective', effective);
+  enemyDb?.setCondition('Effective', effective);
   // ConfigOptions.lua 55021d3. The item skills consume their own stack counters.
   db.setMultiplier('CinderflameStacks', stackCount(raw, 'cinderflameStacks', 10));
   db.setMultiplier('WeepingBlackStacks', stackCount(raw, 'weepingBlackStacks', 5));
@@ -63,6 +64,24 @@ export function primePoe1GemTags(db: ModDB, minionBaseDb: ModDB, raw: BuildConfi
   db.setCondition('RavenousCorpseConsumed', combat && raw?.conditionRavenousCorpseConsumed === true);
   const cfg = { rawInputs: raw };
   const fields = CONFIG_FIELDS.poe1;
+  db.setCondition('BloodSacramentReservationEHP', raw?.bloodSacramentReservationEHP === true);
+  db.setCondition('Disgorged', raw?.Disgorged === true);
+  enemyDb?.setCondition('EnemyInFrostGlobe', effective && raw?.conditionEnemyInFrostGlobe === true);
+  enemyDb?.setCondition('MistyReflection', effective && raw?.enemyHitMistyReflection === true);
+  const maimed = effective && (raw?.conditionEnemyMaimed === true || enemyDb?.getEvalContext().conditions.Maimed === true);
+  enemyDb?.setCondition('Maimed', maimed);
+  db.setCondition('EnemyMaimed', maimed);
+  if (enemyDb) {
+    const ctx = db.getEvalContext();
+    db.setEvalContext({ ...ctx, actorConditions: { ...ctx.actorConditions, enemy: enemyDb.getEvalContext().conditions } });
+  }
+  db.setMultiplier('PlacedDuration', fields.inventionMineTrapPlacedDuration.resolve(cfg).value);
+  db.setMultiplier('MomentumStacksRemoved', fields.MomentumSwiftnessStacks.resolve(cfg).value);
+  db.setMultiplier('SteelWardCount', fields.steelWards.resolve(cfg).value);
+  const crits = combat ? fields.multiplierCritRecently.resolve(cfg).value : 0;
+  db.setMultiplier('CritRecently', crits);
+  minionBaseDb.setMultiplier('CritRecently', crits);
+  db.setMultiplier('RageSacrificedStacks', fields.sacrificedRageCount.resolve(cfg).value);
   db.setCondition('BlockedRecently', combat && (raw?.conditionBlockedRecently === true ||
     raw?.conditionBlockedAttackRecently === true || raw?.conditionBlockedSpellRecently === true));
   db.setCondition('InflictedAilmentRecently', combat && raw?.conditionInflictedAilmentRecently === true);
@@ -157,4 +176,19 @@ function computeRepeatPlan(db: ModDB, flags: number, kw: number, repeatable: boo
     (onlyFinal ? finalMore * mean * count / (count + finalMore - 1) : mean) * (1 + stepBonus);
   const summed = finalMore > 0 && db.flag('FinalRepeatSumsDamage', flags, kw) ? (count + finalMore - 1) / finalMore : 1;
   return { count, rate, damage: damage * summed, last: finalDamage * last * summed, doubleChance };
+}
+
+/** Aspect uses its own ExtraSkillMod. Publish only the resulting stack count on the enemy. */
+export function spiderWebStacks(playerDb: ModDB, cfg: BuildConfig, inherited = 0) {
+  const skill = playerDb.createChild();
+  skill.setEvalContext({ ...playerDb.getEvalContext(), skillName: 'Aspect of the Spider' });
+  const mods = getGemById('poe1', 'poe1_aspectofthespider')?.compiledMods ?? [];
+  const base = Number(mods.find(m => m.name === 'Multiplier:SpiderWebApplyStackMax')?.value ?? 3);
+  const max = base + skill.sum('BASE', 'Multiplier:SpiderWebApplyStackMax');
+  const count = CONFIG_FIELDS.poe1.aspectOfTheSpiderWebStacks.storedValue(cfg) ?? inherited;
+  skill.setMultiplier('SpiderWebApplyStack', Math.min(count, max));
+  const stacks = mods.find(m => m.name === 'stackCount');
+  if (!stacks) return Math.min(count, max);
+  skill.addMod({ ...stacks, source: 'Aspect of the Spider' });
+  return skill.sum('BASE', 'stackCount');
 }

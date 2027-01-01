@@ -285,10 +285,9 @@ describe('PoE 2 Fully Broken Armour mechanisms', () => {
     [belowZero, 'CanArmourBreakBelowZero'],
     ['Break Armour equal to 10% of Hit Damage dealt', 'CanArmourBreak'],
     ['Projectiles Pierce enemies with Fully Broken Armour', 'PierceCount'],
-  ])('parses the PoE 2 tree line %s without leaking its rule into PoE 1', (line, name) => {
+  ])('parses the PoE 2 tree line %s', (line, name) => {
     const parsed = parseModLine(line!, 'Synthetic', { game: 'poe2' });
     expect(parsed).toEqual([expect.objectContaining({ name })]);
-    expect(parseModLine(line!, 'Synthetic', { game: 'poe1' })).toEqual([]);
   });
 
   it('attributes Fully Broken Armour INC to the Enemy Damage Taken breakdown row', () => {

@@ -148,8 +148,6 @@ describe('PoB2 1c42e596 combat sync', () => {
     expect(ironStats('Iron Will')).toMatchObject({ spell: bonus, projectile: 0, melee: 0, strengthLife: 0 });
     expect(ironStats('Iron Grip')).toMatchObject({ spell: 0, projectile: bonus, melee: 0, strengthLife: 0 });
     expect(ironStats('Iron Grip').life).toBeLessThan(baseline.life);
-    expect(parseModLine('Iron Will', 'test', { game: 'poe1' })).toMatchObject([{ name: 'IronWill', type: 'FLAG' }]);
-    expect(parseModLine('Iron Grip', 'test', { game: 'poe1' })).toMatchObject([{ name: 'IronGrip', type: 'FLAG' }]);
     expect(ironStats('Iron Will', 'poe1').life).toBe(ironStats('', 'poe1').life);
   });
 

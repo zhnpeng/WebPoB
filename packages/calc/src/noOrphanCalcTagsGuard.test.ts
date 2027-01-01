@@ -111,7 +111,7 @@ function discoverCalcProducers() {
   const checker = program.getTypeChecker();
   const scope = () => ({
     stats: new Set<string>(), produced: new Set<string>(), conditions: new Set<string>(),
-    multipliers: new Set<string>(), consumers: new Map<string, string[]>(),
+    enemyConditions: new Set<string>(), multipliers: new Set<string>(), consumers: new Map<string, string[]>(),
   });
   const shared = scope();
   const poe1Producers = scope();
@@ -136,7 +136,7 @@ function discoverCalcProducers() {
   for (const fileName of sources) {
     const source = program.getSourceFile(fileName)!;
     const domain = relative(sourceRoot, fileName).split(sep)[0];
-    const { stats, produced, conditions, multipliers, consumers } =
+    const { stats, produced, conditions, enemyConditions, multipliers, consumers } =
       domain === 'poe1' ? poe1Producers : domain === 'poe2' ? poe2Producers : shared;
     const visit = (node: ts.Node, resolver?: string) => {
       if (ts.isFunctionDeclaration(node)) resolver = node.name?.text;
@@ -157,7 +157,12 @@ function discoverCalcProducers() {
       }
       if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.arguments[0]) {
         const argument = unwrap(node.arguments[0]);
-        if (node.expression.name.text === 'setCondition') collectNames(argument, conditions);
+        if (node.expression.name.text === 'setCondition') {
+          collectNames(argument, conditions);
+          if (/^(?:enemyDb|auraEnemyDb|groupEnemyDb)$/.test(node.expression.expression.getText())) {
+            collectNames(argument, enemyConditions);
+          }
+        }
         if (node.expression.name.text === 'setStat') collectNames(argument, stats);
         if (node.expression.name.text === 'setMultiplier') {
           collectNames(argument, multipliers);
@@ -213,6 +218,7 @@ function discoverCalcProducers() {
   for (const game of [poe1Producers, poe2Producers]) {
     for (const stat of shared.stats) game.stats.add(stat);
     for (const name of shared.produced) game.produced.add(name);
+    for (const name of shared.enemyConditions) game.enemyConditions.add(name);
     for (const name of shared.conditions) game.conditions.add(name);
     for (const name of shared.multipliers) game.multipliers.add(name);
     for (const stat of game.stats) game.produced.add(stat);
@@ -315,39 +321,33 @@ it('keeps continuous PercentStat values and floors each consumed flask charge co
   expect(applyModTagEval(1, evaluateModTags(taggedMod(flask), ctx))).toBe(24);
 });
 
-// Only exact tag-type/name pairs are exempt. Imported ConfigOptions can feed the
-// generic raw-input setters in calcSetup, but a broad string cannot prove a writer.
-// Pin those inputs and missing upstream mechanics to the catalog that uses them.
+// Pin the catalogs, but require a real producer for every variable in each.
 const externalTags = {
-  poe1: {
-    version: '3_30',
-    Condition: [
-      // PoB1 55021d3 A: EHP-only reservation and Gluttony's Disgorge skill state.
-      'BloodSacramentReservationEHP', 'Disgorged',
-      // B: enemy actor flags (ConfigOptions.lua:2072,556).
-      'EnemyInFrostGlobe', 'MistyReflection',
-      // C: self Maim and equipment-granted Rejuvenation Totem aura (ModParser.lua:4513).
-      'Maimed', 'RejuvenationTotemManaRegen',
-    ],
-    Multiplier: [
-      // PoB1 55021d3 A: trap placement time, removed Momentum and temporary Steel Wards.
-      'PlacedDuration', 'MomentumStacksRemoved', 'SteelWardCount',
-      // B: recent crit count and Aspect of the Spider's skill-local ExtraSkillMod.
-      'CritRecently', 'SpiderWebApplyStack',
-      // D: local attack range, sacrificed Rage and queued Voltaxic stages (CalcOffence.lua:2538).
-      'AdditionalMeleeRange', 'RageSacrificed', 'VoltaxicWaitingStages',
-    ],
-  },
-  poe2: {
-    version: '1_0',
-    Condition: [
-      // E: PoB2 1c42e596 SkillStatMap.lua:2196,2199 only consumes projectile state.
-      // Revisit when an upstream per-projectile return event is available.
-      'ReturningProjectile',
-    ],
-    Multiplier: [] as string[],
-  },
+  poe1: { version: '3_30', Condition: [], Multiplier: [] },
+  poe2: { version: '1_0', Condition: [], Multiplier: [] },
 };
+
+// These compact Condition records lost the distinction between the actor
+// evaluating a debuff and the actor applying it. Require the receiving actor.
+function conditionWriters(name: string, scope: { conditions: Set<string>; enemyConditions: Set<string> }) {
+  return name === 'Maimed' || name === 'MistyReflection' || name === 'EnemyInFrostGlobe'
+    ? scope.enemyConditions : scope.conditions;
+}
+
+it('rejects a player-only mutation of an enemy condition writer', () => {
+  const { conditions, enemyConditions } = calcProducers.poe1;
+  const wrongActor = { conditions: new Set(conditions), enemyConditions: new Set(enemyConditions) };
+  wrongActor.enemyConditions.delete('MistyReflection');
+  wrongActor.conditions.add('MistyReflection');
+  expect(conditionWriters('MistyReflection', wrongActor).has('MistyReflection')).toBe(false);
+});
+
+it('requires an executable projectile-return event for PoE 2', () => {
+  const mod = taggedMod({ type: 'Condition', var: 'ReturningProjectile' });
+  const ctx = { skillId: 'poe2_probe', conditions: {}, multipliers: {}, stats: {} };
+  expect(evaluateModTags(mod, ctx).active).toBe(false);
+  expect(evaluateModTags(mod, { ...ctx, projectileStage: 'return' }).active).toBe(true);
+});
 
 it.each(['poe1', 'poe2'] as const)('provides canonical tags and variable producers for the hydrated %s gem catalog', game => {
   const previous = getGemsForGame(game);
@@ -399,10 +399,8 @@ it.each(['poe1', 'poe2'] as const)('provides canonical tags and variable produce
     const manifest = JSON.parse(readFileSync(new URL('manifest.json', path), 'utf8'));
     const external = externalTags[game];
     expect(external.version).toBe(manifest.games[game].latestTreeVersion);
-    const allowed = new Set([
-      ...external.Condition.map(name => 'Condition:' + name),
-      ...external.Multiplier.map(name => 'Multiplier:' + name),
-    ]);
+    expect([...external.Condition, ...external.Multiplier]).toEqual([]);
+    const scope = { conditions, enemyConditions: calcProducers[game].enemyConditions };
     const checked = new Set<string>();
     for (const { location, mod } of mods) {
       for (const tag of mod.tags ?? []) {
@@ -416,7 +414,7 @@ it.each(['poe1', 'poe2'] as const)('provides canonical tags and variable produce
           }
         }
         for (const name of tagVariables(tag)) {
-          const writers = tag.type === 'Condition' ? conditions :
+          const writers = tag.type === 'Condition' && name ? conditionWriters(name, scope) :
             tag.type === 'Multiplier' && name === tag.var ? multipliers : produced;
           if (name !== undefined && !writers.has(name)) {
             const key = `${tag.type}:${name}`;
@@ -429,8 +427,7 @@ it.each(['poe1', 'poe2'] as const)('provides canonical tags and variable produce
     expect(checked).toContain('Condition');
     expect([...legacy].sort(), 'legacy condition encodings').toEqual([]);
     expect([...unsupported].sort(), 'unsupported tag types').toEqual([]);
-    expect([...allowed].filter(key => !missing.has(key)), 'stale external tag exceptions').toEqual([]);
-    const orphans = [...missing].filter(([key]) => !allowed.has(key)).sort();
+    const orphans = [...missing].sort();
     expect(orphans.map(([name, location]) => `${name} at ${location}`), 'tag variables without a producer').toEqual([]);
   } finally {
     setRegisteredGems(game, previous);

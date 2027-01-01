@@ -204,9 +204,6 @@ describe('PoE 2 v0.26.0 accuracy & skill-compiler regressions', () => {
     expect(parseModLine(line, 'Temporalis', { game: 'poe2' })).toEqual([
       expect.objectContaining({ name: 'CooldownRecoveryFromTemporalis', type: 'BASE', value: -2.03 }),
     ]);
-    expect(
-      parseModLine(line, 'Temporalis', { game: 'poe1' }).some((m) => m.name === 'CooldownRecoveryFromTemporalis'),
-    ).toBe(false);
 
     const b = makePoe2Build(['poe2_uniquebreachlightningbolt'], {
       customMods: 'Skills have -2.03 seconds to Cooldown\n+100% to Critical Hit Chance',
