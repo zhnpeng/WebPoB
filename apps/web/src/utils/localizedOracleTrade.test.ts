@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { buildToPobXml, xmlToBuild } from '@webpob/codec';
+import { buildToPobXml, parseItemText, xmlToBuild } from '@webpob/codec';
 import {
   localizedCase, locales, pasteBuild, registerLocalizedItems,
 } from '../../../../packages/calc/src/localizedOracleFixtures';
@@ -40,6 +40,34 @@ describe.each(locales)('Timeless clipboard trade projection / %s', lang => {
             type: cn ? '永恒珠宝' : 'Timeless Jewel',
             stats,
           },
+          sort: { price: 'asc' },
+        });
+      }
+    }
+  });
+});
+
+describe.each(locales)('unique equipment in both Standard markets / %s', lang => {
+  it.each([
+    ['poe1_loc_spider_squire_set', 1, "Arakaali's Fang", 'Fiend Dagger', '阿拉卡力之牙', '兽血短匕'],
+    ['poe1_loc_spider_squire_set', 2, 'The Squire', 'Elegant Round Shield', '侍从', '权贵圆盾'],
+    ['poe1_loc_aul_reservation_curse', 1, "Aul's Uprising", 'Onyx Amulet', '奥尔之兴', '黑曜护身符'],
+    ['poe2_loc_ritualist_reflected_rings', 2, "Kalandra's Touch", 'Ring', '卡兰德之触', '戒指'],
+    ['poe2_loc_ritualist_reflected_rings', 4, 'Ingenuity', 'Utility Belt', '奇思妙想', '万用腰带'],
+  ] as const)('%s item %i never adds a variant or affix filter', (id, n, name, base, zh, baseZh) => {
+    const entry = localizedCase(id);
+    const original = pasteBuild(entry, lang);
+    const key = 'imp_item_' + n;
+    const raw = parseItemText(entry.sample.locales[lang].clipboard[n - 1]!, key, entry.game)!;
+    for (const item of [raw, original.items[key]!, xmlToBuild(buildToPobXml(original)).items[key]!]) {
+      for (const realm of ['intl', 'tencent'] as const) {
+        const cn = realm === 'tencent';
+        const url = new URL(buildItemTradeSearchUrl(item, entry.game, { realm, league: 'standard' }));
+        expect(url.origin).toBe(cn ? 'https://poe.game.qq.com' : 'https://www.pathofexile.com');
+        expect(decodeURIComponent(url.pathname)).toBe((entry.game === 'poe1' ? '/trade/search/' : '/trade2/search/poe2/')
+          + (cn ? '永久' : 'Standard'));
+        expect(JSON.parse(url.searchParams.get('q')!)).toEqual({
+          query: { status: { option: cn ? 'securable' : 'any' }, name: cn ? zh : name, type: cn ? baseZh : base },
           sort: { price: 'asc' },
         });
       }

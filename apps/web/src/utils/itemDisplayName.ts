@@ -684,8 +684,11 @@ export function buildItemTradeSearchUrl(
     if (type) queryFields.type = type;
   } else if (realm === 'tencent') {
     const zh = resolveLocalizedItemDisplay(item, 'zh-CN', game);
-    if (HAS_CJK_RE.test(zh.displayName)) {
-      queryFields.name = zh.displayName;
+    // A pasted Traditional Chinese title can occupy the legacy nameZh field.
+    // Tencent requires the catalog's Simplified Chinese spelling for this unique.
+    const cnName = getLocalizedUniqueName(item.name, 'zh-CN', game, zh.displayName);
+    if (HAS_CJK_RE.test(cnName)) {
+      queryFields.name = cnName;
       const verifiedBase = lookupUniqueOfficialBaseZh(item.name, game);
       if (verifiedBase && HAS_CJK_RE.test(verifiedBase)) {
         queryFields.type = verifiedBase;

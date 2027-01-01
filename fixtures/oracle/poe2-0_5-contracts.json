@@ -339,7 +339,10 @@
       "pobCommit": "601768bd105869618c3d6581b883e5d7aeec91b2",
       "xmlSha256": "c9e86e6eb0385abb9c2d349ed29f67bce37a417957e69b18821c0cabf6061b29",
       "disposition": "tracked_1_0_diff",
-      "reason": "Companion eligibility and reserved Spirit differ.",
+      "reason": "Lightless Abomination is a Demon. Preserve its imported selection while reserving Spirit only for the two totems.",
+      "counterparts": [
+        "poe2_1_0_spirit_companion_ancestral_bond"
+      ],
       "oracleSha256": "0276ce4435c764b227a7de010625cecaa8b315eb99ed1e53aabbc6e1a5b392fb",
       "skill": "Spark",
       "statSet": 1,

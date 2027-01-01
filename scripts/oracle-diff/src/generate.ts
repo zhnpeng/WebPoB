@@ -1,3 +1,4 @@
+import { beastId } from './poe2/round2Benchmarks.js';
 import { demonFormSpell, withoutTarget } from '../../../packages/calc/src/poe2/legacyOracleContracts.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -240,8 +241,8 @@ async function loadExistingSnapshots(outPath: string): Promise<Map<string, Oracl
 async function regenerateTargets(selection: string) {
   const ids = selection === 'all-promotions' ? [...promotions.keys()] : selection.split(',');
   const targets = ORACLE_BENCHMARKS.filter(b => ids.includes(b.id));
-  if (targets.length !== ids.length || targets.some(b => b.game !== 'poe2' || !promotions.has(b.id))) {
-    throw new Error('Expected unique, reviewed PoE 2 promotion IDs');
+  if (targets.length !== ids.length || targets.some(b => b.game !== 'poe2' || (!promotions.has(b.id) && b.id !== beastId))) {
+    throw new Error('Expected unique, reviewed PoE 2 target IDs');
   }
   const repo = path.join(CACHE_DIR, 'upstream-pob2');
   const revision = (await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repo })).stdout.trim();
@@ -254,8 +255,11 @@ async function regenerateTargets(selection: string) {
   async function worker() {
     while (cursor < targets.length) {
       const bench = targets[cursor++]!;
-      const oracle = await runUpstreamOracle(bench, true);
-      const recipe = promotions.get(bench.id)!.reconnect;
+      const oracle = await runUpstreamOracle(bench, bench.id !== beastId);
+      if (bench.id === beastId && (oracle.Spirit !== 1100 || oracle.SpiritReserved !== 579)) {
+        throw new Error('Missing Diretusk Boar or Ancestral Bond reservation');
+      }
+      const recipe = promotions.get(bench.id)?.reconnect;
       if (recipe) {
         const xml = withoutTarget(bench.xml, recipe);
         const control = await runUpstreamOracle({ ...bench, xml });
@@ -279,7 +283,19 @@ async function regenerateTargets(selection: string) {
   }
   await Promise.all([worker(), worker()]);
   if (await fs.readFile(file, 'utf8') !== raw) throw new Error('Snapshot file changed during replay');
-  await fs.writeFile(file, replaceTargetRows(raw, updates));
+  // Only the new 1.0 control may be inserted. Missing historical rows remain fatal.
+  const beast = updates.get(beastId);
+  let output: string;
+  if (beast && !(JSON.parse(raw).snapshots as OracleGoldenSnapshot[]).some(s => s.id === beastId)) {
+    updates.delete(beastId);
+    const formatted = JSON.stringify(beast, null, 2).replace(/^/gm, '    ');
+    const existing = replaceTargetRows(raw, updates);
+    output = existing.replace(/(\r?\n  \]\r?\n}\s*)$/, (_, end) => ',\n' + formatted + end);
+    if (output === existing) throw new Error('Unexpected snapshot footer');
+  } else {
+    output = replaceTargetRows(raw, updates);
+  }
+  await fs.writeFile(file, output);
 }
 
 async function main() {

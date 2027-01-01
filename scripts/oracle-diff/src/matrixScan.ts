@@ -619,7 +619,9 @@ function uniqueProbes(
     if (!equipment) return { ...probe, skip: 'No compatible reference loadout' };
     const fromNothing = game === 'poe2' && entry.en === 'From Nothing';
     if (game === 'poe2' && entry.en === 'Stone of Lazhwar') {
+      equipment.main = catalog.weapons.find(w => w.name === 'Flanged Mace' && w.oneHand);
       equipment.off = catalog.weapons.find(w => w.name === 'Aged Tower Shield');
+      if (!equipment.main || !equipment.off) throw new Error('Missing Lazhwar shield control');
     }
     const cluster = game === 'poe1' && entry.b.endsWith('Cluster Jewel');
     if (entry.s === 'Jewel' && !paths.has(cluster)) paths.set(cluster, jewelPath(data.tree, cluster));
@@ -641,19 +643,37 @@ function uniqueProbes(
     if ((game === 'poe1' && ['Maelström Staff', 'Ancient Spirit Shield'].includes(entry.b)) ||
         (game === 'poe2' && entry.en === 'Stone of Lazhwar')) {
       probe.carrier = { id: probe.id + '-white', xml: buildProbeXml(game, [linked([active])], equipment, {
-        items: [{ slot: entry.s, text: 'Rarity: NORMAL\n' + entry.b + '\nImplicits: 0' }],
+        items: [{ slot: entry.s, text: 'Rarity: NORMAL\n' + carrierBase(game, entry.b) + '\nImplicits: 0' }],
       }) };
     }
     return { ...probe, expectedSkills: active.skillIds, expectedWebSkill: active.entry.en, xml };
   });
 }
 
-function uniqueText(game: GameId, entry: CompactUniqueEntry) {
+// PoB1 Data/Uniques/jewel.lua. Radius is an item header, not a default
+// for arbitrary imported jewels. Keep public catalog names in probe IDs.
+const jewelRadii = new Map([
+  ...['The Light of Meaning', 'Might of the Meek', 'The Perandus Pact', 'Brute Force Solution',
+    'Careful Planning', 'Efficient Training', 'Fluid Motion', 'Brutal Restraint', 'Elegant Hubris',
+    'Glorious Vanity', 'Lethal Pride'].map(name => [name, 'Large'] as const),
+  ...['Tempered Flesh', 'Transcendent Flesh', 'Tempered Mind', 'Transcendent Mind',
+    'Weight of the Empire'].map(name => [name, 'Medium'] as const),
+  ['Unnatural Instinct', 'Small'] as const,
+]);
+
+function carrierBase(game: GameId, base: string) {
+  return game === 'poe1' && base === 'Maelström Staff' ? 'Maelstrom Staff' : base;
+}
+
+export function uniqueText(game: GameId, entry: CompactUniqueEntry) {
   const item = instantiateUniqueItem(game, entry, 0);
-  return item.rawText ?? [
+  const text = item.rawText ?? [
     'Rarity: UNIQUE', item.name, item.baseName,
     `Implicits: ${item.implicits.length}`, ...item.implicits, ...item.explicits,
   ].join('\n');
+  const radius = game === 'poe1' && entry.s === 'Jewel' && jewelRadii.get(entry.en);
+  return text.replace('\n' + entry.b + '\n', '\n' + carrierBase(game, entry.b) + '\n')
+    .replace(/^Implicits:/m, radius ? `Radius: ${radius}\nImplicits:` : 'Implicits:');
 }
 
 const MECHANIC_BENCHMARKS = {

@@ -16,6 +16,23 @@ const gaps = new Set([null, 'MINOR_GAP', 'ZERO_VS_NONZERO', 'SPEED_GAP', 'DPS_GA
 type Probe = MatrixReport['probes'][number];
 
 const skillAndCarrierFixes = [
+  'unique-poe1-The%20Light%20of%20Meaning-Prismatic%20Jewel',
+  'unique-poe1-Might%20of%20the%20Meek-Crimson%20Jewel',
+  'unique-poe1-The%20Perandus%20Pact-Prismatic%20Jewel',
+  'unique-poe1-Tempered%20Flesh-Crimson%20Jewel',
+  'unique-poe1-Transcendent%20Flesh-Crimson%20Jewel',
+  'unique-poe1-Tempered%20Mind-Cobalt%20Jewel',
+  'unique-poe1-Transcendent%20Mind-Cobalt%20Jewel',
+  'unique-poe1-Unnatural%20Instinct-Viridian%20Jewel',
+  'unique-poe1-Brute%20Force%20Solution-Cobalt%20Jewel',
+  'unique-poe1-Careful%20Planning-Viridian%20Jewel',
+  'unique-poe1-Efficient%20Training-Crimson%20Jewel',
+  'unique-poe1-Fluid%20Motion-Viridian%20Jewel',
+  'unique-poe1-Brutal%20Restraint-Timeless%20Jewel',
+  'unique-poe1-Elegant%20Hubris-Timeless%20Jewel',
+  'unique-poe1-Lethal%20Pride-Timeless%20Jewel',
+  'unique-poe1-Duskdawn-Maelstr%C3%B6m%20Staff',
+  'unique-poe1-Replica%20Duskdawn-Maelstr%C3%B6m%20Staff',
   'skill-poe1_banealtx', 'skill-poe1_frostbombalty', 'skill-poe1_wintertidebrand', 'skill-poe1_icetrap',
   'skill-poe1_summoncarriongolem', 'skill-poe1_triggersummonedancestorahuana', 'skill-poe1_frozensweep', 'support-poe1-catalog-poe1_generalscrysupport',
   'skill-poe2_blackpowderblitzreservation', 'skill-poe2_summonspectre',
@@ -97,11 +114,11 @@ describe('versioned Oracle matrix', () => {
     expect(counts).toEqual([
       ['poe1', 'skills', 543, 90, 1, 14, 178, 0],
       ['poe1', 'supports', 275, 28, 0, 2, 1, 0],
-      ['poe1', 'uniques', 1198, 82, 0, 24, 0, 0],
+      ['poe1', 'uniques', 1215, 66, 0, 23, 0, 0],
       ['poe1', 'mechanics', 14, 0, 0, 0, 0, 0],
       ['poe2', 'skills', 376, 19, 0, 43, 180, 0],
       ['poe2', 'supports', 692, 12, 4, 0, 51, 0],
-      ['poe2', 'uniques', 484, 16, 1, 8, 0, 0],
+      ['poe2', 'uniques', 484, 17, 1, 7, 0, 0],
       ['poe2', 'mechanics', 11, 0, 0, 0, 0, 0],
     ]);
   });
@@ -166,6 +183,7 @@ const hasOracle = games.every(game => {
 
 it.runIf(hasOracle)('ratchets both live LuaJIT catalogs against the pinned baseline', async () => {
   const ids = [
+    'unique-poe2-Stone%20of%20Lazhwar-Lapis%20Amulet',
     'skill-poe1_bloodshrineuniquetriggeredexplodingtoad', 'unique-poe2-From%20Nothing-Diamond',
     'skill-poe1_raisespectre', 'skill-poe1_summonreaper', 'support-poe2-catalog-poe2_commandmentsupport',
     'support-poe2-catalog-poe2_brutusbrainsupport', 'unique-poe1-Festering%20Vengeance-Murderous%20Eye%20Jewel',
@@ -200,6 +218,10 @@ it.runIf(hasOracle)('ratchets both live LuaJIT catalogs against the pinned basel
   expect(lookup('skill-poe1_bloodshrineuniquetriggeredexplodingtoad').oracle).toMatchObject({
     triggerChance: 25, SkillTriggerRate: expect.closeTo(4 / 3, 6), TotalDPS: 0,
   });
+  const stone = lookup('unique-poe2-Stone%20of%20Lazhwar-Lapis%20Amulet');
+  expect(stone.oracle).toMatchObject({ Armour: 145, BlockChance: 26 });
+  expect(stone.web?.Armour).toBe(145);
+  expect(stone.carrier?.status).toBe('PASS');
   const remote = lookup('unique-poe2-From%20Nothing-Diamond');
   expect(remote.oracle?.remote).toBe(2);
   expect(remote.carrier?.oracle?.remote).toBe(0);

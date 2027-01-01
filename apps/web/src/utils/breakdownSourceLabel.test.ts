@@ -1,3 +1,6 @@
+import { localizedCases, locales, pasteBuild, registerLocalizedItems } from '../../../../packages/calc/src/localizedOracleFixtures';
+import { registerOracleData } from '../../../../packages/calc/src/oracleTestFixtures';
+import { getTreeForGame } from '@webpob/data';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -643,5 +646,39 @@ describe('Bilingual calculator provenance', () => {
     expect(localizeBreakdownSource(source, 'zh-CN')).toBe('主动技能: 电弧 (灵魂援助)（敌人抗性） [永恒星盘]');
     expect(localizeBreakdownSource(source, 'zh-TW')).toBe('主動技能: 電弧 (靈魂援助)（敵人抗性） [永恆星盤]');
     expect(localizeBreakdownSource(source, 'en')).toBe(source);
+  });
+});
+
+describe('endgame breakdown sources across all loadouts', () => {
+  beforeAll(registerOracleData);
+  beforeAll(registerLocalizedItems);
+
+  it.each(locales)('renders native skill, item, aura and passive sources in %s', lang => {
+    const sources = new Set<string>();
+    function visit(value: unknown) {
+      if (!value || typeof value !== 'object') return;
+      for (const [key, child] of Object.entries(value)) {
+        if (key === 'source' && typeof child === 'string') sources.add(child);
+        else visit(child);
+      }
+    }
+    const steps = localizedCases.filter(c => c.step.variant);
+    expect(steps).toHaveLength(22);
+    for (const entry of steps) {
+      const build = pasteBuild(entry, lang);
+      const tree = getTreeForGame(build.game, build.tree.treeVersion);
+      const context = { build, tree, nodeNameMap: buildPassiveNodeNameMap(tree) };
+      sources.clear();
+      visit(calculateBuild(build));
+      expect(sources.size).toBeGreaterThan(5);
+      for (const source of sources) {
+        const label = localizeBreakdownSource(source, lang, build.game, context);
+        expect(label, source).not.toMatch(/\[[^\]]+\||\{\d+\}|imp_item_|poe[12]_/);
+        if (lang !== 'en') expect(label, source).not.toMatch(/[A-Za-z]/);
+      }
+    }
+    const quality = localizeBreakdownSource('Support: Predator (Q30)', lang, 'poe1');
+    expect(quality).toContain(lang === 'en' ? 'Predator (Q30)' :
+      lang === 'zh-CN' ? '掠食（辅） (品质 30%)' : '掠奪者輔助 (品質 30%)');
   });
 });

@@ -670,5 +670,422 @@
         "emptySocket": true
       }
     ]
+  },
+  {
+    "caseId": "poe2_loc_ritualist_reflected_rings",
+    "title": "Ritualist with a reflected ring and Ingenuity",
+    "locales": {
+      "en": {
+        "clipboard": [
+          "Item Class: Rings\nRarity: Rare\nGale Loop\nIron Ring\n--------\n+40 to maximum Life\n+20% to Fire Resistance\n12% increased Cast Speed",
+          "Item Class: Rings\nRarity: Unique\nKalandra's Touch\nRing\n--------\nMirrored",
+          "Item Class: Rings\nRarity: Rare\nGale Band\nIron Ring\n--------\n+40 to maximum Mana\n+20% to Cold Resistance\n20% increased Spell Damage",
+          "Item Class: Belts\nRarity: Unique\nIngenuity\nUtility Belt\n--------"
+        ],
+        "customMods": "",
+        "skills": [
+          "Spark"
+        ],
+        "passive": {
+          "id": 34785,
+          "name": "Unfurled Finger",
+          "lines": [
+            "+1 Ring Slot"
+          ]
+        }
+      },
+      "zh-CN": {
+        "clipboard": [
+          "物品种类：戒指\n稀有度：稀有\n狂风之环\n锻铁戒指\n--------\n+40 最大生命\n+20% 火焰抗性\n施法速度提高 12%",
+          "物品种类：戒指\n稀有度：传奇\n卡兰德之触\n戒指\n--------\n已复制",
+          "物品种类：戒指\n稀有度：稀有\n狂风之戒\n锻铁戒指\n--------\n+40 最大魔力\n+20% 冰霜抗性\n法术伤害提高 20%",
+          "物品种类：腰带\n稀有度：传奇\n奇思妙想\n万用腰带\n--------"
+        ],
+        "customMods": "",
+        "skills": [
+          "电球"
+        ],
+        "passive": {
+          "id": 34785,
+          "name": "伸展的手指",
+          "lines": [
+            "+1 戒指栏位"
+          ]
+        }
+      },
+      "zh-TW": {
+        "clipboard": [
+          "物品種類：戒指\n稀有度：稀有\n狂風之環\n鍛鐵戒指\n--------\n+40 最大生命\n+20%火焰抗性\n增加12%施法速度",
+          "物品種類：戒指\n稀有度：傳奇\n卡蘭德之觸\n戒指\n--------\n已複製",
+          "物品種類：戒指\n稀有度：稀有\n狂風之戒\n鍛鐵戒指\n--------\n+40 最大魔力\n+20%冰冷抗性\n增加 20% 法術傷害",
+          "物品種類：腰帶\n稀有度：傳奇\n獨創\n實用腰帶\n--------"
+        ],
+        "customMods": "",
+        "skills": [
+          "電球"
+        ],
+        "passive": {
+          "id": 34785,
+          "name": "展露之指",
+          "lines": [
+            "戒指欄位+1"
+          ]
+        }
+      }
+    },
+    "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<PathOfBuilding2>\n  <Build level=\"90\" targetVersion=\"0_1\" className=\"Huntress\" ascendClassName=\"Ritualist\" mainSocketGroup=\"1\" activeWeaponSet=\"1\"/>\n  <Tree activeSpec=\"1\"><Spec title=\"Default\" treeVersion=\"1_0\" classId=\"8\" classInternalId=\"8\" ascendClassId=\"3\" ascendancyInternalId=\"Huntress3\" nodes=\"50459,36365,17058,34785,9654,14354,17386,34570,46213,48343,49123,49308,55625\"/></Tree>\n  <Skills activeSkillSet=\"1\" defaultGemQuality=\"0\">\n    <SkillSet id=\"1\">\n      <Skill enabled=\"true\" mainActiveSkill=\"1\" mainActiveSkillCalcs=\"1\" set1=\"true\" set2=\"true\">\n        <Gem gemId=\"Metadata/Items/Gems/SkillGemSpark\" skillId=\"SparkPlayer\" nameSpec=\"Spark\" level=\"20\" quality=\"0\" enabled=\"true\"/>\n      </Skill>\n    </SkillSet>\n  </Skills>\n  <Items activeItemSet=\"1\"><Item id=\"1\">\nRarity: RARE\nGale Loop\nIron Ring\nImplicits: 0\n+40 to maximum Life\n+20% to Fire Resistance\n12% increased Cast Speed\n</Item><Item id=\"2\">\nRarity: UNIQUE\nKalandra's Touch\nRing\nImplicits: 0\nReflects opposite Ring\nMirrored\n</Item><Item id=\"3\">\nRarity: RARE\nGale Band\nIron Ring\nImplicits: 0\n+40 to maximum Mana\n+20% to Cold Resistance\n20% increased Spell Damage\n</Item><Item id=\"4\">\nRarity: UNIQUE\nIngenuity\nUtility Belt\nImplicits: 2\nHas 2 Charm Slot\n20% of Flask Recovery applied Instantly\n0% reduced Charm Charges gained\n0% reduced Charm Charges used\n25% increased bonuses gained from left Equipped Ring\n25% increased bonuses gained from right Equipped Ring\n</Item><ItemSet id=\"1\"><Slot name=\"Ring 1\" itemId=\"1\"/><Slot name=\"Ring 2\" itemId=\"2\"/><Slot name=\"Ring 3\" itemId=\"3\"/><Slot name=\"Belt\" itemId=\"4\"/></ItemSet></Items>\n  <Config activeConfigSet=\"1\"><ConfigSet id=\"1\"></ConfigSet></Config>\n</PathOfBuilding2>",
+    "steps": [
+      {
+        "oracleId": "poe2_loc_ritualist_reflected_rings",
+        "variant": "rings",
+        "expected": {
+          "Life": 1292,
+          "Mana": 466,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 137.651429,
+          "TotalDPS": 137.651429,
+          "FullDPS": 0,
+          "AverageDamage": 74.12,
+          "Speed": 1.857143,
+          "FireResist": -20,
+          "ColdResist": -50
+        }
+      },
+      {
+        "oracleId": "poe2_loc_ritualist_reflected_rings_ringsSwap",
+        "variant": "ringsSwap",
+        "exchangeRings": true,
+        "expected": {
+          "Life": 1292,
+          "Mana": 466,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 137.651429,
+          "TotalDPS": 137.651429,
+          "FullDPS": 0,
+          "AverageDamage": 74.12,
+          "Speed": 1.857143,
+          "FireResist": -20,
+          "ColdResist": -50
+        }
+      },
+      {
+        "oracleId": "poe2_loc_ritualist_reflected_rings_ringsNo3",
+        "variant": "ringsNo3",
+        "removeNode": 34785,
+        "expected": {
+          "Life": 1292,
+          "Mana": 424,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 114.878214,
+          "TotalDPS": 114.878214,
+          "FullDPS": 0,
+          "AverageDamage": 61.8575,
+          "Speed": 1.857143,
+          "FireResist": -20,
+          "ColdResist": -70
+        }
+      },
+      {
+        "oracleId": "poe2_loc_ritualist_reflected_rings_ringsOff1",
+        "variant": "ringsOff1",
+        "unequip": "Ring 1",
+        "expected": {
+          "Life": 1187,
+          "Mana": 466,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 105.885714,
+          "TotalDPS": 105.885714,
+          "FullDPS": 0,
+          "AverageDamage": 74.12,
+          "Speed": 1.428571,
+          "FireResist": -70,
+          "ColdResist": -50
+        }
+      },
+      {
+        "oracleId": "poe2_loc_ritualist_reflected_rings_ringsOff2",
+        "variant": "ringsOff2",
+        "unequip": "Ring 2",
+        "expected": {
+          "Life": 1239,
+          "Mana": 466,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 121.768571,
+          "TotalDPS": 121.768571,
+          "FullDPS": 0,
+          "AverageDamage": 74.12,
+          "Speed": 1.642857,
+          "FireResist": -45,
+          "ColdResist": -50
+        }
+      },
+      {
+        "oracleId": "poe2_loc_ritualist_reflected_rings_ringsOff3",
+        "variant": "ringsOff3",
+        "unequip": "Ring 3",
+        "expected": {
+          "Life": 1292,
+          "Mana": 424,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 114.878214,
+          "TotalDPS": 114.878214,
+          "FullDPS": 0,
+          "AverageDamage": 61.8575,
+          "Speed": 1.857143,
+          "FireResist": -20,
+          "ColdResist": -70
+        }
+      },
+      {
+        "oracleId": "poe2_loc_ritualist_reflected_rings_ringsOff4",
+        "variant": "ringsOff4",
+        "unequip": "Belt",
+        "expected": {
+          "Life": 1271,
+          "Mana": 466,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 131.298286,
+          "TotalDPS": 131.298286,
+          "FullDPS": 0,
+          "AverageDamage": 74.12,
+          "Speed": 1.771429,
+          "FireResist": -30,
+          "ColdResist": -50
+        }
+      }
+    ],
+    "fixedMods": [
+      {
+        "item": 2,
+        "bucket": "explicit",
+        "index": 0,
+        "line": "Reflects opposite Ring"
+      },
+      {
+        "item": 4,
+        "bucket": "implicit",
+        "index": 0,
+        "line": "Has 2 Charm Slot"
+      },
+      {
+        "item": 4,
+        "bucket": "implicit",
+        "index": 1,
+        "line": "20% of Flask Recovery applied Instantly"
+      },
+      {
+        "item": 4,
+        "bucket": "explicit",
+        "index": 0,
+        "line": "0% reduced Charm Charges gained"
+      },
+      {
+        "item": 4,
+        "bucket": "explicit",
+        "index": 1,
+        "line": "0% reduced Charm Charges used"
+      },
+      {
+        "item": 4,
+        "bucket": "explicit",
+        "index": 2,
+        "line": "25% increased bonuses gained from left Equipped Ring"
+      },
+      {
+        "item": 4,
+        "bucket": "explicit",
+        "index": 3,
+        "line": "25% increased bonuses gained from right Equipped Ring"
+      }
+    ]
+  },
+  {
+    "caseId": "poe2_loc_giants_blood_swap",
+    "title": "Giant's Blood with a shield and dual-wield swap",
+    "locales": {
+      "en": {
+        "clipboard": [
+          "Item Class: Two Hand Maces\nRarity: Rare\nColossus Maul\nCultist Greathammer\n--------\nQuality: +20%\n120% increased Physical Damage\n+40 to Strength",
+          "Item Class: Shields\nRarity: Rare\nBastion Wall\nAncestor Tower Shield\n--------\nQuality: +20%\n+100 to maximum Life\n+35% to Fire Resistance",
+          "Item Class: One Hand Maces\nRarity: Normal\nFlanged Mace\n--------",
+          "Item Class: One Hand Maces\nRarity: Normal\nFlanged Mace\n--------"
+        ],
+        "customMods": "",
+        "skills": [
+          "Volcanic Fissure"
+        ],
+        "passive": {
+          "id": 32349,
+          "name": "Giant's Blood",
+          "lines": [
+            "You can wield Two-Handed Axes, Maces and Swords in one hand",
+            "Triple Attribute requirements of Martial Weapons",
+            "Inherent Life granted by Strength is halved"
+          ]
+        }
+      },
+      "zh-CN": {
+        "clipboard": [
+          "物品种类：双手锤\n稀有度：稀有\n巨像之锤\n教徒大锤\n--------\n品质：+20%\n物理伤害提高 120%\n+40 力量",
+          "物品种类：盾牌\n稀有度：稀有\n堡垒之墙\n先祖塔盾\n--------\n品质：+20%\n+100 最大生命\n+35% 火焰抗性",
+          "物品种类：单手锤\n稀有度：普通\n钉头锤\n--------",
+          "物品种类：单手锤\n稀有度：普通\n钉头锤\n--------"
+        ],
+        "customMods": "",
+        "skills": [
+          "火山裂缝"
+        ],
+        "passive": {
+          "id": 32349,
+          "name": "巨人之血",
+          "lines": [
+            "你可以单手装备一把双手斧类、锤类或剑类武器",
+            "战斗武器的属性需求变为三倍",
+            "力量赋予的固有生命减半"
+          ]
+        }
+      },
+      "zh-TW": {
+        "clipboard": [
+          "物品種類：雙手錘\n稀有度：稀有\n巨像之錘\n教徒巨錘\n--------\n品質：+20%\n增加 120% 物理傷害\n+40 力量",
+          "物品種類：盾牌\n稀有度：稀有\n堡壘之牆\n先祖塔盾\n--------\n品質：+20%\n+100 最大生命\n+35%火焰抗性",
+          "物品種類：單手錘\n稀有度：普通\n輪緣之錘\n--------",
+          "物品種類：單手錘\n稀有度：普通\n輪緣之錘\n--------"
+        ],
+        "customMods": "",
+        "skills": [
+          "炎火脈動"
+        ],
+        "passive": {
+          "id": 32349,
+          "name": "巨人之血",
+          "lines": [
+            "你可以單手裝備一把雙手斧類、錘類或劍類武器",
+            "戰鬥武器的屬性需求變為三倍",
+            "力量賦予的固有生命減半"
+          ],
+          "alternateLines": [
+            "你可以在單手欄位手持雙手斧、錘和劍",
+            "軍用武器所需的能力值變為三倍",
+            "力量賦予的固有生命減半"
+          ]
+        }
+      }
+    },
+    "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<PathOfBuilding2>\n  <Build level=\"90\" targetVersion=\"0_1\" className=\"Warrior\" ascendClassName=\"None\" mainSocketGroup=\"1\"/>\n  <Tree activeSpec=\"1\">\n    <Spec title=\"GiantsBlood\" treeVersion=\"1_0\" classId=\"3\" classInternalId=\"6\" ascendClassId=\"0\" nodes=\"47175,3936,13397,1207,38323,22928,27373,16725,54811,57703,16845,63114,21387,53719,27082,3446,32349,9654,14354,17386,34570,46213,48343,49123,49308,55625\"/>\n  </Tree>\n  <Skills activeSkillSet=\"1\" defaultGemQuality=\"0\">\n    <SkillSet id=\"1\">\n      <Skill enabled=\"true\" mainActiveSkill=\"1\" mainActiveSkillCalcs=\"1\" set1=\"true\" set2=\"true\" label=\"Volcanic Fissure\">\n        <Gem gemId=\"Metadata/Items/Gems/SkillGemVolcanicFissure\" skillId=\"VolcanicFissurePlayer\" nameSpec=\"Volcanic Fissure\" variantId=\"VolcanicFissure\" level=\"20\" quality=\"0\" enabled=\"true\"/>\n      </Skill>\n    </SkillSet>\n  </Skills>\n  <Items activeItemSet=\"1\">\n    <Item id=\"1\">\nRarity: RARE\nColossus Maul\nCultist Greathammer\nQuality: 20\nImplicits: 0\n120% increased Physical Damage\n+40 to Strength\n    </Item>\n    <Item id=\"2\">\nRarity: RARE\nBastion Wall\nAncestor Tower Shield\nQuality: 20\nImplicits: 0\n+100 to maximum Life\n+35% to Fire Resistance\n    </Item>\n    <Item id=\"3\">\nRarity: NORMAL\nFlanged Mace\nImplicits: 0\n</Item><Item id=\"4\">\nRarity: NORMAL\nFlanged Mace\nImplicits: 0\n</Item><ItemSet id=\"1\"><Slot name=\"Weapon 1 Swap\" itemId=\"3\"/><Slot name=\"Weapon 2 Swap\" itemId=\"4\"/>\n      <Slot name=\"Weapon 1\" itemId=\"1\"/>\n      <Slot name=\"Weapon 2\" itemId=\"2\"/>\n    </ItemSet>\n  </Items>\n  <Config activeConfigSet=\"1\"><ConfigSet id=\"1\"/></Config>\n</PathOfBuilding2>",
+    "steps": [
+      {
+        "oracleId": "poe2_loc_giants_blood_swap",
+        "variant": "giant",
+        "expected": {
+          "Life": 1335,
+          "Mana": 424,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 66.320062,
+          "TotalDPS": 66.163879,
+          "FullDPS": 0,
+          "AverageDamage": 72.9378,
+          "Speed": 0.907127,
+          "BlockChance": 26,
+          "Armour": 192,
+          "Str": 55,
+          "FireResist": -15,
+          "PhysicalMaximumHitTaken": 1353
+        }
+      },
+      {
+        "oracleId": "poe2_loc_giants_blood_swap_giantSwap",
+        "variant": "giantSwap",
+        "swap": true,
+        "expected": {
+          "Life": 1188,
+          "Mana": 424,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 66.706663,
+          "TotalDPS": 66.549294,
+          "FullDPS": 0,
+          "AverageDamage": 39.913185,
+          "Speed": 0.833676,
+          "BlockChance": 0,
+          "Armour": 0,
+          "Str": 15,
+          "FireResist": -50,
+          "PhysicalMaximumHitTaken": 1188
+        }
+      },
+      {
+        "oracleId": "poe2_loc_giants_blood_swap_giantSingle",
+        "variant": "giantSingle",
+        "swap": true,
+        "unequip": "Weapon 2 Swap",
+        "expected": {
+          "Life": 1188,
+          "Mana": 424,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 47.615607,
+          "TotalDPS": 47.53521,
+          "FullDPS": 0,
+          "AverageDamage": 39.913185,
+          "Speed": 1.190965,
+          "BlockChance": 0,
+          "Armour": 0,
+          "Str": 15,
+          "FireResist": -50,
+          "PhysicalMaximumHitTaken": 1188
+        }
+      },
+      {
+        "oracleId": "poe2_loc_giants_blood_swap_giantShieldOff",
+        "variant": "giantShieldOff",
+        "unequip": "Weapon 2",
+        "expected": {
+          "Life": 1230,
+          "Mana": 424,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 66.320062,
+          "TotalDPS": 66.163879,
+          "FullDPS": 0,
+          "AverageDamage": 72.9378,
+          "Speed": 0.907127,
+          "BlockChance": 0,
+          "Armour": 0,
+          "Str": 55,
+          "FireResist": -50,
+          "PhysicalMaximumHitTaken": 1230
+        }
+      },
+      {
+        "oracleId": "poe2_loc_giants_blood_swap_giantNo",
+        "variant": "giantNo",
+        "removeNode": 32349,
+        "expected": {
+          "Life": 1392,
+          "Mana": 424,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 66.320062,
+          "TotalDPS": 66.163879,
+          "FullDPS": 0,
+          "AverageDamage": 72.9378,
+          "Speed": 0.907127,
+          "BlockChance": 26,
+          "Armour": 192,
+          "Str": 55,
+          "FireResist": -15,
+          "PhysicalMaximumHitTaken": 1410
+        }
+      }
+    ]
   }
 ]
