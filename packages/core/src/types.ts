@@ -606,6 +606,14 @@ export interface GemInstance {
   skillPart?: number;
   /** Selected 1-based PoE 2 statSet index (PoB2 `statSetIndex` / `statSetIndexCalcs`). */
   statSetIndex?: number;
+  /** Selected 1-based Calcs-tab PoE 2 statSet index (`statSetIndexCalcs`), preserved independently when present. */
+  statSetIndexCalcs?: number;
+  /** Per-grantedEffect PoE 2 `<StatSetIndex grantedEffect="..." index="..."/>` selections preserved across XML round-trip. */
+  statSetByEffect?: Record<string, number>;
+  /** Per-grantedEffect PoE 2 `<StatSetCalcsIndex grantedEffect="..." index="..."/>` selections preserved across XML round-trip. */
+  statSetCalcsByEffect?: Record<string, number>;
+  /** Original upstream PoB `<Gem gemId="Metadata/Items/Gems/..."/>` attribute when imported from PoB XML. */
+  upstreamGemId?: string;
   /** Selected skill stage count from PoB XML (`skillStageCount` / `skillStageCountCalcs`). */
   stageCount?: number;
   /** True when the skill is granted directly by an equipped item (`fromItem` / `<Skill source="Item:...">`). */
