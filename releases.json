@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.100",
+      "tag": "v0.9.100",
+      "commit": "71bc84be",
+      "deploymentId": "61262d1f-b76c-41e8-89a6-41bf99573e86",
+      "previewUrl": "https://61262d1f.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 Timeless Jewel Finder Obsidian & Gold workbench with 4-mode live DPS/EHP scoring and official conquered icons, live Passive Tree canvas docking with non-destructive seed previews and one-click node location, and searchable 60-socket jewel selector with toolbar quick actions",
+      "status": "active",
+      "deployedAt": "2027-01-01T04:49:54.152Z"
+    },
+    {
       "version": "0.9.99",
       "tag": "v0.9.99",
       "commit": "5916fd3e",
@@ -11,7 +22,7 @@
       "previewUrl": "https://45c4e0f7.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 multi-grant item skills & Storm Caster DPS, dual-game charge/curse phase contract & multi-hit mitigation kernel, zero-divergence bilingual passive tree parsing, and lossless config/share-code round-trips",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2027-01-01T01:04:33.095Z"
     },
     {
@@ -1708,5 +1719,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2027-01-01T01:04:33.095Z"
+  "updatedAt": "2027-01-01T04:49:54.152Z"
 }
