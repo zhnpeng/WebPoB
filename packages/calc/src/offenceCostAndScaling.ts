@@ -20,6 +20,7 @@ import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import { resolvePoe2LinkedGemBonuses } from './poe2/bannerSupports.js';
+import { poe2ManaPerMinute } from './poe2/skillPartTiming.js';
 import { type ActorModBuses } from './skillActorRuntime.js';
 import type { PostPoolUniqueResult } from './uniqueMechanicsRuntime.js';
 
@@ -680,9 +681,12 @@ export function computeSkillResourceCosts(input: {
     compatibleSupportNames, poe1SupportCostMultiplier, skillDb, flags,
     kwFlags, isAttack, effectiveSkillTypeSet, _defence,
   } = input;
+  const manaPerMinute = build.game === 'poe2'
+    ? poe2ManaPerMinute(activeDef, activeLevel, activeLevelEntry?.skillData)
+    : undefined;
   const isPerSecondManaCost =
     build.game === 'poe2' &&
-    (POE2_PER_SECOND_MANA_COST_SKILL_IDS.has(activeDef.id) ||
+    (manaPerMinute !== undefined || POE2_PER_SECOND_MANA_COST_SKILL_IDS.has(activeDef.id) ||
       Boolean(
         activeLevelEntry?.skillData?.manaCostIsPerSecond ??
           activeDef.skillData?.manaCostIsPerSecond,
@@ -810,9 +814,11 @@ export function computeSkillResourceCosts(input: {
     ) + (skillDb.flag('SkillsGainBaseLifeCostEqualToManaCost', flags, kwFlags) ? 100 : 0);
 
   if (isPerSecondManaCost) {
-    // ManaPerMinute has upfront=false: catalog values are already per second.
-    // Flat upfront cost buckets never contribute, including after resource conversion.
-    const baseRate = Math.max(0, levelScaledMana * supCostMult);
+    // CalcOffence rounds the raw per-minute rate to cents per second, then
+    // floors after support multipliers. Older rate-only exports are already scaled.
+    const baseRate = Math.max(0, manaPerMinute === undefined || baseOverride !== null
+      ? levelScaledMana * supCostMult
+      : Math.floor(Math.round(manaPerMinute / 60 * 100) / 100 * supCostMult + 1e-9));
     const rateFor = (resource: 'Mana' | 'Life' | 'ES', base: number): number => {
       const inc = skillDb.sum('INC', [`${resource}Cost`, 'Cost', 'SkillCost'], flags, kwFlags);
       const more = skillDb.more(`${resource}Cost`, flags, kwFlags) * skillDb.more('Cost', flags, kwFlags);

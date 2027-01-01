@@ -911,11 +911,11 @@ Adds 20 to 40 Fire Damage
   },
   {
     id: 'poe2_crossbow_shockburst_rounds_mercenary',
-    title: 'PoE 2 — Crossbow: Shockburst Rounds Lv.20 + Elemental Armament I',
+    title: 'PoE 2 — Crossbow: Galvanic Rounds Lv.20 + Elemental Armament I',
     game: 'poe2',
     xml: `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding2>
-  <Build level="90" targetVersion="0_1" className="Mercenary" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 Shockburst Rounds"/>
+  <Build level="90" targetVersion="0_1" className="Mercenary" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 Galvanic Rounds"/>
   <Tree activeSpec="1">
     <Spec title="Mercenary" treeVersion="0_5" classId="4" classInternalId="9" ascendClassId="0" nodes="50986"/>
   </Tree>

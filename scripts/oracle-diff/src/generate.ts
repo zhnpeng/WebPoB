@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { historicalIds, pinnedPoe2Commit, probe, promotions, replaceTargetRows, verifyTarget } from './poe2/legacyMigration.js';
 import { ORACLE_BENCHMARKS, type OracleBenchmarkCase } from './benchmarks.js';
 import {
   assertUpstreamContainsCommit,
@@ -22,6 +23,8 @@ const LUA_RUNNER = path.resolve(__dirname, '../lua/run_oracle.lua');
 const FIXTURES_DIR = path.join(ROOT_DIR, 'fixtures/oracle');
 
 export interface OracleNumericOutput {
+  ManaPerSecondCost?: number;
+  BlockEffect?: number;
   EvadeChance?: number;
   DeflectionRating?: number;
   DeflectChance?: number;
@@ -112,6 +115,7 @@ export interface OracleGoldenSnapshot {
   game: 'poe1' | 'poe2';
   xml: string;
   pobCommit: string;
+  oracleVersion?: string;
   generatedAt: string;
   oracle: OracleNumericOutput;
 }
@@ -159,7 +163,7 @@ export async function verifyPoe2OracleBaseline(repoDir: string): Promise<void> {
   }
 }
 
-export async function runUpstreamOracle(bench: OracleBenchmarkCase): Promise<OracleNumericOutput> {
+export async function runUpstreamOracle(bench: OracleBenchmarkCase, targeted = false): Promise<OracleNumericOutput> {
   const repoDir = path.join(
     CACHE_DIR,
     bench.game === 'poe2' ? 'upstream-pob2' : 'upstream-pob',
@@ -182,12 +186,15 @@ export async function runUpstreamOracle(bench: OracleBenchmarkCase): Promise<Ora
       LUA_PATH: `${path.join(repoDir, 'runtime/lua/?.lua')};${path.join(repoDir, 'runtime/lua/?/init.lua')};${srcDir}/?.lua;;`,
       LUA_CPATH: `${clibsPath};;`,
     };
+    const args = targeted
+      ? ['-e', 'arg = {[1] = os.getenv("ORACLE_XML")}\n' + await fs.readFile(LUA_RUNNER, 'utf8') + probe]
+      : [LUA_RUNNER, tmpXml];
     let stdout: string;
     let stderr: string;
     try {
-      ({ stdout, stderr } = await execFileAsync(luajitBin, [LUA_RUNNER, tmpXml], {
+      ({ stdout, stderr } = await execFileAsync(luajitBin, args, {
         cwd: srcDir,
-        env,
+        env: { ...env, ORACLE_XML: tmpXml },
         maxBuffer: 10 * 1024 * 1024,
         timeout: 30_000,
       }));
@@ -199,7 +206,9 @@ export async function runUpstreamOracle(bench: OracleBenchmarkCase): Promise<Ora
       }
       throw new Error(`Oracle process failed for ${bench.id}`, { cause: error });
     }
-    return parseOracleRunnerOutput(stdout, stderr, bench.id);
+    const oracle = parseOracleRunnerOutput(stdout, stderr, bench.id);
+    if (targeted) Object.assign(oracle, verifyTarget(bench.id, bench.xml, stdout, oracle));
+    return oracle;
   } finally {
     await fs.unlink(tmpXml).catch(() => {});
   }
@@ -219,6 +228,35 @@ async function loadExistingSnapshots(outPath: string): Promise<Map<string, Oracl
   return map;
 }
 
+// pnpm oracle:generate --ids id1,id2 (or --ids all-promotions)
+async function regenerateTargets(selection: string) {
+  const ids = selection === 'all-promotions' ? [...promotions.keys()] : selection.split(',');
+  const targets = ORACLE_BENCHMARKS.filter(b => ids.includes(b.id));
+  if (targets.length !== ids.length || targets.some(b => b.game !== 'poe2' || !promotions.has(b.id))) {
+    throw new Error('Expected unique, reviewed PoE 2 promotion IDs');
+  }
+  const repo = path.join(CACHE_DIR, 'upstream-pob2');
+  const revision = (await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repo })).stdout.trim();
+  if (revision !== pinnedPoe2Commit) throw new Error(`Expected PoB2 ${pinnedPoe2Commit}, got ${revision}`);
+  await execFileAsync('git', ['diff', '--quiet', 'HEAD'], { cwd: repo });
+  const file = path.join(FIXTURES_DIR, 'snapshots.json');
+  const raw = await fs.readFile(file, 'utf8');
+  const updates = new Map<string, OracleGoldenSnapshot>();
+  let cursor = 0;
+  async function worker() {
+    while (cursor < targets.length) {
+      const bench = targets[cursor++]!;
+      const oracle = await runUpstreamOracle(bench, true);
+      updates.set(bench.id, { ...bench, pobCommit: revision, oracleVersion: '1_0',
+        generatedAt: new Date().toISOString(), oracle });
+      console.log(`[${updates.size}/${targets.length}] ${bench.id}`);
+    }
+  }
+  await Promise.all([worker(), worker()]);
+  if (await fs.readFile(file, 'utf8') !== raw) throw new Error('Snapshot file changed during replay');
+  await fs.writeFile(file, replaceTargetRows(raw, updates));
+}
+
 async function main() {
   const seenBenchIds = new Set<string>();
   for (const bench of ORACLE_BENCHMARKS) {
@@ -227,14 +265,18 @@ async function main() {
     }
     seenBenchIds.add(bench.id);
   }
-  const forceAll = process.argv.includes('--force');
+  const args = process.argv.slice(2).filter(arg => arg !== '--');
+  if (args.length === 2 && args[0] === '--ids') return regenerateTargets(args[1]!);
+  if (args.length === 1 && args[0]!.startsWith('--ids=')) return regenerateTargets(args[0]!.slice(6));
+  const forceAll = args.length === 1 && args[0] === '--force';
+  if (args.length && !forceAll) throw new Error('Expected --force or --ids id1,id2');
   console.log(
     `=== Generating Official PathOfBuilding Golden Snapshots (LuaJIT Oracle${forceAll ? ', --force' : ', incremental'}) ===\n`,
   );
   const poe1Rev = await getGitRev(path.join(CACHE_DIR, 'upstream-pob'));
   const poe2Rev = await getGitRev(path.join(CACHE_DIR, 'upstream-pob2'));
   const outPath = path.join(FIXTURES_DIR, 'snapshots.json');
-  const existingMap = forceAll ? new Map<string, OracleGoldenSnapshot>() : await loadExistingSnapshots(outPath);
+  const existingMap = await loadExistingSnapshots(outPath);
 
   const results = new Array<OracleGoldenSnapshot>(ORACLE_BENCHMARKS.length);
   const pendingIndices: number[] = [];
@@ -244,7 +286,13 @@ async function main() {
     const bench = ORACLE_BENCHMARKS[i]!;
     const targetRev = bench.game === 'poe2' ? poe2Rev : poe1Rev;
     const prev = existingMap.get(bench.id);
-    if (prev && prev.xml === bench.xml && prev.pobCommit === targetRev) {
+    // Replaying a historical XML on HEAD would erase its upstream reference.
+    // Pinned promotions likewise require the actor probes in --ids mode.
+    if (historicalIds.has(bench.id) || promotions.has(bench.id)) {
+      if (!prev || prev.xml !== bench.xml) throw new Error(`Missing or changed protected snapshot: ${bench.id}`);
+      results[i] = prev;
+      cachedCount++;
+    } else if (!forceAll && prev && prev.xml === bench.xml && prev.pobCommit === targetRev) {
       results[i] = prev.title === bench.title ? prev : { ...prev, title: bench.title };
       cachedCount++;
     } else {
