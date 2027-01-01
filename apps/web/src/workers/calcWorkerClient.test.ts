@@ -334,6 +334,71 @@ describe('dedicated PoE 2 Timeless worker lifecycle', () => {
     await expect(waitingRankedSearch).resolves.toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('keeps replacement-worker Search accounting intact when the first of two score-waiting Searches fails to post', async () => {
+    const client = await import('./calcWorkerClient');
+    const undyingOpts = { jewelKey: 'undyingHate', socketNodeId: 38615 } as const;
+    const heroicOpts = { jewelKey: 'heroicTragedy', socketNodeId: 38615 } as const;
+    const rankedOpts = {
+      jewelKey: 'undyingHate',
+      socketNodeId: 38615,
+      conqueror: 'any',
+      scope: 'allocated',
+      desiredMods: [],
+      rankBy: 'ehp',
+    } as const;
+
+    const score = client.scorePoe2TimelessModsInWorker(build, undyingOpts, 'en');
+    const firstSearch = client.searchPoe2TimelessJewelsInWorker(build, rankedOpts, 'en');
+    const secondSearch = client.searchPoe2TimelessJewelsInWorker(build, rankedOpts, 'en');
+    const originalWorker = current();
+    expect(originalWorker.requests.map(r => r.type)).toEqual(['SCORE_POE2_TIMELESS_MODS']);
+
+    const firstRejected = expect(firstSearch).rejects.toThrow('post failed');
+    const impacts = { abyss_notable_25: { dpsDeltaPct: 0, ehpDeltaPct: 4.5, dpsDelta: 0, ehpDelta: 520, lifeDelta: 0 } };
+    originalWorker.postError = true;
+    originalWorker.onmessage?.({
+      data: { type: 'SCORE_POE2_TIMELESS_MODS_RESULT', requestId: originalWorker.requests[0]!.requestId, modImpacts: impacts },
+    });
+
+    await expect(score).resolves.toEqual(impacts);
+    await firstRejected;
+    expect(originalWorker.terminate).toHaveBeenCalledOnce();
+
+    const replacement = current();
+    expect(replacement).not.toBe(originalWorker);
+    expect(replacement.requests.map(r => r.type)).toEqual(['SEARCH_POE2_TIMELESS_JEWEL']);
+    expect(
+      replacement.requests[0]!.type === 'SEARCH_POE2_TIMELESS_JEWEL'
+        ? replacement.requests[0]!.options.modImpacts
+        : undefined,
+    ).toEqual(impacts);
+
+    // A subsequent background score must stay queued in the client behind the replacement worker's active Search.
+    const queuedHeroic = client.scorePoe2TimelessModsInWorker(build, heroicOpts, 'en');
+    const queuedTimedOut = expect(queuedHeroic).rejects.toBeInstanceOf(TimelessTimeoutError);
+    expect(replacement.requests.map(r => r.type)).toEqual(['SEARCH_POE2_TIMELESS_JEWEL']);
+
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(replacement.terminate).not.toHaveBeenCalled();
+
+    // At 60,000 ms only the queued Heroic Tragedy score times out; the replacement worker and second Search stay alive.
+    await vi.advanceTimersByTimeAsync(1);
+    await queuedTimedOut;
+    expect(replacement.terminate).not.toHaveBeenCalled();
+
+    replacement.replyTimeless();
+    await expect(secondSearch).resolves.toEqual([]);
+    expect(replacement.terminate).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // A follow-up score reuses the healthy replacement worker cleanly.
+    const followUp = client.scorePoe2TimelessModsInWorker(build, heroicOpts, 'en');
+    expect(current()).toBe(replacement);
+    replacement.replyTimeless();
+    await expect(followUp).resolves.toEqual({});
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
 
 describe('shared calculation worker lifecycle', () => {
