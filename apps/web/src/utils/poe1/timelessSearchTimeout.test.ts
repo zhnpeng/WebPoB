@@ -1,7 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { createEmptyBuild, TimelessTimeoutError } from '@webpob/data';
+import { createEmptyBuild } from '@webpob/data';
 import { t } from '@webpob/i18n';
-import { searchTimelessJewelsInWorker } from '../../workers/calcWorkerClient';
 import type { CalcWorkerRequest, CalcWorkerResponse, TimelessSearchOptions } from '../../workers/calc.worker';
 
 const workers: MockWorker[] = [];
@@ -15,9 +14,11 @@ class MockWorker {
 const build = createEmptyBuild('poe1');
 const options: TimelessSearchOptions = { socketNodeId: 1, jewelKey: 'lethalPride', scope: 'allocated', desiredMods: [] };
 
-afterEach(() => { vi.unstubAllGlobals(); workers.length = 0; });
+afterEach(() => { vi.resetModules(); vi.unstubAllGlobals(); workers.length = 0; });
 
 it('terminates a hung worker and accepts a fresh retry', async () => {
+  const { searchTimelessJewelsInWorker } = await import('../../workers/calcWorkerClient');
+  const { TimelessTimeoutError } = await import('@webpob/data');
   vi.stubGlobal('Worker', MockWorker);
   await expect(searchTimelessJewelsInWorker(build, options, 'en', undefined, 10)).rejects.toBeInstanceOf(TimelessTimeoutError);
   expect(workers[0]?.terminate).toHaveBeenCalledOnce();
@@ -25,10 +26,16 @@ it('terminates a hung worker and accepts a fresh retry', async () => {
   const worker = workers[1]!;
   worker.onmessage?.({ data: { type: 'SEARCH_TIMELESS_JEWEL_RESULT', requestId: worker.request!.requestId, items: [] } });
   await expect(retry).resolves.toEqual([]);
-  expect(worker.terminate).toHaveBeenCalledOnce();
+  const next = searchTimelessJewelsInWorker(build, options);
+  expect(workers).toHaveLength(2);
+  worker.onmessage?.({ data: { type: 'SEARCH_TIMELESS_JEWEL_RESULT', requestId: worker.request!.requestId, items: [] } });
+  await expect(next).resolves.toEqual([]);
+  expect(worker.terminate).not.toHaveBeenCalled();
 });
 
 it('cancels via AbortSignal and propagates worker LUT timeout type', async () => {
+  const { searchTimelessJewelsInWorker } = await import('../../workers/calcWorkerClient');
+  const { TimelessTimeoutError } = await import('@webpob/data');
   vi.stubGlobal('Worker', MockWorker);
   const abort = new AbortController();
   const search = searchTimelessJewelsInWorker(build, options, 'en', abort.signal);

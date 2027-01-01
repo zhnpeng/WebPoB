@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { setImmediate } from 'node:timers/promises';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { calculateBuild } from '@webpob/calc';
 import { importBuildFromCode, xmlToBuild } from '@webpob/codec';
 import type { Build, GameId } from '@webpob/core';
@@ -67,6 +68,9 @@ const targetedBuilds = [
 ] as const;
 
 describe('Breakdown provenance localization', () => {
+  // Let the fork process Vitest IPC replies between synchronous build audits.
+  afterEach(async () => { await setImmediate(); });
+
   beforeAll(() => {
     registerOracleData();
     for (const game of ['poe1', 'poe2'] as const) {

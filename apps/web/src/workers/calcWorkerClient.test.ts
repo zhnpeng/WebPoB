@@ -218,3 +218,181 @@ describe('shared calculation worker lifecycle', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe('dedicated Timeless worker', () => {
+  const build = createEmptyBuild('poe2');
+  const options = { jewelKey: 'heroicTragedy', socketNodeId: 344 } as const;
+  const searchOptions = { ...options, scope: 'allocated' as const, desiredMods: [] };
+
+  it('rejects a pre-aborted submission without starting either worker', async () => {
+    const client = await import('./calcWorkerClient');
+    const abort = new AbortController();
+    abort.abort();
+    await expect(client.scorePoe2TimelessModsInWorker(build, options, 'en', abort.signal)).rejects.toBe(abort.signal.reason);
+    expect(FakeWorker.instances).toHaveLength(0);
+  });
+
+  it('reuses a single worker for ten searches and detaches each completed listener before effect cleanup', async () => {
+    const client = await import('./calcWorkerClient');
+    let previous: AbortController | undefined;
+    for (let i = 0; i < 10; i++) {
+      const controller = new AbortController();
+      const removed = vi.spyOn(controller.signal, 'removeEventListener');
+      const search = client.searchPoe2TimelessJewelsInWorker(build, searchOptions, 'en', controller.signal);
+      previous?.abort();
+      const requestId = current().requests[i]!.requestId;
+      current().onmessage?.({ data: { type: 'SEARCH_POE2_TIMELESS_JEWEL_RESULT', requestId, items: [] } });
+      expect(removed).toHaveBeenCalledOnce();
+      await expect(search).resolves.toEqual([]);
+      previous = controller;
+    }
+    expect(FakeWorker.instances).toHaveLength(1);
+    expect(current().terminate).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(['abort', 'timeout', 'error', 'messageerror'] as const)('isolates %s and fences stale events while preserving the queue budget', async failure => {
+    const client = await import('./calcWorkerClient');
+    const calc = client.calculateBuildInWorker(build);
+    const primary = current();
+    const abort = new AbortController();
+    const search = client.searchPoe2TimelessJewelsInWorker(build, searchOptions, 'en', abort.signal, 100);
+    const rejected = expect(search).rejects.toThrow();
+    const old = current();
+    const staleReply = old.onmessage!, staleError = old.onerror!;
+    const queued = client.scorePoe2TimelessModsInWorker(build, options, 'en', undefined, 120);
+    const expired = expect(queued).rejects.toMatchObject({ name: 'TimelessTimeoutError' });
+    vi.advanceTimersByTime(99);
+    if (failure === 'abort') abort.abort();
+    if (failure === 'error') old.onerror?.({ message: 'failed' });
+    if (failure === 'messageerror') old.onmessageerror?.();
+    vi.advanceTimersByTime(1);
+    await rejected;
+    expect(old.terminate).toHaveBeenCalledOnce();
+    const fresh = current();
+    expect(fresh).not.toBe(old);
+    const requestId = fresh.requests[0]!.requestId;
+    expect(requestId).toBeGreaterThan(old.requests[0]!.requestId);
+    staleReply({ data: { type: 'SCORE_POE2_TIMELESS_MODS_RESULT', requestId, modImpacts: {} } });
+    staleError({ message: 'stale' });
+    vi.advanceTimersByTime(19);
+    expect(fresh.terminate).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    await expired;
+    expect(fresh.terminate).toHaveBeenCalledOnce();
+    expect(FakeWorker.instances).toHaveLength(3);
+    primary.reply();
+    await expect(calc).resolves.toBeDefined();
+    expect(primary.terminate).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('uses the full 90 second PoE 2 search deadline and respawns only for a subsequent request', async () => {
+    const client = await import('./calcWorkerClient');
+    const search = client.searchPoe2TimelessJewelsInWorker(build, searchOptions);
+    const worker = current();
+    vi.advanceTimersByTime(89_999);
+    expect(worker.terminate).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    await expect(search).rejects.toMatchObject({ name: 'TimelessTimeoutError' });
+    expect(worker.terminate).toHaveBeenCalledOnce();
+    expect(FakeWorker.instances).toHaveLength(1);
+    const retry = client.searchPoe2TimelessJewelsInWorker(build, searchOptions);
+    expect(current()).not.toBe(worker);
+    current().onmessage?.({ data: { type: 'SEARCH_POE2_TIMELESS_JEWEL_RESULT', requestId: current().requests[0]!.requestId, items: [] } });
+    await expect(retry).resolves.toEqual([]);
+  });
+
+  it('prioritizes foreground searches and removes queued aborts and timeouts without disrupting active work', async () => {
+    const client = await import('./calcWorkerClient');
+    client.prewarmTimelessSearchWorker('poe2', build.tree.treeVersion, 'en');
+    const first = client.searchPoe2TimelessJewelsInWorker(build, searchOptions, 'en');
+    const worker = current();
+    const snapshot = structuredClone(build);
+    const scores = client.scorePoe2TimelessModsInWorker(snapshot, options);
+    snapshot.notes = 'edited while queued';
+    const shared = client.scorePoe2TimelessModsInWorker(structuredClone(build), { ...options });
+    const controller = new AbortController();
+    const cancelled = client.searchPoe2TimelessJewelsInWorker(build, searchOptions, 'en', controller.signal);
+    const expired = client.scorePoe2TimelessModsInWorker(build, { ...options, socketNodeId: 2 }, 'en', undefined, 1);
+    const foreground = client.searchTimelessJewelsInWorker(createEmptyBuild('poe1'), {
+      socketNodeId: 1, jewelKey: 'lethalPride', scope: 'allocated', desiredMods: [],
+    });
+    controller.abort();
+    vi.advanceTimersByTime(1);
+    await expect(cancelled).rejects.toBe(controller.signal.reason);
+    await expect(expired).rejects.toMatchObject({ name: 'TimelessTimeoutError' });
+    const requestId = worker.requests[0]!.requestId;
+    worker.onmessage?.({ data: { type: 'WARM_TIMELESS_RESULT', requestId } });
+    worker.onmessage?.({ data: { type: 'SEARCH_POE2_TIMELESS_JEWEL_RESULT', requestId: requestId + 1, items: [] } });
+    expect(worker.requests).toHaveLength(1);
+    worker.onmessage?.({ data: { type: 'SEARCH_POE2_TIMELESS_JEWEL_RESULT', requestId, items: [] } });
+    await first;
+    expect(worker.requests[1]?.type).toBe('SEARCH_TIMELESS_JEWEL');
+    worker.onmessage?.({ data: { type: 'SEARCH_TIMELESS_JEWEL_RESULT', requestId: worker.requests[1]!.requestId, items: [] } });
+    await foreground;
+    expect(worker.requests[2]).toMatchObject({ type: 'SCORE_POE2_TIMELESS_MODS', build });
+    worker.onmessage?.({ data: { type: 'SCORE_POE2_TIMELESS_MODS_RESULT', requestId: worker.requests[2]!.requestId, modImpacts: {} } });
+    await expect(Promise.all([scores, shared])).resolves.toEqual([{}, {}]);
+    expect(worker.requests).toHaveLength(3);
+    expect(worker.terminate).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('coalesces exact scores with independent aborts and deadlines until the last subscriber cancels', async () => {
+    const client = await import('./calcWorkerClient');
+    const a = new AbortController(), b = new AbortController();
+    const first = client.scorePoe2TimelessModsInWorker(build, options, 'en', a.signal);
+    const second = client.scorePoe2TimelessModsInWorker(structuredClone(build), options, 'en', b.signal);
+    const short = client.scorePoe2TimelessModsInWorker(build, options, 'en', undefined, 50);
+    const distinct = client.scorePoe2TimelessModsInWorker({ ...build, notes: 'changed' }, options, 'en');
+    const worker = current();
+    a.abort();
+    await expect(first).rejects.toBe(a.signal.reason);
+    vi.advanceTimersByTime(89_999);
+    await expect(short).rejects.toMatchObject({ name: 'TimelessTimeoutError' });
+    expect(worker.requests).toHaveLength(1);
+    expect(worker.terminate).not.toHaveBeenCalled();
+    b.abort();
+    await expect(second).rejects.toBe(b.signal.reason);
+    expect(worker.terminate).toHaveBeenCalledOnce();
+    expect(current()).not.toBe(worker);
+    current().onmessage?.({ data: { type: 'SCORE_POE2_TIMELESS_MODS_RESULT', requestId: current().requests[0]!.requestId, modImpacts: {} } });
+    await expect(distinct).resolves.toEqual({});
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps a healthy worker after business or post errors and retries idle prewarming after failure or replacement', async () => {
+    const client = await import('./calcWorkerClient');
+    config.disabled = true;
+    const warm = () => {
+      client.prewarmTimelessSearchWorker('poe2', '1_0', 'en');
+      vi.advanceTimersByTime(0);
+    };
+    warm();
+    warm();
+    const worker = current();
+    expect(worker.requests.map(r => r.type)).toEqual(['CONFIG_DATA_CDN', 'WARM_TIMELESS']);
+    worker.onmessage?.({ data: { type: 'ERROR', requestId: worker.requests[1]!.requestId, message: 'missing data' } });
+    warm();
+    worker.onmessage?.({ data: { type: 'WARM_TIMELESS_RESULT', requestId: worker.requests[2]!.requestId } });
+    warm();
+    expect(worker.requests).toHaveLength(3);
+    worker.postError = true;
+    await expect(client.scorePoe2TimelessModsInWorker(build, options)).rejects.toThrow('post failed');
+    worker.postError = false;
+    const controller = new AbortController();
+    const score = client.scorePoe2TimelessModsInWorker(build, options, 'en', controller.signal);
+    const requestId = worker.requests.at(-1)!.requestId;
+    worker.onmessage?.({ data: { type: 'ERROR', requestId, message: 'invalid input' } });
+    await expect(score).rejects.toThrow('invalid input');
+    controller.abort();
+    expect(worker.terminate).not.toHaveBeenCalled();
+    worker.onmessageerror?.();
+    warm();
+    expect(current()).not.toBe(worker);
+    expect(current().requests.map(r => r.type)).toEqual(['CONFIG_DATA_CDN', 'WARM_TIMELESS']);
+    current().onmessage?.({ data: { type: 'WARM_TIMELESS_RESULT', requestId: current().requests[1]!.requestId } });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

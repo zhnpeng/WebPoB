@@ -32,7 +32,7 @@ import {
   POE1_THREAD_OF_HOPE_RING_SIZES,
   type Poe1ThreadOfHopeRingSize,
 } from '../../utils/jewelRadius';
-import { searchTimelessJewelsInWorker } from '../../workers/calcWorkerClient';
+import { prewarmTimelessSearchWorker, searchTimelessJewelsInWorker } from '../../workers/calcWorkerClient';
 import type { TimelessLiveMatch } from '../../workers/calc.worker';
 
 export { equipTimelessFinderItem } from '../../utils/poe1/timelessFinderGuards';
@@ -106,6 +106,8 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   const modSearchInputRef = useRef<HTMLInputElement>(null);
   const modDropdownOpenRef = useRef(false);
   modDropdownOpenRef.current = modDropdownOpen;
+  useEffect(() => prewarmTimelessSearchWorker('poe1', build.tree.treeVersion, locale), [build.tree.treeVersion, locale]);
+
   useEffect(() => {
     let alive = true;
     void loadOfficialTimelessJewels('poe1', '/data').then(data => {

@@ -21,9 +21,189 @@ import type {
   Poe2TimelessSearchOptions,
   Poe2TimelessLiveMatch,
 } from './calc.worker';
-import type { Poe2TimelessModImpact } from '../utils/poe2/poe2TimelessLiveScoring';
+import { sameTimelessInput, type Poe2TimelessModImpact } from '../utils/poe2/poe2TimelessLiveScoring';
 
-/** A dedicated worker lets cancellation discard all pending asset loads and CPU work. */
+type TimelessRequest = Extract<CalcWorkerRequest, {
+  type: 'SEARCH_TIMELESS_JEWEL' | 'SEARCH_POE2_TIMELESS_JEWEL' | 'SCORE_POE2_TIMELESS_MODS' | 'WARM_TIMELESS';
+}>;
+type TimelessBody = DistributiveOmit<TimelessRequest, 'requestId'>;
+type TimelessResponse<T extends TimelessBody = TimelessBody> =
+  Extract<CalcWorkerResponse, { type: `${T['type']}_RESULT` }>;
+
+interface TimelessSubscriber {
+  expiresAt: number;
+  resolve: (response: TimelessResponse) => void;
+  reject: (reason: unknown) => void;
+  cleanup: () => void;
+}
+
+interface TimelessJob {
+  body: TimelessBody;
+  subscribers: Set<TimelessSubscriber>;
+}
+
+// Hard cancellation must never interrupt the primary calculation worker.
+let timelessWorker: Worker | undefined;
+let timelessGeneration = 0;
+let running: { job: TimelessJob; requestId: number } | undefined;
+const timelessQueue: TimelessJob[] = [];
+const warmKeys = new Set<string>();
+
+function warmKey(body: TimelessBody): string {
+  const { game, treeVersion } = 'build' in body
+    ? { game: body.build.game, treeVersion: body.build.tree.treeVersion }
+    : body;
+  return `${game}:${treeVersion ?? ''}:${body.locale ?? ''}`;
+}
+
+function discardTimelessWorker() {
+  timelessGeneration++;
+  warmKeys.clear();
+  const worker = timelessWorker;
+  timelessWorker = undefined;
+  if (worker) {
+    worker.onmessage = worker.onerror = worker.onmessageerror = null;
+    worker.terminate();
+  }
+}
+
+function finishTimeless(result: { response: TimelessResponse } | { error: unknown }) {
+  const job = running?.job;
+  running = undefined;
+  if (!job) return;
+  if ('response' in result) warmKeys.add(warmKey(job.body));
+  for (const subscriber of job.subscribers) {
+    subscriber.cleanup();
+    if ('response' in result) subscriber.resolve(result.response);
+    else subscriber.reject(result.error);
+  }
+  job.subscribers.clear();
+  dispatchTimeless();
+}
+
+function getTimelessWorker(): Worker {
+  if (timelessWorker) return timelessWorker;
+  const worker = new Worker(new URL('./calc.worker.ts', import.meta.url), { type: 'module' });
+  timelessWorker = worker;
+  const generation = timelessGeneration;
+  const fail = (error: Error) => {
+    if (generation !== timelessGeneration) return;
+    discardTimelessWorker();
+    finishTimeless({ error });
+  };
+  worker.onerror = event => fail(new Error(event.message || 'Calc worker error'));
+  worker.onmessageerror = () => fail(new Error('Timeless worker response could not be decoded'));
+  worker.onmessage = ({ data }: MessageEvent<CalcWorkerResponse>) => {
+    if (generation !== timelessGeneration || !running || running.requestId !== data.requestId) return;
+    if (data.type === 'ERROR') {
+      if (data.name === 'TimelessTimeoutError') fail(new TimelessTimeoutError());
+      else finishTimeless({ error: new Error(data.message) });
+    } else if (data.type === `${running.job.body.type}_RESULT`) {
+      finishTimeless({ response: data as TimelessResponse });
+    }
+  };
+  try {
+    if (isDataCdnDisabledBySearch()) {
+      worker.postMessage({ type: 'CONFIG_DATA_CDN', requestId: 0, forceDisable: true } satisfies CalcWorkerRequest);
+    }
+  } catch (error) {
+    discardTimelessWorker();
+    throw error;
+  }
+  return worker;
+}
+
+function dispatchTimeless() {
+  while (!running && timelessQueue.length) {
+    const job = timelessQueue.shift()!;
+    // The previous reply can arrive before an already-due timer gets a turn.
+    const now = Date.now();
+    for (const subscriber of job.subscribers) {
+      if (subscriber.expiresAt > now) continue;
+      job.subscribers.delete(subscriber);
+      subscriber.cleanup();
+      subscriber.reject(new TimelessTimeoutError());
+    }
+    if (!job.subscribers.size) continue;
+    const requestId = ++seq;
+    running = { job, requestId };
+    try {
+      getTimelessWorker().postMessage({ ...job.body, requestId } satisfies CalcWorkerRequest);
+    } catch (error) {
+      // A single uncloneable message does not invalidate a healthy worker.
+      finishTimeless({ error });
+    }
+  }
+}
+
+function requestTimeless<T extends TimelessBody>(
+  request: T,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+): Promise<TimelessResponse<T>> {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    if (typeof Worker === 'undefined') throw new Error('Web Worker is unavailable in this environment');
+    const expiresAt = Date.now() + timeoutMs;
+    // Preserve postMessage's submission-time snapshot even when waiting in the queue.
+    const scoring = request.type === 'SCORE_POE2_TIMELESS_MODS';
+    const shared = scoring
+      ? [running?.job, ...timelessQueue].find(job => job?.body.type === request.type && sameTimelessInput(job.body, request))
+      : undefined;
+    const job: TimelessJob = shared ?? {
+      body: running || scoring ? structuredClone(request) : request,
+      subscribers: new Set(),
+    };
+    const cancel = (reason: unknown) => {
+      if (!job.subscribers.delete(subscriber)) return;
+      subscriber.cleanup();
+      reject(reason);
+      if (job.subscribers.size) return;
+      if (running?.job === job) {
+        discardTimelessWorker();
+        running = undefined;
+        dispatchTimeless();
+      } else {
+        timelessQueue.splice(timelessQueue.indexOf(job), 1);
+      }
+    };
+    const abort = () => cancel(signal?.reason);
+    const timer = setTimeout(() => cancel(new TimelessTimeoutError()), Math.max(0, expiresAt - Date.now()));
+    const subscriber: TimelessSubscriber = {
+      expiresAt,
+      resolve: response => resolve(response as TimelessResponse<T>),
+      reject,
+      cleanup: () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+      },
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    job.subscribers.add(subscriber);
+    if (shared) return;
+    const background = timelessQueue.findIndex(entry => entry.body.type === 'SCORE_POE2_TIMELESS_MODS');
+    if (request.type.startsWith('SEARCH_') && background !== -1) timelessQueue.splice(background, 0, job);
+    else timelessQueue.push(job);
+    dispatchTimeless();
+  });
+}
+
+/** Schedule only speculative work. A real search or score hydrates the same assets. */
+export function prewarmTimelessSearchWorker(game: Build['game'], treeVersion?: string, locale?: Locale) {
+  if (typeof Worker === 'undefined') return;
+  const body = { type: 'WARM_TIMELESS', game, treeVersion, locale } as const;
+  const warm = () => {
+    if (running || timelessQueue.length || warmKeys.has(warmKey(body))) return;
+    void requestTimeless(body, undefined, 90_000).catch(() => { /* Retry on demand. */ });
+  };
+  if (typeof requestIdleCallback === 'function') {
+    const id = requestIdleCallback(warm);
+    return () => cancelIdleCallback(id);
+  }
+  const timer = setTimeout(warm, 0);
+  return () => clearTimeout(timer);
+}
+
 export function searchTimelessJewelsInWorker(
   build: Build,
   options: TimelessSearchOptions,
@@ -31,55 +211,19 @@ export function searchTimelessJewelsInWorker(
   signal?: AbortSignal,
   timeoutMs = 30_000,
 ): Promise<TimelessLiveMatch[]> {
-  return new Promise((resolve, reject) => {
-    signal?.throwIfAborted();
-    const worker = new Worker(new URL("./calc.worker.ts", import.meta.url), { type: "module" });
-    const requestId = ++seq;
-    const cleanup = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", cancel);
-      worker.terminate();
-    };
-    const fail = (error: unknown) => { cleanup(); reject(error); };
-    const cancel = () => fail(signal?.reason);
-    const timer = setTimeout(() => fail(new TimelessTimeoutError()), timeoutMs);
-    signal?.addEventListener("abort", cancel, { once: true });
-    worker.onmessage = (event: MessageEvent<CalcWorkerResponse>) => {
-      const msg = event.data;
-      if (msg.requestId !== requestId) return;
-      if (msg.type === "ERROR") {
-        fail(msg.name === "TimelessTimeoutError" ? new TimelessTimeoutError() : new Error(msg.message));
-      } else if (msg.type === "SEARCH_TIMELESS_JEWEL_RESULT") {
-        cleanup();
-        resolve(msg.items);
-      }
-    };
-    worker.onerror = event => fail(new Error(event.message || "Calc worker error"));
-    try {
-      if (isDataCdnDisabledBySearch()) {
-        worker.postMessage({ type: "CONFIG_DATA_CDN", requestId: 0, forceDisable: true } satisfies CalcWorkerRequest);
-      }
-      worker.postMessage({ type: "SEARCH_TIMELESS_JEWEL", requestId, build, options, locale } satisfies CalcWorkerRequest);
-    } catch (error) {
-      fail(error);
-    }
-  });
+  return requestTimeless({ type: 'SEARCH_TIMELESS_JEWEL', build, options, locale }, signal, timeoutMs)
+    .then(response => response.items);
 }
 
-/** Dedicated cancellable worker search with live DPS/EHP previews. */
 export function searchPoe2TimelessJewelsInWorker(
   build: Build,
   options: Poe2TimelessSearchOptions,
   locale?: Locale,
   signal?: AbortSignal,
-  timeoutMs = 30_000,
+  timeoutMs = 90_000,
 ): Promise<Poe2TimelessLiveMatch[]> {
-  return requestPoe2TimelessWorker(
-    { type: 'SEARCH_POE2_TIMELESS_JEWEL', build, options, locale },
-    msg => msg.type === 'SEARCH_POE2_TIMELESS_JEWEL_RESULT' ? msg.items : undefined,
-    signal,
-    timeoutMs,
-  );
+  return requestTimeless({ type: 'SEARCH_POE2_TIMELESS_JEWEL', build, options, locale }, signal, timeoutMs)
+    .then(response => response.items);
 }
 
 export function scorePoe2TimelessModsInWorker(
@@ -87,65 +231,10 @@ export function scorePoe2TimelessModsInWorker(
   options: Pick<Poe2TimelessSearchOptions, 'jewelKey' | 'socketNodeId'>,
   locale?: Locale,
   signal?: AbortSignal,
-  timeoutMs = 30_000,
+  timeoutMs = 90_000,
 ): Promise<Record<string, Poe2TimelessModImpact>> {
-  return requestPoe2TimelessWorker(
-    { type: 'SCORE_POE2_TIMELESS_MODS', build, options, locale },
-    msg => msg.type === 'SCORE_POE2_TIMELESS_MODS_RESULT' ? msg.modImpacts : undefined,
-    signal,
-    timeoutMs,
-  );
-}
-
-function requestPoe2TimelessWorker<T>(
-  request: DistributiveOmit<Extract<CalcWorkerRequest, { type: 'SEARCH_POE2_TIMELESS_JEWEL' | 'SCORE_POE2_TIMELESS_MODS' }>, 'requestId'>,
-  selectResult: (msg: AnySuccessResponse) => T | undefined,
-  signal: AbortSignal | undefined,
-  timeoutMs: number,
-): Promise<T> {
-  return new Promise((resolve, reject) => {
-    signal?.throwIfAborted();
-    if (typeof Worker === 'undefined') {
-      reject(new Error('Web Worker is unavailable in this environment'));
-      return;
-    }
-    const worker = new Worker(new URL('./calc.worker.ts', import.meta.url), { type: 'module' });
-    const requestId = ++seq;
-    const cleanup = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', cancel);
-      worker.terminate();
-    };
-    const fail = (error: unknown) => {
-      cleanup();
-      reject(error);
-    };
-    const cancel = () => fail(signal?.reason);
-    const timer = setTimeout(() => fail(new TimelessTimeoutError()), timeoutMs);
-    signal?.addEventListener('abort', cancel, { once: true });
-    worker.onmessage = (event: MessageEvent<CalcWorkerResponse>) => {
-      const msg = event.data;
-      if (msg.requestId !== requestId) return;
-      if (msg.type === 'ERROR') {
-        fail(msg.name === 'TimelessTimeoutError' ? new TimelessTimeoutError() : new Error(msg.message));
-        return;
-      }
-      const result = selectResult(msg);
-      if (result !== undefined) {
-        cleanup();
-        resolve(result);
-      }
-    };
-    worker.onerror = event => fail(new Error(event.message || 'Calc worker error'));
-    try {
-      if (isDataCdnDisabledBySearch()) {
-        worker.postMessage({ type: 'CONFIG_DATA_CDN', requestId: 0, forceDisable: true } satisfies CalcWorkerRequest);
-      }
-      worker.postMessage({ ...request, requestId } satisfies CalcWorkerRequest);
-    } catch (error) {
-      fail(error);
-    }
-  });
+  return requestTimeless({ type: 'SCORE_POE2_TIMELESS_MODS', build, options, locale }, signal, timeoutMs)
+    .then(response => response.modImpacts);
 }
 
 let workerInstance: Worker | null = null;

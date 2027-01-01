@@ -72,7 +72,7 @@ import {
   type TreeNodeSpriteManifest,
 } from '../../utils/treeNodeSprites';
 import type { Poe2TimelessLiveMatch } from '../../workers/calc.worker';
-import { scorePoe2TimelessModsInWorker, searchPoe2TimelessJewelsInWorker } from '../../workers/calcWorkerClient';
+import { prewarmTimelessSearchWorker, scorePoe2TimelessModsInWorker, searchPoe2TimelessJewelsInWorker } from '../../workers/calcWorkerClient';
 import { Poe2TimelessScatterChart } from './Poe2TimelessScatterChart';
 
 export interface Poe2TimelessJewelFinderModalProps {
@@ -274,6 +274,8 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   const [tradeBatchIndex, setTradeBatchIndex] = useState(0);
   const [clipboardResult, setClipboardResult] = useState<{ json: string; copied: boolean } | null>(null);
 
+  useEffect(() => prewarmTimelessSearchWorker('poe2', build.tree.treeVersion, locale), [build.tree.treeVersion, locale]);
+
   useEffect(() => {
     mountedRef.current = true;
     let active = true;
@@ -447,7 +449,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     let active = true;
     setModImpacts(null);
     setScoringMods(true);
-    void scorePoe2TimelessModsInWorker(build, { jewelKey, socketNodeId: socket }, locale, controller.signal, 15_000)
+    void scorePoe2TimelessModsInWorker(build, { jewelKey, socketNodeId: socket }, locale, controller.signal, 90_000)
       .then(result => {
         if (active && !controller.signal.aborted && latestSessionEpochRef.current === startSessionEpoch) {
           setModImpacts(result);
@@ -938,7 +940,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
         desecratedOverrideNames: overrideIds,
         requireDesecratedOverrideOnTarget: currentMode === 'effects' && requireOverride,
         ...(isRanking ? { rankBy: currentMode === 'best_ehp' ? 'ehp' : 'dps', ...(modImpacts ? { modImpacts } : {}) } : {}),
-      }, locale, controller.signal, 30_000);
+      }, locale, controller.signal, 90_000);
       if (searchRef.current !== controller || controller.signal.aborted || isStaleEpoch()) return;
       setRows(matches);
       setLastSearchMode(currentMode);

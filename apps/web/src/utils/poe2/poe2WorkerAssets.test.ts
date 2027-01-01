@@ -98,7 +98,28 @@ describe('PoE 2 worker asset hydration', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(['poe1', 'poe2'] as const)('warms %s tree, gems and Timeless metadata without loading LUTs', async game => {
+    vi.resetModules();
+    vi.stubGlobal('self', worker);
+    const data = await import('@webpob/data');
+    await import('../../workers/calc.worker');
+    const handle = worker.onmessage as (event: { data: unknown }) => Promise<void>;
+    const treeVersion = game === 'poe1' ? '3_30' : '1_0';
+    const request = { type: 'WARM_TIMELESS', game, treeVersion, locale: 'en' };
+    worker.timelessJewels.mockRejectedValueOnce(new Error('unavailable'));
+    await handle({ data: { ...request, requestId: 1 } });
+    expect(worker.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'ERROR', requestId: 1 }));
+    await handle({ data: { ...request, requestId: 2 } });
+    expect(worker.postMessage).toHaveBeenLastCalledWith({ type: 'WARM_TIMELESS_RESULT', requestId: 2 });
+    expect(data.loadOfficialTree).toHaveBeenCalledWith(game, '/data', treeVersion);
+    expect(data.loadOfficialGems).toHaveBeenCalledWith(game);
+    expect(worker.timelessJewels).toHaveBeenCalledWith(game, '/data');
+    expect(worker.timelessJewels).toHaveBeenCalledTimes(2);
+    expect(data.loadTimelessLutBuffer).not.toHaveBeenCalled();
+  });
+
   it('loads PoE 2 rune and spectre metadata before browser worker calculation', async () => {
+    vi.resetModules();
     vi.stubGlobal('self', worker);
     await import('../../workers/calc.worker');
     await (worker.onmessage as (event: { data: unknown }) => Promise<void>)({

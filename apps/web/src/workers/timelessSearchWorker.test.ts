@@ -1,0 +1,69 @@
+import { readFileSync } from 'node:fs';
+import { afterEach, expect, it, vi } from 'vitest';
+import { calculateBuild } from '@webpob/calc';
+import { createEmptyBuild, getTreeForGame, registerTreeData } from '@webpob/data';
+import { Poe2TimelessImpactCache } from '../utils/poe2/poe2TimelessLiveScoring';
+import type { CalcWorkerRequest, CalcWorkerResponse } from './calc.worker';
+
+vi.mock('@webpob/calc', async original => {
+  const calc = await original<typeof import('@webpob/calc')>();
+  return { ...calc, calculateBuild: vi.fn(calc.calculateBuild) };
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it('shares all five impact fields across score, DPS and EHP requests until the tree reloads', async () => {
+  const worker = {
+    postMessage: vi.fn<(result: CalcWorkerResponse) => void>(),
+    onmessage: async (_event: { data: CalcWorkerRequest }) => {},
+  };
+  vi.stubGlobal('self', worker);
+  vi.stubGlobal('fetch', async (url: string) => {
+    const { pathname } = new URL(url, 'https://example.test');
+    return new Response(readFileSync(new URL(`../../public${pathname}`, import.meta.url), 'utf8'), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  });
+  await import('./calc.worker');
+  const lookup = vi.spyOn(Poe2TimelessImpactCache.prototype, 'get');
+  const build = createEmptyBuild('poe2');
+  build.tree.treeVersion = '1_0';
+  const options = { jewelKey: 'heroicTragedy', socketNodeId: 344 } as const;
+  const score = { type: 'SCORE_POE2_TIMELESS_MODS', build, options, locale: 'en' } as const;
+  await worker.onmessage({ data: { ...score, requestId: 1 } });
+  const cold = worker.postMessage.mock.calls[0]![0];
+  expect(cold.type).toBe('SCORE_POE2_TIMELESS_MODS_RESULT');
+  if (cold.type !== 'SCORE_POE2_TIMELESS_MODS_RESULT') throw new Error('Missing scores');
+  expect(Object.keys(cold.modImpacts)).toHaveLength(37);
+  expect(calculateBuild).toHaveBeenCalledTimes(38);
+
+  for (const rankBy of ['dps', 'ehp'] as const) {
+    vi.mocked(calculateBuild).mockClear();
+    const requestId = rankBy === 'dps' ? 2 : 3;
+    await worker.onmessage({ data: {
+      type: 'SEARCH_POE2_TIMELESS_JEWEL', requestId, locale: 'en', build: structuredClone(build),
+      options: { ...options, rankBy, desiredMods: [], scope: 'all_in_radius', exactSeed: 100,
+        conqueror: rankBy === 'dps' ? 'Vorana' : 'Medved' },
+    } });
+    expect(worker.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'SEARCH_POE2_TIMELESS_JEWEL_RESULT', requestId,
+    }));
+    expect(calculateBuild).toHaveBeenCalledTimes(2); // Only the live baseline and one exact seed.
+    const hit = lookup.mock.results.at(-1)!.value;
+    expect(hit).not.toBe(cold.modImpacts);
+    for (const [id, impact] of Object.entries(cold.modImpacts)) {
+      expect(Object.keys(impact)).toHaveLength(5);
+      for (const [key, value] of Object.entries(impact)) {
+        expect(Object.is(hit[id][key], value)).toBe(true);
+      }
+    }
+  }
+
+  registerTreeData(structuredClone(getTreeForGame('poe2', '1_0')));
+  vi.mocked(calculateBuild).mockClear();
+  await worker.onmessage({ data: { ...score, requestId: 4 } });
+  expect(calculateBuild).toHaveBeenCalledTimes(38);
+});

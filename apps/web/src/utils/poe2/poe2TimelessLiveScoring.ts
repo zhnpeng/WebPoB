@@ -112,7 +112,68 @@ function getAllocatedKeystonesInRadius(
   );
 }
 
+/** Structured-cloned Build records are plain data. Preserve key order, holes and signed zero. */
+export function sameTimelessInput(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+  } else if (Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype) {
+    return false;
+  }
+  const keys = Object.keys(a);
+  const other = Object.keys(b);
+  if (keys.length !== other.length) return false;
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
+    if (key !== other[i] || !sameTimelessInput(
+      (a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key],
+    )) return false;
+  }
+  return true;
+}
+
+interface ImpactKey {
+  jewelKey: Poe2TimelessFinderJewelId;
+  version: string;
+  locale?: Locale;
+  stats: ReturnType<typeof listPoe2TimelessModRawStats>;
+  baseBuild: Build;
+}
+
+type ModImpacts = Record<string, Poe2TimelessModImpact>;
+
+/** Owned by one worker. Cache only completed probe batches, never seed previews. */
+export class Poe2TimelessImpactCache {
+  private build?: Build;
+  private entries: Array<{ key: ImpactKey; impacts: ModImpacts }> = [];
+
+  clear() {
+    this.entries.length = 0;
+    this.build = undefined;
+  }
+
+  get(key: ImpactKey): ModImpacts | undefined {
+    const index = this.entries.findIndex(entry => sameTimelessInput(entry.key, key));
+    if (index < 0) return;
+    const entry = this.entries.splice(index, 1)[0]!;
+    this.entries.unshift(entry);
+    return structuredClone(entry.impacts);
+  }
+
+  set(build: Build, key: ImpactKey, impacts: ModImpacts) {
+    if (!sameTimelessInput(this.build, build)) {
+      this.clear();
+      this.build = structuredClone(build);
+    }
+    this.entries.unshift(structuredClone({ key, impacts }));
+    if (this.entries.length > 4) this.entries.pop();
+  }
+}
+
 export function scorePoe2TimelessModImpacts(params: {
+  cache?: Poe2TimelessImpactCache;
+  locale?: Locale;
   build: Build;
   jewelKey: Poe2TimelessFinderJewelId;
   socketNodeId: number;
@@ -134,11 +195,18 @@ export function scorePoe2TimelessModImpacts(params: {
     }
   }
   const baseBuild = tributeToInject > 0 ? withCustomMods(build, `+${tributeToInject} to Tribute`) : build;
+  // Socket dependence is fully reflected in the injected Tribute above.
+  const stats = listPoe2TimelessModRawStats(jewelKey, tree.version, dataset);
+  const key = { jewelKey, version: tree.version, locale: params.locale, stats, baseBuild };
+  const hit = params.cache?.get(key);
+  if (hit) return hit;
   const baseline = calculateBuild(baseBuild);
-  return Object.fromEntries(listPoe2TimelessModRawStats(jewelKey, tree.version, dataset).map(entry => {
+  const impacts = Object.fromEntries(stats.map(entry => {
     const output = calculateBuild(withCustomMods(baseBuild, entry.rawStatsEn.join('\n')));
     return [entry.id, measureImpact(output, baseline, 0)];
   }));
+  params.cache?.set(build, key, impacts);
+  return impacts;
 }
 
 function getDesiredMods(
@@ -187,6 +255,7 @@ export function runPoe2TimelessLiveSearch(params: {
   locale?: Locale;
   dataset?: TimelessJewelDataset | null;
   modImpacts?: Record<string, Poe2TimelessModImpact>;
+  cache?: Poe2TimelessImpactCache;
   budgetMs?: number;
 }): Poe2TimelessLiveMatch[] {
   const { build, options, tree, locale, dataset } = params;
@@ -201,7 +270,7 @@ export function runPoe2TimelessLiveSearch(params: {
     items = searchPoe2TimelessJewelSeeds(searchParams);
   } else {
     const impacts = params.modImpacts ?? options.modImpacts ?? scorePoe2TimelessModImpacts({
-      build, tree, dataset, jewelKey: options.jewelKey, socketNodeId: options.socketNodeId,
+      build, tree, dataset, locale, cache: params.cache, jewelKey: options.jewelKey, socketNodeId: options.socketNodeId,
     });
     const poolIds = listPoe2TimelessModRawStats(options.jewelKey, tree.version, dataset).map(entry => entry.id);
     const desiredMods = getDesiredMods(poolIds, impacts, primaryMetric);

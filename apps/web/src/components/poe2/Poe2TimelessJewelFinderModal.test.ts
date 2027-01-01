@@ -13,7 +13,7 @@ import {
 } from '../../utils/poe2/poe2TimelessFinderHelpers';
 import { loadTreeNodeSprites, type TreeNodeSpriteManifest } from '../../utils/treeNodeSprites';
 import type { Poe2TimelessLiveMatch } from '../../workers/calc.worker';
-import { scorePoe2TimelessModsInWorker, searchPoe2TimelessJewelsInWorker } from '../../workers/calcWorkerClient';
+import { prewarmTimelessSearchWorker, scorePoe2TimelessModsInWorker, searchPoe2TimelessJewelsInWorker } from '../../workers/calcWorkerClient';
 import { Poe2TimelessJewelFinderModal, type Poe2TimelessJewelFinderModalProps } from './Poe2TimelessJewelFinderModal';
 
 // Exercise the modal's actual React elements and handlers in Vitest's Node environment.
@@ -69,6 +69,7 @@ vi.mock('@webpob/data', async original => ({
   loadOfficialTimelessJewels: vi.fn(),
 }));
 vi.mock('../../workers/calcWorkerClient', () => ({
+  prewarmTimelessSearchWorker: vi.fn(),
   searchPoe2TimelessJewelsInWorker: vi.fn(),
   scorePoe2TimelessModsInWorker: vi.fn(),
 }));
@@ -221,6 +222,8 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     locale = language;
     props.initialConqueror = 'Vorana';
     const view = await mounted();
+    expect(prewarmTimelessSearchWorker).toHaveBeenCalledWith('poe2', '1_0', language);
+    expect(scoreModsWorker).toHaveBeenCalledWith(build, expect.objectContaining({ socketNodeId }), language, expect.any(AbortSignal), 90_000);
     view.change('mod-search', 'kalguur_notable35');
     await view.click('node-filter-toggle');
     const activeView = render();
@@ -395,7 +398,7 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
         .sort((a, b) => tree.nodes[a]!.name.en.localeCompare(tree.nodes[b]!.name.en, 'en') || a - b),
       desiredMods: [{ passiveId: 'kalguur_notable35', weight: 1, minCount: 0 }], minTotalWeight: 0,
       exactSeed: undefined, desecratedOverrideNames: [], requireDesecratedOverrideOnTarget: false,
-    }, 'en', expect.any(AbortSignal), 30_000);
+    }, 'en', expect.any(AbortSignal), 90_000);
     const result = render();
     expect(result.byId('result-1234')).toBeDefined();
     expect(renderToStaticMarkup(result.field('matched-summary-1234'))).toContain('Natural Energies');
@@ -582,7 +585,7 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
       exactSeed: 12345,
       selectedNodeIds: undefined,
       desecratedOverrideNames: [spiritkeeperId, kingslayerId],
-    }), 'zh-CN', expect.any(AbortSignal), 30_000);
+    }), 'zh-CN', expect.any(AbortSignal), 90_000);
 
     // Applying exact seed preserves both Spiritkeeper and Kingslayer on the equipped jewel
     await render().click('apply-seed-btn');
@@ -644,7 +647,7 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
       jewelKey: 'heroicTragedy',
       rankBy: 'dps',
       desiredMods: [],
-    }), 'zh-CN', expect.any(AbortSignal), 30_000);
+    }), 'zh-CN', expect.any(AbortSignal), 90_000);
 
     // Best DPS results default to scatter Map view and allow switching to List + Picking seeds for Trade2
     const mapResult = render();

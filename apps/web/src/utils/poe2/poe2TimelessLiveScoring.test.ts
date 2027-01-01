@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   calculateBuild,
+  countAllocatedPoe2SocketTribute,
   listPoe2TimelessModRawStats,
   searchPoe2TimelessJewelSeeds,
 } from '@webpob/calc';
@@ -19,7 +20,9 @@ import {
   getPoe2ActiveAllocatedNodeSet,
 } from './poe2TimelessFinderHelpers';
 import {
+  Poe2TimelessImpactCache,
   runPoe2TimelessLiveSearch,
+  sameTimelessInput,
   scorePoe2TimelessModImpacts,
   type Poe2TimelessModImpact,
   type Poe2TimelessSearchOptions,
@@ -206,5 +209,93 @@ describe('PoE 2 Timeless Jewel live scoring', () => {
       config: { ...equipped.config, customMods: [equipped.config.customMods, ...rawStatsEn].filter(Boolean).join('\n') },
     });
     expect(impacts.abyss_notable_25!.ehpDelta).toBeCloseTo(after.defence.effectiveHitPool - before.defence.effectiveHitPool, 5);
+  });
+});
+
+describe('PoE 2 Timeless score cache', () => {
+  function probes() {
+    const cache = new Poe2TimelessImpactCache();
+    const writes = vi.spyOn(cache, 'set');
+    const data = structuredClone(dataset);
+    const pool = data.poe2SolverByTree!['1_0']!.pools['7'];
+    pool.splice(2);
+    const params = { build: makeBuild(), tree, dataset: data, cache, jewelKey: 'undyingHate' as const, socketNodeId: 344 };
+    const score = (overrides: Partial<Parameters<typeof scorePoe2TimelessModImpacts>[0]> = {}) =>
+      scorePoe2TimelessModImpacts({ ...params, ...overrides });
+    return { score, writes, pool, build: params.build };
+  }
+
+  it('distinguishes missing keys, sparse arrays, signed zero and property order', () => {
+    expect(sameTimelessInput({}, { value: undefined })).toBe(false);
+    expect(sameTimelessInput([undefined], Array(1))).toBe(false);
+    expect(sameTimelessInput([], Array(1))).toBe(false);
+    expect(sameTimelessInput([0], [-0])).toBe(false);
+    expect(sameTimelessInput([0], { 0: 0 })).toBe(false);
+    expect(sameTimelessInput({ a: 1, b: 2 }, { b: 2, a: 1 })).toBe(false);
+    expect(sameTimelessInput([NaN, undefined, -0], [NaN, undefined, -0])).toBe(true);
+  });
+
+  it('snapshots inputs and results, then recomputes for weapon set, config, allocations and equipped Undying Hate', () => {
+    const { score, writes, build } = probes();
+    const initial = score();
+    const original = structuredClone(initial);
+    Object.values(initial)[0]!.lifeDelta = -999;
+    const hit = score({ build: structuredClone(build) });
+    expect(hit).toStrictEqual(original);
+    Object.values(hit)[0]!.lifeDelta = 999;
+    expect(score()).toStrictEqual(original);
+    expect(writes).toHaveBeenCalledTimes(1);
+    build.activeWeaponSet = build.activeWeaponSet === 1 ? 2 : 1;
+    score();
+    expect(writes).toHaveBeenCalledTimes(2);
+    build.config.rawInputs = { value: -0 };
+    score();
+    build.config.rawInputs.value = 0;
+    score();
+    expect(writes).toHaveBeenCalledTimes(4);
+    build.tree.allocatedNodeIds.push(344);
+    score();
+    expect(writes).toHaveBeenCalledTimes(5);
+    const item = createPoe2TimelessJewelItem({ jewelKey: 'undyingHate', seed: 712, conqueror: 'Kurgal', dataset });
+    build.items[item.id] = item;
+    build.tree.socketedJewels = { 344: item.id };
+    score();
+    expect(writes).toHaveBeenCalledTimes(6);
+    expect(writes.mock.calls.at(-1)![1].baseBuild.config.customMods).toBe(build.config.customMods);
+  });
+
+  it('shares equal Tribute across sockets but misses when the normalized Tribute changes', () => {
+    const { score, writes, build } = probes();
+    const small = Object.values(tree.nodes).find(node => countAllocatedPoe2SocketTribute(tree, 344, [node.id]) > 0)!;
+    build.tree.allocatedNodeIds = [small.id];
+    const distant = Object.values(tree.nodes).filter(node => node.kind === 'jewel' && !node.ascendancyId &&
+      countAllocatedPoe2SocketTribute(tree, node.id, [small.id]) === 0);
+    score({ socketNodeId: distant[0]!.id });
+    score({ socketNodeId: distant[1]!.id });
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(writes.mock.calls[0]![1].baseBuild.config.customMods).toContain('+40 to Tribute');
+    score();
+    expect(writes).toHaveBeenCalledTimes(2);
+    expect(writes.mock.calls[1]![1].baseBuild.config.customMods).toMatch(/\+[35] to Tribute/);
+  });
+
+  it('bounds the LRU at four entries and includes the ordered stat table, tree version, locale and jewel', () => {
+    const { score, writes, pool } = probes();
+    score();
+    pool.reverse();
+    score();
+    score({ locale: 'en' });
+    score({ locale: 'zh-CN' });
+    expect(writes).toHaveBeenCalledTimes(4);
+    pool.reverse();
+    score(); // Promote the oldest table, so the reversed table is evicted first.
+    score({ tree: { ...tree, version: '1_0_1' } });
+    score();
+    expect(writes).toHaveBeenCalledTimes(5);
+    pool.reverse();
+    score();
+    expect(writes).toHaveBeenCalledTimes(6);
+    score({ jewelKey: 'heroicTragedy' });
+    expect(writes).toHaveBeenCalledTimes(7);
   });
 });

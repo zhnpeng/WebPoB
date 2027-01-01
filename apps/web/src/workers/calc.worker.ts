@@ -65,6 +65,7 @@ import {
 } from '@webpob/calc';
 import { equipTimelessFinderItem } from '../utils/poe1/timelessFinderGuards';
 import {
+  Poe2TimelessImpactCache,
   runPoe2TimelessLiveSearch,
   scorePoe2TimelessModImpacts,
   type Poe2TimelessLiveMatch,
@@ -98,6 +99,7 @@ export interface NodePowerHeatItem {
 
 export type CalcWorkerRequest =
   | { type: 'CONFIG_DATA_CDN'; requestId: number; cdnBase?: string | null; forceDisable?: boolean }
+  | { type: 'WARM_TIMELESS'; requestId: number; game: GameId; treeVersion?: string; locale?: Locale }
   | { type: 'WARM'; requestId: number; game: GameId; treeVersion?: string; locale?: Locale }
   | { type: 'SEARCH_TIMELESS_JEWEL'; requestId: number; build: Build; options: TimelessSearchOptions; locale?: Locale }
   | { type: 'SEARCH_POE2_TIMELESS_JEWEL'; requestId: number; build: Build; options: Poe2TimelessSearchOptions; locale?: Locale }
@@ -167,6 +169,7 @@ export type CalcWorkerRequest =
     };
 
 export type CalcWorkerResponse =
+  | { type: 'WARM_TIMELESS_RESULT'; requestId: number }
   | { type: 'WARM_RESULT'; requestId: number }
   | { type: 'SEARCH_TIMELESS_JEWEL_RESULT'; requestId: number; items: TimelessLiveMatch[] }
   | { type: 'SEARCH_POE2_TIMELESS_JEWEL_RESULT'; requestId: number; items: Poe2TimelessLiveMatch[] }
@@ -220,6 +223,9 @@ export type CalcWorkerResponse =
       name?: string;
     };
 
+const impactCache = new Poe2TimelessImpactCache();
+let lastPoe2Passives: Awaited<ReturnType<typeof loadOfficialPassiveMods>> | undefined;
+let lastPoe2Tree: WorkerDataEvidence['tree'] | undefined;
 const gameCoreDataPromises = new Map<GameId, Promise<WorkerCoreEvidence>>();
 const gameGemsPromises = new Map<GameId, Promise<boolean>>();
 const gameUniquesPromises = new Map<GameId, Promise<void>>();
@@ -308,6 +314,11 @@ function ensureWorkerUniques(game: GameId): Promise<void> {
 }
 
 async function ensureWorkerData(game: GameId, treeVersion?: string, locale?: Locale): Promise<WorkerDataEvidence> {
+  // Failed or incomplete loaders drop their promises. Retrying may change probe results.
+  if (game === 'poe2' && (!gameCoreDataPromises.has(game) || !gameGemsPromises.has(game) ||
+    !gameUniquesPromises.has(game) || (locale === 'zh-TW' && !overlayPromises.has('poe2:zh-TW')))) {
+    impactCache.clear();
+  }
   let gemsTask = gameGemsPromises.get(game);
   if (!gemsTask) {
     gemsTask = loadOfficialGems(game)
@@ -338,6 +349,11 @@ async function ensureWorkerData(game: GameId, treeVersion?: string, locale?: Loc
     game === 'poe2' ? loadOfficialPassiveMods(game, '/data', '1_0') : null,
   ]);
   const tree = getTreeForGame(game, treeVersion);
+  if (game === 'poe2' && (lastPoe2Tree !== tree || lastPoe2Passives !== current)) {
+    impactCache.clear();
+    lastPoe2Tree = tree;
+    lastPoe2Passives = current;
+  }
   if (treeVersion && tree.version.replace(/[.-]/g, '_') !== treeVersion.replace(/[.-]/g, '_')) treePromises.delete(treeKey);
   // Report only the resolved tree's dependency. A missing 1.0 table must not
   // invalidate historical builds, or a missing legacy table invalidate 1.0.
@@ -472,6 +488,14 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
   }
   const leases: Array<() => void> = [];
   try {
+    if (msg.type === 'WARM_TIMELESS') {
+      await Promise.all([
+        ensureWorkerData(msg.game, msg.treeVersion, msg.locale),
+        timelessAsset(msg.game, () => loadOfficialTimelessJewels(msg.game, '/data')),
+      ]);
+      self.postMessage({ type: 'WARM_TIMELESS_RESULT', requestId: msg.requestId } satisfies CalcWorkerResponse);
+      return;
+    }
     if (msg.type === 'WARM') {
       await ensureWorkerCoreMetadata(msg.game, msg.locale);
       const res: CalcWorkerResponse = {
@@ -486,11 +510,10 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
     if (msg.type === 'NODE_POWER' || msg.type === 'HEATMAP') await ensureAdvisorTimelessAssets(msg.build, loadedBuild!, leases);
     if (msg.type === 'SEARCH_TIMELESS_JEWEL') {
       if (msg.build.game !== 'poe1') throw new Error('Timeless Jewel search requires PoE 1');
-      await ensureWorkerData('poe1', msg.build.tree.treeVersion, msg.locale);
       await timelessAsset('poe1', () => loadOfficialTimelessJewels('poe1', '/data'));
       const jewel = listTimelessFinderJewels(msg.locale ?? 'en').find(jewel => jewel.id === msg.options.jewelKey);
       if (!jewel?.supportsSeedSearch) throw new Error('This jewel does not have a seed table');
-      const treeData = getTreeForGame('poe1', msg.build.tree.treeVersion);
+      const treeData = loadedBuild!.tree;
       const files = resolveTimelessJewelLutFiles({ ...msg.options, tree: treeData,
         classId: msg.build.classId, allocatedNodeIds: msg.build.tree.allocatedNodeIds,
         requireAllocatedPath: msg.options.scope === 'allocated' });
@@ -523,13 +546,13 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
       await timelessAsset('poe2', () => loadOfficialTimelessJewels('poe2', '/data'));
       const tree = loadedBuild!.tree;
       if (msg.type === 'SCORE_POE2_TIMELESS_MODS') {
-        const modImpacts = scorePoe2TimelessModImpacts({ build: msg.build, tree, ...msg.options });
+        const modImpacts = scorePoe2TimelessModImpacts({ build: msg.build, tree, ...msg.options, locale: msg.locale, cache: impactCache });
         self.postMessage({
           type: 'SCORE_POE2_TIMELESS_MODS_RESULT', requestId: msg.requestId, modImpacts,
         } satisfies CalcWorkerResponse);
       } else {
         const items = runPoe2TimelessLiveSearch({
-          build: msg.build, options: msg.options, tree, locale: msg.locale,
+          build: msg.build, options: msg.options, tree, locale: msg.locale, cache: impactCache,
         });
         self.postMessage({ type: 'SEARCH_POE2_TIMELESS_JEWEL_RESULT', requestId: msg.requestId, items } satisfies CalcWorkerResponse);
       }
