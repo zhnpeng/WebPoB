@@ -121,7 +121,12 @@ describe('PoE 2 Timeless Jewel Finder Helpers', () => {
     expect(parsed.desecratedPassiveGrants).toEqual(grants);
     const params = { ...parsed, dataset };
     const text = buildPoe2FinderItemText(params);
-    expect(text.split('\n').filter(line => line.includes('Skills also grant'))).toEqual(grants.map(grant => '{desecrated}' + grant));
+    expect(text.split('\n').filter(line => line.includes('Skills also grant'))).toEqual([
+      '{desecrated}' + tribute,
+      '{desecrated}' + different,
+      '{desecrated}' + notable,
+      '{unscalable}{desecrated}' + armour,
+    ]);
     const item = createPoe2TimelessJewelItem(params);
     expect(item.modLines?.find(mod => mod.line === armour)).toMatchObject({ desecrated: true, unscalable: true });
     expect(extractPoe2TimelessDesecratedPassiveGrants(item)).toEqual(grants);
