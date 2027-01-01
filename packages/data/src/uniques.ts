@@ -1,6 +1,6 @@
 import { isVariantActiveForItem, stripItemModTags, type EquipmentSlotId, type GameId, type Item, type ItemModLine } from '@webpob/core';
 import { toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
-import { getBaseItemStats, registerPoe2UniqueBaseAliases, resolveBaseItemName } from './baseItems.js';
+import { getBaseItemStats, resolveBaseItemName } from './baseItems.js';
 import { applyLocaleOverlayToUniques, getLocaleOverlay } from './localeOverlay.js';
 import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
 
@@ -306,8 +306,12 @@ export function lookupUniqueNameEnFromZh(zhName: string, game: GameId, baseName?
       const byBase = candidates.find((item) => item.baseLower === baseLower);
       if (byBase) return byBase.en;
       // Native unique labels can load before the full base locale overlay.
-      const byLabel = candidates.find(({ baseLower }) =>
-        uniqueBaseEnToZh[game].get(baseLower) === rawBase || uniqueBaseEnToZhTw[game].get(baseLower) === rawBase);
+      const byLabel = candidates.find(({ baseLower }) => {
+        const bzTw = uniqueBaseEnToZhTw[game].get(baseLower);
+        return uniqueBaseEnToZh[game].get(baseLower) === rawBase ||
+          bzTw === rawBase ||
+          (bzTw ? toSimplifiedZh(bzTw) === rawBase : false);
+      });
       if (byLabel) return byLabel.en;
     }
     if (candidates.length === 1 || !baseName?.trim()) {
@@ -364,7 +368,6 @@ export function registerUniques(payload: CompactUniquesPayload): number {
   }
   applyLocaleOverlayToUniques(payload.game, payload.uniques);
   registeredUniques[payload.game] = payload.uniques;
-  if (payload.game === 'poe2') registerPoe2UniqueBaseAliases(payload.uniques);
   loadedUniquesFlag[payload.game] = true;
   refreshUniqueLocaleIndex(payload.game);
   return payload.uniques.length;
@@ -397,9 +400,14 @@ export function getUniquesForGame(game: GameId): CompactUniqueEntry[] {
 
 export function findUniqueTemplate(game: GameId, name: string, baseName?: string): CompactUniqueEntry | undefined {
   const key = (lookupUniqueNameEnFromZh(name, game, baseName) ?? name).trim().toLowerCase();
-  const base = baseName && (resolveBaseItemName(baseName, game) ?? baseName).trim().toLowerCase();
+  const rawBase = baseName?.trim();
+  const resolvedBase = rawBase ? resolveBaseItemName(rawBase, game) : undefined;
+  const base = resolvedBase?.trim().toLowerCase();
   return registeredUniques[game].find(u => u.en.toLowerCase() === key &&
-    (!base || u.b.toLowerCase() === base || u.legacyVersions?.some(v => v.b?.toLowerCase() === base)));
+    (!rawBase || (base
+      ? (u.b.toLowerCase() === base || u.legacyVersions?.some(v => v.b?.toLowerCase() === base))
+      : (u.b.toLowerCase() === rawBase.toLowerCase() || u.bz === rawBase || u.bzTw === rawBase ||
+         (u.bzTw ? toSimplifiedZh(u.bzTw) === rawBase : false)))));
 }
 
 /** PoB catalog instructions describe variants, not item modifiers. */

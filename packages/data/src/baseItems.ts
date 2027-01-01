@@ -1150,14 +1150,6 @@ const baseNameCatalogCache: Partial<Record<GameId, {
   candidates: ReadonlyArray<readonly [string, string[]]>;
 }>> = {};
 
-// The unique catalog may arrive before either the base catalog or the TW overlay.
-let poe2UniqueBaseAliases: readonly { b: string; bzTw?: string }[] = [];
-
-export function registerPoe2UniqueBaseAliases(uniques: typeof poe2UniqueBaseAliases): void {
-  poe2UniqueBaseAliases = uniques;
-  delete baseNameCatalogCache.poe2;
-}
-
 const LOCALIZED_ITEM_CLASS_TO_CANONICAL: Readonly<Record<string, string>> = {
   匕首: 'dagger',
   单手剑: 'one hand sword',
@@ -1305,11 +1297,6 @@ export function refreshBaseItemLocaleIndex(game: GameId): void {
   }
   for (const [en, traditional] of Object.entries(getLocaleOverlay(game, 'zh-TW')?.bases ?? {})) {
     if (/[\u3400-\u9fff]/.test(traditional)) add(tw, traditional, en);
-  }
-  if (game === 'poe2') {
-    for (const { b, bzTw } of poe2UniqueBaseAliases) {
-      if (bzTw && /[\u3400-\u9fff]/.test(bzTw)) add(tw, bzTw, b);
-    }
   }
   for (const [traditional, names] of tw) {
     for (const en of names) add(simplifiedTw, toSimplifiedZh(traditional), en);

@@ -1073,11 +1073,19 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   const baseZhLookup = new Map<string, string>();
   const twOverlay = getLocaleOverlay(game, 'zh-TW');
   if (twOverlay?.bases) {
+    const twCounts = new Map<string, number>();
+    const simCounts = new Map<string, number>();
+    for (const twBase of Object.values(twOverlay.bases)) {
+      const twTrim = twBase.trim();
+      const simTrim = toSimplifiedZh(twTrim).trim();
+      if (twTrim) twCounts.set(twTrim, (twCounts.get(twTrim) ?? 0) + 1);
+      if (simTrim) simCounts.set(simTrim, (simCounts.get(simTrim) ?? 0) + 1);
+    }
     for (const [enBase, twBase] of Object.entries(twOverlay.bases)) {
       const twTrim = twBase.trim();
       const simTrim = toSimplifiedZh(twTrim).trim();
-      if (twTrim && !baseZhLookup.has(twTrim)) baseZhLookup.set(twTrim, enBase);
-      if (simTrim && !baseZhLookup.has(simTrim)) baseZhLookup.set(simTrim, enBase);
+      if (twTrim && twCounts.get(twTrim) === 1 && !baseZhLookup.has(twTrim)) baseZhLookup.set(twTrim, enBase);
+      if (simTrim && simCounts.get(simTrim) === 1 && !baseZhLookup.has(simTrim)) baseZhLookup.set(simTrim, enBase);
     }
   }
   const uniques = getUniquesForGame(game);
@@ -1098,11 +1106,6 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     if (u.zhTw) {
       addUniqueName(u, u.zhTw);
       addUniqueName(u, toSimplifiedZh(u.zhTw));
-    }
-    if (u.bzTw && u.b) {
-      for (const alias of [u.bzTw.trim(), toSimplifiedZh(u.bzTw).trim()]) {
-        if (alias && !baseZhLookup.has(alias)) baseZhLookup.set(alias, u.b);
-      }
     }
   }
   for (const [zh, en] of Object.entries(POE2_CN_BASE_ALIASES)) {
@@ -1231,6 +1234,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       getBaseNameByTypeId(game, baseTypeId) ??
       matchedUnique?.baseEn ??
       resolveCanonicalBaseZh(rawBaseZh) ??
+      resolveBaseItemName(rawBaseZh, game) ??
       resolveBaseItemName(toSimplifiedZh(rawBaseZh), game) ??
       (/^[\x00-\x7F]+$/.test(rawBaseZh) ? rawBaseZh : resolveCanonicalBaseFallback(rawBaseZh, rawEq.properties));
     const name = matchedUnique?.nameEn ?? (rarity === 'UNIQUE' && /[\u3400-\u9fff]/.test(rawNameZh)

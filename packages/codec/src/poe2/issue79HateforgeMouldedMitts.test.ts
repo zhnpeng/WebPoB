@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   getLocaleOverlay, lookupUniqueNameEnFromZh, lookupUniqueNameZhTw, registerBaseItems,
-  registerPoe2RunesData, registerUniques, resolveBaseItemName,
+  registerLocaleOverlay, registerPoe2RunesData, registerUniques, resolveBaseItemName,
 } from '@webpob/data';
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { formatItemToPobText, parseItemText } from '../itemParser.js';
@@ -134,5 +134,54 @@ describe('PoE 2 clipboard and tooltip text', () => {
     const item = paste('Hateforge', base, '手套', 'Sockets: S S', badge, '+22% to Cold Resistance',
       lose, 'Corrupted', 'A tale of blood and fury.');
     expect(item).toMatchObject({ socketCount: 2, runes: ['Perfect Glacial Rune'], explicits: [lose] });
+  });
+
+  it('keeps non-unique TW bows and ambiguous crossbows consistent before and after TW overlay loading', () => {
+    const verifyNonUniqueBases = () => {
+      // Unambiguous Double Limb Bow (雙肢弓: 37-55 phys, 5% crit) vs Greatbow (巨弓: 33-68 phys, 6.5% crit)
+      const rareDoubleLimb = paste('稀有度: 稀有', '烈風之弦', '雙肢弓');
+      expect(rareDoubleLimb).toMatchObject({
+        rarity: 'RARE',
+        baseName: 'Double Limb Bow',
+        weaponStats: { physicalMin: 37, physicalMax: 55, critChance: 5 },
+      });
+      const rareGreatbow = paste('稀有度: 稀有', '巨力之弦', '巨弓');
+      expect(rareGreatbow).toMatchObject({
+        rarity: 'RARE',
+        baseName: 'Greatbow',
+        weaponStats: { physicalMin: 33, physicalMax: 68, critChance: 6.5 },
+      });
+
+      // Ambiguous 緊繃十字弓 (shared by Taut Crossbow & Tense Crossbow) must never silently force Tense Crossbow on bare non-uniques
+      expect(resolveBaseItemName('緊繃十字弓', 'poe2')).toBeUndefined();
+      const bareAmbiguous = paste('稀有度: 稀有', '破陣之弩', '緊繃十字弓');
+      expect(bareAmbiguous.baseName).toBe('緊繃十字弓');
+      const wegameBareAmbiguous = parseWeGamePoe2Build({
+        equipments: { equipments: [{ inventoryId: 'Weapon', frameType: 2, name: '破陣之弩', baseType: '緊繃十字弓' }] },
+      });
+      expect(wegameBareAmbiguous.items[wegameBareAmbiguous.equipped['Weapon 1']!]!.baseName).not.toBe('Tense Crossbow');
+
+      // Disambiguates 緊繃十字弓 when level requirement or unique identity specifies the exact base
+      const tautByReq = paste('稀有度: 稀有', '破陣之弩', '緊繃十字弓', '--------', '需求:', '等級: 45');
+      expect(tautByReq.baseName).toBe('Taut Crossbow');
+      for (const rampart of [paste('稀有度: 傳奇', '壁壘猛禽', '緊繃十字弓'), paste('壁壘猛禽', '緊繃十字弓')]) {
+        expect(rampart).toMatchObject({ name: 'Rampart Raptor', baseName: 'Tense Crossbow', rarity: 'UNIQUE' });
+      }
+      const wegameRampart = parseWeGamePoe2Build({
+        equipments: { equipments: [{ inventoryId: 'Weapon', frameType: 3, name: '壁壘猛禽', baseType: '緊繃十字弓' }] },
+      });
+      expect(wegameRampart.items[wegameRampart.equipped['Weapon 1']!]).toMatchObject({
+        name: 'Rampart Raptor',
+        baseName: 'Tense Crossbow',
+        rarity: 'UNIQUE',
+      });
+    };
+
+    expect(getLocaleOverlay('poe2', 'zh-TW')).toBeUndefined();
+    verifyNonUniqueBases();
+
+    registerLocaleOverlay('poe2', 'zh-TW', read('i18n-zh-TW'));
+    expect(getLocaleOverlay('poe2', 'zh-TW')).toBeDefined();
+    verifyNonUniqueBases();
   });
 });
