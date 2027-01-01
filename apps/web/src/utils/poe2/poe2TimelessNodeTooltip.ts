@@ -103,6 +103,7 @@ export function buildPoe2TimelessNodeAnnotations(
         map.set(node.id, {
           ...base, mode: 'replace', isKeystone: true,
           newNameEn: keystone.nameEn, newNameZh: keystone.nameZh, newNameZhTw: keystone.nameZhTw,
+          ...(keystone.icon ? { iconKey: keystone.icon } : {}),
           stats: keystone.stats, statsZh: keystone.statsZh, statsZhTw: keystone.statsZhTw,
         });
         continue;
@@ -112,6 +113,7 @@ export function buildPoe2TimelessNodeAnnotations(
         if (!isPoe2AttributeTravelSmall(node)) {
           map.set(node.id, {
             ...base, mode: 'replace', newNameEn: 'Tribute', newNameZh: '贡品', newNameZhTw: '貢禮',
+            iconKey: 'AbyssJewelNode',
             ...localizedStats(['+5 to Tribute', ...grants.smallGrants, ...grants.allGrants]),
           });
           continue;
@@ -134,14 +136,17 @@ export function buildPoe2TimelessNodeAnnotations(
         map.set(node.id, {
           ...base, mode: 'replace', isKeystone: false, newNameEn: known?.en ?? name,
           ...(node.kind === 'notable' ? { resolutionSource: 'manual_override' } : {}),
+          ...(known?.icon ? { iconKey: known.icon } : {}),
           newNameZh: known?.zhCn ?? fallback('zh-CN'), newNameZhTw: known?.zhTw ?? fallback('zh-TW'),
           ...replacementStats(known && JSON.stringify(cleanPoe2OverrideStats(known.stats)) === JSON.stringify(stats) ? known : { stats }, bonus),
         });
       } else if (solvedNotable) {
         const known = lookupPoe2TimelessPassiveByName(solvedNotable.nameEn);
+        const resolvedIcon = solvedNotable.icon ?? known?.icon;
         map.set(node.id, {
           ...base, mode: 'replace', isKeystone: false,
           resolutionSource: solvedNotable.source === 'desecrated_override' ? 'desecrated_override' : 'solved',
+          ...(resolvedIcon ? { iconKey: resolvedIcon } : {}),
           newNameEn: solvedNotable.nameEn,
           newNameZh: solvedNotable.nameZh ?? known?.zhCn,
           newNameZhTw: solvedNotable.nameZhTw ?? known?.zhTw,

@@ -22,6 +22,7 @@ export interface Poe2SolvedTimelessNotable {
   stats: string[];
   statsZh?: string[];
   statsZhTw?: string[];
+  icon?: string;
   source: 'conquered' | 'desecrated_override';
   /** Desecrated override passive hash when `source === 'desecrated_override'`. */
   overrideHash?: number;
@@ -645,6 +646,7 @@ interface LegionPassiveRow {
   dnZh?: string;
   dnZhTw?: string;
   sd: string[];
+  icon?: string;
 }
 
 interface IndexedDatasetCache {
@@ -728,6 +730,7 @@ export function solvePoe2TimelessSocket(params: {
       nameEn: row.dn,
       ...(row.dnZh ? { nameZh: row.dnZh } : {}),
       ...(row.dnZhTw ? { nameZhTw: row.dnZhTw } : {}),
+      ...(row.icon ? { icon: row.icon } : {}),
       stats: [...row.sd],
       source: 'conquered',
     });
@@ -765,6 +768,7 @@ export function solvePoe2TimelessSocket(params: {
           stats: [...ov.sd],
           statsZh: [...ov.sdZh],
           statsZhTw: [...ov.sdZhTw],
+          ...(ov.icon ? { icon: ov.icon } : {}),
           source: 'desecrated_override',
           overrideHash: ov.hash,
           overrideSlot: slot,

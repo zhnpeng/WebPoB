@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerTimelessJewelData, registerTreeData } from '@webpob/data';
+import { createPoe2SplitPersonalityItem } from '@webpob/calc';
 import type { Build, Item, Locale, PassiveTreeData } from '@webpob/core';
 import { useWebPobStore as store } from '../store/useWebPobStore';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
@@ -675,5 +676,176 @@ it.each([
   } finally {
     for (const effect of mounted) effect.cleanup?.();
     vi.useRealTimers();
+  }
+});
+
+it('keeps Finder seed preview lossless on right-click and outside-circle clicks, validates modal owner, and clears Locate tooltip on close', () => {
+  const read = (file: string) => JSON.parse(readFileSync(new URL('../../public/data/' + file, import.meta.url), 'utf8'));
+  const tree = hydrateCompactTree(read('poe2-tree-1_0.json'));
+  registerTreeData(tree);
+  registerTimelessJewelData('poe2', read('poe2-timeless-jewels.json'));
+  const build = createEmptyBuild('poe2');
+  build.classId = 'Witch';
+  build.tree.treeVersion = tree.version;
+  const startId = tree.classStartNodeIds.Witch!;
+  const outsideAllocated = tree.nodes[startId]!.adjacent[0]!;
+  build.tree.allocatedNodeIds = [startId, outsideAllocated];
+  build.tree.socketedJewels = {};
+  store.setState({ build, locale: 'en', calc: createEmptyCalcOutput(build), past: [], future: [], canUndo: false, canRedo: false });
+  vi.stubGlobal('window', { innerWidth: 1440, clearTimeout, setTimeout });
+  const surface = {
+    clientWidth: 1440, clientHeight: 1200,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 1440, height: 1200 }),
+    querySelector: () => null,
+  };
+  const canvasSlots: any[] = [];
+  const render = () => {
+    const root = renderWithHooks(canvasSlots, PassiveTreeCanvas);
+    root.props.ref.current = surface;
+    const canvas = elements(root).find(n => n.type === 'canvas');
+    canvas.props.ref.current = surface;
+    return { root, canvas };
+  };
+  const finderProps = () => elements(render().root).find(el => el.props?.dockedToTree && el.props?.onPreviewChange)?.props;
+  const conqueredModal = () => elements(render().root).find(el => el.props?.context && el.props?.annotations && el.props?.onClose);
+  const eventFor = (id: number, button: number) => ({
+    currentTarget: surface, clientX: surface.clientWidth / 2 + tree.nodes[id]!.x * 0.08,
+    clientY: surface.clientHeight / 2 + tree.nodes[id]!.y * 0.08,
+    pointerType: 'mouse', button, preventDefault: vi.fn(),
+  });
+  try {
+    // Round 3 P2: Unlocked alternate class start hides allocation prompt during preview, and shows it in normal mode
+    const warriorStartId = tree.classStartNodeIds.Warrior!;
+    const splitSocketId = 344;
+    const allocatedWithSocket = new Set(store.getState().build.tree.allocatedNodeIds);
+    for (const step of findShortestPathToNode(tree, allocatedWithSocket, splitSocketId)) allocatedWithSocket.add(step);
+    allocatedWithSocket.add(splitSocketId);
+    const splitJewel = createPoe2SplitPersonalityItem('Warrior', 'split-warrior');
+    const withSplit = {
+      ...store.getState().build,
+      items: { ...store.getState().build.items, [splitJewel.id]: splitJewel },
+      tree: {
+        ...store.getState().build.tree,
+        allocatedNodeIds: [...allocatedWithSocket],
+        socketedJewels: { ...store.getState().build.tree.socketedJewels, [splitSocketId]: splitJewel.id },
+      },
+    };
+    store.setState({ build: withSplit });
+    // Normal mode (before seed preview): unlocked alternate start advertises direct allocation
+    render().canvas.props.onPointerMove(eventFor(warriorStartId, 0));
+    const normalAltStart = byId(render().root, 'alternate-class-start-unlocked');
+    expect(content(normalAltStart)).toContain('allocate passives directly from here');
+
+    // Top-level & bottom HUD quick Timeless Jewel Finder buttons open the docked Finder in 1 click without opening Tools menu
+    expect(byId(render().root, 'tree-quick-timeless-finder-btn')).toBeDefined();
+    expect(byId(render().root, 'mobile-tree-quick-timeless-finder-btn')).toBeDefined();
+    expect(byId(render().root, 'tree-hud-timeless-finder-btn')).toBeDefined();
+    byId(render().root, 'tree-hud-timeless-finder-btn').props.onClick();
+    const fp = finderProps();
+    expect(fp).toBeDefined();
+    fp.onPreviewChange({
+      socketNodeId: 28544,
+      jewelKey: 'heroicTragedy',
+      eligibleNodeIds: [49088, 8483],
+      targetNodeIds: [49088, 8483],
+      matchedNodeIds: [49088],
+      previewSeed: { seed: 500, conqueror: 'Vorana', desecratedOverrideNames: [] },
+    });
+
+    // Seed preview mode: unlocked alternate start keeps its status but omits the allocation instruction
+    finderProps().onLocateNode(warriorStartId, 'node_focus');
+    const previewAltStart = byId(render().root, 'alternate-class-start-unlocked');
+    expect(content(previewAltStart)).toBe('Alternate Class Start Unlocked');
+    expect(content(previewAltStart)).not.toContain('allocate passives directly from here');
+
+    // P1-1: Right-clicking preview-owned notable Armed Force (#49088) must NOT open Conquered Notable modal or mutate build
+    const rightClick = eventFor(49088, 2);
+    const { props: canvas } = render().canvas;
+    canvas.onPointerDown(rightClick);
+    canvas.onPointerUp(rightClick);
+    expect(conqueredModal()).toBeUndefined();
+    expect(store.getState().build.tree.nodeOverrides).toBeUndefined();
+    expect(store.getState().canUndo).toBe(false);
+
+    // P1-1 defense-in-depth: Poe2ConqueredNotableModal refuses writes AND disables Undo/Redo when context.jewel is not equipped
+    const priorOverride = { name: 'Prior Override', stats: ['+10 to Strength'] };
+    store.getState().setPassiveNodeOverride(outsideAllocated, priorOverride);
+    expect(store.getState().canUndo).toBe(true);
+    const virtualJewel = heroic(500, 'Vorana');
+    const virtualContext = {
+      jewel: virtualJewel,
+      socketNodeId: 28544,
+      parsed: { jewelType: 'Heroic Tragedy', conqueror: 'Vorana', seed: 500, radiusLabel: 'Very Large' },
+      radiusPx: 1260,
+      allocated: new Set([28544]),
+      nodesInRadius: [tree.nodes[49088]!],
+      keystones: [],
+      keystone: undefined,
+      notables: [tree.nodes[49088]!],
+      candidates: [{ id: 'kalguur_notable1', en: 'Scorched Earth', zhCn: '炽炎之地', zhTw: '焦土', stats: ['40% increased Fire Damage'] }],
+      desecratedOverrides: [],
+      solved: null,
+    } as any;
+    const guardModal = renderWithHooks([], () => Poe2ConqueredNotableModal({
+      context: virtualContext,
+      annotations: new Map(),
+      initialNodeId: 49088,
+      onClose: vi.fn(),
+    }));
+    byId(guardModal, 'poe2-conquered-option').props.onDoubleClick();
+    expect(store.getState().build.tree.nodeOverrides?.[49088]).toBeUndefined();
+    const undoBtn = elements(guardModal).find(el => el.type === 'button' && content(el) === 'Undo');
+    const redoBtn = elements(guardModal).find(el => el.type === 'button' && content(el) === 'Redo');
+    expect(undoBtn.props.disabled).toBe(true);
+    expect(redoBtn.props.disabled).toBe(true);
+    undoBtn.props.onClick();
+    redoBtn.props.onClick();
+    expect(store.getState().build.tree.nodeOverrides?.[outsideAllocated]).toEqual(priorOverride);
+    expect(store.getState().past).toHaveLength(1);
+    expect(store.getState().future).toHaveLength(0);
+
+    // P1-2 & Round 2 P2: Left-clicking an allocated passive OUTSIDE the circle during seed preview preserves it AND hides edit instructions in tooltip
+    const allocatedBeforeClick = [...store.getState().build.tree.allocatedNodeIds];
+    const outsideClick = eventFor(outsideAllocated, 0);
+    render().canvas.props.onPointerDown(outsideClick);
+    render().canvas.props.onPointerUp(outsideClick);
+    expect(store.getState().build.tree.allocatedNodeIds).toEqual(allocatedBeforeClick);
+    const outsideTooltip = byId(render().root, 'tree-node-tooltip');
+    expect(outsideTooltip).toBeDefined();
+    expect(content(outsideTooltip)).not.toContain('Click to unallocate passive');
+    expect(content(outsideTooltip)).toContain('Seed preview: inspect only');
+
+    // P2-3: Locate displays the node tooltip, and closing the Finder clears it immediately
+    finderProps().onLocateNode(49088, 'node_focus');
+    expect(byId(render().root, 'tree-node-tooltip')).toBeDefined();
+    finderProps().onClose();
+    expect(byId(render().root, 'tree-node-tooltip')).toBeUndefined();
+
+    // Round 4 P2 #7: Opening from the desktop toolbar shortcut saves the trigger and restores focus after closing
+    const toolbarFocusSpy = vi.fn();
+    const syntheticTrigger = { isConnected: true, focus: toolbarFocusSpy };
+    byId(render().root, 'tree-quick-timeless-finder-btn').props.onClick({ currentTarget: syntheticTrigger });
+    render();
+    for (const effect of hooks.effects) {
+      if (effect.run.toString().includes('poe2FinderReturnFocusRef')) effect.run();
+    }
+    finderProps().onClose();
+    const afterClose = render();
+    expect(byId(afterClose.root, 'tree-top-bar').props.className).toContain('hidden xl:flex');
+    for (const effect of hooks.effects) {
+      if (effect.run.toString().includes('poe2FinderReturnFocusRef')) effect.run();
+    }
+    expect(toolbarFocusSpy).toHaveBeenCalledTimes(1);
+
+    // Round 4 P2 #6 & game-switch carryover: PoE 1 desktop shortcut uses generic copy (no PoE 2 Best DPS/EHP promise) and never stays hidden
+    byId(render().root, 'tree-quick-timeless-finder-btn').props.onClick({ currentTarget: syntheticTrigger });
+    render();
+    const poe1Build = createEmptyBuild('poe1');
+    store.setState({ build: poe1Build, locale: 'en' });
+    const poe1Root = render().root;
+    expect(byId(poe1Root, 'tree-top-bar').props.className).toContain('hidden xl:flex');
+    expect(byId(poe1Root, 'tree-quick-timeless-finder-btn').props.title).toBe('Open Timeless Jewel Finder');
+  } finally {
+    registerTimelessJewelData('poe2', null);
   }
 });

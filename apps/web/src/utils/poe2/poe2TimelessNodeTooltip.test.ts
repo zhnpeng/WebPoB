@@ -790,4 +790,36 @@ describe('PoE 2 1_0 conquered passives around 38615', () => {
     expect(baseImpAnns.get(28267)?.stats).not.toContain('+99 to Intelligence');
     expect([...baseImpAnns.values()].some(ann => ann.newNameEn === 'Certain Hand')).toBe(false);
   });
+
+  it('attaches official Timeless game icon keys for replaced keystones, solved notables, desecrated overrides, and small Tribute nodes', () => {
+    const officialTimeless = JSON.parse(
+      fs.readFileSync(path.join(dataDir, 'poe2-timeless-jewels.json'), 'utf8'),
+    );
+    registerTimelessJewelData('poe2', officialTimeless);
+    try {
+      const build = timelessBuild(true);
+      build.items.timeless = {
+        ...build.items.timeless!,
+        explicits: [
+          'Glorifying the defilement of 8326 souls in tribute to Amanamu',
+          'Passives in radius are Conquered by the Abyssals',
+          'One Conquered Notable Passive Skill becomes Spiritkeeper',
+        ],
+      };
+
+      const anns = buildPoe2TimelessNodeAnnotations(build, tree);
+      expect(anns.get(55048)?.iconKey).toBe('AmanamusDefiance');
+      const smallTribute = [...anns.values()].find(a => a.newNameEn === 'Tribute');
+      expect(smallTribute?.iconKey).toBe('AbyssJewelNode');
+      const solvedNotables = [...anns.values()].filter(a => a.resolutionSource === 'solved');
+      expect(solvedNotables.length).toBeGreaterThan(0);
+      for (const ann of solvedNotables) {
+        expect(ann.iconKey).toMatch(/^Abyss(?:Str|Dex|Int)Notable$/);
+      }
+      const overrideAnn = [...anns.values()].find(a => a.resolutionSource === 'desecrated_override');
+      expect(overrideAnn?.iconKey).toBe('AbyssIntNotable');
+    } finally {
+      registerTimelessJewelData('poe2', null);
+    }
+  });
 });

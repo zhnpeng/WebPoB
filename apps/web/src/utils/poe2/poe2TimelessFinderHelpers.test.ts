@@ -26,6 +26,9 @@ import {
   getPoe2ActiveAllocatedNodeSet,
   listPoe2FinderSocketOptions,
   listPoe2TimelessRadiusNotables,
+  parsePoe2TimelessJewelPaste,
+  resolveInitialPoe2FinderMode,
+  summarizePoe2TimelessMatchedEffects,
 } from './poe2TimelessFinderHelpers';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -50,6 +53,49 @@ afterEach(() => {
 });
 
 describe('PoE 2 Timeless Jewel Finder Helpers', () => {
+  it.each(['best_dps', 'best_ehp'] as const)('allows %s without user-selected modifiers', mode => {
+    expect(evaluatePoe2TimelessSearchGuard({
+      mode, jewelKey: 'heroicTragedy', desired: [], minimum: 100, exactSeed: '',
+    })).toEqual({ allowed: true, effectiveMinTotalWeight: -Infinity });
+  });
+
+  it.each([
+    [
+      'Item Class: Jewels\r\nRarity: Unique\r\nUndying Hate\r\nTimeless Jewel\r\n--------\r\nGlorifying the defilement of 712 souls in tribute to Amanamu\r\nOne Conquered Notable Passive Skill becomes Kingslayer (desecrated)',
+      'undyingHate', 'Amanamu', ['Kingslayer'],
+    ],
+    [
+      '稀 有 度: 传奇\n不朽之恨\n永恒珠宝\n--------\n赞颂以阿曼娜姆之名亵渎的 712 个灵魂 范围内的天赋被深渊抑制 渎灵会使物品不稳定。\n一个被抑制的核心天赋变为 弑君者',
+      'undyingHate', 'Amanamu', ['Kingslayer'],
+    ],
+    [
+      '稀有度: 傳奇\n英雄悲劇\n永恆珠寶\n--------\n緬懷712個梅德韋德血脈值得歌頌的事蹟',
+      'heroicTragedy', 'Medved', [],
+    ],
+  ])('parses localized game paste %s', (raw, jewelKey, conqueror, desecratedOverrideNames) => {
+    expect(parsePoe2TimelessJewelPaste(raw, dataset)).toEqual({ jewelKey, seed: 712, conqueror, desecratedOverrideNames });
+  });
+
+  it('parses PoB2 item text and its ordered overrides before finder data loads', () => {
+    const item = createPoe2TimelessJewelItem({
+      jewelKey: 'undyingHate', seed: 30977, conqueror: 'Tecrod', desecratedOverrideNames: ['Spiritkeeper', 'Kingslayer'], dataset,
+    });
+    expect(parsePoe2TimelessJewelPaste(item.rawText!, null)).toEqual({
+      jewelKey: 'undyingHate', seed: 30977, conqueror: 'Tecrod', desecratedOverrideNames: ['Spiritkeeper', 'Kingslayer'],
+    });
+  });
+
+  it.each([
+    '',
+    'Rarity: Unique\nLethal Pride\nTimeless Jewel\nImplicits: 0\nCommanded leadership over 10000 warriors under Kaom\nHistoric',
+    'Rarity: Unique\nHeroic Tragedy\nTimeless Jewel\nRadius: Large\nImplicits: 0\nRemembrancing 712 songworthy deeds by the line of Vorana\nHistoric',
+    'Rarity: Rare\nTest Jewel\nRuby\nImplicits: 0\n+10 to Strength',
+    'Rarity: Unique\nHeroic Tragedy\nTimeless Jewel\nImplicits: 0\nRemembrancing 99 songworthy deeds by the line of Vorana',
+    'Rarity: Unique\nHeroic Tragedy\nTimeless Jewel\nImplicits: 0\nRemembrancing 712 songworthy deeds by the line of Uhtred',
+  ])('rejects invalid PoE 2 Timeless Jewel text %s', raw => {
+    expect(parsePoe2TimelessJewelPaste(raw, dataset)).toBeNull();
+  });
+
   it('discovers reachable sockets with landmarks, point costs, and weapon-set notable counts', () => {
     const build = createEmptyBuild('poe2');
     build.classId = 'Ranger';
@@ -140,6 +186,37 @@ describe('PoE 2 Timeless Jewel Finder Helpers', () => {
       }),
     ).toEqual({ allowed: true, effectiveMinTotalWeight: 0, overriddenMinimum: 3 });
 
+    // Mode-aware guards: effects mode ignores remembered exactSeed; exact mode requires exactSeed
+    expect(resolveInitialPoe2FinderMode(undefined)).toBe('effects');
+    expect(resolveInitialPoe2FinderMode(123)).toBe('exact');
+    expect(
+      evaluatePoe2TimelessSearchGuard({
+        mode: 'effects',
+        jewelKey: 'heroicTragedy',
+        desired: [],
+        minimum: 0,
+        exactSeed: '12345',
+      }),
+    ).toEqual({ allowed: false, reason: 'missing_desired_mods' });
+    expect(
+      evaluatePoe2TimelessSearchGuard({
+        mode: 'exact',
+        jewelKey: 'heroicTragedy',
+        desired: [],
+        minimum: 0,
+        exactSeed: '',
+      }),
+    ).toEqual({ allowed: false, reason: 'missing_exact_seed' });
+    expect(
+      evaluatePoe2TimelessSearchGuard({
+        mode: 'exact',
+        jewelKey: 'heroicTragedy',
+        desired: [],
+        minimum: 5,
+        exactSeed: '1234',
+      }),
+    ).toEqual({ allowed: true, effectiveMinTotalWeight: 0, overriddenMinimum: 5 });
+
     const [ht, uh] = listPoe2TimelessFinderJewels('en', dataset);
     expect(canApplyExactPoe2TimelessSeed(ht, 'Vorana', '100')).toBe(true);
     expect(canApplyExactPoe2TimelessSeed(ht, 'any', '100')).toBe(false);
@@ -151,6 +228,17 @@ describe('PoE 2 Timeless Jewel Finder Helpers', () => {
     expect(filterPoe2TimelessMods(mods, '能量护盾').some(m => m.id === 'kalguur_notable35')).toBe(true);
     expect(filterPoe2TimelessMods(mods, '焦土').some(m => m.id === 'kalguur_notable1')).toBe(true);
     expect(filterPoe2TimelessMods(mods, 'scorched fire').some(m => m.id === 'kalguur_notable1')).toBe(true);
+
+    const summary = summarizePoe2TimelessMatchedEffects(
+      { matchedCounts: { kalguur_notable35: 3, kalguur_notable16: 1, kalguur_notable1: 0 } },
+      mods,
+      ['kalguur_notable35', 'kalguur_notable16'],
+    );
+    expect(summary.map(p => [p.passiveId, p.count, p.requested])).toEqual([
+      ['kalguur_notable35', 3, true],
+      ['kalguur_notable16', 1, true],
+    ]);
+    expect(summary[0]!.statLines.length).toBeGreaterThan(0);
   });
 
   it('equips found PoE 2 Timeless Jewels with path allocation, historic limit enforcement, and in-place ID reuse', () => {

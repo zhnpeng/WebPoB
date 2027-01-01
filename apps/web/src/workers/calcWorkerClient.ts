@@ -21,6 +21,7 @@ import type {
   Poe2TimelessSearchOptions,
   Poe2TimelessLiveMatch,
 } from './calc.worker';
+import type { Poe2TimelessModImpact } from '../utils/poe2/poe2TimelessLiveScoring';
 
 /** A dedicated worker lets cancellation discard all pending asset loads and CPU work. */
 export function searchTimelessJewelsInWorker(
@@ -65,7 +66,7 @@ export function searchTimelessJewelsInWorker(
   });
 }
 
-/** Dedicated cancellable worker search + live Top-5 DPS/EHP impact preview for PoE 2 Timeless Jewels. */
+/** Dedicated cancellable worker search with live DPS/EHP previews. */
 export function searchPoe2TimelessJewelsInWorker(
   build: Build,
   options: Poe2TimelessSearchOptions,
@@ -73,6 +74,35 @@ export function searchPoe2TimelessJewelsInWorker(
   signal?: AbortSignal,
   timeoutMs = 30_000,
 ): Promise<Poe2TimelessLiveMatch[]> {
+  return requestPoe2TimelessWorker(
+    { type: 'SEARCH_POE2_TIMELESS_JEWEL', build, options, locale },
+    msg => msg.type === 'SEARCH_POE2_TIMELESS_JEWEL_RESULT' ? msg.items : undefined,
+    signal,
+    timeoutMs,
+  );
+}
+
+export function scorePoe2TimelessModsInWorker(
+  build: Build,
+  options: Pick<Poe2TimelessSearchOptions, 'jewelKey' | 'socketNodeId'>,
+  locale?: Locale,
+  signal?: AbortSignal,
+  timeoutMs = 30_000,
+): Promise<Record<string, Poe2TimelessModImpact>> {
+  return requestPoe2TimelessWorker(
+    { type: 'SCORE_POE2_TIMELESS_MODS', build, options, locale },
+    msg => msg.type === 'SCORE_POE2_TIMELESS_MODS_RESULT' ? msg.modImpacts : undefined,
+    signal,
+    timeoutMs,
+  );
+}
+
+function requestPoe2TimelessWorker<T>(
+  request: DistributiveOmit<Extract<CalcWorkerRequest, { type: 'SEARCH_POE2_TIMELESS_JEWEL' | 'SCORE_POE2_TIMELESS_MODS' }>, 'requestId'>,
+  selectResult: (msg: AnySuccessResponse) => T | undefined,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+): Promise<T> {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
     if (typeof Worker === 'undefined') {
@@ -98,9 +128,12 @@ export function searchPoe2TimelessJewelsInWorker(
       if (msg.requestId !== requestId) return;
       if (msg.type === 'ERROR') {
         fail(msg.name === 'TimelessTimeoutError' ? new TimelessTimeoutError() : new Error(msg.message));
-      } else if (msg.type === 'SEARCH_POE2_TIMELESS_JEWEL_RESULT') {
+        return;
+      }
+      const result = selectResult(msg);
+      if (result !== undefined) {
         cleanup();
-        resolve(msg.items);
+        resolve(result);
       }
     };
     worker.onerror = event => fail(new Error(event.message || 'Calc worker error'));
@@ -108,13 +141,7 @@ export function searchPoe2TimelessJewelsInWorker(
       if (isDataCdnDisabledBySearch()) {
         worker.postMessage({ type: 'CONFIG_DATA_CDN', requestId: 0, forceDisable: true } satisfies CalcWorkerRequest);
       }
-      worker.postMessage({
-        type: 'SEARCH_POE2_TIMELESS_JEWEL',
-        requestId,
-        build,
-        options,
-        locale,
-      } satisfies CalcWorkerRequest);
+      worker.postMessage({ ...request, requestId } satisfies CalcWorkerRequest);
     } catch (error) {
       fail(error);
     }

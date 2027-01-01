@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { Poe2TimelessTreeHandoff } from '../utils/poe2/poe2TimelessCanvasPreview';
 import { reconcileCharacterImportSkills } from '@webpob/codec';
 import {
   POE2_PLANNER_MAX_META_LENGTH,
@@ -193,6 +194,9 @@ interface WebPobState {
   importFocusNonce: number;
   pendingFocusNodeId: number | null;
   focusPassiveNode: (nodeId: number) => void;
+  pendingPoe2TimelessFinder: Poe2TimelessTreeHandoff | null;
+  openPoe2TimelessFinderOnTree: (handoff: Poe2TimelessTreeHandoff) => void;
+  clearPendingPoe2TimelessFinder: () => void;
   craftHandoff: CraftBenchHandoff | null;
   treePaintMode: TreePaintMode;
   treeFocusMode: boolean;
@@ -1480,6 +1484,9 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     importFocusNonce: 0,
     pendingFocusNodeId: null,
     focusPassiveNode: (nodeId) => set({ activeTab: 'tree', pendingFocusNodeId: nodeId }),
+    pendingPoe2TimelessFinder: null,
+    openPoe2TimelessFinderOnTree: (handoff) => set({ activeTab: 'tree', pendingPoe2TimelessFinder: handoff }),
+    clearPendingPoe2TimelessFinder: () => set({ pendingPoe2TimelessFinder: null }),
     craftHandoff: null,
     treePaintMode: 'shared',
     treeFocusMode: false,
@@ -2212,6 +2219,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       set((state) => ({
         activeTab,
         pendingFocusNodeId: null,
+        ...(activeTab !== 'tree' ? { pendingPoe2TimelessFinder: null } : {}),
         ...(activeTab !== 'tree' && state.treeFocusMode ? { treeFocusMode: false } : {}),
       })),
     openImportTab: () =>

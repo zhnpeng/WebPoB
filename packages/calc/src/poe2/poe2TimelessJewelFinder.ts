@@ -23,7 +23,23 @@ export type Poe2TimelessTradeLeague = 'current' | 'standard';
 export type Poe2TimelessTradeStatus = 'any' | 'securable' | 'online';
 export type Poe2TimelessTradeRealm = 'intl' | 'tencent';
 
+export interface Poe2TimelessTradeBatch {
+  index: number;
+  total: number;
+  seeds: number[];
+  tradeBaseUrl: string;
+  tradeUrl: string;
+  queryJson: string;
+}
+
+export interface Poe2TimelessModRawStatEntry {
+  id: string;
+  nameEn: string;
+  rawStatsEn: string[];
+}
+
 export const POE2_TENCENT_TRADE_URL_MAX_LEN = 4600;
+const TRADE_FILTER_CAP = 180;
 
 /**
  * Verified official PoE 2 Trade2 stat filter IDs (identical on both pathofexile.com/trade2
@@ -113,6 +129,7 @@ export interface Poe2TimelessFinderConqueror {
   keystoneName: string;
   stats: string[];
   tradeStatId: string;
+  icon?: string;
 }
 
 export interface Poe2TimelessFinderJewel {
@@ -146,6 +163,7 @@ export interface Poe2SearchableTimelessMod {
   statLines: string[];
   weight: number;
   searchText: string;
+  icon?: string;
 }
 
 export interface Poe2DesecratedOverrideOption {
@@ -157,6 +175,7 @@ export interface Poe2DesecratedOverrideOption {
   displayName: string;
   statLines: string[];
   searchText: string;
+  icon?: string;
 }
 
 export interface Poe2TimelessDesiredMod {
@@ -194,6 +213,7 @@ export interface Poe2TimelessNotableChange {
   passiveId: string;
   replacementName: string;
   stats: string[];
+  icon?: string;
   source: 'conquered' | 'desecrated_override';
   overrideSlot?: 1 | 2;
   matchedPassiveId?: string;
@@ -208,6 +228,7 @@ export interface Poe2TimelessDesecratedOverrideHit {
   overrideId: string;
   overrideName: string;
   stats: string[];
+  icon?: string;
 }
 
 export interface Poe2TimelessSeedMatch {
@@ -247,6 +268,7 @@ interface LegionPassiveRow {
   dnZhTw?: string;
   dnZhAliases?: string[];
   sd: string[];
+  icon?: string;
 }
 
 interface ConquerorKeystoneRow {
@@ -256,6 +278,7 @@ interface ConquerorKeystoneRow {
   nameZh?: string;
   nameZhTw?: string;
   stats: string[];
+  icon?: string;
 }
 
 interface SocketSeedTable {
@@ -393,6 +416,7 @@ export function listPoe2TimelessFinderJewels(
         keystoneName,
         stats,
         tradeStatId: POE2_TIMELESS_TRADE_STAT_IDS[conquerorId]!,
+        ...(row?.icon ? { icon: row.icon } : {}),
       };
     });
     return {
@@ -409,6 +433,36 @@ export function listPoe2TimelessFinderJewels(
 
 function sqDist(a: PassiveNode, b: PassiveNode): number {
   return (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+}
+
+export function countAllocatedPoe2SocketTribute(
+  tree: PassiveTreeData,
+  socketNodeId: number,
+  allocatedNodeIds: ReadonlySet<number> | readonly number[],
+): number {
+  const socket = tree.nodes[socketNodeId];
+  if (tree.game !== 'poe2' || socket?.kind !== 'jewel' || socket.ascendancyId) return 0;
+
+  const radiusSquared = getJewelRadiusPx('Very Large', 'poe2', tree.version) ** 2;
+  let tribute = 0;
+  for (const id of new Set(allocatedNodeIds)) {
+    const node = tree.nodes[id];
+    if (node?.kind !== 'small' || node.ascendancyId || node.isQuestReward || sqDist(socket, node) > radiusSquared) continue;
+    const isAttributeTravel = /^(?:Attribute|Strength|Dexterity|Intelligence)$/i.test(node.name.en.trim()) ||
+      (node.stats.length === 1 && /^\+5 to (?:Strength|Dexterity|Intelligence|any Attribute)$/i.test(cleanMarkup(node.stats[0]!)));
+    tribute += isAttributeTravel ? 3 : 5;
+  }
+  return tribute;
+}
+
+export function estimatePoe2SocketTribute(
+  tree: PassiveTreeData,
+  socketNodeId: number,
+  allocatedNodeIds: ReadonlySet<number> | readonly number[],
+): number {
+  const socket = tree.nodes[socketNodeId];
+  if (tree.game !== 'poe2' || socket?.kind !== 'jewel' || socket.ascendancyId) return 0;
+  return countAllocatedPoe2SocketTribute(tree, socketNodeId, allocatedNodeIds) || 40;
 }
 
 export function listPoe2TimelessJewelSockets(
@@ -519,9 +573,26 @@ export function listPoe2SearchableTimelessMods(
       statLines,
       weight: entry.weight,
       searchText: toSimplifiedZh(searchParts.join(' ')).toLowerCase(),
+      ...(row.icon ? { icon: row.icon } : {}),
     });
   }
   return mods;
+}
+
+export function listPoe2TimelessModRawStats(
+  jewelKey: Poe2TimelessFinderJewelId,
+  treeVersion = '1_0',
+  dataset?: TimelessJewelDataset | null,
+): Poe2TimelessModRawStatEntry[] {
+  const meta = POE2_JEWEL_META[jewelKey];
+  if (!meta) throw new RangeError(`Unknown PoE 2 Timeless Jewel: ${String(jewelKey)}`);
+  const data = resolveDataset(dataset);
+  const solverData = getPoe2TimelessTreeSolverData(treeVersion, data) ?? getPoe2TimelessTreeSolverData('1_0', data);
+  const legionById = getLegionById(data);
+  return (solverData?.pools[meta.poolKey] ?? []).flatMap(({ id }) => {
+    const row = legionById.get(id);
+    return row ? [{ id, nameEn: row.dn, rawStatsEn: row.sd.map(cleanMarkup) }] : [];
+  });
 }
 
 export function getPopularPoe2TimelessModPresets(
@@ -562,6 +633,7 @@ export function listPoe2DesecratedOverrideOptions(
       displayName,
       statLines,
       searchText,
+      ...(ov.icon ? { icon: ov.icon } : {}),
     };
   });
 }
@@ -1119,7 +1191,8 @@ export function searchPoe2TimelessJewelSeeds(params: Poe2TimelessSeedSearchParam
 
   const locale = params.locale ?? 'en';
   const limit = params.limit ?? 50;
-  if (!Number.isInteger(limit) || limit < 0 || !Number.isFinite(params.minTotalWeight ?? 0)) {
+  const minTotalWeight = params.minTotalWeight ?? -Infinity;
+  if (!Number.isInteger(limit) || limit < 0 || (!Number.isFinite(minTotalWeight) && minTotalWeight !== -Infinity)) {
     throw new RangeError('Invalid limit or minimum score');
   }
   if (limit === 0) return [];
@@ -1215,7 +1288,6 @@ export function searchPoe2TimelessJewelSeeds(params: Poe2TimelessSeedSearchParam
         : (((activeOverrides[1]!.hash + ovAcc1) >>> 0) % (nCandidates - 2)) + 1
       : -1;
 
-  const minTotalWeight = params.minTotalWeight ?? -Infinity;
   const hasDesired = requestedPoolIndices.length > 0;
   const poolCount = pool.length;
   const counts = new Uint16Array(poolCount);
@@ -1460,6 +1532,7 @@ export function searchPoe2TimelessJewelSeeds(params: Poe2TimelessSeedSearchParam
           passiveId: ov.id,
           replacementName: loc.name,
           stats: loc.stats,
+          ...(ov.icon ? { icon: ov.icon } : {}),
           source: 'desecrated_override',
           overrideSlot: slot,
         });
@@ -1487,6 +1560,7 @@ export function searchPoe2TimelessJewelSeeds(params: Poe2TimelessSeedSearchParam
         passiveId: poolEntry.id,
         replacementName: loc.name,
         stats: loc.stats,
+        ...(passiveRow.icon ? { icon: passiveRow.icon } : {}),
         source: 'conquered',
         ...(isDesiredPoolIdx[pIdx] ? { matchedPassiveId: poolEntry.id } : {}),
       });
@@ -1517,6 +1591,7 @@ export function searchPoe2TimelessJewelSeeds(params: Poe2TimelessSeedSearchParam
           overrideId: ov.id,
           overrideName: loc.name,
           stats: loc.stats,
+          ...(ov.icon ? { icon: ov.icon } : {}),
         });
       };
       pushHit(1, row.ovIdx1);
@@ -1595,20 +1670,22 @@ export function buildPoe2TimelessJewelItemText(params: Poe2TimelessJewelItemPara
   ].join('\n');
 }
 
-/**
- * Build an official PoE 2 Trade2 query JSON & direct search URL for either International
- * (`pathofexile.com/trade2/search/poe2`) or Tencent CN (`poe.game.qq.com/trade2/search/poe2`),
- * using verified official `explicit.stat_3418580811|21..28` stat filters with 180-filter cap
- * and Tencent CN 4,600-character URL length safety packing.
- */
-export function buildPoe2TimelessTradeQueryJson(params: {
+interface Poe2TimelessTradeQueryParams {
   jewelKey: Poe2TimelessFinderJewelId;
   seeds: readonly number[];
   conqueror?: string;
   realm?: Poe2TimelessTradeRealm;
   league?: Poe2TimelessTradeLeague;
   status?: Poe2TimelessTradeStatus;
-}): {
+}
+
+/**
+ * Build an official PoE 2 Trade2 query JSON & direct search URL for either International
+ * (`pathofexile.com/trade2/search/poe2`) or Tencent CN (`poe.game.qq.com/trade2/search/poe2`),
+ * using verified official `explicit.stat_3418580811|21..28` stat filters with 180-filter cap
+ * and Tencent CN 4,600-character URL length safety packing.
+ */
+export function buildPoe2TimelessTradeQueryJson(params: Poe2TimelessTradeQueryParams): {
   tradeBaseUrl: string;
   tradeUrl: string;
   queryJson: string;
@@ -1637,7 +1714,7 @@ export function buildPoe2TimelessTradeQueryJson(params: {
 
   const maxSeedsByFilterCap = Math.max(
     1,
-    Math.min(seeds.length, Math.floor(180 / Math.max(1, conquerors.length))),
+    Math.min(seeds.length, Math.floor(TRADE_FILTER_CAP / Math.max(1, conquerors.length))),
   );
 
   const buildForSeedCount = (count: number) => {
@@ -1650,7 +1727,7 @@ export function buildPoe2TimelessTradeQueryJson(params: {
           disabled: false,
         })),
       )
-      .slice(0, 180);
+      .slice(0, TRADE_FILTER_CAP);
     const query = {
       query: {
         status: { option: statusOption },
@@ -1690,4 +1767,29 @@ export function buildPoe2TimelessTradeQueryJson(params: {
     includedSeedCount: built.includedSeedCount,
     truncated: built.includedSeedCount < seeds.length,
   };
+}
+
+export function buildPoe2TimelessTradeBatches(params: Poe2TimelessTradeQueryParams): {
+  batches: Poe2TimelessTradeBatch[];
+  totalSeeds: number;
+} {
+  const seeds = [...new Set(params.seeds)];
+  for (const seed of seeds) validatePoe2Seed(params.jewelKey, seed);
+
+  const batches: Poe2TimelessTradeBatch[] = [];
+  for (let offset = 0; offset < seeds.length;) {
+    const built = buildPoe2TimelessTradeQueryJson({ ...params, seeds: seeds.slice(offset, offset + TRADE_FILTER_CAP) });
+    const end = offset + Math.max(1, built.includedSeedCount);
+    batches.push({
+      index: batches.length,
+      total: 0,
+      seeds: seeds.slice(offset, end),
+      tradeBaseUrl: built.tradeBaseUrl,
+      tradeUrl: built.tradeUrl,
+      queryJson: built.queryJson,
+    });
+    offset = end;
+  }
+  for (const batch of batches) batch.total = batches.length;
+  return { batches, totalSeeds: seeds.length };
 }

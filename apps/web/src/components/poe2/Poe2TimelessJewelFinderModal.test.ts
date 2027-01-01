@@ -8,9 +8,12 @@ import {
   createEmptyBuild, hydrateCompactTree, loadOfficialTimelessJewels, registerTimelessJewelData,
   registerTreeData, TimelessTimeoutError, type CompactTreePayload,
 } from '@webpob/data';
-import { createPoe2TimelessJewelItem, equipPoe2TimelessFinderItem, listPoe2FinderSocketOptions } from '../../utils/poe2/poe2TimelessFinderHelpers';
+import {
+  createPoe2TimelessJewelItem, detectEquippedPoe2TimelessJewel, equipPoe2TimelessFinderItem, listPoe2FinderSocketOptions,
+} from '../../utils/poe2/poe2TimelessFinderHelpers';
+import { loadTreeNodeSprites, type TreeNodeSpriteManifest } from '../../utils/treeNodeSprites';
 import type { Poe2TimelessLiveMatch } from '../../workers/calc.worker';
-import { searchPoe2TimelessJewelsInWorker } from '../../workers/calcWorkerClient';
+import { scorePoe2TimelessModsInWorker, searchPoe2TimelessJewelsInWorker } from '../../workers/calcWorkerClient';
 import { Poe2TimelessJewelFinderModal, type Poe2TimelessJewelFinderModalProps } from './Poe2TimelessJewelFinderModal';
 
 // Exercise the modal's actual React elements and handlers in Vitest's Node environment.
@@ -32,10 +35,19 @@ vi.mock('react', async original => {
   return {
     ...await original<typeof import('react')>(),
     useId: () => `test-id-${hooks.cursor++}`,
-    useState<T>(initial: T) {
+    useState<T>(initial: T | (() => T)) {
       const index = hooks.cursor++;
-      if (!(index in hooks.slots)) hooks.slots[index] = initial;
-      return [hooks.slots[index], (update: T) => { hooks.slots[index] = update; }];
+      if (!(index in hooks.slots)) {
+        hooks.slots[index] = typeof initial === 'function' ? (initial as () => T)() : initial;
+      }
+      return [
+        hooks.slots[index],
+        (update: T | ((prev: T) => T)) => {
+          hooks.slots[index] = typeof update === 'function'
+            ? (update as (prev: T) => T)(hooks.slots[index] as T)
+            : update;
+        },
+      ];
     },
     useMemo: memo,
     useRef: (current: unknown) => memo(() => ({ current }), []),
@@ -56,13 +68,23 @@ vi.mock('@webpob/data', async original => ({
   ...await original<typeof import('@webpob/data')>(),
   loadOfficialTimelessJewels: vi.fn(),
 }));
-vi.mock('../../workers/calcWorkerClient', () => ({ searchPoe2TimelessJewelsInWorker: vi.fn() }));
+vi.mock('../../workers/calcWorkerClient', () => ({
+  searchPoe2TimelessJewelsInWorker: vi.fn(),
+  scorePoe2TimelessModsInWorker: vi.fn(),
+}));
+vi.mock('../../utils/treeNodeSprites', async original => ({
+  ...await original<typeof import('../../utils/treeNodeSprites')>(),
+  getLoadedTreeNodeSprites: () => spriteManifest,
+  loadTreeNodeSprites: vi.fn(async () => spriteManifest),
+}));
 vi.mock('../../store/useWebPobStore', () => ({
   useWebPobStore: () => ({ build, locale, transformBuild }),
 }));
 
 const loadMetadata = vi.mocked(loadOfficialTimelessJewels);
+const loadSprites = vi.mocked(loadTreeNodeSprites);
 const searchWorker = vi.mocked(searchPoe2TimelessJewelsInWorker);
+const scoreModsWorker = vi.mocked(scorePoe2TimelessModsInWorker);
 const transformBuild = vi.fn((update: (value: Build) => Build) => { build = update(build); });
 const writeText = vi.fn<(value: string) => Promise<void>>();
 const onClose = vi.fn();
@@ -71,6 +93,7 @@ let build: Build;
 let locale: Locale;
 let tree: PassiveTreeData;
 let dataset: TimelessJewelDataset;
+let spriteManifest: TreeNodeSpriteManifest;
 let allocatedNotableId: number;
 let props: Poe2TimelessJewelFinderModalProps;
 
@@ -155,6 +178,7 @@ beforeAll(() => {
   registerTreeData(tree);
   registerTreeData(hydrateCompactTree(fixture<CompactTreePayload>('poe2-tree-0_5.json')));
   dataset = fixture<TimelessJewelDataset>('poe2-timeless-jewels.json');
+  spriteManifest = fixture<TreeNodeSpriteManifest>('sprites/poe2-tree-sprites.json');
   allocatedNotableId = dataset.poe2SolverByTree!['1_0']!.sockets[String(socketNodeId)]!.candidates[0]!;
 });
 
@@ -170,6 +194,8 @@ beforeEach(() => {
   build.tree.allocatedNodeIds = [tree.classStartNodeIds[build.classId]!, allocatedNotableId];
   registerTimelessJewelData('poe2', dataset);
   loadMetadata.mockResolvedValue(dataset);
+  loadSprites.mockResolvedValue(spriteManifest);
+  scoreModsWorker.mockResolvedValue({});
   writeText.mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { clipboard: { writeText } });
   vi.stubGlobal('document', { activeElement: null, addEventListener: vi.fn(), removeEventListener: vi.fn() });
@@ -251,21 +277,88 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     expect(render().field('search-btn').props.disabled).toBe(true);
   });
 
-  it('hydrates an equipped Undying Hate unless the caller specifies an initial jewel', async () => {
+  it('shows localized modifier stat lines and official game icons in Obsidian Black-Gold theme on presets, selected rows, and all-effects browser', async () => {
+    locale = 'zh-CN';
+    props.initialConqueror = 'Vorana';
+    const view = await mounted();
+    const modalHtml = view.html();
+    // Uses Scheme A Obsidian & Champagne Gold tokens with zero leftover violet classes
+    expect(modalHtml).toContain('bg-[var(--plate)]');
+    expect(modalHtml).toContain('pob-panel');
+    expect(modalHtml).toContain('pob-primary');
+    expect(modalHtml).not.toContain('violet-');
+    // Conqueror keystone preview renders its official Kalguur keystone game icon
+    expect(renderToStaticMarkup(view.field('keystone-preview'))).toContain('poe2-timeless-icons.jpg');
+
+    // Preset card visibly shows both the official game icon and localized stat effects right on the button
+    const presetHtml = renderToStaticMarkup(view.field('preset-kalguur_notable35'));
+    expect(presetHtml).toContain('自然精力');
+    expect(presetHtml).toContain('能量护盾');
+    expect(presetHtml).toContain('poe2-timeless-icons.jpg');
+
+    // Selecting the preset shows both official icon and full localized stat effects on the selected row too
+    await view.click('preset-kalguur_notable35');
+    const selectedView = render();
+    const selectedRowHtml = renderToStaticMarkup(selectedView.field('selected-mod-kalguur_notable35'));
+    expect(selectedRowHtml).toContain('自然精力');
+    expect(selectedRowHtml).toContain('能量护盾');
+    expect(selectedRowHtml).toContain('poe2-timeless-icons.jpg');
+
+    // Browse-all toggle shows all 37 Kalguur effects and lets the user pick another without closing
+    await selectedView.click('browse-all-mods-btn');
+    const browsing = render();
+    expect(browsing.byId('mod-option-kalguur_notable1')).toBeDefined();
+    await browsing.click('mod-option-kalguur_notable1');
+    const afterPick = render();
+    expect(afterPick.byId('selected-mod-kalguur_notable1')).toBeDefined();
+    expect(afterPick.byId('mod-option-kalguur_notable1')).toBeDefined();
+
+    // Advanced weights panel stays tucked away until expanded, then reveals weight/minCount/minScore
+    expect(afterPick.byId('min-score')).toBeUndefined();
+    await afterPick.click('advanced-toggle');
+    const advanced = render();
+    expect(advanced.byId('min-score')).toBeDefined();
+    expect(advanced.byId('weight-kalguur_notable35')).toBeDefined();
+    expect(advanced.byId('mincount-kalguur_notable35')).toBeDefined();
+    const advancedHtml = advanced.html();
+    expect(advancedHtml).toContain('最低总分（默认 0；要求总分 ≥ 该值）');
+    expect(advancedHtml).not.toContain('不限制最低分');
+  });
+
+  it('hydrates an equipped Undying Hate in effects mode without hijacking full-seed search, and opens exact mode on demand or explicit seed', async () => {
     const item = createPoe2TimelessJewelItem({
       jewelKey: 'undyingHate', seed: 12345, conqueror: 'Kurgal', desecratedOverrideNames: ['Spiritkeeper', 'Kingslayer'],
     });
     build = equipPoe2TimelessFinderItem(build, socketNodeId, item);
     const hydrated = await mounted();
+    expect(hydrated.field('mode-effects').props['aria-pressed']).toBe(true);
     expect(hydrated.field('jewel-select').props.value).toBe('undyingHate');
     expect(hydrated.field('conqueror-select').props.value).toBe('Kurgal');
-    expect(hydrated.field('exact-seed').props.value).toBe('12345');
     const overrides = listPoe2DesecratedOverrideOptions('en', tree.version);
     expect(hydrated.field('override-0').props.value).toBe(overrides.find(option => option.nameEn === 'Spiritkeeper')?.id);
     expect(hydrated.field('override-1').props.value).toBe(overrides.find(option => option.nameEn === 'Kingslayer')?.id);
 
+    // Searching in effects mode scans ALL seeds (exactSeed: undefined) instead of silently locking to #12345
+    searchWorker.mockResolvedValueOnce([match(9999)]);
+    await hydrated.click('preset-abyss_notable_7');
+    await render().click('search-btn');
+    expect(searchWorker.mock.calls[0]?.[1]).toMatchObject({
+      jewelKey: 'undyingHate',
+      conqueror: 'Kurgal',
+      exactSeed: undefined,
+    });
+
+    // Clicking "Inspect Equipped Seed" switches to exact mode with #12345 pre-filled
+    await render().click('inspect-equipped-btn');
+    const exactHydrated = render();
+    expect(exactHydrated.field('mode-exact').props['aria-pressed']).toBe(true);
+    expect(exactHydrated.field('exact-seed').props.value).toBe('12345');
+
+    // Explicit initialExactSeed (e.g. Workshop handoff) opens directly in exact mode
+    hooks.slots = [];
     props = { ...props, initialJewelKey: 'heroicTragedy', initialConqueror: 'Olroth', initialExactSeed: 4321 };
-    const explicit = render();
+    const explicit = await mounted();
+    expect(explicit.field('mode-exact').props['aria-pressed']).toBe(true);
     expect(explicit.field('jewel-select').props.value).toBe('heroicTragedy');
     expect(explicit.field('exact-seed').props.value).toBe('4321');
     expect(explicit.byId('override-trade-note')).toBeUndefined();
@@ -273,10 +366,15 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     expect(readSocketedJewel()).toMatchObject({ seed: 4321, conqueror: 'Olroth' });
   });
 
-  it('runs the search with chosen notables and a weighted preset and equips the result', async () => {
-    searchWorker.mockResolvedValue([match(1234)]);
+  it('runs the search with chosen notables and a weighted preset, renders matched summary pills, and equips the result', async () => {
+    const heroMatch: Poe2TimelessLiveMatch = {
+      ...match(1234),
+      matchedCounts: { kalguur_notable35: 3 },
+      totalMatchedNotables: 3,
+    };
+    searchWorker.mockResolvedValue([heroMatch]);
     const view = await mounted();
-    expect(view.html()).toContain('Add a target modifier or enter an exact seed');
+    expect(view.html()).toContain('Pick at least one desired notable effect below');
     await view.click('search-btn');
     expect(searchWorker).not.toHaveBeenCalled();
     await view.click('scope-all');
@@ -295,6 +393,8 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     }, 'en', expect.any(AbortSignal), 30_000);
     const result = render();
     expect(result.byId('result-1234')).toBeDefined();
+    expect(renderToStaticMarkup(result.field('matched-summary-1234'))).toContain('Natural Energies');
+    expect(renderToStaticMarkup(result.field('matched-summary-1234'))).toContain('×3');
     const html = result.html();
     for (const fragment of ['DPS +12.5%', 'EHP -3%', 'Life +40', 'Str +3', 'Dex -2', 'Int +4', 'View Notable Changes']) {
       expect(html).toContain(fragment);
@@ -311,7 +411,10 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     locale = 'zh-CN';
     props.initialJewelKey = 'undyingHate';
     props.initialDesecratedOverrides = ['Spiritkeeper'];
-    searchWorker.mockResolvedValue(Array.from({ length: 11 }, (_, i) => match(12340 + i)));
+    searchWorker.mockResolvedValue(Array.from({ length: 11 }, (_, i) => {
+      const row = match(12340 + i);
+      return i < 5 ? row : { ...row, impact: undefined };
+    }));
     const view = await mounted();
     view.change('override-require-target', true);
     await render().click('search-btn');
@@ -370,10 +473,11 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     expect(readSocketedJewel()).toMatchObject({ seed: 4321, conqueror: 'Medved' });
   });
 
-  it('rejects invalid seeds and handles timeout, retry, cancellation, and unmount', async () => {
+  it('rejects invalid seeds in exact mode and handles timeout, retry, cancellation, and unmount', async () => {
     props.initialConqueror = 'Vorana';
     const view = await mounted();
-    view.change('exact-seed', '8001');
+    await view.click('mode-exact');
+    render().change('exact-seed', '8001');
     expect(render().field('apply-seed-btn').props.disabled).toBe(true);
     expect(render().html()).toContain('Enter a whole-number seed');
     render().change('exact-seed', '100');
@@ -400,7 +504,7 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     expect(unmountedSignal?.aborted).toBe(true);
   });
 
-  it('closes the modifier dropdown on Escape before closing the dialog', async () => {
+  it('closes the modifier dropdown on Escape before closing the dialog, and closes immediately in exact mode after Browse All was open', async () => {
     const view = await mounted();
     view.change('mod-search', 'natural energies');
     expect(render().byId('mod-option-kalguur_notable35')).toBeDefined();
@@ -415,5 +519,523 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     expect(onClose).not.toHaveBeenCalled();
     escape();
     expect(onClose).toHaveBeenCalledOnce();
+
+    // Opening Browse All Effects and switching to exact mode must not swallow the first Escape press
+    onClose.mockClear();
+    render().change('mod-search', '');
+    await render().click('browse-all-mods-btn');
+    expect(render().byId('mod-option-kalguur_notable1')).toBeDefined();
+    await render().click('mode-exact');
+    expect(render().field('mode-exact').props['aria-pressed']).toBe(true);
+    escape();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('preserves desecrated overrides, resets cross-socket targets, and clears incompatible effects on Inspect Equipped Seed', async () => {
+    locale = 'zh-CN';
+    const otherSocketId = 31683;
+    const otherSocketNotable = dataset.poe2SolverByTree!['1_0']!.sockets[String(otherSocketId)]!.candidates[0]!;
+    const item = createPoe2TimelessJewelItem({
+      jewelKey: 'undyingHate', seed: 12345, conqueror: 'Kurgal', desecratedOverrideNames: ['Spiritkeeper', 'Kingslayer'],
+    });
+    build = equipPoe2TimelessFinderItem(build, socketNodeId, item);
+    const overrides = listPoe2DesecratedOverrideOptions('zh-CN', tree.version);
+    const spiritkeeperId = overrides.find(option => option.nameEn === 'Spiritkeeper')!.id;
+    const kingslayerId = overrides.find(option => option.nameEn === 'Kingslayer')!.id;
+
+    // Switch jewel to Heroic Tragedy, pick a Kalguur effect, switch to another socket and pick a foreign notable
+    const view = await mounted();
+    view.change('jewel-select', 'heroicTragedy');
+    await render().click('preset-kalguur_notable35');
+    expect(render().byId('selected-mod-kalguur_notable35')).toBeDefined();
+    render().change('socket-select', String(otherSocketId));
+    await render().click('node-filter-toggle');
+    await render().click('scope-all');
+    const foreignNotables = dataset.poe2SolverByTree!['1_0']!.sockets[String(otherSocketId)]!.candidates;
+    for (const id of foreignNotables) {
+      if (id !== otherSocketNotable) render().change(`node-checkbox-${id}`, false);
+    }
+
+    // Click Inspect Equipped Seed -> must restore Undying Hate, Kurgal, #344, #12345, AND both overrides
+    await render().click('inspect-equipped-btn');
+    const inspected = render();
+    expect(inspected.field('mode-exact').props['aria-pressed']).toBe(true);
+    expect(inspected.field('jewel-select').props.value).toBe('undyingHate');
+    expect(inspected.field('conqueror-select').props.value).toBe('Kurgal');
+    expect(inspected.field('socket-select').props.value).toBe(socketNodeId);
+    expect(inspected.field('exact-seed').props.value).toBe('12345');
+    expect(inspected.field('override-0').props.value).toBe(spiritkeeperId);
+    expect(inspected.field('override-1').props.value).toBe(kingslayerId);
+
+    // Search request uses socket #344 with reset scope (no stale #31683 node IDs) and both overrides
+    searchWorker.mockResolvedValueOnce([match(12345)]);
+    await inspected.click('search-btn');
+    expect(searchWorker).toHaveBeenCalledWith(build, expect.objectContaining({
+      jewelKey: 'undyingHate',
+      conqueror: 'Kurgal',
+      socketNodeId,
+      exactSeed: 12345,
+      selectedNodeIds: undefined,
+      desecratedOverrideNames: [spiritkeeperId, kingslayerId],
+    }), 'zh-CN', expect.any(AbortSignal), 30_000);
+
+    // Applying exact seed preserves both Spiritkeeper and Kingslayer on the equipped jewel
+    await render().click('apply-seed-btn');
+    const reEquippedId = build.tree.socketedJewels?.[socketNodeId]!;
+    const reEquippedRaw = build.items[reEquippedId]!.rawText ?? '';
+    expect(reEquippedRaw).toContain('Spiritkeeper');
+    expect(reEquippedRaw).toContain('Kingslayer');
+    expect(readSocketedJewel()).toMatchObject({
+      seed: 12345,
+      conqueror: 'Kurgal',
+    });
+    expect(detectEquippedPoe2TimelessJewel(build, listPoe2FinderSocketOptions(build, tree, locale), socketNodeId)).toMatchObject({
+      seed: 12345,
+      conqueror: 'Kurgal',
+      desecratedOverrideNames: ['Spiritkeeper', 'Kingslayer'],
+    });
+
+    // Returning to effects mode must not show stale incompatible Heroic Tragedy raw keys
+    await render().click('mode-effects');
+    const effectsView = render();
+    expect(effectsView.byId('selected-mod-kalguur_notable35')).toBeUndefined();
+    expect(effectsView.html()).not.toContain('kalguur_notable35');
+  });
+
+  it('supports Best DPS / Best EHP auto-ranking, scatter map view, inline steppers, jewel paste, and paginated Picked Trade2 batches', async () => {
+    locale = 'zh-CN';
+    scoreModsWorker.mockResolvedValue({
+      kalguur_notable35: { dpsDeltaPct: 0, ehpDeltaPct: 3.4, dpsDelta: 0, ehpDelta: 1200, lifeDelta: 0 },
+      kalguur_notable16: { dpsDeltaPct: 4.8, ehpDeltaPct: 0.2, dpsDelta: 18000, ehpDelta: 80, lifeDelta: 0 },
+    });
+    const view = await mounted();
+    await Promise.resolve();
+    const scoredView = render();
+
+    // Per-notable real DPS/EHP deltas appear on preset cards
+    const atkPresetHtml = renderToStaticMarkup(scoredView.field('preset-kalguur_notable16'));
+    expect(atkPresetHtml).toContain('+4.8%');
+    expect(atkPresetHtml).toContain('秒伤');
+
+    // Inline −/+ stepper on preset card updates minCount and removes when stepped below 0
+    await scoredView.click('preset-kalguur_notable35');
+    await render().click('stepper-inc-kalguur_notable35');
+    await render().click('stepper-inc-kalguur_notable35');
+    expect(render().html()).toContain('至少 2 个');
+    await render().click('stepper-dec-kalguur_notable35');
+    expect(render().html()).toContain('至少 1 个');
+
+    // Switching to Best DPS shows top-scored notables and invokes worker with rankBy: 'dps'
+    await render().click('mode-best-dps');
+    const dpsMode = render();
+    expect(dpsMode.field('mode-best-dps').props['aria-pressed']).toBe(true);
+    expect(dpsMode.byId('top-scored-mods')).toBeDefined();
+    searchWorker.mockResolvedValueOnce([
+      { ...match(5112), impact: { dpsDeltaPct: 18.4, ehpDeltaPct: 1.2, dpsDelta: 65000, ehpDelta: 500, lifeDelta: 0, strDexIntDelta: { str: 0, dex: 0, int: 0 } } },
+      { ...match(5497), impact: { dpsDeltaPct: 11.2, ehpDeltaPct: 9.8, dpsDelta: 38000, ehpDelta: 4200, lifeDelta: 60, strDexIntDelta: { str: 0, dex: 0, int: 0 } } },
+    ]);
+    await dpsMode.click('search-btn');
+    expect(searchWorker).toHaveBeenLastCalledWith(build, expect.objectContaining({
+      jewelKey: 'heroicTragedy',
+      rankBy: 'dps',
+      desiredMods: [],
+    }), 'zh-CN', expect.any(AbortSignal), 30_000);
+
+    // Best DPS results default to scatter Map view and allow switching to List + Picking seeds for Trade2
+    const mapResult = render();
+    expect(mapResult.field('view-map').props['aria-pressed']).toBe(true);
+    expect(mapResult.html()).toContain('poe2-timeless-scatter-chart');
+    await mapResult.click('view-list');
+    const listResult = render();
+    await listResult.click('pick-5497');
+    await render().click('trade-scope-picked');
+    const pickedBatch = queryFrom(render().field('trade-batch-btn'));
+    expect(pickedBatch.query.stats[0].filters.every((f: { value: { min: number; max: number } }) => f.value.min === 5497 && f.value.max === 5497)).toBe(true);
+
+    // Paginated Trade2 batches step through all seeds when Tencent URL limit splits batches
+    searchWorker.mockResolvedValueOnce(Array.from({ length: 12 }, (_, i) => match(100 + i)));
+    await render().click('mode-best-ehp');
+    await render().click('search-btn');
+    await render().click('trade-scope-results');
+    const page1 = render();
+    if (page1.byId('trade-batch-next')) {
+      const firstHref = String(page1.field('trade-batch-btn').props.href);
+      await page1.click('trade-batch-next');
+      const secondHref = String(render().field('trade-batch-btn').props.href);
+      expect(secondHref).not.toBe(firstHref);
+      expect(secondHref.length).toBeLessThanOrEqual(4600);
+    }
+
+    // Paste Jewel parses in-game Undying Hate text with desecrated override and switches to exact mode
+    await render().click('paste-toggle');
+    render().change('paste-input', [
+      'Rarity: Unique',
+      'Undying Hate',
+      'Timeless Jewel',
+      'Radius: Very Large',
+      'Glorifying the defilement of 12345 souls in tribute to Kurgal',
+      'Passives in radius are Conquered by the Abyssals',
+      'One Conquered Notable Passive Skill becomes Spiritkeeper',
+    ].join('\n'));
+    await render().click('paste-apply');
+    const pasted = render();
+    expect(pasted.field('mode-exact').props['aria-pressed']).toBe(true);
+    expect(pasted.field('jewel-select').props.value).toBe('undyingHate');
+    expect(pasted.field('conqueror-select').props.value).toBe('Kurgal');
+    expect(pasted.field('exact-seed').props.value).toBe('12345');
+    const spiritId = listPoe2DesecratedOverrideOptions('zh-CN', tree.version).find(o => o.nameEn === 'Spiritkeeper')?.id;
+    expect(pasted.field('override-0').props.value).toBe(spiritId);
+  });
+
+  it('aborts in-flight searches on jewel switch, aligns simulated conqueror with Trade2/Equip, and restores focus on Escape from Paste', async () => {
+    locale = 'en';
+    const view = await mounted();
+
+    // P1-1: Start an Undying Hate exact seed 12345 search, then switch to Heroic Tragedy before it resolves.
+    view.change('jewel-select', 'undyingHate');
+    await render().click('mode-exact');
+    render().change('exact-seed', '12345');
+    let resolveStale!: (rows: Poe2TimelessLiveMatch[]) => void;
+    searchWorker.mockReturnValueOnce(new Promise(resolve => { resolveStale = resolve; }));
+    const pendingSearch = render().click('search-btn');
+    const staleSignal = searchWorker.mock.calls[0]?.[3];
+    expect(staleSignal?.aborted).toBe(false);
+
+    render().change('jewel-select', 'heroicTragedy');
+    expect(staleSignal?.aborted).toBe(true);
+    resolveStale([match(12345)]);
+    await pendingSearch;
+    expect(() => render()).not.toThrow();
+    expect(render().byId('result-12345')).toBeUndefined();
+
+    // P1-3: When Any Conqueror search returns a resolved simulatedConqueror (Medved), Trade2 & Equip use Medved only.
+    render().change('exact-seed', '100');
+    searchWorker.mockResolvedValueOnce([{ ...match(100), simulatedConqueror: 'Medved' }]);
+    await render().click('search-btn');
+    const resolved = render();
+    expect(renderToStaticMarkup(resolved.field('sim-conqueror-100'))).toContain('Medved');
+    const single = queryFrom(resolved.field('trade-single-100'));
+    expect(single.query.stats[0].filters).toEqual([
+      { id: 'explicit.stat_3418580811|22', value: { min: 100, max: 100 }, disabled: false },
+    ]);
+    const batch = queryFrom(resolved.field('trade-batch-btn'));
+    expect(batch.query.stats[0].filters).toEqual([
+      { id: 'explicit.stat_3418580811|22', value: { min: 100, max: 100 }, disabled: false },
+    ]);
+    await resolved.click('equip-100');
+    expect(readSocketedJewel()).toMatchObject({ seed: 100, conqueror: 'Medved' });
+
+    // P2-3: Closing Paste panel via Escape restores focus to the paste toggle inside the dialog.
+    await render().click('paste-toggle');
+    const pasteToggle = render().field('paste-toggle');
+    const focusSpy = vi.fn();
+    (pasteToggle.props.ref as { current: { focus: () => void } | null }).current = { focus: focusSpy };
+    const dialog = elements(render().node).find(element => element.props.role === 'dialog')!;
+    (dialog.props.onKeyDown as (event: { key: string; stopPropagation: () => void }) => void)(
+      { key: 'Escape', stopPropagation: vi.fn() },
+    );
+    expect(render().byId('paste-panel')).toBeUndefined();
+    expect(focusSpy).toHaveBeenCalledOnce();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('supports Tree-docked non-blocking layout, live Canvas preview sync, click-to-locate, Canvas node toggling, and ItemsTab handoff', async () => {
+    locale = 'zh-CN';
+    const onPreviewChange = vi.fn();
+    const onLocateNode = vi.fn();
+    let registeredCanvasToggle: ((nodeId: number) => void) | null = null;
+    const onRegisterCanvasNodeToggle = vi.fn((fn: ((nodeId: number) => void) | null) => {
+      registeredCanvasToggle = fn;
+    });
+
+    props = {
+      socketNodeId,
+      dockedToTree: true,
+      initialFocusNodeId: allocatedNotableId,
+      onPreviewChange,
+      onLocateNode,
+      onRegisterCanvasNodeToggle,
+      onClose,
+    };
+
+    const view = await mounted();
+    const html = view.html();
+    // Desktop docked shell uses non-blocking outer overlay + responsive left panel and zero retired minimap markup
+    expect(html).toContain('lg:pointer-events-none');
+    expect(html).toContain('lg:w-[min(440px,calc(100%-280px))] xl:w-[min(500px,calc(100%-360px))]');
+    expect(html).not.toContain('poe2-timeless-minimap');
+    expect(html).not.toContain('violet-');
+
+    // Initial mount honors initialFocusNodeId with node_focus and publishes selection-mode preview
+    expect(onLocateNode).toHaveBeenCalledWith(allocatedNotableId, 'node_focus');
+    expect(onPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      socketNodeId,
+      jewelKey: 'heroicTragedy',
+      targetNodeIds: [allocatedNotableId],
+      previewSeed: null,
+    }));
+    // Parent re-renders with identical inputs must NOT re-emit onPreviewChange (prevents infinite render loops)
+    const previewCallsBeforeRerender = onPreviewChange.mock.calls.length;
+    render();
+    expect(onPreviewChange).toHaveBeenCalledTimes(previewCallsBeforeRerender);
+
+    // Canvas node toggle callback adds/removes target notables without mutating the build
+    expect(registeredCanvasToggle).toBeTypeOf('function');
+    const secondNotable = dataset.poe2SolverByTree!['1_0']!.sockets[String(socketNodeId)]!.candidates[1]!;
+    registeredCanvasToggle!(secondNotable);
+    render();
+    expect(onPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      targetNodeIds: [allocatedNotableId, secondNotable],
+    }));
+
+    // Switching socket triggers socket_radius framing
+    const otherSocketId = 31683;
+    render().change('socket-select', String(otherSocketId));
+    render();
+    expect(onLocateNode).toHaveBeenLastCalledWith(otherSocketId, 'socket_radius');
+    render().change('socket-select', String(socketNodeId));
+    render();
+
+    // Searching publishes lossless previewSeed & matchedNodeIds, and Active Preview Bar steps/locates/equips
+    searchWorker.mockResolvedValueOnce([
+      { ...match(5112), simulatedConqueror: 'Vorana' },
+      { ...match(5497), simulatedConqueror: 'Medved' },
+    ]);
+    await render().click('mode-best-dps');
+    await render().click('search-btn');
+    const withResults = render();
+    expect(withResults.byId('active-preview-bar')).toBeDefined();
+    expect(onPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      socketNodeId,
+      previewSeed: { seed: 5112, conqueror: 'Vorana', desecratedOverrideNames: [] },
+      matchedNodeIds: [allocatedNotableId],
+    }));
+
+    // Stepping to next candidate updates live preview seed & simulated conqueror
+    await withResults.click('preview-next');
+    const secondActive = render();
+    expect(onPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      previewSeed: { seed: 5497, conqueror: 'Medved', desecratedOverrideNames: [] },
+    }));
+
+    // Clicking Locate chip in Active Preview Bar flies Canvas to that node
+    await secondActive.click(`preview-locate-${allocatedNotableId}`);
+    expect(onLocateNode).toHaveBeenLastCalledWith(allocatedNotableId, 'node_focus');
+
+    // Clicking Locate Socket centers the Very Large radius
+    await render().click('locate-socket-btn');
+    expect(onLocateNode).toHaveBeenLastCalledWith(socketNodeId, 'socket_radius');
+
+    // Unmounting clears preview and canvas toggle callback
+    cleanup();
+    expect(onPreviewChange).toHaveBeenLastCalledWith(null);
+    expect(onRegisterCanvasNodeToggle).toHaveBeenLastCalledWith(null);
+
+    // Non-docked ItemsTab mode renders "Dock on Tree" button and hands off current jewel/seed/focusNodeId
+    hooks.slots = [];
+    const onDockOnTree = vi.fn();
+    props = {
+      socketNodeId,
+      initialJewelKey: 'undyingHate',
+      initialConqueror: 'Kurgal',
+      initialExactSeed: 12345,
+      initialDesecratedOverrides: ['Spiritkeeper'],
+      onDockOnTree,
+      onClose,
+    };
+    const modalView = await mounted();
+    expect(modalView.byId('dock-on-tree-btn')).toBeDefined();
+    await modalView.click('dock-on-tree-btn');
+    expect(onDockOnTree).toHaveBeenCalledWith(expect.objectContaining({
+      socketNodeId,
+      initialJewelKey: 'undyingHate',
+      initialConqueror: 'Kurgal',
+      initialExactSeed: 12345,
+    }));
+  });
+
+  it('transfers and restores active seed results on Items->Tree Locate, rejects ineligible Sinister Jewel Socket toggles, and disables aria-modal/Tab trap in desktop dock', async () => {
+    locale = 'en';
+    const onDockOnTree = vi.fn();
+    props = {
+      socketNodeId: 28544,
+      initialJewelKey: 'heroicTragedy',
+      initialConqueror: 'Vorana',
+      initialExactSeed: 500,
+      onDockOnTree,
+      onClose,
+    };
+    const itemsView = await mounted();
+    const seed500Match: Poe2TimelessLiveMatch = {
+      ...match(500),
+      notableChanges: [{
+        nodeId: 8483, nodeName: 'Ruin', replacementName: "Triskelion's Light", allocated: false,
+        passiveId: 'kalguur_notable12', source: 'conquered', stats: ['Empowered Attacks deal 50% increased Damage'],
+      }],
+    };
+    searchWorker.mockResolvedValueOnce([seed500Match]);
+    await itemsView.click('scope-all');
+    await render().click('search-btn');
+    const itemsWithResult = render();
+    expect(itemsWithResult.byId('active-preview-bar')).toBeDefined();
+
+    // P2-1: Clicking Locate on Triskelion's Light from Items modal hands off active result + focusNodeId
+    await itemsWithResult.click('preview-locate-8483');
+    expect(onDockOnTree).toHaveBeenCalledWith(expect.objectContaining({
+      socketNodeId: 28544,
+      initialMode: 'exact',
+      initialScope: 'all_in_radius',
+      initialExactSeed: 500,
+      initialActiveSeed: 500,
+      initialLastSearchMode: 'exact',
+      initialResults: [seed500Match],
+      focusNodeId: 8483,
+    }));
+
+    // Hydrating the Tree-docked Finder from that handoff immediately restores the active preview bar, seed #500 preview, and node focus
+    const handoff = onDockOnTree.mock.calls[0]![0];
+    hooks.slots = [];
+    const onPreviewChange = vi.fn();
+    const onLocateNode = vi.fn();
+    let canvasToggle: ((nodeId: number) => void) | null = null;
+    vi.stubGlobal('window', { innerWidth: 1440, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    props = {
+      socketNodeId: handoff.socketNodeId,
+      initialMode: handoff.initialMode,
+      initialJewelKey: handoff.initialJewelKey,
+      initialConqueror: handoff.initialConqueror,
+      initialScope: handoff.initialScope,
+      initialExactSeed: handoff.initialExactSeed,
+      initialResults: handoff.initialResults,
+      initialActiveSeed: handoff.initialActiveSeed,
+      initialLastSearchMode: handoff.initialLastSearchMode,
+      initialFocusNodeId: handoff.focusNodeId,
+      dockedToTree: true,
+      onPreviewChange,
+      onLocateNode,
+      onRegisterCanvasNodeToggle: fn => { canvasToggle = fn; },
+      onClose,
+    };
+    const dockedView = await mounted();
+    expect(dockedView.byId('active-preview-bar')).toBeDefined();
+    expect(onPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      socketNodeId: 28544,
+      previewSeed: { seed: 500, conqueror: 'Vorana', desecratedOverrideNames: [] },
+    }));
+    expect(onLocateNode).toHaveBeenCalledWith(8483, 'node_focus');
+
+    // P2-4: Desktop non-blocking dock omits aria-modal and allows native Tab traversal out of the panel
+    const dialog = elements(dockedView.node).find(el => el.props.role === 'dialog')!;
+    expect(dialog.props['aria-modal']).toBeUndefined();
+    const tabEvent = {
+      key: 'Tab',
+      shiftKey: true,
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+      currentTarget: { querySelectorAll: vi.fn(() => []) },
+    };
+    (dialog.props.onKeyDown as (event: typeof tabEvent) => void)(tabEvent);
+    expect(tabEvent.preventDefault).not.toHaveBeenCalled();
+    expect(tabEvent.currentTarget.querySelectorAll).not.toHaveBeenCalled();
+
+    // P2-2: Switching to socket #33631 excludes Zarokh's Gift (#11184 Sinister Jewel Socket) from eligible targets
+    render().change('socket-select', '33631');
+    await render().click('scope-all');
+    const socket33631View = render();
+    const lastPreview = onPreviewChange.mock.calls.at(-1)?.[0];
+    expect(lastPreview.eligibleNodeIds).not.toContain(11184);
+    const eligibleCount = lastPreview.eligibleNodeIds.length;
+    expect(socket33631View.html()).toContain(`(${eligibleCount}/${eligibleCount})`);
+    canvasToggle!(11184);
+    const afterIneligibleToggle = render();
+    expect(afterIneligibleToggle.html()).toContain(`(${eligibleCount}/${eligibleCount})`);
+    expect(onPreviewChange.mock.calls.at(-1)?.[0]?.targetNodeIds).not.toContain(11184);
+  });
+
+  it('filters the 60 PoE 2 jewel sockets by ID, notable inside radius, or quick filter chips, and closes socket picker on Escape', async () => {
+    locale = 'zh-CN';
+    const view = await mounted();
+    const trigger = view.field('socket-picker-trigger');
+    expect(trigger.props['aria-label']).toContain('珠宝插槽');
+    expect(trigger.props['aria-controls']).toBeUndefined();
+
+    await view.click('socket-picker-trigger');
+    const opened = render();
+    expect(opened.byId('socket-picker-panel')).toBeDefined();
+    const listboxId = opened.field('socket-picker-trigger').props['aria-controls'];
+    expect(typeof listboxId).toBe('string');
+    const searchInput = opened.field('socket-search');
+    expect(searchInput.props['aria-label']).toBe('搜索珠宝插槽');
+    expect(searchInput.props['aria-controls']).toBe(listboxId);
+
+    // P2 #5: Hash-prefixed numeric query "#14" matches only socket IDs containing 14, not "0/14 核心天赋"
+    opened.change('socket-search', '#14');
+    const hashFiltered = render();
+    expect(hashFiltered.byId('socket-option-61419')).toBeDefined();
+    expect(hashFiltered.byId('socket-option-31683')).toBeUndefined();
+
+    // Search by a notable inside socket #28544's radius ("武装力量" / Armed Force #49088)
+    hashFiltered.change('socket-search', '武装力量');
+    const byNotable = render();
+    expect(byNotable.byId('socket-option-28544')).toBeDefined();
+    expect(byNotable.byId('socket-option-344')).toBeUndefined();
+    expect(renderToStaticMarkup(byNotable.field('socket-option-28544'))).toContain('含：武装力量');
+
+    // Selecting the matched socket updates value, closes the popover, and clears query
+    await byNotable.click('socket-option-28544');
+    const afterPick = render();
+    expect(afterPick.byId('socket-picker-panel')).toBeUndefined();
+    expect(afterPick.field('socket-select').props.value).toBe(28544);
+
+    // P2 #1: Check seed #500, re-select the ALREADY active socket #28544, and confirm results/preview stay intact
+    searchWorker.mockResolvedValueOnce([match(500)]);
+    await afterPick.click('mode-exact');
+    render().change('exact-seed', '500');
+    await render().click('search-btn');
+    expect(render().byId('active-preview-bar')).toBeDefined();
+    await render().click('socket-picker-trigger');
+    await render().click('socket-option-28544');
+    const afterReselect = render();
+    expect(afterReselect.byId('socket-picker-panel')).toBeUndefined();
+    expect(afterReselect.byId('active-preview-bar')).toBeDefined();
+
+    // P2 #4: Typing a query and dismissing via outside pointerdown clears the stale query before next reopen
+    const docListeners = new Map<string, (event: unknown) => void>();
+    vi.stubGlobal('Node', class FakeNode {});
+    vi.stubGlobal('document', {
+      activeElement: null,
+      addEventListener: (type: string, fn: (event: unknown) => void) => { docListeners.set(type, fn); },
+      removeEventListener: vi.fn(),
+    });
+    await afterReselect.click('socket-picker-trigger');
+    render().change('socket-search', '武装力量');
+    render();
+    const fakeOutsideTarget = new (globalThis.Node as unknown as new () => object)();
+    docListeners.get('pointerdown')?.({ target: fakeOutsideTarget });
+    expect(render().byId('socket-picker-panel')).toBeUndefined();
+    await render().click('socket-picker-trigger');
+    expect(render().field('socket-search').props.value).toBe('');
+
+    // P2 #3: Activate "Allocated" filter while #28544 is allocated, then unallocate all sockets -> filter reverts to All
+    build = { ...build, tree: { ...build.tree, allocatedNodeIds: [...build.tree.allocatedNodeIds, 28544] } };
+    await render().click('socket-filter-allocated');
+    expect(render().field('socket-filter-allocated').props['aria-pressed']).toBe(true);
+    build = { ...build, tree: { ...build.tree, allocatedNodeIds: build.tree.allocatedNodeIds.filter(id => id !== 28544) } };
+    const afterDealloc = render();
+    expect(afterDealloc.field('socket-filter-allocated').props.disabled).toBe(true);
+    expect(afterDealloc.field('socket-filter-allocated').props['aria-pressed']).toBe(false);
+    expect(afterDealloc.field('socket-filter-all').props['aria-pressed']).toBe(true);
+    expect(afterDealloc.byId('socket-option-28544')).toBeDefined();
+
+    // P2 #2: Option buttons support ArrowDown/ArrowUp/Home/End, and Escape closes the socket popover BEFORE closing the Finder dialog
+    const optButtons = elements(afterDealloc.node).filter(el => String(el.props['data-testid'] ?? '').startsWith('poe2-timeless-socket-option-'));
+    expect(optButtons.length).toBeGreaterThan(2);
+    expect(typeof optButtons[0]!.props.onKeyDown).toBe('function');
+    const dlg = elements(afterDealloc.node).find(el => el.props.role === 'dialog')!;
+    (dlg.props.onKeyDown as (event: { key: string; stopPropagation: () => void }) => void)(
+      { key: 'Escape', stopPropagation: vi.fn() },
+    );
+    expect(render().byId('socket-picker-panel')).toBeUndefined();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
