@@ -429,9 +429,7 @@ type Poe2FinderItemParams = {
 };
 
 export function buildPoe2FinderItemText(params: Poe2FinderItemParams): string {
-  const rawText = buildPoe2TimelessJewelItemText(params);
-  if (params.jewelKey !== 'undyingHate' || !params.desecratedPassiveGrants?.length) return rawText;
-  return [rawText, ...params.desecratedPassiveGrants.map(line => `{desecrated}${line}`)].join('\n');
+  return buildPoe2TimelessJewelItemText(params);
 }
 
 export function createPoe2TimelessJewelItem(params: Poe2FinderItemParams): Item {

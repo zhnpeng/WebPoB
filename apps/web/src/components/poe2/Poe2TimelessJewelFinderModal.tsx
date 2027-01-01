@@ -605,10 +605,11 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
             seed: activeMatch.seed,
             conqueror: previewConqueror,
             desecratedOverrideNames: overrideIds,
+            desecratedPassiveGrants: jewelKey === 'undyingHate' ? editor.desecratedPassiveGrants : undefined,
           }
         : null,
     };
-  }, [supported, socket, jewelKey, eligibleNodeIds, targetNodes, matchedNodeIds, activeMatch, activeConquerorInfo, equipConqueror, overrideIds]);
+  }, [supported, socket, jewelKey, eligibleNodeIds, targetNodes, matchedNodeIds, activeMatch, activeConquerorInfo, equipConqueror, overrideIds, editor.desecratedPassiveGrants]);
 
   const onPreviewChangeRef = useRef(props.onPreviewChange);
   onPreviewChangeRef.current = props.onPreviewChange;
@@ -617,7 +618,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     const signature = canvasPreview
       ? `${canvasPreview.socketNodeId}|${canvasPreview.jewelKey}|${(canvasPreview.eligibleNodeIds ?? []).join(',')}|${canvasPreview.targetNodeIds.join(',')}|${(canvasPreview.matchedNodeIds ?? []).join(',')}|${
           canvasPreview.previewSeed
-            ? `${canvasPreview.previewSeed.seed}:${canvasPreview.previewSeed.conqueror}:${(canvasPreview.previewSeed.desecratedOverrideNames ?? []).join(',')}`
+            ? `${canvasPreview.previewSeed.seed}:${canvasPreview.previewSeed.conqueror}:${(canvasPreview.previewSeed.desecratedOverrideNames ?? []).join(',')}:${(canvasPreview.previewSeed.desecratedPassiveGrants ?? []).join(',')}`
             : ''
         }`
       : 'null';

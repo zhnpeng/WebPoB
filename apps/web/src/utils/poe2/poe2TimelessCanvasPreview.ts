@@ -23,6 +23,7 @@ export interface Poe2TimelessCanvasPreview {
     seed: number;
     conqueror: string;
     desecratedOverrideNames?: readonly string[];
+    desecratedPassiveGrants?: readonly string[];
   } | null;
 }
 
@@ -105,7 +106,7 @@ export function buildPoe2TimelessPreviewBuild(
   const socketNode = tree.nodes[preview.socketNodeId];
   if (!socketNode || socketNode.kind !== 'jewel' || socketNode.ascendancyId) return null;
 
-  const { seed, conqueror, desecratedOverrideNames } = preview.previewSeed;
+  const { seed, conqueror, desecratedOverrideNames, desecratedPassiveGrants } = preview.previewSeed;
   const previewItemId = `__poe2-timeless-canvas-preview-${preview.socketNodeId}-${seed}`;
   let previewItem: Item;
   try {
@@ -114,6 +115,7 @@ export function buildPoe2TimelessPreviewBuild(
       seed,
       conqueror,
       desecratedOverrideNames,
+      desecratedPassiveGrants,
       id: previewItemId,
       dataset,
     });

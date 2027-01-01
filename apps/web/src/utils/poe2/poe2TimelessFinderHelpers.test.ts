@@ -17,6 +17,7 @@ import {
   type CompactTreePayload,
 } from '@webpob/data';
 import {
+  buildPoe2FinderItemText,
   canApplyExactPoe2TimelessSeed,
   choosePoe2TimelessFinderSocket,
   createPoe2TimelessJewelItem,
@@ -31,6 +32,7 @@ import {
   resolveInitialPoe2FinderMode,
   summarizePoe2TimelessMatchedEffects,
 } from './poe2TimelessFinderHelpers';
+import { buildPoe2TimelessPreviewBuild } from './poe2TimelessCanvasPreview';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(__dirname, '../../../public/data');
@@ -422,5 +424,40 @@ describe('PoE 2 Timeless Jewel Finder Helpers', () => {
     expect(detectEquippedPoe2TimelessJewel(trial, [{ nodeId: 344, allocated: true }], 344)).toMatchObject({
       seed, desecratedPassiveGrants: ['Conquered Small Passive Skills also grant 4% increased Armour'],
     });
+  });
+
+  it('emits each desecrated passive grant once in item text and preserves them in live canvas preview', () => {
+    const grant = 'Conquered Attribute Passive Skills also grant +5 to Tribute';
+    const text = buildPoe2FinderItemText({
+      jewelKey: 'undyingHate',
+      seed: 12345,
+      conqueror: 'Kurgal',
+      desecratedPassiveGrants: [grant],
+      dataset,
+    });
+    const matches = text.split('\n').filter(line => line.includes(grant));
+    expect(matches).toEqual([`{desecrated}${grant}`]);
+
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Ranger';
+    build.tree.treeVersion = '1_0';
+    build.tree.allocatedNodeIds = [tree10.classStartNodeIds.Ranger!, 344];
+    const preview = buildPoe2TimelessPreviewBuild(
+      build,
+      {
+        socketNodeId: 344,
+        jewelKey: 'undyingHate',
+        targetNodeIds: [],
+        previewSeed: {
+          seed: 12345,
+          conqueror: 'Kurgal',
+          desecratedPassiveGrants: [grant],
+        },
+      },
+      tree10,
+      dataset,
+    );
+    expect(preview).not.toBeNull();
+    expect(preview!.previewItem.explicits.filter(line => line.includes(grant))).toHaveLength(1);
   });
 });
