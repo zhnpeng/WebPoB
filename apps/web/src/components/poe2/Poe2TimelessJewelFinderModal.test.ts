@@ -955,11 +955,27 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
   it('filters the 60 PoE 2 jewel sockets by ID, notable inside radius, or quick filter chips, and closes socket picker on Escape', async () => {
     locale = 'zh-CN';
     const view = await mounted();
+    const trigger = view.field('socket-picker-trigger');
+    expect(trigger.props['aria-label']).toContain('珠宝插槽');
+    expect(trigger.props['aria-controls']).toBeUndefined();
+
     await view.click('socket-picker-trigger');
-    expect(render().byId('socket-picker-panel')).toBeDefined();
+    const opened = render();
+    expect(opened.byId('socket-picker-panel')).toBeDefined();
+    const listboxId = opened.field('socket-picker-trigger').props['aria-controls'];
+    expect(typeof listboxId).toBe('string');
+    const searchInput = opened.field('socket-search');
+    expect(searchInput.props['aria-label']).toBe('搜索珠宝插槽');
+    expect(searchInput.props['aria-controls']).toBe(listboxId);
+
+    // P2 #5: Hash-prefixed numeric query "#14" matches only socket IDs containing 14, not "0/14 核心天赋"
+    opened.change('socket-search', '#14');
+    const hashFiltered = render();
+    expect(hashFiltered.byId('socket-option-61419')).toBeDefined();
+    expect(hashFiltered.byId('socket-option-31683')).toBeUndefined();
 
     // Search by a notable inside socket #28544's radius ("武装力量" / Armed Force #49088)
-    render().change('socket-search', '武装力量');
+    hashFiltered.change('socket-search', '武装力量');
     const byNotable = render();
     expect(byNotable.byId('socket-option-28544')).toBeDefined();
     expect(byNotable.byId('socket-option-344')).toBeUndefined();
@@ -971,10 +987,51 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     expect(afterPick.byId('socket-picker-panel')).toBeUndefined();
     expect(afterPick.field('socket-select').props.value).toBe(28544);
 
-    // Re-open socket picker, verify Escape closes the socket popover BEFORE closing the Finder dialog
-    await afterPick.click('socket-picker-trigger');
-    expect(render().byId('socket-picker-panel')).toBeDefined();
-    const dlg = elements(render().node).find(el => el.props.role === 'dialog')!;
+    // P2 #1: Check seed #500, re-select the ALREADY active socket #28544, and confirm results/preview stay intact
+    searchWorker.mockResolvedValueOnce([match(500)]);
+    await afterPick.click('mode-exact');
+    render().change('exact-seed', '500');
+    await render().click('search-btn');
+    expect(render().byId('active-preview-bar')).toBeDefined();
+    await render().click('socket-picker-trigger');
+    await render().click('socket-option-28544');
+    const afterReselect = render();
+    expect(afterReselect.byId('socket-picker-panel')).toBeUndefined();
+    expect(afterReselect.byId('active-preview-bar')).toBeDefined();
+
+    // P2 #4: Typing a query and dismissing via outside pointerdown clears the stale query before next reopen
+    const docListeners = new Map<string, (event: unknown) => void>();
+    vi.stubGlobal('Node', class FakeNode {});
+    vi.stubGlobal('document', {
+      activeElement: null,
+      addEventListener: (type: string, fn: (event: unknown) => void) => { docListeners.set(type, fn); },
+      removeEventListener: vi.fn(),
+    });
+    await afterReselect.click('socket-picker-trigger');
+    render().change('socket-search', '武装力量');
+    render();
+    const fakeOutsideTarget = new (globalThis.Node as unknown as new () => object)();
+    docListeners.get('pointerdown')?.({ target: fakeOutsideTarget });
+    expect(render().byId('socket-picker-panel')).toBeUndefined();
+    await render().click('socket-picker-trigger');
+    expect(render().field('socket-search').props.value).toBe('');
+
+    // P2 #3: Activate "Allocated" filter while #28544 is allocated, then unallocate all sockets -> filter reverts to All
+    build = { ...build, tree: { ...build.tree, allocatedNodeIds: [...build.tree.allocatedNodeIds, 28544] } };
+    await render().click('socket-filter-allocated');
+    expect(render().field('socket-filter-allocated').props['aria-pressed']).toBe(true);
+    build = { ...build, tree: { ...build.tree, allocatedNodeIds: build.tree.allocatedNodeIds.filter(id => id !== 28544) } };
+    const afterDealloc = render();
+    expect(afterDealloc.field('socket-filter-allocated').props.disabled).toBe(true);
+    expect(afterDealloc.field('socket-filter-allocated').props['aria-pressed']).toBe(false);
+    expect(afterDealloc.field('socket-filter-all').props['aria-pressed']).toBe(true);
+    expect(afterDealloc.byId('socket-option-28544')).toBeDefined();
+
+    // P2 #2: Option buttons support ArrowDown/ArrowUp/Home/End, and Escape closes the socket popover BEFORE closing the Finder dialog
+    const optButtons = elements(afterDealloc.node).filter(el => String(el.props['data-testid'] ?? '').startsWith('poe2-timeless-socket-option-'));
+    expect(optButtons.length).toBeGreaterThan(2);
+    expect(typeof optButtons[0]!.props.onKeyDown).toBe('function');
+    const dlg = elements(afterDealloc.node).find(el => el.props.role === 'dialog')!;
     (dlg.props.onKeyDown as (event: { key: string; stopPropagation: () => void }) => void)(
       { key: 'Escape', stopPropagation: vi.fn() },
     );

@@ -200,6 +200,8 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   const titleId = useId();
   const subtitleId = useId();
   const modOptionsId = useId();
+  const socketLabelId = useId();
+  const socketListboxId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
@@ -283,7 +285,14 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
       active = false;
       mountedRef.current = false;
       searchRef.current?.abort();
-      if (previousFocus && previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
+      if (
+        !props.dockedToTree &&
+        previousFocus &&
+        previousFocus instanceof HTMLElement &&
+        previousFocus.isConnected
+      ) {
+        previousFocus.focus();
+      }
     };
   }, []);
 
@@ -309,7 +318,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     socketSearchInputRef.current?.focus();
     const outside = (event: PointerEvent) => {
       if (event.target instanceof Node && !socketPickerRef.current?.contains(event.target)) {
-        setSocketPickerOpen(false);
+        closeSocketPicker(false);
       }
     };
     document.addEventListener('pointerdown', outside);
@@ -384,11 +393,21 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     () => sockets.filter(entry => entry.allocated || entry.pointsToAllocate <= 8).length,
     [sockets],
   );
+  const effectiveSocketFilterMode: Poe2SocketFilterMode =
+    (socketFilterMode === 'allocated' && allocatedSocketCount === 0) ||
+    (socketFilterMode === 'nearby' && nearbySocketCount === 0)
+      ? 'all'
+      : socketFilterMode;
+  useEffect(() => {
+    if (effectiveSocketFilterMode !== socketFilterMode) {
+      setSocketFilterMode('all');
+    }
+  }, [effectiveSocketFilterMode, socketFilterMode]);
   const filteredSocketOptions = useMemo(
     () => socketPickerOpen
-      ? filterPoe2FinderSocketOptions(sockets, socketQuery, socketFilterMode, tree, locale, dataset)
+      ? filterPoe2FinderSocketOptions(sockets, socketQuery, effectiveSocketFilterMode, tree, locale, dataset)
       : [],
-    [socketPickerOpen, sockets, socketQuery, socketFilterMode, tree, locale, dataset],
+    [socketPickerOpen, sockets, socketQuery, effectiveSocketFilterMode, tree, locale, dataset],
   );
 
   // Live background per-notable DPS/EHP sensitivity scoring for the active build & socket
@@ -792,10 +811,35 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     if (restoreFocus) socketTriggerRef.current?.focus();
   }
 
-  function selectSocketOption(nextSocketId: number) {
+  function selectSocketOption(nextSocketId: number, restoreFocus = true) {
+    if (nextSocketId === socket) {
+      closeSocketPicker(restoreFocus);
+      return;
+    }
     const next = choosePoe2TimelessFinderSocket(sockets, nextSocketId);
     if (next) updateSelection({ socket: next.socketNodeId, scope: next.scope, selectedNodes: null });
-    closeSocketPicker(false);
+    closeSocketPicker(restoreFocus);
+  }
+
+  function handleSocketOptionKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    const optionButtons = Array.from(
+      socketPickerRef.current?.querySelectorAll<HTMLButtonElement>('[data-testid^="poe2-timeless-socket-option-"]') ?? [],
+    );
+    if (!optionButtons.length) return;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      optionButtons[Math.min(index + 1, optionButtons.length - 1)]?.focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (index === 0) socketSearchInputRef.current?.focus();
+      else optionButtons[index - 1]?.focus();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      optionButtons[0]?.focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      optionButtons[optionButtons.length - 1]?.focus();
+    }
   }
 
   const isDocked = Boolean(props.dockedToTree);
@@ -1326,14 +1370,14 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
               </label>
               <div ref={socketPickerRef} className="relative flex min-w-0 flex-wrap items-end gap-2 sm:col-span-2">
                 <div className="min-w-0 flex-1 space-y-1 text-xs text-[var(--muted)]">
-                  <span>{text('珠宝插槽', 'Jewel Socket', '珠寶插槽')}</span>
+                  <span id={socketLabelId}>{text('珠宝插槽', 'Jewel Socket', '珠寶插槽')}</span>
                   <select
                     aria-hidden="true"
                     tabIndex={-1}
                     className="sr-only"
                     data-testid="poe2-timeless-socket-select"
                     value={socket ?? ''}
-                    onChange={event => selectSocketOption(Number(event.target.value))}
+                    onChange={event => selectSocketOption(Number(event.target.value), false)}
                   >
                     {socket === undefined && <option value="">{text('无可用插槽', 'No available sockets', '無可用插槽')}</option>}
                     {sockets.map(entry => <option key={entry.nodeId} value={entry.nodeId}>{entry.label}</option>)}
@@ -1342,8 +1386,14 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                     ref={socketTriggerRef}
                     type="button"
                     data-testid="poe2-timeless-socket-picker-trigger"
+                    aria-label={text(
+                      `珠宝插槽：${socketOption?.label ?? '无可用插槽'}`,
+                      `Jewel Socket: ${socketOption?.label ?? 'No available sockets'}`,
+                      `珠寶插槽：${socketOption?.label ?? '無可用插槽'}`,
+                    )}
                     aria-haspopup="listbox"
                     aria-expanded={socketPickerOpen}
+                    aria-controls={socketPickerOpen ? socketListboxId : undefined}
                     disabled={sockets.length === 0}
                     onClick={() => {
                       setSocketPickerOpen(open => {
@@ -1399,12 +1449,14 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                         ref={socketSearchInputRef}
                         type="text"
                         data-testid="poe2-timeless-socket-search"
+                        aria-label={text('搜索珠宝插槽', 'Search jewel sockets', '搜尋珠寶插槽')}
+                        aria-controls={socketListboxId}
                         value={socketQuery}
                         autoComplete="off"
                         placeholder={text(
-                          '搜索插槽号、附近大点或范围内任意天赋名（如：23788、灌装、武装力量）…',
-                          'Search socket ID, landmark, or any notable in radius…',
-                          '搜尋插槽號、附近大點或範圍內任意天賦名…',
+                          '搜插槽号、附近大点或圈内核心天赋…',
+                          'Search socket ID, landmark, or notable…',
+                          '搜插槽號、附近大點或圈內核心天賦…',
                         )}
                         onChange={event => setSocketQuery(event.target.value)}
                         onKeyDown={event => {
@@ -1413,7 +1465,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                             socketPickerRef.current?.querySelector<HTMLButtonElement>('[data-testid^="poe2-timeless-socket-option-"]')?.focus();
                           } else if (event.key === 'Enter' && filteredSocketOptions.length === 1) {
                             event.preventDefault();
-                            selectSocketOption(filteredSocketOptions[0]!.option.nodeId);
+                            selectSocketOption(filteredSocketOptions[0]!.option.nodeId, true);
                           }
                         }}
                         className={`${control} pl-7 pr-7 py-1.5 text-xs`}
@@ -1434,7 +1486,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                       <button
                         type="button"
                         data-testid="poe2-timeless-socket-filter-all"
-                        aria-pressed={socketFilterMode === 'all'}
+                        aria-pressed={effectiveSocketFilterMode === 'all'}
                         onClick={() => setSocketFilterMode('all')}
                         className={`${toggle} px-2 py-0.5 text-[11px]`}
                       >
@@ -1443,7 +1495,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                       <button
                         type="button"
                         data-testid="poe2-timeless-socket-filter-allocated"
-                        aria-pressed={socketFilterMode === 'allocated'}
+                        aria-pressed={effectiveSocketFilterMode === 'allocated'}
                         disabled={allocatedSocketCount === 0}
                         onClick={() => setSocketFilterMode('allocated')}
                         className={`${toggle} px-2 py-0.5 text-[11px]`}
@@ -1453,7 +1505,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                       <button
                         type="button"
                         data-testid="poe2-timeless-socket-filter-nearby"
-                        aria-pressed={socketFilterMode === 'nearby'}
+                        aria-pressed={effectiveSocketFilterMode === 'nearby'}
                         disabled={nearbySocketCount === 0}
                         onClick={() => setSocketFilterMode('nearby')}
                         className={`${toggle} px-2 py-0.5 text-[11px]`}
@@ -1463,8 +1515,9 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                     </div>
 
                     <div
+                      id={socketListboxId}
                       role="listbox"
-                      aria-label={text('珠宝插槽列表', 'Jewel Sockets', '珠寶插槽清單')}
+                      aria-labelledby={socketLabelId}
                       className="max-h-56 space-y-1 overflow-y-auto overscroll-contain pr-0.5"
                     >
                       {filteredSocketOptions.length === 0 ? (
@@ -1472,7 +1525,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                           {text('未找到匹配的珠宝插槽，请尝试其他编号或天赋名。', 'No matching jewel sockets found.', '找不到符合的珠寶插槽。')}
                         </p>
                       ) : (
-                        filteredSocketOptions.map(({ option, matchedNotableName }) => {
+                        filteredSocketOptions.map(({ option, matchedNotableName }, index) => {
                           const selected = option.nodeId === socket;
                           return (
                             <button
@@ -1481,7 +1534,8 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                               role="option"
                               aria-selected={selected}
                               data-testid={`poe2-timeless-socket-option-${option.nodeId}`}
-                              onClick={() => selectSocketOption(option.nodeId)}
+                              onClick={() => selectSocketOption(option.nodeId, true)}
+                              onKeyDown={event => handleSocketOptionKeyDown(event, index)}
                               className={`flex w-full items-center justify-between gap-2 rounded-[var(--small)] border px-2 py-1.5 text-left text-xs transition ${
                                 selected
                                   ? 'border-[var(--accent)] bg-[var(--fade)] text-[var(--lit)]'

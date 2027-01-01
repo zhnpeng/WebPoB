@@ -148,8 +148,10 @@ describe('passive tree toolbar structure and interactions', () => {
     expect(top.props.className).toContain('flex-nowrap');
     expect(top.props.className).not.toContain('flex-wrap');
     const input = byId(top, 'tree-search-input');
-    expect(input.props.className).toContain('w-52 lg:w-56 xl:w-64');
+    expect(input.props.className).toContain('w-48 lg:w-52');
+    expect(input.props.className).toContain('xl:w-52 2xl:w-64');
     expect(input.props.placeholder).toBe(t('en', 'tree.searchPlaceholder'));
+    expect(byId(top, 'tree-quick-timeless-finder-btn')).toBeDefined();
     expect(byId(top, 'tree-version-select').type).toBe('select');
     expect(find(top, el => el.props.variant === 'desktop')).toBeDefined();
     for (const label of ['Power', 'Keystones', 'Allocated']) {
@@ -176,7 +178,7 @@ describe('passive tree toolbar structure and interactions', () => {
   it('renders multi-choice ascendancy pickers in-place without cluttering desktop or mobile top bars', () => {
     const source = fs.readFileSync(new URL('../components/PassiveTreeCanvas.tsx', import.meta.url), 'utf8');
     const desktop = source.slice(source.indexOf('{/* Desktop Top Overlay Controls'), source.indexOf('data-testid="tree-camera-controls"'));
-    expect(desktop).toContain('hidden xl:flex absolute top-2.5');
+    expect(desktop).toContain("isPoe2FinderOpen ? 'hidden' : 'hidden xl:flex'} absolute top-2.5");
     expect(desktop).not.toContain('hidden xl:block absolute top-14 left-2.5');
     expect(desktop).not.toContain('{warbandControls &&');
     const mobile = source.slice(source.indexOf('{/* Mobile & Compact Tablet Top Overlay'), source.indexOf('{/* Desktop Top Overlay Controls'));

@@ -78,6 +78,14 @@ export function filterPoe2FinderSocketOptions(
     let matchedNotableName: string | undefined;
     let allTokensMatched = true;
     for (const token of tokens) {
+      const hashIdMatch = /^#(\d+)$/.exec(token);
+      if (hashIdMatch) {
+        if (!String(option.nodeId).includes(hashIdMatch[1]!)) {
+          allTokensMatched = false;
+          break;
+        }
+        continue;
+      }
       const bareToken = token.startsWith('#') ? token.slice(1) : token;
       if (baseHaystack.includes(token) || (bareToken && baseHaystack.includes(bareToken))) continue;
       let foundNotable: string | undefined;

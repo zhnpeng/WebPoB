@@ -820,6 +820,31 @@ it('keeps Finder seed preview lossless on right-click and outside-circle clicks,
     expect(byId(render().root, 'tree-node-tooltip')).toBeDefined();
     finderProps().onClose();
     expect(byId(render().root, 'tree-node-tooltip')).toBeUndefined();
+
+    // Round 4 P2 #7: Opening from the desktop toolbar shortcut saves the trigger and restores focus after closing
+    const toolbarFocusSpy = vi.fn();
+    const syntheticTrigger = { isConnected: true, focus: toolbarFocusSpy };
+    byId(render().root, 'tree-quick-timeless-finder-btn').props.onClick({ currentTarget: syntheticTrigger });
+    render();
+    for (const effect of hooks.effects) {
+      if (effect.run.toString().includes('poe2FinderReturnFocusRef')) effect.run();
+    }
+    finderProps().onClose();
+    const afterClose = render();
+    expect(byId(afterClose.root, 'tree-top-bar').props.className).toContain('hidden xl:flex');
+    for (const effect of hooks.effects) {
+      if (effect.run.toString().includes('poe2FinderReturnFocusRef')) effect.run();
+    }
+    expect(toolbarFocusSpy).toHaveBeenCalledTimes(1);
+
+    // Round 4 P2 #6 & game-switch carryover: PoE 1 desktop shortcut uses generic copy (no PoE 2 Best DPS/EHP promise) and never stays hidden
+    byId(render().root, 'tree-quick-timeless-finder-btn').props.onClick({ currentTarget: syntheticTrigger });
+    render();
+    const poe1Build = createEmptyBuild('poe1');
+    store.setState({ build: poe1Build, locale: 'en' });
+    const poe1Root = render().root;
+    expect(byId(poe1Root, 'tree-top-bar').props.className).toContain('hidden xl:flex');
+    expect(byId(poe1Root, 'tree-quick-timeless-finder-btn').props.title).toBe('Open Timeless Jewel Finder');
   } finally {
     registerTimelessJewelData('poe2', null);
   }
