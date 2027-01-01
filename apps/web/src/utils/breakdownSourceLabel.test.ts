@@ -1,4 +1,4 @@
-import { localizedCases, locales, pasteBuild, registerLocalizedItems } from '../../../../packages/calc/src/localizedOracleFixtures';
+import { localizedCases, locales, pasteBuild, registerLocalizedItems, shards } from '../../../../packages/calc/src/localizedOracleFixtures';
 import { registerOracleData } from '../../../../packages/calc/src/oracleTestFixtures';
 import { getTreeForGame } from '@webpob/data';
 import fs from 'node:fs';
@@ -662,9 +662,11 @@ describe('endgame breakdown sources across all loadouts', () => {
         else visit(child);
       }
     }
-    const steps = localizedCases.filter(c => c.step.variant);
-    expect(steps).toHaveLength(22);
-    for (const entry of steps) {
+    const covered = new Map<string, string[]>();
+    for (const entry of localizedCases) {
+      const id = entry.sample.caseId;
+      if (!covered.has(id)) covered.set(id, []);
+      covered.get(id)!.push(entry.id);
       const build = pasteBuild(entry, lang);
       const tree = getTreeForGame(build.game, build.tree.treeVersion);
       const context = { build, tree, nodeNameMap: buildPassiveNodeNameMap(tree) };
@@ -674,8 +676,14 @@ describe('endgame breakdown sources across all loadouts', () => {
       for (const source of sources) {
         const label = localizeBreakdownSource(source, lang, build.game, context);
         expect(label, source).not.toMatch(/\[[^\]]+\||\{\d+\}|imp_item_|poe[12]_/);
-        if (lang !== 'en') expect(label, source).not.toMatch(/[A-Za-z]/);
+        // Localized support names retain their official Roman tier suffix.
+        if (lang !== 'en') expect(label.replace(/(?<=\p{Script=Han}) (?:II|III)$/u, ''), source).not.toMatch(/[A-Za-z]/);
       }
+    }
+    const cases = shards.flatMap(shard => shard.cases);
+    expect(covered.size).toBe(25);
+    for (const sample of cases) {
+      expect(covered.get(sample.caseId)).toEqual(sample.steps.map(step => step.oracleId));
     }
     const quality = localizeBreakdownSource('Support: Predator (Q30)', lang, 'poe1');
     expect(quality).toContain(lang === 'en' ? 'Predator (Q30)' :

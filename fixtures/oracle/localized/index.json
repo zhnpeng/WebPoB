@@ -94,6 +94,16 @@
             "poe1_loc_aul_reservation_curse_aulNoFree",
             "poe1_loc_aul_reservation_curse_aulOff"
           ]
+        },
+        {
+          "caseId": "poe1_loc_dominus_cluster_vivinsect",
+          "oracleIds": [
+            "poe1_loc_dominus_cluster_vivinsect",
+            "poe1_loc_dominus_cluster_vivinsect_ring",
+            "poe1_loc_dominus_cluster_vivinsect_mask",
+            "poe1_loc_dominus_cluster_vivinsect_neither",
+            "poe1_loc_dominus_cluster_vivinsect_corrupted"
+          ]
         }
       ]
     },
@@ -187,6 +197,32 @@
             "poe2_loc_giants_blood_swap_giantSingle",
             "poe2_loc_giants_blood_swap_giantShieldOff",
             "poe2_loc_giants_blood_swap_giantNo"
+          ]
+        },
+        {
+          "caseId": "poe2_loc_tecrod_tribute_augments",
+          "oracleIds": [
+            "poe2_loc_tecrod_tribute_augments_unarmoured",
+            "poe2_loc_tecrod_tribute_augments_swap",
+            "poe2_loc_tecrod_tribute_augments_rune",
+            "poe2_loc_tecrod_tribute_augments_core",
+            "poe2_loc_tecrod_tribute_augments_both",
+            "poe2_loc_tecrod_tribute_augments",
+            "poe2_loc_tecrod_tribute_augments_noShield",
+            "poe2_loc_tecrod_tribute_augments_noJewel",
+            "poe2_loc_tecrod_tribute_augments_armouredSwap",
+            "poe2_loc_tecrod_tribute_augments_pounceOff",
+            "poe2_loc_tecrod_tribute_augments_reserved"
+          ]
+        },
+        {
+          "caseId": "poe2_loc_rolling_slam_multihit",
+          "oracleIds": [
+            "poe2_loc_rolling_slam_multihit_windup",
+            "poe2_loc_rolling_slam_multihit",
+            "poe2_loc_rolling_slam_multihit_physical",
+            "poe2_loc_rolling_slam_multihit_fire",
+            "poe2_loc_rolling_slam_multihit_plain"
           ]
         }
       ]

@@ -636,7 +636,6 @@ export function buildToPobXml(build: Build): string {
       }
     }
   }
-  const gemsCatalog = getGemsForGame(build.game);
   const tree = getTreeForGame(build.game);
   const targetVersion = build.game === 'poe2' ? '0_1' : '3_0';
 
@@ -1130,7 +1129,7 @@ export function buildToPobXml(build: Build): string {
         `      <Skill enabled="${group.enabled}" mainActiveSkill="${mainActive}" mainActiveSkillCalcs="${mainActive}"${fullDpsAttr}${groupPartAttr}${groupStatSetAttr}${groupSourceAttr}${groupCountAttr} label="${escapeXml(group.label)}"${slotAttr}${wsAttr}${poe2SetAttrs}>`,
       );
       for (const gem of group.gems) {
-        const def = gemsCatalog.find((g) => g.id === gem.gemId);
+        const def = getGemById(build.game, gem.gemId);
         const resolvedMinionId = resolveExportedMinionId(build.game, gem);
         const spectreCompanionXmlRef =
           build.game === 'poe2' ? POE2_SPECTRE_COMPANION_XML_REFS[gem.gemId] : undefined;
@@ -1164,10 +1163,6 @@ export function buildToPobXml(build: Build): string {
         const gemPartAttr =
           gem.skillPart !== undefined && gem.skillPart >= 1
             ? ` skillPart="${gem.skillPart}" skillPartCalcs="${gem.skillPart}"`
-            : '';
-        const gemStatSetAttr =
-          gem.statSetIndex !== undefined && gem.statSetIndex >= 1
-            ? ` statSetIndex="${gem.statSetIndex}" statSetIndexCalcs="${gem.statSetIndex}"`
             : '';
         const gemStageCountAttr =
           gem.stageCount !== undefined && gem.stageCount >= 1
@@ -1213,23 +1208,27 @@ export function buildToPobXml(build: Build): string {
             (def?.category !== 'support' && group.source?.startsWith('Item:')) ||
             Boolean(def?.category !== 'support' && def?.color === 'white' && def.tags?.includes('shapeshift')) ||
             Boolean(def && def.category !== 'support' && def.uncutTier === undefined && def.gemType !== undefined));
+        const poe1Grant = build.game === 'poe1' && (gem.fromItem || /^Item:/i.test(group.source ?? ''));
+        const grantAlias = poe1Grant && def?.altIds?.length === 1 && !/^(?:SkillGem|SupportGem|poe1_)/.test(def.altIds[0]!)
+          ? def.altIds[0] : undefined;
         const exportedSkillId = spectreCompanionXmlRef
           ? spectreResolvedSkillId
           : gem.skillIdAttr ||
             (isPoe2InnateOrItemSkill
-              ? resolveCanonicalPoe2SkillId(gem.gemId, def?.altIds)
-              : undefined);
-        const omitInternalGemId = Boolean(
-          exportedSkillId &&
-          (Boolean(spectreCompanionXmlRef) || isPoe2InnateOrItemSkill),
-        );
-        const gemIdAttr = spectreCompanionXmlRef
-          ? spectreResolvedGemId
-            ? ` gemId="${escapeXml(spectreResolvedGemId)}"`
-            : ''
-          : omitInternalGemId
-            ? ''
-            : ` gemId="${escapeXml(gem.gemId)}"`;
+              ? def?.grantedEffectId ?? resolveCanonicalPoe2SkillId(gem.gemId, def?.altIds)
+              : grantAlias);
+        // Desktop PoB 1 only consults skillId when gemId is absent. A local
+        // catalogue key here would hide item grants such as Raise Spiders.
+        const upstreamId = [gem.upstreamGemId, def?.gameId, gem.gemId].find(isUpstreamGemId);
+        const xmlGemId = spectreCompanionXmlRef ? spectreResolvedGemId
+          : isPoe2InnateOrItemSkill && exportedSkillId ? undefined
+          : build.game === 'poe1' ? upstreamId : gem.upstreamGemId ?? gem.gemId;
+        const gemIdAttr = xmlGemId ? ` gemId="${escapeXml(xmlGemId)}"` : '';
+        const effectId = build.game === 'poe2'
+          ? exportedSkillId ?? def?.grantedEffectId ?? def?.grants?.find(grant => grant.origin === 'primary')?.effectId ??
+            resolveCanonicalPoe2SkillId(gem.gemId, def?.altIds)
+          : undefined;
+        const { attrs: gemStatSetAttr, close } = serializeStatSets(build.game, gem, effectId);
         const gemSkillIdAttr = exportedSkillId ? ` skillId="${escapeXml(exportedSkillId)}"` : '';
         const variantAttr = gem.variantId ? ` variantId="${escapeXml(gem.variantId)}"` : '';
         const gemCorrupted = gem.corrupted;
@@ -1245,7 +1244,7 @@ export function buildToPobXml(build: Build): string {
             ? ` corruptLevel="${gem.corruptLevel}"`
             : '';
         lines.push(
-          `        <Gem${gemIdAttr}${gemSkillIdAttr}${variantAttr}${gem.fromItem ? ' fromItem="true"' : ''} nameSpec="${escapeXml(nameSpec)}" level="${xmlBaseLevel}"${corruptLevelAttr} quality="${gem.quality}" enabled="${gem.enabled}"${gemCorruptedAttr}${countAttr}${gem.mineCount !== undefined ? ` skillMineCount="${gem.mineCount}"` : ''}${gemPartAttr}${gemStatSetAttr}${gemStageCountAttr}${gemSkillMinionAttr}${gemSkillMinionSkillAttr}${gemSkillMinionSkillCalcsAttr}${gemSkillMinionItemSetAttr}${globalAttrs} />`,
+          `        <Gem${gemIdAttr}${gemSkillIdAttr}${variantAttr}${gem.fromItem ? ' fromItem="true"' : ''} nameSpec="${escapeXml(nameSpec)}" level="${xmlBaseLevel}"${corruptLevelAttr} quality="${gem.quality}" enabled="${gem.enabled}"${gemCorruptedAttr}${countAttr}${gem.mineCount !== undefined ? ` skillMineCount="${gem.mineCount}"` : ''}${gemPartAttr}${gemStatSetAttr}${gemStageCountAttr}${gemSkillMinionAttr}${gemSkillMinionSkillAttr}${gemSkillMinionSkillCalcsAttr}${gemSkillMinionItemSetAttr}${globalAttrs}${close}`,
         );
       }
       lines.push(`      </Skill>`);
@@ -1258,7 +1257,7 @@ export function buildToPobXml(build: Build): string {
   const activeWsRaw = activeItemSetSpec?.rawWeaponSet ?? build.activeWeaponSet;
   const itemsWsAttr = build.game === 'poe2'
     ? ` weaponSet="${activeWsRaw}" useSecondWeaponSet="${activeWsRaw === 2 ? 'true' : 'false'}"`
-    : '';
+    : build.activeWeaponSet === 2 ? ' useSecondWeaponSet="true"' : '';
 
   lines.push(`  <Items activeItemSet="${escapeXml(activeItemSetId)}"${itemsWsAttr}>`);
   for (const itemXml of serializedItemXmlLines) {
@@ -1274,7 +1273,7 @@ export function buildToPobXml(build: Build): string {
       : (setSpec.rawWeaponSet ?? setSpec.weaponSet ?? 1);
     const itemSetWsAttr = build.game === 'poe2'
       ? ` weaponSet="${setWsRaw}" useSecondWeaponSet="${setWsRaw === 2 ? 'true' : 'false'}"`
-      : '';
+      : setWsRaw === 2 || build.activeWeaponSet === 2 ? ` useSecondWeaponSet="${setWsRaw === 2}"` : '';
     lines.push(`    <ItemSet id="${escapeXml(setId)}"${titleAttr}${itemSetWsAttr}>`);
     for (const [slot, itemId] of Object.entries(setSpec.equipped)) {
       if (!itemId) continue;
@@ -1791,6 +1790,61 @@ function parseAllocationOrderIds(raw: string | undefined): number[] {
     .map((token) => token.trim())
     .filter((token) => /^\d+$/.test(token))
     .map(Number);
+}
+
+function isUpstreamGemId(id: string | undefined): id is string {
+  return !!id && /^Metadata\/Items\/Gems?\/.+/.test(id);
+}
+
+function validIndex(index: number | undefined): index is number {
+  return index !== undefined && Number.isSafeInteger(index) && index > 0;
+}
+
+function parseStatSets(game: GameId, attrs: Record<string, string>, inner: string) {
+  function selections(tag: string) {
+    const entries = new Map<string, number>();
+    if (game === 'poe2' && inner) {
+      for (const el of iterateXmlElements(inner, tag, { headerOnly: true })) {
+        const { grantedEffect, index } = parseAttributes(el.attrText);
+        if (grantedEffect && validIndex(Number(index))) entries.set(grantedEffect, Number(index));
+      }
+    }
+    const selected = attrs.skillId && attrs.skillId !== 'nil' ? entries.get(attrs.skillId)
+      : entries.size === 1 ? entries.values().next().value : undefined;
+    return { selected, map: entries.size ? Object.fromEntries(entries) : undefined };
+  }
+  const main = selections('StatSetIndex');
+  const calcs = selections('StatSetCalcsIndex');
+  const scalar = Number(attrs.statSetIndex);
+  const scalarCalcs = Number(attrs.statSetIndexCalcs);
+  const statSetIndex = main.selected ?? (validIndex(scalar) ? scalar : validIndex(scalarCalcs) ? scalarCalcs : undefined);
+  const statSetIndexCalcs = calcs.selected ?? (validIndex(scalarCalcs) ? scalarCalcs : undefined);
+  return {
+    ...(statSetIndex && { statSetIndex }),
+    ...(statSetIndexCalcs && { statSetIndexCalcs }),
+    ...(main.map && { statSetByEffect: main.map }),
+    ...(calcs.map && { statSetCalcsByEffect: calcs.map }),
+  };
+}
+
+function serializeStatSets(game: GameId, gem: GemInstance, effectId?: string) {
+  const main = gem.statSetIndex ?? (effectId ? gem.statSetByEffect?.[effectId] : undefined);
+  const calcs = gem.statSetIndexCalcs ?? (effectId ? gem.statSetCalcsByEffect?.[effectId] : undefined) ?? main;
+  const attrs = (validIndex(main) ? ` statSetIndex="${main}"` : '') +
+    (validIndex(calcs) ? ` statSetIndexCalcs="${calcs}"` : '');
+  const children: string[] = [];
+  function write(tag: string, map: Record<string, number> | undefined, selected?: number) {
+    const entries = new Map(Object.entries(map ?? {}));
+    if (effectId && validIndex(selected)) entries.set(effectId, selected);
+    for (const [id, index] of entries) {
+      if (id && validIndex(index)) children.push(`<${tag} grantedEffect="${escapeXml(id)}" index="${index}"/>`);
+    }
+  }
+  if (game === 'poe2') {
+    write('StatSetIndex', gem.statSetByEffect, main);
+    write('StatSetCalcsIndex', gem.statSetCalcsByEffect, calcs);
+  }
+  return { attrs, close: children.length ? '>' + children.join('') + '</Gem>' : ' />' };
 }
 
 function parsePositiveIntAttr(raw: string | undefined): number | undefined {
@@ -2691,23 +2745,7 @@ export function xmlToBuild(xml: string): Build {
               firstEnabledGemMineCount = gemMineCount;
             }
           }
-          let gemStatSetIndex =
-            parsePositiveIntAttr(gAttrs.statSetIndex) ??
-            parsePositiveIntAttr(gAttrs.statSetIndexCalcs);
-          if (gemStatSetIndex === undefined && gemInner) {
-            for (const ssEl of iterateXmlElements(gemInner, 'StatSetIndex', { headerOnly: true })) {
-              const ssAttrs = parseAttributes(ssEl.attrText);
-              const idxVal = parsePositiveIntAttr(ssAttrs.index);
-              if (idxVal === undefined) continue;
-              if (!gAttrs.skillId || !ssAttrs.grantedEffect || ssAttrs.grantedEffect === gAttrs.skillId) {
-                gemStatSetIndex = idxVal;
-                break;
-              }
-              if (gemStatSetIndex === undefined) {
-                gemStatSetIndex = idxVal;
-              }
-            }
-          }
+          const statSets = parseStatSets(game, gAttrs, gemInner);
           const enableGlobalSlots: Record<number, boolean> = {};
           for (const [key, value] of Object.entries(gAttrs)) {
             const match = /^enableGlobal([1-9]\d*)$/.exec(key);
@@ -2760,7 +2798,8 @@ export function xmlToBuild(xml: string): Build {
               ? { count: Math.round(parsedCount) }
               : {}),
             ...(gemSkillPart !== undefined ? { skillPart: gemSkillPart } : {}),
-            ...(gemStatSetIndex !== undefined ? { statSetIndex: gemStatSetIndex } : {}),
+            ...statSets,
+            ...(isUpstreamGemId(gAttrs.gemId) ? { upstreamGemId: gAttrs.gemId } : {}),
             ...(gemStageCount !== undefined ? { stageCount: gemStageCount } : {}),
             ...(gemMineCount !== undefined ? { mineCount: gemMineCount } : {}),
             ...(gAttrs.fromItem === 'true' || ((game === 'poe1' || gems.length === 0) && Boolean(attrs.source && /^(?:Item:|Default Attack$)/i.test(attrs.source)))

@@ -21,6 +21,7 @@ import {
 import { getSlotLabel, localizeText, UI_MESSAGES, toTraditionalZh, uiText } from '@webpob/i18n';
 import { localizeSkillPartLabel } from './combatControls';
 import { resolveLocalizedItemDisplay } from './itemDisplayName';
+import { lookupPoe2TimelessPassiveByName } from './poe2/poe2ConqueredNotables';
 import { overrideLabel } from './poe1/tattooEditor';
 
 export interface BreakdownSourceContext {
@@ -584,6 +585,7 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string?]> = {
   'energy shield recharge disabled': ['能量护盾充能已禁用', 'Energy Shield Recharge Disabled', '能量護盾充能已停用'],
   'eternal youth (redirected to life)': ['青春永驻（充能作用于生命）', 'Eternal Youth (Redirected to Life)', '青春永駐（充能套用至生命）'],
   'faster start divisor': ['充能提前修正除数', 'Faster Start Divisor', '充能提前修正除數'],
+  'custom config': ['自定义配置', 'Custom Config', '自訂配置'],
   'custom modifiers': ['自定义词缀', 'Custom Modifiers', '自訂詞綴'],
   'campaign base spirit': ['剧情基础精魂', 'Campaign Base Spirit', '劇情基礎精魂'],
   'campaign quest bonus': ['剧情任务奖励', 'Campaign Quest Bonus', '劇情任務獎勵'],
@@ -1342,6 +1344,10 @@ export function localizePassiveNodeName(
       }
     }
     if (matched) return localizeText(matched, locale);
+  }
+  if (context?.build?.game === 'poe2') {
+    const conquered = lookupPoe2TimelessPassiveByName(trimmed);
+    if (conquered) return uiText(locale, conquered.zhCn, conquered.en, conquered.zhTw);
   }
   const clusterHit = getClusterNotable(trimmed);
   if (clusterHit) {

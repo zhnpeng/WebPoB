@@ -114,6 +114,9 @@ interface OracleRecord extends Metrics {
   skillId?: string;
   skillName?: string;
   part?: string;
+  statSet?: number;
+  weaponSet?: number;
+  showAverage?: boolean;
   minion?: boolean;
   action?: string;
   triggerChance?: number;
@@ -355,6 +358,12 @@ type ProbeFilter = (probe: Pick<Probe, 'id' | 'name' | 'pattern'>) => boolean;
 
 const spiritGear = [{ slot: 'Body Armour', text: 'Rarity: RARE\nMatrix Spirit\nSilk Robe\nImplicits: 0\n+250 to Spirit' }];
 
+// Only standalone skill probes use these verified damage phases.
+const secondStatSetSkills = new Set([
+  'BitterDeadPlayer', 'ElementalSunderingPlayer', 'FrostflameNovaPlayer', 'RollingSlamPlayer',
+  'VolatileDeadPlayer', 'FungalTerrainPlayer', 'SandblastPlayer',
+]);
+
 function skillProbes(
   game: GameId, entries: CompactGemEntry[], catalog: Catalog, gems: Map<string, MatrixGem>, include: ProbeFilter,
 ): Probe[] {
@@ -367,6 +376,7 @@ function skillProbes(
     if (!equipment) return { ...probe, skip: 'No compatible weapon loadout' };
     const reservation = game === 'poe2' && Boolean(entry.sr);
     const group = linked([gem]);
+    if (game === 'poe2' && secondStatSetSkills.has(gem.effect.skillId)) group.gems[0]!.statSet = 2;
     if (gem.effect.skillId === 'BloodShrineUniqueTriggeredExplodingToad') {
       const fireball = gems.get('poe1_fireball')!;
       group.gems[0]!.effect = { ...gem.effect, level: 1 };
@@ -400,7 +410,7 @@ function skillProbes(
       buffCast: game === 'poe2' && entry.stypes?.includes('Buff') && Boolean(entry.ct) && !entry.sdata?.fakeHit &&
         (entry.tags.includes('attack') && !entry.stypes.includes('Attack') && !entry.stypes.includes('Hit') ||
           entry.parts?.[0]?.name === 'Buff' && entry.parts[0].hit === false),
-      nonHitOffence: /^(?:poe1_(?:arcanecloak|arcanelink|flamelink|poachersmark|sigilofpower|spellslinger)|poe2_(?:cracklingpalm|gelidpalm|ascendancyelementalstorm|frozenlocus|valakoscharge|hollowfocus|hollowform))$/.test(entry.id),
+      nonHitOffence: /^(?:poe1_(?:arcanecloak|arcanelink|flamelink|poachersmark|sigilofpower|spellslinger)|poe2_(?:cracklingpalm|gelidpalm|ascendancyelementalstorm|frozenlocus|valakoscharge|hollowfocus|hollowform|soulextraction))$/.test(entry.id),
       // Gems.lua lists the hidden Hailstorm as Apocalypse's first additional effect.
       expectedWebSkill: entry.id === 'poe2_apocalypsecoldplayer' && gem.effect.skillId === 'ApocalypseColdPlayer'
         ? 'Apocalypse' : entry.en,

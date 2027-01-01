@@ -169,7 +169,7 @@ Splintered Tower Shield</Item>
     expect(xmlToBuild(poe2Xml('<Items><ItemSet id="1" /></Items>')).activeWeaponSet).toBe(1);
   });
 
-  it('keeps PoE 1 export free of PoE 2 Items attributes and preserves legacy import behavior', () => {
+  it('exports the PoE 1 swap flag independently of PoE 2 numeric weapon sets', () => {
     const build = xmlToBuild(`<PathOfBuilding>
       <Build level="90" className="Marauder" />
       <Items><ItemSet id="1" useSecondWeaponSet="true" /></Items>
@@ -178,13 +178,21 @@ Splintered Tower Shield</Item>
     expect(build.activeWeaponSet).toBe(2);
     expect(build.itemSets).toBeUndefined();
     const xml = buildToPobXml(build);
+    expect(itemTags(xml)).toHaveLength(2);
     for (const tag of itemTags(xml)) {
       expect(tag).not.toContain('weaponSet=');
-      expect(tag).not.toContain('useSecondWeaponSet=');
+      expect(tag).toContain('useSecondWeaponSet="true"');
     }
     const restored = xmlToBuild(xml);
     expect(restored.game).toBe('poe1');
     expect(restored.activeWeaponSet).toBe(2);
     expect(restored.itemSets).toBeUndefined();
+    restored.activeWeaponSet = 1;
+    const first = buildToPobXml(restored);
+    for (const tag of itemTags(first)) {
+      expect(tag).not.toContain('weaponSet=');
+      expect(tag).not.toContain('useSecondWeaponSet="true"');
+    }
+    expect(xmlToBuild(first).activeWeaponSet).toBe(1);
   });
 });

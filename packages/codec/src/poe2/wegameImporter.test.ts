@@ -1646,7 +1646,8 @@ describe('WeGame Enduring Legacy item grants', () => {
     expect(transience).toMatchObject({ slot: 'Weapon 2 Swap', sourceItemId: sceptreId, weaponSets: [2] });
     expect(transience?.gems[0]).toMatchObject({ gemId: 'poe2_transience', fromItem: true });
     expect(transience?.gems[0]?.spiritReservationOverride).toBeUndefined();
-    expect(getGemById('poe2', 'poe2_transience')?.spiritReservation).toBeGreaterThan(0);
+    // TransiencePlayer is a Sceptre grant with no base Spirit cost.
+    expect(getGemById('poe2', 'poe2_transience')?.spiritReservation).toBe(0);
     expect(standalone?.gems[0]?.gemId).toBe('poe2_defiancebanner');
     expect(build.activeWeaponSet).toBe(activeSet);
     expect(build.config.rawInputs?.bannerPlanted).toBeUndefined();

@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import { buildToPobXml, encodeBuildToPobCode, importBuildFromCode, parseItemText, xmlToBuild } from '@webpob/codec';
 import { getTreeForGame } from '@webpob/data';
 import { ModFlag } from '@webpob/core';
 import { runCalcSetup } from '../calcSetup.js';
@@ -161,5 +162,66 @@ describe.each(locales)('PoE 2 endgame loadouts / %s', lang => {
     expect(calculateBuild(legal).defence.blockChance).toBe(0);
     legal.activeWeaponSet = 1;
     expect(calculateBuild(legal)).toEqual(calculateBuild(make('giants_blood_swap')));
+  });
+});
+
+describe.each(locales)('PoE 2 endgame share codes / %s', locale => {
+  it('keeps rune, soul core, Desecrated life and weapon set contributions separate', () => {
+    const entry = localizedCase('poe2_loc_tecrod_tribute_augments');
+    const build = pasteBuild(entry, locale);
+    const robe = build.equipped['Body Armour']!;
+    const native = parseItemText(entry.sample.locales[locale].clipboard[3]!, robe, 'poe2')!;
+    const shared = importBuildFromCode(encodeBuildToPobCode(build)).build;
+    for (const current of [{ ...build, items: { ...build.items, [robe]: native } }, build, shared]) {
+      expect(current.items[robe]!.runes).toEqual(['Desert Rune', 'Soul Core of Citaqualotl']);
+      expect(current.items[robe]!.modLines).toEqual([
+        { bucket: 'rune', line: '+14% to Fire Resistance' },
+        { bucket: 'rune', line: '+6% to all Elemental Resistances' },
+        { bucket: 'explicit', line: '+30 to maximum Life', desecrated: true },
+      ]);
+      expect(current.items[current.equipped['Weapon 2']!]!.modLines).toEqual([
+        { bucket: 'explicit', line: '+30 to maximum Life' },
+      ]);
+      expect(current.skills[1]!.weaponSets).toEqual([2]);
+      for (const set of [1, 2, 1] as const) {
+        current.activeWeaponSet = set;
+        const { db } = runCalcSetup(current);
+        expect(db.sum('BASE', 'Tribute')).toBe(26);
+        const fromSet = (stat: string) => db.rawMods(stat).filter(m => m.sourceWeaponSet === 1);
+        expect(fromSet('Spirit')).toEqual(set === 1 ? [expect.objectContaining({ sourceSlot: 'Weapon 1', value: 130 })] : []);
+        expect(fromSet('Life')).toEqual(set === 1 ? [expect.objectContaining({ sourceSlot: 'Weapon 2', value: 30 })] : []);
+        const { defence, offence } = calculateBuild(current);
+        const spirit = set === 1 ? 230 : 100;
+        expect(defence).toMatchObject({
+          spirit, spiritReserved: 0, spiritUnreserved: spirit, blockChance: set === 1 ? 26 : 0,
+          life: set === 1 ? 1250 : 1218, energyShield: 74, fireResist: -30, coldResist: -44, lightningResist: -44,
+        });
+        expect(offence).toMatchObject({ manaCost: 40, lifeCost: 48, hitDps: 196.58, totalDps: 196.58 });
+      }
+    }
+  });
+
+  it('changes the same Rolling Slam between windup and impact without baking local damage twice', () => {
+    const id = 'poe2_loc_rolling_slam_multihit';
+    const build = pasteBuild(localizedCase(id), locale);
+    const gem = build.skills[0]!.gems[0]!;
+    expect(gem.skillIdAttr).toBe('RollingSlamPlayer');
+    for (const suffix of ['_windup', '', '_physical', '_fire', '_plain', '']) {
+      const entry = localizedCase(id + suffix);
+      const { statSet, expected } = entry.step;
+      gem.statSetIndex = statSet;
+      const slot = build.equipped['Weapon 1']!;
+      build.items[slot] = pasteBuild(entry, locale).items[slot]!;
+      const shared = importBuildFromCode(encodeBuildToPobCode(build)).build;
+      for (const copy of [build, shared, xmlToBuild(buildToPobXml(shared))]) {
+        expect(copy.skills[0]!.gems[0]!.statSetIndex).toBe(statSet);
+        const { offence } = calculateBuild(copy);
+        expect(offence.mainSkillName.en).toBe('Rolling Slam');
+        expect(offence.hitDps).toBeCloseTo(expected.TotalDPS!, 2);
+        expect(offence.totalDps).toBeCloseTo(expected.CombinedDPS!, 2);
+        expect(offence.averageHit).toBeCloseTo(expected.AverageDamage!, 2);
+        expect(offence.igniteDps).toBeCloseTo(expected.IgniteDPS!, 6);
+      }
+    }
   });
 });
