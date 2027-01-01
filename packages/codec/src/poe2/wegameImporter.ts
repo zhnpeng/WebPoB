@@ -505,7 +505,7 @@ function resolveCanonicalBaseFallback(rawBaseZh: string, props?: WeGameProperty[
   if (/盾|Shield/i.test(rawBaseZh) || /格挡几率|Chance to Block/i.test(propText)) return 'Shield';
   if (/箭袋|Quiver/i.test(rawBaseZh)) return 'Quiver';
   if (/战矛|Spear/i.test(rawBaseZh) || /战矛|Spear/i.test(propText)) return 'Spear';
-  if (/战弩|弩|Crossbow/i.test(rawBaseZh)) return 'Crossbow';
+  if (/十字弓|战弩|弩|Crossbow/i.test(rawBaseZh)) return 'Crossbow';
   if (/长弓|弓|Bow/i.test(rawBaseZh)) return 'Bow';
   if (/细杖|节杖|Quarterstaff/i.test(rawBaseZh)) return 'Quarterstaff';
   if (/长杖|Staff/i.test(rawBaseZh)) return 'Staff';

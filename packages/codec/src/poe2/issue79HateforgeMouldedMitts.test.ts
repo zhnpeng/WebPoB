@@ -159,7 +159,7 @@ describe('PoE 2 clipboard and tooltip text', () => {
       const wegameBareAmbiguous = parseWeGamePoe2Build({
         equipments: { equipments: [{ inventoryId: 'Weapon', frameType: 2, name: '破陣之弩', baseType: '緊繃十字弓' }] },
       });
-      expect(wegameBareAmbiguous.items[wegameBareAmbiguous.equipped['Weapon 1']!]!.baseName).not.toBe('Tense Crossbow');
+      expect(wegameBareAmbiguous.items[wegameBareAmbiguous.equipped['Weapon 1']!]!.baseName).toBe('Crossbow');
 
       // Disambiguates 緊繃十字弓 when level requirement or unique identity specifies the exact base
       const tautByReq = paste('稀有度: 稀有', '破陣之弩', '緊繃十字弓', '--------', '需求:', '等級: 45');
