@@ -2640,12 +2640,23 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
         gems: [{ instanceId: 'sp1', gemId: 'poe1_aspectofthespider', level: 20, quality: 0, enabled: true }],
       };
       const outNoSpider = calculateBuild(base);
-      const outSpider4 = calculateBuild({
+      const outSpiderCapped3 = calculateBuild({
         ...base,
         skills: [...base.skills, spiderGroup],
         config: { ...base.config, rawInputs: { aspectOfTheSpiderWebStacks: 4 } },
       });
-      // 4 Spider Webs = +20% increased Damage Taken
+      // Base Spider's Web cap is 3 (+15% increased Damage Taken) without an extra-web modifier
+      expect(outSpiderCapped3.offence.averageHit / outNoSpider.offence.averageHit).toBeCloseTo(1.15, 2);
+      const outSpider4 = calculateBuild({
+        ...base,
+        skills: [...base.skills, spiderGroup],
+        config: {
+          ...base.config,
+          customMods: "Aspect of the Spider can inflict Spider's Web on Enemies an additional time",
+          rawInputs: { aspectOfTheSpiderWebStacks: 4 },
+        },
+      });
+      // With +1 max Spider's Web modifier (Fenumus' Spinnerets), 4 Spider Webs = +20% increased Damage Taken
       expect(outSpider4.offence.averageHit / outNoSpider.offence.averageHit).toBeCloseTo(1.2, 2);
 
       // Bonechill on Frostblink does NOT apply when enemyChilled is false, but DOES apply on Vortex (Chilling Area)
