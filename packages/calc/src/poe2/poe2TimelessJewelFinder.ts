@@ -95,12 +95,12 @@ const POE2_JEWEL_META: Record<
 
 const POE2_CONQUEROR_LABELS: Readonly<Record<string, { zhCn: string; zhTw: string }>> = {
   Vorana: { zhCn: '沃拉娜', zhTw: '沃拉娜' },
-  Medved: { zhCn: '梅德韦德', zhTw: '梅德韋德' },
+  Medved: { zhCn: '梅德维德', zhTw: '梅德韋德' },
   Olroth: { zhCn: '欧罗什', zhTw: '歐羅什' },
   Amanamu: { zhCn: '阿曼娜姆', zhTw: '阿姆納姆' },
   Kulemak: { zhCn: '库勒马克', zhTw: '庫勒馬克' },
   Kurgal: { zhCn: '古加尔', zhTw: '古加爾' },
-  Tecrod: { zhCn: '特克罗德', zhTw: '特克羅德' },
+  Tecrod: { zhCn: '特克罗', zhTw: '特克羅德' },
   Ulaman: { zhCn: '乌拉曼', zhTw: '烏拉曼' },
 };
 
@@ -258,6 +258,7 @@ export interface Poe2TimelessJewelItemParams {
   seed: number;
   conqueror: string;
   desecratedOverrideNames?: readonly string[];
+  desecratedPassiveGrants?: readonly string[];
   dataset?: TimelessJewelDataset | null;
 }
 
@@ -1619,8 +1620,8 @@ function validatePoe2Seed(jewelKey: Poe2TimelessFinderJewelId, seed: number): vo
 }
 
 /**
- * Build canonical PoB2 item text for Heroic Tragedy or Undying Hate (including optional 0–2
- * `{desecrated}One Conquered Notable Passive Skill becomes X` overrides).
+ * Build PoB2 item text for Heroic Tragedy or Undying Hate, including optional
+ * Undying Hate desecrated notable overrides and passive grants.
  */
 export function buildPoe2TimelessJewelItemText(params: Poe2TimelessJewelItemParams): string {
   const { jewelKey, seed } = params;
@@ -1656,6 +1657,16 @@ export function buildPoe2TimelessJewelItemText(params: Poe2TimelessJewelItemPara
     }
   }
 
+  const grantLines: string[] = [];
+  if (jewelKey === 'undyingHate') {
+    for (const grant of params.desecratedPassiveGrants ?? []) {
+      for (const line of grant.split(/\r?\n/)) {
+        const clean = line.replace(/\{desecrated\}/gi, '').trim();
+        if (clean) grantLines.push(`{desecrated}${clean}`);
+      }
+    }
+  }
+
   return [
     'Rarity: UNIQUE',
     meta.jewelType,
@@ -1666,6 +1677,7 @@ export function buildPoe2TimelessJewelItemText(params: Poe2TimelessJewelItemPara
     seedLine,
     factionLine,
     ...overrideLines,
+    ...grantLines,
     'Historic',
   ].join('\n');
 }

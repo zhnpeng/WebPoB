@@ -1,14 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { getTreeForGame, setLatestTreeVersion } from '@webpob/data';
+import type { PassiveNode } from '@webpob/core';
+import { createEmptyBuild, getTreeForGame, registerTreeData, setLatestTreeVersion } from '@webpob/data';
 import { buildToPobXml, parseCharacterJsonToBuild, parseItemText, xmlToBuild } from '@webpob/codec';
-import { localizeStatLine, matchPoe2TimelessNotable, normalizeStatLineToPoe2En } from '@webpob/i18n';
+import {
+  localizeStatLine, matchPoe2TimelessNotable, normalizeStatLineToPoe2En, POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS,
+} from '@webpob/i18n';
 import { runCalcSetup } from '../calcSetup.js';
 import { calculateBuild } from '../engine.js';
-import { resolveActiveSocketedJewels, scaleStatLineNumeric } from '../jewelAndTreeSetup.js';
+import { getJewelRadiusPx, resolveActiveSocketedJewels, scaleStatLineNumeric } from '../jewelAndTreeSetup.js';
 import { parseModLines } from '../modParser.js';
 import { registerOracleData, snapshots } from '../oracleTestFixtures.js';
 import { evaluateTimelessJewels, filterActiveHistoricJewels, filterActivePoe2NodeOverrides, isHistoricTimelessJewel } from '../timelessTreeRuntime.js';
+import { buildPoe2TimelessJewelItemText } from './poe2TimelessJewelFinder.js';
 
 const data = JSON.parse(readFileSync(new URL(
   '../../../../apps/web/public/data/poe2-timeless-jewels.json', import.meta.url,
@@ -144,6 +148,88 @@ describe('PoE 2 1.0 Timeless Jewel catalog', () => {
 });
 
 describe('PoE 2 1.0 Timeless Jewels at socket 38615 (#66)', () => {
+  it.each(POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS)('applies $id in English and both official Chinese locales', grant => {
+    const value = grant.id === 'HistoricAbyssJewelSmallGrantMinionDamageIncrease' ? 4 : grant.max;
+    const roll = (template: string) => template.replace('{0}', String(value));
+    const source = 'Radius Jewel (38615): Undying Hate';
+    const describeMod = ({ name, type, value, flags, keywordFlags, target }: ReturnType<typeof parseModLines>[number]) =>
+      ({ name, type, value, flags, keywordFlags, target });
+    const expectedMods = parseModLines([roll(grant.grantEn)], source, { game: 'poe2' }).map(describeMod);
+    expect(expectedMods.length).toBeGreaterThan(0);
+
+    for (const language of ['en', 'zhCn', 'zhTw'] as const) {
+      const build = buildAtSocket('amanamu');
+      const id = build.tree.socketedJewels![38615]!;
+      const line = roll(grant[language]);
+      const text = buildPoe2TimelessJewelItemText({
+        jewelKey: 'undyingHate', seed: 100, conqueror: 'Amanamu', desecratedPassiveGrants: [line],
+      });
+      build.items[id] = parseItemText(text, id, 'poe2')!;
+      expect(build.items[id]!.modLines, line).toContainEqual({ line: roll(grant.en), bucket: 'explicit', desecrated: true });
+
+      const { db, activeTreeNodes, timelessEval } = runCalcSetup(build);
+      // 33722 is the sole allocated conquered Attribute. 4140 is unallocated in radius,
+      // and 47931 is allocated outside it. The three conquered smalls supply 5 Tribute each.
+      expect(activeTreeNodes.has(4140)).toBe(false);
+      expect(activeTreeNodes.has(47931)).toBe(true);
+      expect(timelessEval.poe2ConquestOwners.has(47931)).toBe(false);
+      const mods = db.entriesByPrefix('').flatMap(([, group]) => group)
+        .filter(mod => mod.source === source).map(describeMod);
+      const eligibleCount = grant.scope === 'attribute' ? 1 : 3;
+      expect(mods, line).toHaveLength(eligibleCount * expectedMods.length);
+      for (const expected of expectedMods) {
+        expect(mods.filter(mod => mod.name === expected.name), line)
+          .toEqual(Array.from({ length: eligibleCount }, () => expected));
+      }
+      const extraTribute = expectedMods.some(mod => mod.name === 'Tribute') ? value : 0;
+      expect(db.getEvalContext().stats.Tribute, line).toBe(18 + extraTribute);
+    }
+  });
+
+  it('keeps Attribute and Small grants disjoint across all four Attribute travel node names', () => {
+    const version = '99_1';
+    const radius = getJewelRadiusPx('Very Large', 'poe2', version);
+    const nodes: Record<number, PassiveNode> = {
+      1: { id: 1, kind: 'start', x: 0, y: 0, name: { en: 'Witch', zh: '' }, stats: [], adjacent: [2] },
+      2: { id: 2, kind: 'jewel', x: 0, y: 0, name: { en: 'Jewel Socket', zh: '' }, stats: [],
+        adjacent: [1, 3, 4, 5, 6, 7, 8, 9, 10] },
+    };
+    for (const [id, name, stat, x] of [
+      [3, 'Strength', '+5 to Strength', radius],
+      [4, 'Dexterity', '+5 to Dexterity', 100],
+      [5, 'Intelligence', '+5 to Intelligence', 200],
+      [6, 'Attribute', '+5 to any Attribute', 300],
+      [7, 'All Attributes', '+5 to all Attributes', 400],
+      [8, 'Attribute', '+5 to any Attribute', radius + 1],
+      [9, 'Attribute', '+5 to any Attribute', 500],
+      [10, 'Armour', '10% increased Armour', radius + 1],
+    ] as const) {
+      nodes[id] = { id, kind: 'small', x, y: 0, name: { en: name, zh: '' }, stats: [stat], adjacent: [2] };
+    }
+    registerTreeData({ game: 'poe2', version, classStartNodeIds: { Witch: 1 }, nodes });
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Witch';
+    build.tree.treeVersion = version;
+    build.tree.socketedJewels = { 2: 'jewel' };
+    build.items.jewel = parseItemText(buildPoe2TimelessJewelItemText({
+      jewelKey: 'undyingHate', seed: 100, conqueror: 'Amanamu', desecratedPassiveGrants: [
+        'Conquered Attribute Passive Skills also grant +5 to Tribute',
+        'Conquered Small Passive Skills also grant 4% increased Energy Shield',
+      ],
+    }), 'jewel', 'poe2')!;
+
+    for (const [allocated, tribute, energyShield] of [
+      [[3, 4, 5, 6], 32, 0],
+      [[7], 5, 4],
+      [[3, 4, 5, 6, 7], 37, 4],
+    ] as const) {
+      build.tree.allocatedNodeIds = [1, 2, 8, 10, ...allocated];
+      const { db } = runCalcSetup(build);
+      expect(db.getEvalContext().stats.Tribute).toBe(tribute);
+      expect(db.sum('INC', 'EnergyShield')).toBe(energyShield);
+    }
+  });
+
   it('enforces Limited to: 1 Historic across overlapping sockets and restores the dormant owner', () => {
     const build = buildAtSocket('medved');
     const abyss = buildAtSocket('amanamu');

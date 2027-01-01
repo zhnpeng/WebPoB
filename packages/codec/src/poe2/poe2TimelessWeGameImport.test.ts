@@ -5,6 +5,7 @@ import {
   getTimelessJewelData, getTreeForGame, hydrateCompactTree, registerBaseItems, registerClassesData, registerGemsData,
   registerTimelessJewelData, registerTreeData, setLatestTreeVersion,
 } from '@webpob/data';
+import { POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS } from '@webpob/i18n';
 import { buildToPobXml, xmlToBuild } from '../pobCode.js';
 import { POE2_V1_JEWEL_SLOTS } from './exportMetadata.js';
 import { parseWeGamePoe2Build, type WeGameSkillOverride } from './wegameImporter.js';
@@ -142,6 +143,22 @@ describe('WeGame Timeless Jewel skill overrides', () => {
     expect(runCalcSetup(build).db.getEvalContext().stats.Tribute).toBe(18);
     // Two conquered notables get +2 each. The per-25 Tribute bonus is still dormant.
     expect(calculateBuild(build).defence.int).toBe(24);
+  });
+
+  it.each(POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS)('round-trips $id from both official Chinese WeGame texts', grant => {
+    const roll = (template: string) => template.replace('{0}', String(grant.max));
+    const canonical = roll(grant.en);
+    for (const language of ['zhCn', 'zhTw'] as const) {
+      const localized = roll(grant[language]);
+      const build = wegame({}, { conqueror: '阿曼娜姆', desecratedMods: [localized] });
+      expect(buildToPobXml(build), localized).toContain(`{desecrated}${canonical}`);
+      for (const current of [build, roundTrip(build)]) {
+        const jewel = current.items[current.tree.socketedJewels![38615]!]!;
+        expect(jewel.modLines?.filter(line => line.desecrated), localized).toEqual([
+          { line: canonical, bucket: 'explicit', desecrated: true },
+        ]);
+      }
+    }
   });
 
   it('omits vanilla echoes and preserves unresolved ascendancy, custom notable, and custom keystone overrides on loaded trees', () => {

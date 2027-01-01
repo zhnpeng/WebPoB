@@ -5,7 +5,7 @@ import {
   getTimelessJewelData, getTreeForGame, hydrateCompactTree, registerBaseItems, registerClassesData, registerGemsData,
   registerTimelessJewelData, registerTreeData, setLatestTreeVersion,
 } from '@webpob/data';
-import { localizeStatLine, toSimplifiedZh } from '@webpob/i18n';
+import { localizeStatLine, POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS, toSimplifiedZh } from '@webpob/i18n';
 import { parseCharacterJsonToBuild } from '../characterImporter.js';
 import { parseItemText } from '../itemParser.js';
 import { buildToPobXml, xmlToBuild } from '../pobCode.js';
@@ -50,7 +50,7 @@ const abyssOwner = 'Undying Hate:Amanamu:100:38615';
 
 function character(name: string, explicitMods: string[], skillOverrides: Record<number, {
   name?: string; grantedIntelligence?: number; stats: string[];
-}>, nodes = hashes) {
+}>, nodes = hashes, desecratedMods?: string[]) {
   return parseCharacterJsonToBuild({ game: 'poe2', itemsJson: { character: {
     class: 'Witch', level: 90, equipment: [], skills: [],
     passives: { hashes: nodes, skill_overrides: {
@@ -58,7 +58,7 @@ function character(name: string, explicitMods: string[], skillOverrides: Record<
     } },
     jewels: !name ? [] : [{
       id: 'timeless', inventoryId: 'PassiveJewels', x: POE2_V1_JEWEL_SLOTS.indexOf(38615),
-      frameType: 3, name, baseType: 'Timeless Jewel', explicitMods,
+      frameType: 3, name, baseType: 'Timeless Jewel', explicitMods, desecratedMods,
     }],
   } } });
 }
@@ -132,6 +132,32 @@ describe('PoE 2 character skill_overrides for conquered notables', () => {
     const item = restored.items[restored.tree.socketedJewels![38615]!]!;
     expect(item.explicits.some(line => line.includes(canonical) || line.includes(modifier))).toBe(true);
     expect(restored.tree.nodeOverrides).toBeUndefined();
+  });
+
+  it.each(POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS)('round-trips $id from official Chinese item text and character data', grant => {
+    const roll = (template: string) => template.replace('{0}', String(grant.max));
+    const expected = [{ line: roll(grant.en), bucket: 'explicit', desecrated: true }];
+    for (const [language, name, baseName, rarity, conquest] of [
+      ['zhCn', '不朽之恨', '永恒珠宝', '稀有度: 传奇', '范围内的天赋被深渊抑制'],
+      ['zhTw', '不朽恨意', '永恆珠寶', '稀有度: 傳奇', '範圍內的天賦被深淵征服'],
+    ] as const) {
+      const localized = roll(grant[language]);
+      const build = character(name, [amanamu, conquest], {}, hashes, [localized]);
+      const id = build.tree.socketedJewels![38615]!;
+      const imported = build.items[id]!;
+      const pasted = parseItemText([
+        rarity, name, baseName, '--------', amanamu, conquest, `{desecrated}${localized}`,
+      ].join('\n'), id, 'poe2')!;
+      for (const item of [imported, pasted]) {
+        expect(item.modLines?.filter(line => line.desecrated), localized).toEqual(expected);
+        build.items[id] = item;
+        const xml = buildToPobXml(build);
+        expect(xml, localized).toContain(`{desecrated}${roll(grant.en)}`);
+        const restored = xmlToBuild(xml);
+        const jewel = restored.items[restored.tree.socketedJewels![38615]!]!;
+        expect(jewel.modLines?.filter(line => line.desecrated), localized).toEqual(expected);
+      }
+    }
   });
 
   it('imports and exports all 25 named desecrated notables with their jewel owner', () => {
