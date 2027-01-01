@@ -1087,6 +1087,10 @@ function compileClientTemplate(template: string): { pattern: RegExp; indices: nu
   const pieces = template.split(/(\{\d+\})/g).map(piece => {
     const argument = piece.match(/^\{(\d+)\}$/);
     if (argument) {
+      // A single rolled value may appear twice in the translated description.
+      // Never merge independent rolls into a single English modifier.
+      const previous = indices.indexOf(Number(argument[1]));
+      if (previous >= 0) return '\\s*(?:\\' + (previous + 1) + ')\\s*';
       indices.push(Number(argument[1]));
       // Unrolled item previews can use a literal # in place of a value or range.
       return '\\s*([+-]?(?:#|\\d+(?:\\.\\d+)?|\\([+-]?[\\d.]+-[+-]?[\\d.]+\\)))\\s*';
@@ -1782,11 +1786,17 @@ const POE1_STAT_TEMPLATES: ReadonlyArray<readonly [en: string, cn: string, tw: s
   ["Socketed Gems are Supported by Level {0} Multiple Projectiles Support", "插槽中的宝石受到 {0} 级多重投射辅助", "插槽中的寶石受到 {0} 級多重投射輔助"],
   ["{0}% increased Mana Recovery rate", "魔力回复率提高 {0}%", "增加 {0}% 魔力回復速度"],
   ...POE1_CRAFT_TEMPLATES,
+  ['Regenerate {0} Life per second for each Uncorrupted Item Equipped', '每件未腐化装备每秒再生 {0} 生命', '每件未汙染裝備每秒回復 {0} 生命'],
+  ['-{0} to Total Mana Cost of Skills for each Corrupted Item Equipped', '每件已腐化装备使技能总魔力消耗 -{0}', '每件已汙染裝備使技能總魔力消耗 -{0}'],
+  ['{0}% increased maximum Life and reduced Fire Resistance', '生命上限提高 {0}%，火焰抗性降低 {0}%', '增加 {0}% 最大生命，減少 {0}% 火焰抗性'],
+  ['{0}% increased maximum Mana and reduced Cold Resistance', '魔力上限提高 {0}%，冰霜抗性降低 {0}%', '增加 {0}% 最大魔力，減少 {0}% 冰冷抗性'],
+  ['{0}% increased Global maximum Energy Shield and reduced Lightning Resistance', '全局能量护盾上限提高 {0}%，闪电抗性降低 {0}%', '增加 {0}% 全域最大能量護盾，減少 {0}% 閃電抗性'],
 ];
 
 // Import-only passive phrases. Match the entire qualified sentence, preserving
 // argument order even when the client puts a condition before the magnitude.
 const POE1_PASSIVE_IMPORTS: readonly (readonly [string, ...string[]])[] = [
+  ['Every second, inflict Withered on Enemies within {0} metres for {1} seconds', '每秒对 {0} 米内的敌人施加凋零，持续 {1} 秒', '每秒對{0}公尺範圍內的敵人施加凋零，持續{1}秒'],
   ["With at least one corpse within 6 metres, you and Allies within 6 metres deal {0}% more Damage", "若 6 米内至少有一个灵柩，你和 6 米内的友军造成的伤害总增 {0}%", "若 6 公尺內至少有 1 個屍體，你和 6 公尺內的友方造成 {0}% 更多傷害"],
   ["With at least one corpse within 6 metres, Enemies within 6 metres deal {0}% reduced Damage", "若 6 米内至少有一个灵柩，6 米内的敌人造成的伤害降低 {0}%", "若 6 公尺內至少有 1 個屍體，6 公尺內的敵人減少 {0}% 傷害"],
   ["Attacks have {0}% chance to Ignite", "攻击有 {0}% 的几率点燃敌人"],
@@ -2403,7 +2413,7 @@ function indexItemTemplates(templates: readonly OfficialItemTemplateTuple[]): vo
   for (const [en, rawCn, tw] of [...templates, ...CRAFT_ITEM_CLIENT_TEMPLATES]) {
     const cn =
       en === 'Remembrancing {0} songworthy deeds by the line of Uhtred' && rawCn.includes('欧罗什')
-        ? rawCn.replace('欧罗什', '乌特雷德')
+        ? rawCn.replace('欧罗什', '尤特雷德')
         : rawCn;
     const rule: OfficialItemRule = tw !== undefined ? { en, cn, tw } : { en, cn };
     const englishKey = clientTemplateKey(en);
@@ -3461,7 +3471,7 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   },
   {
     zhPattern: /^每个镶嵌的插槽使?全局护甲值?[，,、]\s*闪避值?[和与]\s*能量护盾(?:提高|增加)\s*(\d+)%$/,
-    toEn: (_, v) => `${v}% increased Global Defences per Socket filled`,
+    toEn: (_, v) => `${v}% increased Global Armour, Evasion and Energy Shield per Socket filled`,
   },
   {
     zhPattern: /^(?:最大生命|生命上限)总降\s*(\d+)%$/,
@@ -3514,7 +3524,7 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   },
   {
     zhPattern: /^镶嵌的增幅器物品效果(?:提高|增加)\s*(\d+)%$/,
-    toEn: (_, v) => `${v}% increased effect of Socketed Items`,
+    toEn: (_, v) => `${v}% increased effect of Socketed Augment Items`,
   },
   {
     zhPattern: /^镶嵌在该物品上的雕像获得其自身的绑定词缀的强化效果$/,
@@ -7179,6 +7189,11 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   // e.g. "配置 [DeliriumAnoint_Paragon|典范]" -> "Allocates Paragon"
   // e.g. "[LegacyOfBismuth|灰岩] 继承" -> "Legacy of Bismuth"
   const raw = normalizeNumericRangeSeparators(rawLine.replace(UNSCALABLE_VALUE_SUFFIX, '').trim());
+  // The combined Mind Over Matter passive retains the older 回复 spelling for recovery.
+  if (game === 'poe2') {
+    const manaFirst = raw.match(/^受到的所有伤害在扣除生命前优先从魔力扣除\s+魔力回复速度总降\s*(\d+)%$/);
+    if (manaFirst) return 'All Damage is taken from Mana before Life\n' + manaFirst[1] + '% less Mana Recovery Rate';
+  }
   // Try independent lines before flattening a wrapped sentence.
   if (raw.includes('\n') && /[\u3400-\u9fff]/.test(raw)) {
     const lines = raw.split(/\r?\n/).map(line => normalizeStatLineToEn(line, game));
@@ -7254,6 +7269,10 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   }
 
   if (game && /[\u3400-\u9fff]/.test(cleaned)) {
+    // The passive glossary uses 回复 for recovery as well. Item lines distinguish
+    // 回复 (regeneration) and 恢复 (recovery) before that alias is applied.
+    const mana = cleaned.match(/^魔力(回复|恢复)速度总降\s*(\d+(?:\.\d+)?)%$/);
+    if (mana) return wrapBonded(mana[2] + '% less Mana ' + (mana[1] === '回复' ? 'Regeneration' : 'Recovery') + ' Rate');
     for (const rule of passiveImports[game].get(clientTemplateKey(cleaned)) ?? []) {
       const compiled = rule.chinese ??= compileClientTemplate(rule.cn);
       const match = cleaned.match(compiled.pattern);
@@ -7303,6 +7322,31 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   const normalized = game === 'poe2'
     ? simplified.replace(/^((?:你)?每有\s*\d+\s*)点贡品/, '$1个贡品').replace(/^•\s*/, '')
     : simplified;
+  // Specific equipment descriptions take precedence over generic client aliases.
+  // Unscoped display callers retain the historical recovery and armour-break wording.
+  if (game) {
+    const charges = normalized.match(/^消耗的充能次数(提高|降低)\s*(\d+(?:\.\d+)?)%$/);
+    if (charges) return wrapBonded(charges[2] + '% ' + (charges[1] === '提高' ? 'increased' : 'reduced') + ' Charges used');
+    const armourBreak = normalized.match(/^(?:粉碎的护甲(?:提高|增加)\s*([\d.]+)%|增加\s*([\d.]+)%\s*护甲值破坏)$/);
+    if (armourBreak) return wrapBonded('Break ' + (armourBreak[1] ?? armourBreak[2]) + '% increased Armour');
+    // Older TW exports omit both the plus sign and the word "base".
+    const baseCrit = normalized.match(/^(?:基础暴击率\s*([+-]?\d+(?:\.\d+)?)%|([+-]?\d+(?:\.\d+)?)%\s*(?:基础)?暴击率|暴击几率提高\s*(\+\d+(?:\.\d+)?)%)$/);
+    if (baseCrit) return wrapBonded((baseCrit[1] ?? baseCrit[2] ?? baseCrit[3]) + '% to Critical ' + (game === 'poe2' ? 'Hit' : 'Strike') + ' Chance');
+    const evasion = normalized.match(/^获得闪避值的\s*(\d+(?:\.\d+)?)%\s*作为额外护甲$/);
+    if (evasion) return wrapBonded('Gain ' + evasion[1] + '% of Evasion Rating as extra Armour');
+    if (game === 'poe1') {
+      const attackMulti = normalized.match(/^攻击伤害的暴击伤害加成\s*([+-]?[\d.]+)%$/);
+      if (attackMulti) return wrapBonded(attackMulti[1] + '% to Critical Strike Multiplier for Attack Damage');
+    }
+  }
+  const leech = normalized.match(/^物理伤害的\s*(\d+(?:\.\d+)?)%\s*转化为(生命|魔力)偷取$/);
+  if (leech) {
+    const pool = leech[2] === '生命' ? 'Life' : 'Mana';
+    return wrapBonded(game === 'poe2' ? 'Leeches ' + leech[1] + '% of Physical Damage as ' + pool
+      : leech[1] + '% of Physical Damage Leeched as ' + pool);
+  }
+  const override = normalized.match(/^你的暴击伤害加成为\s*(\d+(?:\.\d+)?)%$/);
+  if (override) return wrapBonded((game === 'poe1' ? 'Your Critical Strike Multiplier is ' : 'Your Critical Damage Bonus is ') + override[1] + '%');
   const scopedDefence = normalizeDefenceOrPools(normalized);
   if (scopedDefence) return wrapBonded(scopedDefence);
   const minionCritical = normalized.match(/^召唤生物(?:的?暴击(?:率|几率|机率)(?:提高|增加)\s*(\d+)%|增加\s*(\d+)%\s*暴击(?:率|几率|机率))$/);
@@ -7402,13 +7446,11 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     if (flatWard) return wrapBonded(`+${flatWard[1] ?? flatWard[2]} to maximum Runic Ward`);
   }
   const socketedGlobalDefences = normalized.match(/^每个镶嵌的插槽使?全局护甲值?[，,、]\s*闪避值?[和与]\s*能量护盾(?:提高|增加)\s*(\d+)%$/);
-  if (socketedGlobalDefences) return wrapBonded(`${socketedGlobalDefences[1]}% increased Global Defences per Socket filled`);
+  if (socketedGlobalDefences) return wrapBonded(`${socketedGlobalDefences[1]}% increased Global Armour, Evasion and Energy Shield per Socket filled`);
   if (/^(?:映射另一枚戒指|映照对侧戒指|映照你的另一枚戒指)$/.test(normalized)) return wrapBonded('Reflects your other Ring');
   // Native client descriptions must retain their mechanic and scope in one mod line.
-  // WeGame's older 增幅器 wording retains its generic import alias; item-aware
-  // PoE 2 normalization below restores Augment Items for local rune calculations.
   const socketedEffect = normalized.match(/^镶嵌的?(增幅器?)?物品效果(?:提高|增加)\s*([\d.]+)%$/);
-  if (socketedEffect) return wrapBonded(`${socketedEffect[2]}% increased effect of Socketed ${socketedEffect[1] === '增幅' ? 'Augment ' : ''}Items`);
+  if (socketedEffect) return wrapBonded(`${socketedEffect[2]}% increased effect of Socketed ${socketedEffect[1] ? 'Augment ' : ''}Items`);
   const elementalAttacks = normalized.match(/^攻击(技能)?的?元素伤害(?:提高|增加)\s*([\d.]+)%$/);
   if (elementalAttacks) return wrapBonded(`${elementalAttacks[2]}% increased Elemental Damage with ${elementalAttacks[1] ? 'Attack Skills' : 'Attacks'}`);
   const attackCriticalBonus = normalized.match(/^攻击伤害的暴击伤害加成(?:(?:提高|增加)\s*|\s*\+?)([\d.]+)%$/);
@@ -7653,6 +7695,11 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
   const bondedMatch = trimmed.match(/^(?:Bonded|羁绊|羈絆)\s*[:：]\s*(.+)$/i);
   const body = bondedMatch ? cleanBondedContinuation(bondedMatch[1]!) : trimmed;
   const prefix = bondedMatch ? (locale === 'zh-TW' ? '羈絆：' : '羁绊：') : '';
+  const baseCrit = body.match(/^([+-]?\d+(?:\.\d+)?)% to Critical Strike Chance$/i);
+  if (baseCrit) {
+    const signed = baseCrit[1]!.replace(/^(?![-+])/, '+');
+    return prefix + (locale === 'zh-TW' ? signed + '% 基礎暴擊率' : '基础暴击率 ' + signed + '%');
+  }
   const presenceMatch = body.match(/^While a (Pinnacle Atlas Boss|Unique Enemy) is in your Presence,\s*(.+)$/i);
   if (presenceMatch) {
     const inner = localizeStatLine(presenceMatch[2]!, locale, game);

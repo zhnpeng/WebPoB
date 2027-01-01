@@ -21,6 +21,7 @@ interface Baseline {
     counts: Coverage & { parsedLocal: number; parsedGlobal: number };
     exceptions: number[];
     localIds: number[];
+    unparsedLocalIds?: number[];
   };
   locales: {
     locale: 'zh-CN' | 'zh-TW';
@@ -30,6 +31,39 @@ interface Baseline {
     emptyIds: number[];
   }[];
   upstream?: unknown;
+}
+
+// Restore the exact pre-repair inputs, including the old ambiguous translations.
+// The old digest pins every other ordinal. Keep checking both sides of each old
+// pair even during an explicit baseline update.
+const previousTemplates = new Map<number, string[]>([
+  [542, ['{0}% increased Charges used', '充能次数提高 {0}%']],
+  [565, ['{0}% increased Critical Damage Bonus for Attack Damage', '攻击伤害的暴击伤害加成 {0}%', '增加{0}%攻擊傷害的暴擊傷害加成']],
+  [1066, ['{0}% less Mana Recovery Rate', '魔力回复速度总降 {0}%', '降低{0}%魔力恢復速度。']],
+  [1187, ['{0}% of Physical Damage Leeched as Life', '物理伤害的 {0}% 转化为生命偷取']],
+  [1188, ['{0}% of Physical Damage Leeched as Mana', '物理伤害的 {0}% 转化为魔力偷取']],
+  [1223, ['{0}% reduced Charges used', '充能次数降低 {0}%']],
+  [1352, ['{0}% to Critical Strike Chance', '暴击几率提高 {0}%', '{0}% 暴擊率']],
+  [3152, ['Remembrancing {0} songworthy deeds by the line of Uhtred', '纪念 {0} 件欧罗什世系值得传唱的事迹']],
+  [3537, ['Your Critical Damage Bonus is {0}%', '你的暴击伤害加成为 {0}%']],
+  [3751, ['{0}% increased Critical Damage Bonus for Attack Damage', '攻击伤害的暴击伤害加成 {0}%', '增加{0}%攻擊傷害的暴擊傷害加成']],
+  [4108, ['{0}% of Physical Damage Leeched as Life', '物理伤害的 {0}% 转化为生命偷取']],
+  [4109, ['{0}% of Physical Damage Leeched as Mana', '物理伤害的 {0}% 转化为魔力偷取']],
+  [4331, ['+{0}% to Critical Strike Chance', '暴击几率提高 +{0}%', '+{0}% 暴擊率']],
+  [4824, ['Your Critical Damage Bonus is {0}%', '你的暴击伤害加成为 {0}%']],
+  [4898, ['Gain (5-8)% of Evasion Rating as extra Armour', '获得闪避值的 (5-8)% 作为额外护甲', '獲得閃避值的 (5-8)% 作為額外護甲']],
+]);
+
+type Scan = Baseline['locales'][number];
+function checkSides(game: GameId, scan: Scan, prior: Scan) {
+  const empty = new Set(prior.emptyIds);
+  const where = game + ' ' + scan.locale;
+  expect(scan.emptyIds.filter(id => !empty.has(id)), where + ' lost both parses').toEqual([]);
+  for (const kind of ['enHas_locEmpty', 'locOnly']) {
+    const lost = Object.keys(scan.exceptions).filter(id => scan.exceptions[id] === kind &&
+      prior.exceptions[id] !== kind && !empty.has(Number(id)));
+    expect(lost, where + ' newly ' + kind).toEqual([]);
+  }
 }
 
 it('instantiates inclusive first rolls and leaves ordinary damage ranges intact', () => {
@@ -49,7 +83,10 @@ it('ratchets both equipment catalogs, local scope and native template signatures
   if (!update) expect(baseline.map(r => r.game)).toEqual(['poe1', 'poe2']);
   const current: Baseline[] = [];
   for (const game of ['poe1', 'poe2'] as const) {
-    const row: Baseline = await audit(game, update);
+    const replay = new Map<string, Scan>();
+    const row: Baseline = await audit(game, update, {
+      previous: previousTemplates, report: (scan: Scan) => replay.set(scan.locale, scan),
+    });
     const old = baseline.find(r => r.game === game);
     current.push(row);
     const { counts, localIds, exceptions } = row.catalog;
@@ -60,8 +97,11 @@ it('ratchets both equipment catalogs, local scope and native template signatures
     if (!old && update) continue;
     if (!old) throw new Error('Missing equipment baseline for ' + game);
     coverage(counts, old.catalog.counts);
-    if (!update || row.catalog.inputs === old.catalog.inputs) {
-      expect(row.catalog.inputs).toBe(old.catalog.inputs);
+    expect(row.catalog.inputs).toBe(old.catalog.inputs);
+    {
+      // The original catalog had one local-only English line, in PoE 1.
+      const allowedLocalOnly = old.catalog.unparsedLocalIds ?? (game === 'poe1' ? [16961] : []);
+      expect(row.catalog.unparsedLocalIds!.filter(id => !allowedLocalOnly.includes(id)), game + ' lost English parse').toEqual([]);
       const allowed = new Set(old.catalog.exceptions);
       expect(exceptions.filter(id => !allowed.has(id)), game + ' newly unparsed lines').toEqual([]);
       const local = new Set(localIds);
@@ -72,15 +112,17 @@ it('ratchets both equipment catalogs, local scope and native template signatures
     for (const scan of row.locales) {
       await setImmediate();
       const prior = old.locales.find(r => r.locale === scan.locale)!;
-      if (!update) expect(scan.inputs).toBe(prior.inputs);
+      if (scan.inputs !== prior.inputs) {
+        const shadow = replay.get(scan.locale)!;
+        expect(shadow.inputs, 'unreviewed template changes').toBe(prior.inputs);
+        checkSides(game, shadow, prior);
+      }
       coverage(scan.counts, prior.counts);
       expect(scan.counts.paired).toBeGreaterThanOrEqual(prior.counts.paired);
       for (const key of ['enHas_locEmpty', 'structMismatch', 'locOnly', 'bothEmpty'] as const) {
         expect(scan.counts[key], game + ' ' + scan.locale + ' ' + key).toBeLessThanOrEqual(prior.counts[key]);
       }
-      if (update && scan.inputs !== prior.inputs) continue;
-      const empty = new Set(prior.emptyIds);
-      expect(scan.emptyIds.filter(id => !empty.has(id)), game + ' lost both parses').toEqual([]);
+      checkSides(game, scan, prior);
       expect(Object.keys(scan.exceptions).filter(id => !prior.exceptions[id]), game + ' ' + scan.locale).toEqual([]);
     }
   }

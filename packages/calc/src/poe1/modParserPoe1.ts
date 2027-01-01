@@ -169,12 +169,119 @@ function dmgModName(raw?: string): string {
   return 'Damage';
 }
 
+// Slot exclusion is evaluated at collection time, before ordinary stat predicates.
+function exclusiveSlots(category: 'Weapon' | 'Ring', source: string): Mod[] {
+  return [1, 2].map(num => ({
+    ...mkMod('CanNotUseItem', 'FLAG', true, source),
+    tags: [
+      { type: 'DisablesItem', slotName: category + ' ' + (3 - num) },
+      { type: 'SlotNumber', num },
+    ],
+  }));
+}
+
+function triggeredGrant(name: string, level: number, source: string, chance = 100): Mod[] {
+  const tags: ModTag[] = [{ type: 'SkillName', skillName: name }];
+  return [
+    mkMod('GrantedSkill', 'LIST', name, source),
+    { ...mkMod('GrantedSkillLevel', 'BASE', level, source), tags },
+    { ...mkMod('TriggerChance', 'BASE', chance, source), tags },
+  ];
+}
+
 /**
  * High-coverage PoE 1 modifier rules aligned with upstream PoB1 `ModParser.lua`.
  * Covers confirmed P0 parser bugfixes, attribute & charge stacking, weapon & conditional
  * combat, defences, block, reservation, flasks, ailments, and endgame tree/cluster/unique mods.
  */
 export const POE1_EXTRA_MOD_RULES: ModRule[] = [
+  { pattern: /^Gain Arcane Surge when you deal a Critical Strike$/i,
+    build: (_, src) => [{ ...mkMod('Condition:ArcaneSurge', 'FLAG', true, src),
+      tags: [{ type: 'Condition', var: 'CritRecently' }] }] },
+  { pattern: /^Regenerate (\d+(?:\.\d+)?) Life per second for each Uncorrupted Item Equipped$/i,
+    build: (m, src) => [{ ...mkMod('LifeRegen', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Multiplier', var: 'NonCorruptedItem' }] }] },
+  { pattern: /^Shocks Enemies within \d+(?:\.\d+)? metres during Effect, causing (\d+)% increased Damage taken$/i,
+    build: (m, src) => [{ ...mkMod('ShockOverride', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'UsingFlask' }] }] },
+  { pattern: /^(\d+)% Global chance to Blind Enemies on hit$/i,
+    build: (m, src) => [mkMod('BlindChance', 'BASE', Number(m[1]), src)] },
+  { pattern: /^Chaos Resistance is Zero$/i,
+    build: (_, src) => [mkMod('ChaosResist', 'OVERRIDE', 0, src)] },
+  { pattern: /^(\d+)% increased Global maximum Energy Shield and reduced Lightning Resistance$/i,
+    build: (m, src) => [mkMod('EnergyShield', 'INC', Number(m[1]), src), mkMod('LightningResist', 'INC', -Number(m[1]), src)] },
+  { pattern: /^(\d+)% increased maximum Life and reduced Fire Resistance$/i,
+    build: (m, src) => [mkMod('Life', 'INC', Number(m[1]), src), mkMod('FireResist', 'INC', -Number(m[1]), src)] },
+  { pattern: /^(\d+)% increased maximum Mana and reduced Cold Resistance$/i,
+    build: (m, src) => [mkMod('Mana', 'INC', Number(m[1]), src), mkMod('ColdResist', 'INC', -Number(m[1]), src)] },
+  { pattern: /^\+?(\d+)% to Critical Strike Multiplier if you've dealt a Non-Critical Strike Recently$/i,
+    build: (m, src) => [{ ...mkMod('CritMultiplier', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'NonCritRecently' }] }] },
+  { pattern: /^Bow Attacks Sacrifice a random Damageable Minion to fire (\d+) additional Arrows?$/i,
+    build: (m, src) => [{ ...mkMod('ProjectileCount', 'BASE', Number(m[1]), src, 0, KeywordFlag.Arrow),
+      tags: [{ type: 'Condition', var: 'SacrificeMinionOnAttack' }, { type: 'Condition', var: 'HaveDamageableMinion' },
+        { type: 'SkillType', skillType: 'Triggered', neg: true }, { type: 'SkillType', skillType: 'SummonsTotem', neg: true }] }] },
+  { pattern: /^Uses both hand slots$/i, build: (_, src) => exclusiveSlots('Weapon', src) },
+  { pattern: /^Can't use other Rings$/i, build: (_, src) => exclusiveSlots('Ring', src) },
+  { pattern: /^-(\d+) Physical Damage taken from Projectile Attacks$/i,
+    build: (m, src) => [mkMod('PhysicalDamageTakenFromProjectileAttacks', 'BASE', -Number(m[1]), src)] },
+  { pattern: /^(\d+)% increased Skeleton Duration$/i,
+    build: (m, src) => [{ ...mkMod('Duration', 'INC', Number(m[1]), src),
+      tags: [{ type: 'SkillName', skillName: 'Summon Skeletons', includeTransfigured: true }] }] },
+  { pattern: /^Regenerate (\d+(?:\.\d+)?) Life per second if you have at least (\d+) Maximum Energy Shield$/i,
+    build: (m, src) => [{ ...mkMod('LifeRegen', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'StatThreshold', stat: 'EnergyShield', threshold: Number(m[2]) }] }] },
+  { pattern: /^(\d+)% more Damage with Arrow Hits at Close Range$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'MORE', Number(m[1]), src, ModFlag.Hit, KeywordFlag.Arrow),
+      tags: [{ type: 'Condition', var: 'AtCloseRange' }] }] },
+  { pattern: /^\+(\d+) to Maximum Charges$/i, build: (m, src) => [mkMod('FlaskCharges', 'BASE', Number(m[1]), src)] },
+  { pattern: /^Bow Knockback at Close Range$/i,
+    build: (_, src) => [{ ...mkMod('EnemyKnockbackChance', 'BASE', 100, src, ModFlag.Bow),
+      tags: [{ type: 'Condition', var: 'AtCloseRange' }] }] },
+  { pattern: /^(\d+)% chance to Avoid (Fire|Cold|Lightning|Physical|Chaos) Damage from Hits$/i,
+    build: (m, src) => [mkMod('Avoid' + capFirst(m[2]!) + 'DamageChance', 'BASE', Number(m[1]), src)] },
+  { pattern: /^(\d+)% of Physical Damage from Hits with this Weapon is Converted to a random Element$/i,
+    build: (m, src) => [{ ...mkMod('PhysicalDamageConvertToRandom', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: '{Hand}Attack' }] }] },
+  { pattern: /^Cannot Leech when on Low Life$/i,
+    build: (_, src) => ['Life', 'Mana'].map(pool => ({ ...mkMod('CannotLeech' + pool, 'FLAG', true, src),
+      tags: [{ type: 'Condition', var: 'LowLife' }] })) },
+  { pattern: /^Hits with this Weapon Shock Enemies as though dealing (\d+)% more Damage$/i,
+    build: (m, src) => [{ ...mkMod('ShockAsThoughDealing', 'MORE', Number(m[1]), src, ModFlag.Hit),
+      tags: [{ type: 'Condition', var: '{Hand}Attack' }, { type: 'SkillType', skillType: 'Attack' }] }] },
+  { pattern: /^(\d+)% chance to Trigger Level (\d+) Shade Form when you Use a Socketed Skill$/i,
+    build: (m, src) => triggeredGrant('Shade Form', Number(m[2]), src, Number(m[1])) },
+  { pattern: /^Triggers Level (\d+) Manifest Dancing Dervishes on Rampage$/i,
+    build: (m, src) => triggeredGrant('Manifest Dancing Dervishes', Number(m[1]), src) },
+  { pattern: /^Trigger Level (\d+) Lightning Bolt when you deal a Critical Strike$/i,
+    build: (m, src) => triggeredGrant('Lightning Bolt', Number(m[1]), src) },
+  { pattern: /^Socketed Gems Cost and Reserve Life instead of Mana$/i,
+    build: (_, src, opts) => [{ ...mkMod('SocketedSupportedBy', 'LIST', 'SupportBloodMagicUniquePrismGuardian (Lv.1)', src),
+      tags: [{ type: 'SocketedIn', slotName: opts?.slotName ?? '{SlotName}' }] }] },
+  { pattern: /^\+(\d+)% to Rarity of Items Dropped by Slain Shocked Enemies$/i,
+    build: (m, src) => [{ ...mkMod('LootRarity', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'ActorCondition', actor: 'enemy', var: 'Shocked' }] }] },
+  { pattern: /^Allies within (\d+(?:\.\d+)?) metres have (?:(\d+)% increased Item Rarity|Culling Strike)$/i,
+    build: (m, src) => {
+      const mod = m[2] ? mkMod('LootRarity', 'INC', Number(m[2]), src) : mkMod('CullPercent', 'MAX', 10, src);
+      return [mkMod('ExtraAura', 'LIST', JSON.stringify({ onlyAllies: true, radius: Number(m[1]), mod }), src)];
+    } },
+  { pattern: /^Enemies you Kill have a (\d+)% chance to Explode, dealing a quarter of their maximum Life as Chaos Damage$/i,
+    build: (m, src) => [mkMod('ExplodeChance', 'BASE', Number(m[1]), src),
+      mkMod('ExplodeMod', 'LIST', JSON.stringify({ type: 'Chaos', amount: 25, chance: Number(m[1]) / 100 }), src),
+      mkMod('CanExplode', 'FLAG', true, src)] },
+  { pattern: /^Passive Skills in Radius can be Allocated without being connected to your tree$/i,
+    build: (m, src) => [mkMod('JewelRadiusRule', 'LIST', m[0], src)] },
+  { pattern: /^(?:Grants|Gain) Onslaught during Effect$/i,
+    build: (_, src) => [{ ...mkMod('GrantedSkill', 'LIST', 'Onslaught', src), tags: [{ type: 'Condition', var: 'UsingFlask' }] }] },
+  { pattern: /^Socketed Gems are Supported by Level (\d+) Multiple Projectiles(?: Support)?$/i,
+    build: (m, src) => [mkMod('SocketedSupportedBy', 'LIST', 'Multiple Projectiles Support (Lv.' + m[1] + ')', src)] },
+  { pattern: /^(\d+)% of Damage taken during Effect Recouped as Life$/i,
+    build: (m, src) => [{ ...mkMod('LifeRecoup', 'BASE', Number(m[1]), src), tags: [{ type: 'Condition', var: 'UsingFlask' }] }] },
+  { pattern: /^Block chance is Lucky$/i,
+    build: (_, src) => ['', 'Projectile', 'Spell', 'SpellProjectile'].map(prefix => mkMod(prefix + 'BlockChanceIsLucky', 'FLAG', true, src)) },
+  { pattern: /^Minions gain (\d+)% of their Physical Damage as Extra Lightning Damage$/i,
+    build: (m, src) => [mkMod('MinionPhysicalDamageGainAsLightning', 'BASE', Number(m[1]), src, 0, KeywordFlag.Minion)] },
   { pattern: /^([A-Za-z' ]+?) has no Reservation$/i,
     build: (m, src) => [mkMod(`NoReservation:${m[1]!.toLowerCase()}`, 'FLAG', true, src)] },
   { pattern: /^Skills Cost no Mana during (?:Flask )?Effect$/i,
@@ -1249,16 +1356,16 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     ],
   },
   {
-    pattern: /^Minions have (\d+)% increased Critical Strike Chance$/i,
-    build: (m, src) => [mkMod('MinionCritChance', 'INC', Number(m[1]), src)],
+    pattern: /^Minions have (\d+)% increased Critical (?:Strike|Hit) Chance$/i,
+    build: (m, src) => [mkMod('MinionCritChance', 'INC', Number(m[1]), src, 0, KeywordFlag.Minion)],
   },
   {
     pattern: /^Minions have \+(\d+)% to Critical Strike Multiplier$/i,
     build: (m, src) => [mkMod('MinionCritMultiplier', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^Minions Regenerate (\d+(?:\.\d+)?)% of Life per second$/i,
-    build: (m, src) => [mkMod('MinionLifeRegenPercent', 'BASE', Number(m[1]), src)],
+    pattern: /^Minions Regenerate (\d+(?:\.\d+)?)% of (?:maximum )?Life per second$/i,
+    build: (m, src) => [mkMod('MinionLifeRegenPercent', 'BASE', Number(m[1]), src, 0, KeywordFlag.Minion)],
   },
   {
     pattern: /^Minions have \+(\d+)% to (Chaos|Fire|Cold|Lightning) Resistance$/i,
@@ -3284,7 +3391,7 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     ],
   },
   {
-    pattern: /^Take no Extra Damage from Critical Strikes$/i,
+    pattern: /^Take no Extra Damage from Critical (?:Strikes|Hits)$/i,
     build: (_, src) => [mkMod('CritExtraDamageTaken', 'MORE', -100, src)],
   },
   {
