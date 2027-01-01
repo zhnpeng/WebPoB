@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { xmlToBuild } from '../../../packages/codec/src/index.js';
-import { baselineProbe, buildProbeXml, classify, compareBaseline, evaluate, parseOptions, selectWeapon, validateCarrier, type Effect, type MatrixReport } from './matrixScan.js';
+import { baselineProbe, buildProbeXml, classify, compareBaseline, evaluate, parseOptions, selectWeapon, uniqueText, validateCarrier, type Effect, type MatrixReport } from './matrixScan.js';
 
 const sword = { name: 'Gladius', type: 'One Handed Sword', oneHand: true, damage: 80, level: 60 };
 const axe = { name: 'Tomahawk', type: 'One Handed Axe', oneHand: true, damage: 79, level: 60 };
@@ -290,4 +290,15 @@ it.each([
   ['unique-poe2-From%20Nothing-Diamond', '<Item>Rarity: UNIQUE\nFrom Nothing\nDiamond\nImplicits: 0</Item>'],
 ])('rejects the unbound carrier for %s before launching Lua', (id, xml) => {
   expect(() => validateCarrier(id, xml)).toThrow('Malformed probe');
+});
+
+it('uses the original PoB1 jewel radii and canonical staff spelling only in carrier text', () => {
+  const text = (en: string, b = 'Crimson Jewel') => uniqueText('poe1', {
+    en, b, s: b.endsWith('Jewel') ? 'Jewel' : 'Weapon 1', i: [], e: [],
+  });
+  expect(text('Brute Force Solution')).toContain('Radius: Large\nImplicits:');
+  expect(text('Weight of the Empire')).toContain('Radius: Medium\nImplicits:');
+  expect(text('Unnatural Instinct')).toContain('Radius: Small\nImplicits:');
+  expect(text('Other Jewel')).not.toContain('Radius:');
+  expect(text('Duskdawn', 'Maelström Staff')).toContain('\nMaelstrom Staff\n');
 });

@@ -4,7 +4,9 @@ import { ModFlag } from '@webpob/core';
 import { runCalcSetup } from '../calcSetup.js';
 import { runCalcDefence } from '../calcDefence.js';
 import { prepareTriggerActivation } from '../calcOffence.js';
-import { getActiveEquippedItems } from '../calcSharedHelpers.js';
+import { readFileSync } from 'node:fs';
+import { parseModLines } from '../modParser.js';
+import { canWieldTwoHandedMartialInOneHand, getActiveEquippedItems } from '../calcSharedHelpers.js';
 import { resolveActiveFlaskSlots } from '../equipmentAndFlasks.js';
 import { calculateBuild } from '../engine.js';
 import { discoverGrantedSkills } from '../grantedSkills.js';
@@ -122,4 +124,42 @@ describe.each(locales)('PoE 2 1.0 clipboard / %s', lang => {
         new Set(build.tree.allocatedNodeIds));
       expect(result.replacedKeystones).toMatchObject([{ replacedNodeId: 57513, conqueror, keystoneName }]);
     });
+});
+
+describe.each(locales)('PoE 2 endgame loadouts / %s', lang => {
+  it.each(['ritualist_reflected_rings', 'giants_blood_swap'])('%s resolves the native 1.0 passive', id => {
+    const row = localizedCase('poe2_loc_' + id);
+    const passive = row.sample.locales[lang].passive!;
+    const node = getTreeForGame('poe2', '1_0').nodes[passive.id]!;
+    const stats = lang === 'en' ? node.stats : lang === 'zh-CN' ? node.statsZh! : node.statsZhTw!;
+    expect(passive.name).toBe(lang === 'en' ? node.name.en : lang === 'zh-CN' ? node.name.zh : node.name.zhTw);
+    expect(passive.lines.join('\n')).toBe(stats.join('\n'));
+    const parse = (lines: string[]) => parseModLines(lines, 'Tree: ' + node.name.en, { game: 'poe2' })
+      .map(({ name, type, value }) => [name, type, value]);
+    expect(parse(passive.lines)).toEqual(parse([...node.stats]));
+    if (passive.alternateLines) {
+      // The unversioned TW pack splits Giant's Blood into three differently
+      // worded lines. Keep that spelling separate from the 1.0 allocation.
+      const pack = JSON.parse(readFileSync(new URL('../../../../apps/web/public/data/poe2-i18n-zh-TW.json', import.meta.url), 'utf8'));
+      expect(passive.alternateLines).toEqual(pack.nodeStats[passive.id]);
+      expect(parse(passive.alternateLines)).toContainEqual(parse([...node.stats])[0]);
+    }
+  });
+
+  it('retains unavailable equipment on import without counting its bonuses', () => {
+    const make = (id: string) => pasteBuild(localizedCase('poe2_loc_' + id), lang);
+    const rings = make('ritualist_reflected_rings_ringsNo3');
+    expect(rings.equipped['Ring 3']).toBe('imp_item_3');
+    expect(getActiveEquippedItems(rings).map(r => r.slot)).not.toContain('Ring 3');
+    const illegal = make('giants_blood_swap_giantNo');
+    expect(illegal.equipped['Weapon 2']).toBe('imp_item_2');
+    expect(canWieldTwoHandedMartialInOneHand(illegal)).toBe(false);
+    expect(calculateBuild(illegal).defence).toMatchObject({ life: 1287, armour: 0, blockChance: 0, fireResist: -50 });
+    const legal = make('giants_blood_swap_giantSwap');
+    expect(canWieldTwoHandedMartialInOneHand(legal)).toBe(true);
+    expect(legal.activeWeaponSet).toBe(2);
+    expect(calculateBuild(legal).defence.blockChance).toBe(0);
+    legal.activeWeaponSet = 1;
+    expect(calculateBuild(legal)).toEqual(calculateBuild(make('giants_blood_swap')));
+  });
 });

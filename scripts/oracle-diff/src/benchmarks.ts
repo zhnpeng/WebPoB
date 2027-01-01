@@ -1,3 +1,4 @@
+import { beastCompanionBenchmark } from './poe2/round2Benchmarks.js';
 import { POE1_P95_SPELL_BENCHMARKS } from './poe1P95SpellBenchmarks.js';
 import { POE2_P95_WARRIOR_BENCHMARKS } from './poe2P95WarriorBenchmarks.js';
 import { POE1_P95_MELEE_BENCHMARKS } from './poe1P95MeleeBenchmarks.js';
@@ -6201,6 +6202,8 @@ Implicits: 0
   ...POE2_EXPANSION_BENCHMARKS,
   ...WAVE2_EXPANSION_BENCHMARKS,
   ...V032_ORACLE_BENCHMARKS,
+  beastCompanionBenchmark(V032_ORACLE_BENCHMARKS.find(b =>
+    b.id === 'poe2_v034_spirit_companion_ancestral_bond')!.xml, campaignNodes),
   ...POE1_TAIL_BENCHMARKS,
   normalizedModifierGolden('poe1_trilingual_arc_armour_more_less', 'poe1', false, [{ slot: 'Body Armour', text: `Rarity: RARE
 Test Guard

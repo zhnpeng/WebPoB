@@ -32,7 +32,7 @@ it('indexes every version, case and English reference exactly once', () => {
     ...shard, cases: cases.map(c => ({ caseId: c.caseId, oracleIds: c.steps.map(s => s.oracleId) })),
   })));
   const cases = shards.flatMap(s => s.cases);
-  expect(cases).toHaveLength(18);
+  expect(cases).toHaveLength(22);
   expect(new Set(cases.map(c => c.caseId)).size).toBe(cases.length);
   expect(new Set(benchmarks.map(b => b.id)).size).toBe(benchmarks.length);
   expect(benchmarks.map(b => b.id)).toEqual(cases.flatMap(c => c.steps.map(s => s.oracleId)));
@@ -62,17 +62,20 @@ for (const { cases, game } of shards) {
       for (const clip of clips) {
         const [header, body] = clip.split('\n--------\n');
         expect(header!.split('\n').length).toBeGreaterThanOrEqual(3);
-        expect(body).toBeTruthy();
+        // Unmodified white bases and fixed-only uniques have a header only.
+        if (!body) expect(sample.fixedMods?.length || /Normal|普通/.test(header!)).toBeTruthy();
         expect(header).toMatch(lang === 'en' ? /^Item Class: .+\nRarity: /
           : lang === 'zh-CN' ? /^物品种类：.+\n稀有度：/ : /^物品種類：.+\n稀有度：/);
       }
-      const lines = [...clips, input.customMods, ...(input.amuletInstead ? [input.amuletInstead.customMods] : [])]
-        .flatMap(text => text.split('\n')).filter(line => line !== '--------');
-      expect(input.customMods.trim()).toBeTruthy();
+      const native = [...input.skills ?? [], input.extraCurse, input.passive?.name,
+        ...input.passive?.lines ?? [], ...input.passive?.alternateLines ?? []].filter((s): s is string => !!s);
+      const lines = [...clips, ...native, input.customMods, ...(input.amuletInstead ? [input.amuletInstead.customMods] : [])]
+        .flatMap(text => text.split('\n')).filter(line => line && line !== '--------');
+      if (!input.skills) expect(input.customMods.trim()).toBeTruthy();
       for (const line of lines) {
         if (lang === 'en') expect(line).not.toMatch(han);
         else {
-          const text = line.replace(/^\{(?:enchant|fractured)\}/, '');
+          const text = line.replace(/^\{(?:enchant|fractured|implicit)\}/, '');
           expect(text).toMatch(han);
           expect(text).not.toMatch(/[a-z]/i);
         }
@@ -112,9 +115,10 @@ function metrics(build: Build, expanded = false) {
     ...(setup && {
       Tribute: setup.db.sum('BASE', 'Tribute'), DamageTaken: setup.auraEnemyDb.sum('INC', 'DamageTaken'),
       ManaCost: o.manaCost, LifeCost: o.lifeCost ?? 0, SkillTriggerRate: o.triggerRate ?? 0,
-      ManaRegen: d.manaRegen, LifeRegen: d.lifeRegen, ProjectileCount: o.projectileCount ?? 0,
+      ManaRegen: d.manaRegen, ProjectileCount: o.projectileCount ?? 0,
       AreaOfEffectMod: o.areaOfEffectMod ?? 1,
     }),
+    LifeRegen: d.lifeRegen, Str: d.str, BlockChance: d.blockChance,
     Life: d.life, Mana: d.mana, EnergyShield: d.energyShield, Ward: d.ward ?? 0,
     LifeUnreserved: d.lifeUnreserved, ManaUnreserved: d.manaUnreserved,
     Armour: d.armour, Evasion: d.evasion, FireResist: d.fireResist, ColdResist: d.coldResist,
@@ -129,6 +133,32 @@ function metrics(build: Build, expanded = false) {
 // Freeze each outstanding producer difference independently of the Lua golden.
 // Only the exact measured old value or strict parity is allowed before integration.
 const producerDiffs: Record<string, Record<string, number>> = {
+  // Integration cleanup after A + B: remove all six spider_squire_set rows,
+  // three aul_reservation_curse rows, both rejuvenation_totem rows and both
+  // automation_disgorged rows. Run ORACLE_STRICT_PRODUCERS=1 to require zero.
+  poe1_loc_spider_squire_set: {
+    CombinedDPS: 34935.25, TotalDPS: 7428.26, FullDPS: 698704.91, AverageDamage: 4600.73, TotalPoisonDPS: 27506.99,
+  },
+  poe1_loc_spider_squire_set_fangOff: {
+    CombinedDPS: 9984.52, TotalDPS: 3491.47, FullDPS: 199690.36, AverageDamage: 2162.46, TotalPoisonDPS: 6493.05,
+  },
+  poe1_loc_spider_squire_set_fangSwap: {
+    CombinedDPS: 32459.46, TotalDPS: 6716.7, FullDPS: 0, AverageDamage: 4160.02, Speed: 1.6145833333333335,
+    TotalPoisonDPS: 25742.76, BlockChance: 29,
+  },
+  poe1_loc_spider_squire_set_fangMoved: {
+    CombinedDPS: 9984.52, TotalDPS: 3491.47, FullDPS: 199690.36, AverageDamage: 2162.46, TotalPoisonDPS: 6493.05,
+    BlockChance: 0,
+  },
+  poe1_loc_spider_squire_set_fangBare: {
+    CombinedDPS: 9984.52, TotalDPS: 3491.47, FullDPS: 199690.36, AverageDamage: 2162.46, TotalPoisonDPS: 6493.05,
+  },
+  poe1_loc_spider_squire_set_fangNoMain: {
+    CombinedDPS: 7217.06, TotalDPS: 1707.44, FullDPS: 144341.23, AverageDamage: 1639.14, TotalPoisonDPS: 5509.62,
+  },
+  poe1_loc_aul_reservation_curse: { ManaUnreserved: 0 },
+  poe1_loc_aul_reservation_curse_aul2: { ManaUnreserved: 0 },
+  poe1_loc_aul_reservation_curse_aulOff: { ManaUnreserved: 0 },
   // Legacy generic aura reservation charges 35% for this non-reserving totem.
   poe1_loc_rejuvenation_totem: { ManaUnreserved: 513 },
   poe1_loc_rejuvenation_totem_bare: { ManaUnreserved: 513 },
@@ -137,6 +167,15 @@ const producerDiffs: Record<string, Record<string, number>> = {
 };
 
 function compareWeb(id: string, field: string, actual: number, expected: number) {
+  // PoB accepts the illegal shield on import. Retain the item, but require
+  // Web to exclude every shield contribution (including +100 Life).
+  if (id === 'poe2_loc_giants_blood_swap_giantNo') {
+    const legal: Record<string, number> = { Life: 1287, BlockChance: 0, Armour: 0, FireResist: -50, PhysicalMaximumHitTaken: 1287 };
+    if (field in legal) {
+      expect(actual, field).toBe(legal[field]);
+      return;
+    }
+  }
   if (id === 'poe2_loc_tecrod_set_cost_empty' && field === 'TotalEHP') {
     // Unsocketing restores Chaos Inoculation. Web exposes integer EHP at one life.
     expect(expected).toBeCloseTo(8.669951, 6);
@@ -154,6 +193,11 @@ it.each(benchmarks)('$id matches the frozen upstream metrics offline', bench => 
   const values = metrics(pasteBuild(entry, 'en'), expanded);
   const keys = ['Life', 'Mana', 'EnergyShield', 'Ward', 'CombinedDPS', 'TotalDPS', 'FullDPS', 'AverageDamage', 'Speed'] as const;
   const required: string[] = [...keys];
+  const variant = entry.step.variant;
+  if (variant?.startsWith('fang')) required.push('TotalPoisonDPS', 'BlockChance');
+  if (variant?.startsWith('aul')) required.push('ManaUnreserved', 'LifeRegen', 'Armour');
+  if (variant?.startsWith('rings')) required.push('FireResist', 'ColdResist');
+  if (variant?.startsWith('giant')) required.push('BlockChance', 'Armour', 'Str', 'FireResist', 'PhysicalMaximumHitTaken');
   if (expanded) {
     required.push('DamageTaken', 'ManaCost', 'LifeCost', 'SkillTriggerRate', 'ManaRegen', 'LifeRegen');
     if (entry.game === 'poe2') required.push('Tribute');
@@ -179,6 +223,7 @@ describe.skipIf(!shards.every(s => existsSync(repo(s.game))))('live localized Lu
     }
     for (const build of [xmlToBuild(bench.xml), pasteBuild(entry, 'en')]) {
       for (const [name, value] of Object.entries(metrics(build))) {
+        if (entry.step.variant && !(name in entry.step.expected)) continue;
         compareWeb(bench.id, name, value, oracle[name as keyof ReturnType<typeof metrics>]!);
       }
     }

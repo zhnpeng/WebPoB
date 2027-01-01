@@ -14,10 +14,10 @@ beforeAll(registerLocalizedItems);
 
 function itemContract(item: Item) {
   return {
-    baseName: item.baseName, rarity: item.rarity, quality: item.quality,
+    baseName: item.baseName, sockets: item.sockets, rarity: item.rarity, quality: item.quality,
     unique: item.rarity === 'UNIQUE' ? item.name : undefined,
     implicits: item.implicits, explicits: item.explicits, mods: item.modLines,
-    grants: item.grantedSkills,
+    grants: item.grantedSkills, mirrored: item.mirrored,
   };
 }
 
@@ -54,7 +54,7 @@ function replay(build: Build, reference: Build) {
   // PoB XML can serialize custom lines in English. Check the exact source text
   // first, then use its paired canonical form for cross-language comparison.
   const custom = output.coverage!.details!.entries.filter(e => e.category === 'custom');
-  expect(custom.map(e => e.original)).toEqual(build.config.customMods!.split('\n'));
+  expect(custom.map(e => e.original)).toEqual(build.config.customMods?.split('\n').filter(Boolean) ?? []);
   for (const line of custom) line.original = line.canonical;
   return {
     output: compareSources(output, names),
@@ -79,6 +79,13 @@ for (const entry of localizedCases) {
         return build;
       };
       const reference = make('en');
+      if (entry.step.variant) {
+        const xml = xmlToBuild(entry.xml);
+        for (const [id, item] of Object.entries(reference.items)) {
+          expect(itemContract(item), id).toEqual(itemContract(xml.items[id]!));
+          if (entry.sample.fixedMods) expect(item.rawText).toBeUndefined();
+        }
+      }
       const expected = replay(reference, reference);
       for (const lang of locales) {
         const build = make(lang);

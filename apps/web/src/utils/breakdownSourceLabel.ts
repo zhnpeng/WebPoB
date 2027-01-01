@@ -996,6 +996,8 @@ function localizeProvenanceQualifier(
   context?: BreakdownSourceContext,
 ): string | undefined {
   const key = text.toLowerCase();
+  const quality = key.match(/^q(\d+)$/);
+  if (quality) return uiText(locale, '品质', 'Quality', '品質') + ' ' + quality[1] + '%';
   if (key === 'bonechill') return uiText(locale, '彻骨', text, '刺骨');
   if (key === 'rallying icon') {
     return game === 'poe2'

@@ -74,6 +74,26 @@
             "poe1_loc_rejuvenation_totem_bare",
             "poe1_loc_rejuvenation_totem_disabled"
           ]
+        },
+        {
+          "caseId": "poe1_loc_spider_squire_set",
+          "oracleIds": [
+            "poe1_loc_spider_squire_set",
+            "poe1_loc_spider_squire_set_fangOff",
+            "poe1_loc_spider_squire_set_fangSwap",
+            "poe1_loc_spider_squire_set_fangMoved",
+            "poe1_loc_spider_squire_set_fangBare",
+            "poe1_loc_spider_squire_set_fangNoMain"
+          ]
+        },
+        {
+          "caseId": "poe1_loc_aul_reservation_curse",
+          "oracleIds": [
+            "poe1_loc_aul_reservation_curse",
+            "poe1_loc_aul_reservation_curse_aul2",
+            "poe1_loc_aul_reservation_curse_aulNoFree",
+            "poe1_loc_aul_reservation_curse_aulOff"
+          ]
         }
       ]
     },
@@ -145,6 +165,28 @@
             "poe2_loc_tecrod_set_cost_full",
             "poe2_loc_tecrod_set_cost_swap",
             "poe2_loc_tecrod_set_cost_empty"
+          ]
+        },
+        {
+          "caseId": "poe2_loc_ritualist_reflected_rings",
+          "oracleIds": [
+            "poe2_loc_ritualist_reflected_rings",
+            "poe2_loc_ritualist_reflected_rings_ringsSwap",
+            "poe2_loc_ritualist_reflected_rings_ringsNo3",
+            "poe2_loc_ritualist_reflected_rings_ringsOff1",
+            "poe2_loc_ritualist_reflected_rings_ringsOff2",
+            "poe2_loc_ritualist_reflected_rings_ringsOff3",
+            "poe2_loc_ritualist_reflected_rings_ringsOff4"
+          ]
+        },
+        {
+          "caseId": "poe2_loc_giants_blood_swap",
+          "oracleIds": [
+            "poe2_loc_giants_blood_swap",
+            "poe2_loc_giants_blood_swap_giantSwap",
+            "poe2_loc_giants_blood_swap_giantSingle",
+            "poe2_loc_giants_blood_swap_giantShieldOff",
+            "poe2_loc_giants_blood_swap_giantNo"
           ]
         }
       ]

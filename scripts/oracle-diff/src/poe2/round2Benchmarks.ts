@@ -45,3 +45,16 @@ export function reconnect(xml: string, recipe: Reconnection) {
     .replace('SkillGemSkeletalWarrior"', 'SkillGemSkeletalWarriorWeaponSkill" variantId="SkeletalWarrior"')
     .replace('Gems/SkillGemAscendancyDemonForm"', 'Gem/SkillGemAscendancyDemonForm" variantId="DemonForm"');
 }
+
+export const beastId = 'poe2_1_0_spirit_companion_ancestral_bond';
+
+export function beastCompanionBenchmark(legacy: string, campaign: string) {
+  return {
+    id: beastId, game: 'poe2' as const,
+    title: 'PoE 2 1.0 — Diretusk Boar and two Ancestral Bond totems',
+    xml: legacy.replace('treeVersion="0_5"', 'treeVersion="1_0"')
+      .replace('nodes="54447"', `nodes="54447,${campaign}"`)
+      .replaceAll('Metadata/Monsters/LeagueAbyss/Lightless/Cocoon3Spectre', 'Metadata/Monsters/GoreCharger/GoreCharger')
+      .replace('Lightless Abomination', 'Diretusk Boar'),
+  };
+}
