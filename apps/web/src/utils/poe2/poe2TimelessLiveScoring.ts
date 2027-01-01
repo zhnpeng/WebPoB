@@ -21,7 +21,10 @@ import { allocateJewelSocketInBuild, normalizeActiveBuildSets } from '../itemBui
 import {
   createPoe2TimelessJewelItem,
   equipPoe2TimelessFinderItem,
+  extractPoe2TimelessDesecratedPassiveGrants,
   getPoe2ActiveAllocatedNodeSet,
+  normalizePoe2TimelessGrantLine,
+  POE2_TIMELESS_CONQUERED_GRANT,
 } from './poe2TimelessFinderHelpers';
 
 export interface Poe2TimelessModImpact {
@@ -48,6 +51,7 @@ export type Poe2TimelessSearchOptions = Omit<
   'tree' | 'allocatedNodeIds' | 'locale' | 'dataset'
 > & {
   rankBy?: Poe2TimelessRankBy;
+  desecratedPassiveGrants?: readonly string[];
   modImpacts?: Record<string, Poe2TimelessModImpact>;
 };
 
@@ -112,12 +116,47 @@ function getAllocatedKeystonesInRadius(
   );
 }
 
+function estimateExtraTribute(
+  lines: readonly string[],
+  tree: PassiveTreeData,
+  socketNodeId: number,
+  allocated: ReadonlySet<number>,
+): number {
+  const amounts = { attribute: 0, small: 0, notable: 0, passive: 0 };
+  for (const entry of lines) {
+    for (const part of normalizePoe2TimelessGrantLine(entry).split(/\r?\n/)) {
+      const grant = POE2_TIMELESS_CONQUERED_GRANT.exec(part.trim());
+      const amount = grant?.[2]?.match(/^\+(\d+) to Tribute$/i)?.[1];
+      if (amount) {
+        const scope = (grant?.[1]?.toLowerCase() ?? 'passive') as keyof typeof amounts;
+        amounts[scope] += Number(amount);
+      }
+    }
+  }
+  const socket = tree.nodes[socketNodeId];
+  if (!socket || !Object.values(amounts).some(Boolean)) return 0;
+  const radiusSquared = getJewelRadiusPx('Very Large', 'poe2', tree.version) ** 2;
+  let tribute = 0;
+  for (const id of allocated) {
+    const node = tree.nodes[id];
+    if (!node || node.ascendancyId || node.isQuestReward ||
+      (node.x - socket.x) ** 2 + (node.y - socket.y) ** 2 > radiusSquared) continue;
+    if (node.kind === 'notable') tribute += amounts.notable + amounts.passive;
+    if (node.kind === 'small') {
+      const base = countAllocatedPoe2SocketTribute(tree, socketNodeId, [id]);
+      tribute += amounts[base === 3 ? 'attribute' : 'small'] + amounts.passive;
+    }
+  }
+  return tribute;
+}
+
 export function scorePoe2TimelessModImpacts(params: {
   build: Build;
   jewelKey: Poe2TimelessFinderJewelId;
   socketNodeId: number;
   tree: PassiveTreeData;
   dataset?: TimelessJewelDataset | null;
+  desecratedPassiveGrants?: readonly string[];
 }): Record<string, Poe2TimelessModImpact> {
   const { build, jewelKey, socketNodeId, tree, dataset } = params;
   const allocated = getPoe2ActiveAllocatedNodeSet(build);
@@ -131,6 +170,13 @@ export function scorePoe2TimelessModImpacts(params: {
         0,
       );
       tributeToInject = Math.max(0, targetTribute - existingTribute);
+    }
+    if (params.desecratedPassiveGrants?.length) {
+      const activeId = activeUndyingSockets.includes(socketNodeId) ? build.tree.socketedJewels?.[socketNodeId] : undefined;
+      const activeItem = activeId ? build.items[activeId] : undefined;
+      const existingGrants = activeItem ? extractPoe2TimelessDesecratedPassiveGrants(activeItem) : [];
+      tributeToInject += Math.max(0, estimateExtraTribute(params.desecratedPassiveGrants, tree, socketNodeId, allocated) -
+        estimateExtraTribute(existingGrants, tree, socketNodeId, allocated));
     }
   }
   const baseBuild = tributeToInject > 0 ? withCustomMods(build, `+${tributeToInject} to Tribute`) : build;
@@ -191,6 +237,7 @@ export function runPoe2TimelessLiveSearch(params: {
 }): Poe2TimelessLiveMatch[] {
   const { build, options, tree, locale, dataset } = params;
   const rankBy = options.rankBy ?? 'score';
+  const desecratedPassiveGrants = options.jewelKey === 'undyingHate' ? options.desecratedPassiveGrants : undefined;
   const allocated = getPoe2ActiveAllocatedNodeSet(build);
   const searchParams = { ...options, tree, allocatedNodeIds: allocated, locale, dataset };
   const primaryMetric = rankBy === 'ehp' ? 'ehpDeltaPct' : 'dpsDeltaPct';
@@ -201,7 +248,7 @@ export function runPoe2TimelessLiveSearch(params: {
     items = searchPoe2TimelessJewelSeeds(searchParams);
   } else {
     const impacts = params.modImpacts ?? options.modImpacts ?? scorePoe2TimelessModImpacts({
-      build, tree, dataset, jewelKey: options.jewelKey, socketNodeId: options.socketNodeId,
+      build, tree, dataset, jewelKey: options.jewelKey, socketNodeId: options.socketNodeId, desecratedPassiveGrants,
     });
     const poolIds = listPoe2TimelessModRawStats(options.jewelKey, tree.version, dataset).map(entry => entry.id);
     const desiredMods = getDesiredMods(poolIds, impacts, primaryMetric);
@@ -239,6 +286,7 @@ export function runPoe2TimelessLiveSearch(params: {
       seed,
       conqueror: conqId,
       desecratedOverrideNames: options.desecratedOverrideNames,
+      desecratedPassiveGrants,
       id: `poe2-timeless-preview-${seed}`,
       dataset,
     });

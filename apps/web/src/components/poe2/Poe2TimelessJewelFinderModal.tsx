@@ -35,7 +35,7 @@ import {
   type Poe2TimelessTradeRealm,
   type Poe2TimelessTradeStatus,
 } from '@webpob/calc';
-import type { Locale, TimelessJewelDataset } from '@webpob/core';
+import { stripItemModTags, type Locale, type TimelessJewelDataset } from '@webpob/core';
 import { getTreeForGame, loadOfficialTimelessJewels, TimelessTimeoutError } from '@webpob/data';
 import { localizeStatLine, toSimplifiedZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
@@ -85,6 +85,7 @@ export interface Poe2TimelessJewelFinderModalProps {
   initialSelectedNodes?: readonly number[];
   initialExactSeed?: number;
   initialDesecratedOverrides?: readonly string[];
+  initialDesecratedPassiveGrants?: readonly string[];
   initialResults?: readonly Poe2TimelessLiveMatch[];
   initialActiveSeed?: number;
   initialLastSearchMode?: Poe2TimelessFinderMode;
@@ -403,6 +404,12 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     () => resolveOverrideIds(props.initialDesecratedOverrides ?? detected?.desecratedOverrideNames),
     [props.initialDesecratedOverrides, detected, allDesecratedOverrideOptions],
   );
+  const initialPassiveGrants = useMemo(
+    () => props.initialDesecratedPassiveGrants !== undefined
+      ? [...props.initialDesecratedPassiveGrants]
+      : detected?.jewelKey === jewelKey ? detected.desecratedPassiveGrants : [],
+    [props.initialDesecratedPassiveGrants, detected, jewelKey],
+  );
   const editor: FinderSelection = selection ?? {
     mode: props.initialMode ?? resolveInitialPoe2FinderMode(props.initialExactSeed),
     jewelKey,
@@ -412,7 +419,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     selectedNodes: props.initialSelectedNodes ? [...props.initialSelectedNodes] : null,
     exactSeed: String(props.initialExactSeed ?? detected?.seed ?? ''),
     overrides: initialOverrideIds,
-    desecratedPassiveGrants: jewelKey === 'undyingHate' && detected?.jewelKey === jewelKey ? detected.desecratedPassiveGrants : [],
+    desecratedPassiveGrants: jewelKey === 'undyingHate' ? initialPassiveGrants : [],
     requireOverride: false,
   };
   const mode = editor.mode;
@@ -440,6 +447,8 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     [socketPickerOpen, sockets, socketQuery, effectiveSocketFilterMode, tree, locale, dataset],
   );
 
+  const scoringGrants = jewelKey === 'undyingHate' ? editor.desecratedPassiveGrants : undefined;
+
   // Live background per-notable DPS/EHP sensitivity scoring for the active build & socket
   useEffect(() => {
     if (!supported || socket === undefined || !dataset) {
@@ -452,7 +461,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     let active = true;
     setModImpacts(null);
     setScoringMods(true);
-    void scorePoe2TimelessModsInWorker(build, { jewelKey, socketNodeId: socket }, locale, controller.signal, 15_000)
+    void scorePoe2TimelessModsInWorker(build, { jewelKey, socketNodeId: socket, desecratedPassiveGrants: scoringGrants }, locale, controller.signal, 15_000)
       .then(result => {
         if (active && !controller.signal.aborted && latestSessionEpochRef.current === startSessionEpoch) {
           setModImpacts(result);
@@ -466,7 +475,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
       active = false;
       controller.abort();
     };
-  }, [build, buildSessionEpoch, jewelKey, socket, locale, supported, dataset]);
+  }, [build, buildSessionEpoch, jewelKey, socket, locale, supported, dataset, scoringGrants]);
 
   const allocated = useMemo(() => getPoe2ActiveAllocatedNodeSet(build), [build]);
   const notables = useMemo(() => tree && socket !== undefined
@@ -793,6 +802,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
       ...(editor.selectedNodes !== null ? { initialSelectedNodes: editor.selectedNodes } : {}),
       initialExactSeed: seedNum,
       initialDesecratedOverrides: overrideIds.length ? overrideIds : undefined,
+      ...(jewelKey === 'undyingHate' ? { initialDesecratedPassiveGrants: [...editor.desecratedPassiveGrants] } : {}),
       ...(transferredResults?.length
         ? {
             initialResults: transferredResults,
@@ -944,6 +954,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
         minTotalWeight: isRanking ? undefined : guard.effectiveMinTotalWeight,
         exactSeed: isExact ? Number(editor.exactSeed.trim()) : undefined,
         desecratedOverrideNames: overrideIds,
+        desecratedPassiveGrants: scoringGrants,
         requireDesecratedOverrideOnTarget: currentMode === 'effects' && requireOverride,
         ...(isRanking ? { rankBy: currentMode === 'best_ehp' ? 'ehp' : 'dps', ...(modImpacts ? { modImpacts } : {}) } : {}),
       }, locale, controller.signal, 30_000);
@@ -1658,7 +1669,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
               <ul data-testid="poe2-timeless-desecrated-passive-grants"
                 className="min-w-0 space-y-1 break-words rounded-[var(--radius)] border border-[var(--hair)] bg-[var(--glaze)] px-3 py-2 text-xs text-[var(--ink)]">
                 {editor.desecratedPassiveGrants.map((line, index) => <li key={`${line}:${index}`}>
-                  {localizeStatLine(line, locale, 'poe2')}
+                  {localizeStatLine(stripItemModTags(line), locale, 'poe2')}
                 </li>)}
               </ul>
             )}

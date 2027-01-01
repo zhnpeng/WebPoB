@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { parseItemText } from '@webpob/codec';
 import type { PassiveTreeData, TimelessJewelDataset } from '@webpob/core';
 import { POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS } from '@webpob/i18n';
 import {
@@ -23,6 +24,7 @@ import {
   createPoe2TimelessJewelItem,
   detectEquippedPoe2TimelessJewel,
   equipPoe2TimelessFinderItem,
+  extractPoe2TimelessDesecratedPassiveGrants,
   evaluatePoe2TimelessSearchGuard,
   filterPoe2TimelessMods,
   getPoe2ActiveAllocatedNodeSet,
@@ -101,6 +103,41 @@ describe('PoE 2 Timeless Jewel Finder Helpers', () => {
     const item = createPoe2TimelessJewelItem({ ...parsed, dataset });
     expect(item.modLines?.filter(line => line.desecrated).map(line => line.line.toLowerCase())).toEqual(expected.map(line => line.toLowerCase()));
     expect(parsePoe2TimelessJewelPaste(item.rawText!, dataset)).toEqual(parsed);
+  });
+
+  it('deduplicates identical grants while keeping distinct rolls, Notable grants and provenance', () => {
+    const tribute = 'Conquered Attribute Passive Skills also grant +5 to Tribute';
+    const different = 'Conquered Attribute Passive Skills also grant +4 to Tribute';
+    const notable = 'Conquered Notable Passive Skills also grant +13 to Intelligence';
+    const armour = 'Conquered Small Passive Skills also grant 4% increased Armour';
+    const raw = [
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Implicits: 0',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu',
+      ...[tribute, tribute, different, notable].map(line => '{desecrated}' + line),
+      '{unscalable}{desecrated}' + armour,
+    ].join('\n');
+    const parsed = parsePoe2TimelessJewelPaste(raw, dataset)!;
+    const grants = [tribute, different, notable, '{unscalable}' + armour];
+    expect(parsed.desecratedPassiveGrants).toEqual(grants);
+    const params = { ...parsed, dataset };
+    const text = buildPoe2FinderItemText(params);
+    expect(text.split('\n').filter(line => line.includes('Skills also grant'))).toEqual(grants.map(grant => '{desecrated}' + grant));
+    const item = createPoe2TimelessJewelItem(params);
+    expect(item.modLines?.find(mod => mod.line === armour)).toMatchObject({ desecrated: true, unscalable: true });
+    expect(extractPoe2TimelessDesecratedPassiveGrants(item)).toEqual(grants);
+  });
+
+  it('reads provenance from active structured records with the same grant text', () => {
+    const grant = 'Conquered Small Passive Skills also grant 4% increased Armour';
+    const item = createPoe2TimelessJewelItem({ jewelKey: 'undyingHate', seed: 100, conqueror: 'Amanamu', dataset });
+    item.variant = 1;
+    item.explicits.push('{variant:1}' + grant, grant, '{variant:2}' + grant);
+    item.modLines?.push(
+      { bucket: 'explicit', line: '{variant:2}' + grant, fractured: true },
+      { bucket: 'explicit', line: '{variant:1}' + grant, unscalable: true },
+      { bucket: 'explicit', line: grant },
+    );
+    expect(extractPoe2TimelessDesecratedPassiveGrants(item)).toEqual(['{unscalable}' + grant, grant]);
   });
 
   it.each([
@@ -397,6 +434,30 @@ describe('PoE 2 Timeless Jewel Finder Helpers', () => {
     expect(newId).not.toBe('legacy-raw-uh');
     expect(afterChange.items['legacy-raw-uh']?.rawText).toBe(rawOnlyText);
     expect(parseTimelessJewel(afterChange.items[newId]!, 'poe2')?.seed).toBe(101);
+  });
+
+  it('keeps the imported item in Build Stash when equipping over an inactive custom variant', () => {
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Ranger';
+    build.tree.treeVersion = '1_0';
+    build.tree.allocatedNodeIds = [tree10.classStartNodeIds.Ranger!, 344];
+    const inactive = '{variant:2}12% increased Damage';
+    const raw = [
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Selected Variant: 1', 'Implicits: 0',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu',
+      'Passives in radius are Conquered by the Abyssals', inactive,
+    ].join('\n');
+    const imported = parseItemText(raw, 'imp_item_1', 'poe2')!;
+    expect(imported.explicits).not.toContain(inactive);
+    build.items[imported.id] = imported;
+    build.tree.socketedJewels = { 344: imported.id };
+    const replacement = createPoe2TimelessJewelItem({ jewelKey: 'undyingHate', seed: 101, conqueror: 'Amanamu', dataset });
+    const next = equipPoe2TimelessFinderItem(build, 344, replacement, dataset);
+    const newId = next.tree.socketedJewels![344]!;
+    expect(newId).not.toBe('imp_item_1');
+    expect(parseTimelessJewel(next.items[newId]!, 'poe2')?.seed).toBe(101);
+    expect(next.items.imp_item_1?.rawText).toBe(raw);
+    expect(next.items.imp_item_1?.rawText).toContain(inactive);
   });
 
   it.each([712, 713])('preserves a jewel with passive grants in the stash when trial seed %s changes them', seed => {

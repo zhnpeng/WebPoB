@@ -141,6 +141,91 @@ describe('PoE 2 workshop item hydration', () => {
     expect(roundTrip.explicits.filter(line => stripItemModTags(line) === evasion)).toHaveLength(1);
   });
 
+  it.each(['{variant:1}', '{variant:1,2}'])('preserves %s and other selectable rows across editing, clearing and repeated saves', selector => {
+    const armour = 'Conquered Small Passive Skills also grant 4% increased Armour';
+    const inactive = ['{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence', '{variant:2}12% increased Damage'];
+    const raw = [
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Selected Variant: 1', 'Implicits: 0',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu', 'Passives in radius are Conquered by the Abyssals',
+      selector + armour, ...inactive,
+    ].join('\n');
+    const source = parseItemText(raw, 'imported', 'poe2')!;
+    const save = (item: Item, changes: Partial<Parameters>, clear = false) =>
+      mergePoe2WorkshopItemWithSource(craft({ ...parse(item)!, ...changes }), item, {
+        edited: true, tree, clearedDesecratedGrantScopes: clear ? ['small'] : [],
+      });
+    const expectVariants = (item: Item, seed: number, variant1Armour: string | undefined, variant2Armour: boolean) => {
+      expect(item.rawText).toContain('Selected Variant: 1');
+      for (const line of inactive) expect(item.rawText).toContain(line);
+      expect(item.explicits.join('\n')).not.toMatch(/\+13 to Intelligence|12% increased Damage/);
+      expect(item.modLines?.map(mod => mod.line).join('\n')).not.toMatch(/\+13 to Intelligence|12% increased Damage/);
+      const v1 = parseItemText(item.rawText!, 'v1', 'poe2')!;
+      const v2 = parseItemText(item.rawText!, 'v2', 'poe2', { variant: 2 })!;
+      expect(parse(v1)?.seed).toBe(seed);
+      expect(parse(v2)?.seed).toBe(seed);
+      expect(v1.explicits.join('\n')).not.toMatch(/\+13 to Intelligence|12% increased Damage/);
+      expect(v1.explicits.filter(line => line.includes('increased Armour')).map(stripItemModTags)).toEqual(variant1Armour ? [variant1Armour] : []);
+      expect(v2.explicits).toEqual(expect.arrayContaining(inactive.map(stripItemModTags)));
+      expect(v2.explicits.filter(line => line.includes('increased Armour')).map(stripItemModTags)).toEqual(variant2Armour ? [armour] : []);
+    };
+
+    const shared = selector === '{variant:1,2}';
+    const seedOnly = save(source, { seed: 101 });
+    expect(seedOnly.rawText).toContain(selector + armour);
+    expectVariants(seedOnly, 101, armour, shared);
+    const saveAgain = save(seedOnly, { seed: 102 });
+    expect(saveAgain.rawText).toContain(selector + armour);
+    expectVariants(saveAgain, 102, armour, shared);
+
+    const editedArmour = armour.replace('4%', '3%');
+    const edited = save(source, { seed: 101, desecratedSmallGrantValue: 3 });
+    expect(edited.rawText).toContain('{variant:1}{desecrated}' + editedArmour);
+    expectVariants(edited, 101, editedArmour, shared);
+    const cleared = save(source, { seed: 101, desecratedSmallGrantId: '' }, true);
+    expectVariants(cleared, 101, undefined, shared);
+  });
+
+  it('preserves the implicit count, scoped seed and faction, and trailing item states', () => {
+    const raw = [
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Selected Variant: 1', 'Implicits: 2',
+      '{variant:1}{crafted}+5 to Dexterity', '{variant:2}{fractured}+6 to Dexterity',
+      '{variant:1}Glorifying the defilement of 100 souls in tribute to Amanamu',
+      '{variant:1}Passives in radius are Conquered by the Abyssals',
+      '{variant:2}Glorifying the defilement of 200 souls in tribute to Kurgal',
+      '{variant:2}Passives in radius are Conquered by the Abyssals',
+      'Corrupted', 'Note: selectable',
+    ].join('\n');
+    const source = parseItemText(raw, 'scoped', 'poe2')!;
+    const merged = mergePoe2WorkshopItemWithSource(craft({ ...parse(source)!, seed: 101 }), source, { edited: true, tree });
+    expect(merged.rawText).toContain('Implicits: 2\n{variant:1}{crafted}+5 to Dexterity\n{variant:2}{fractured}+6 to Dexterity');
+    expect(merged.rawText).toContain('{variant:1}Glorifying the defilement of 101 souls in tribute to Amanamu');
+    expect(merged.rawText).toContain('{variant:1}Passives in radius are Conquered by the Abyssals');
+    expect(merged.rawText).toContain('Corrupted\nNote: selectable');
+    expect(merged.implicits.map(stripItemModTags)).toEqual(['+5 to Dexterity']);
+    const variant2 = parseItemText(merged.rawText!, 'scoped-alternate', 'poe2', { variant: 2 })!;
+    expect(variant2.implicits.map(stripItemModTags)).toEqual(['+6 to Dexterity']);
+    expect(parse(variant2)).toMatchObject({ seed: 200, conqueror: 'Kurgal' });
+  });
+
+  it.each([
+    '{desecrated}Conquered Small Passive Skills also grant 4% increased Armour',
+    '{desecrated}被征服的小型天賦技能同時提供 增加 4% 護甲值',
+  ])('drops incompatible grants from a saved Heroic Tragedy', grant => {
+    const source = parseItemText([
+      'Rarity: UNIQUE', 'Heroic Tragedy', 'Timeless Jewel', 'Implicits: 0',
+      'Remembrancing 101 songworthy deeds by the line of Medved', 'Passives in radius are Conquered by the Kalguur',
+      grant,
+    ].join('\n'), 'imported', 'poe2')!;
+    for (const edited of [false, true]) {
+      const seed = edited ? 102 : 101;
+      const merged = mergePoe2WorkshopItemWithSource(craft({ ...parse(source)!, seed }), source, { edited, tree });
+      for (const lines of [merged.explicits.join('\n'), merged.modLines?.map(mod => mod.line).join('\n'), merged.rawText]) {
+        expect(lines).toContain(`Remembrancing ${seed} songworthy deeds by the line of Medved`);
+        expect(lines).not.toMatch(/4% increased Armour|Conquered Small Passive Skills|護甲值/);
+      }
+    }
+  });
+
   it.each([
     ['Heroic Tragedy', 'Medved', '纪念 712 件梅德韦德世系值得传唱的事迹'],
     ['Heroic Tragedy', 'Medved', '纪念 712 件梅德维德世系值得传唱的事迹'],
@@ -325,7 +410,7 @@ describe('PoE 2 workshop item hydration', () => {
     }
   });
 
-  it('uses the active structured seed and ignores inactive overrides and stale raw text during edits', () => {
+  it('uses the structured seed and preserves inactive overrides alongside edits to stale raw text', () => {
     const source = craft({ kind: 'Undying Hate', seed: 15242, conqueror: 'Amanamu', desecratedOverrides: ['Kingslayer', ''] });
     const item = {
       ...source, rawText: `${source.rawText}\n+17 to maximum Life`,
@@ -339,7 +424,9 @@ describe('PoE 2 workshop item hydration', () => {
     const edited = craft({ kind: 'Undying Hate', seed: 20174, conqueror: 'Amanamu' });
     const merged = mergePoe2WorkshopItemWithSource(edited, item, { tree, edited: true });
     expect(merged.explicits).toEqual(edited.explicits);
-    expect(merged.rawText).not.toMatch(/15242|20173|Kingslayer|Unburdened Shadow|17 to maximum Life/);
+    expect(merged.rawText).not.toMatch(/15242|20173|Kingslayer|17 to maximum Life/);
+    expect(merged.rawText).toContain('{variant:3}One Conquered Notable Passive Skill becomes Unburdened Shadow');
+    expect(merged.rawText).toContain('{variant:2}Glorifying the defilement of 20174 souls in tribute to Amanamu');
   });
 
   it.each([false, true])('replaces an imported implicit Timeless override and keeps other modifiers (extra implicit = %s)', extraImplicit => {
@@ -1501,7 +1588,9 @@ describe('PoE 2 workshop socket selection and updates', () => {
       const savedMod = mergedSparse.modLines?.find(m => m.line.includes('+13 to Intelligence'));
       expect(savedMod, label).toMatchObject({ bucket: 'explicit', crafted: true, unscalable: true });
       expect(savedMod?.desecrated, label).toBeUndefined();
-      expect(mergedSparse.rawText, label).not.toMatch(/\{desecrated\}[^\n]*\+13 to Intelligence/);
+      expect(mergedSparse.rawText, label).toMatch(/\{variant:2\}\{crafted\}\{unscalable\}[^\n]*\+13 to Intelligence/);
+      expect(mergedSparse.rawText, label).not.toMatch(/\{variant:2\}[^\n]*\{desecrated\}[^\n]*\+13 to Intelligence/);
+      expect(mergedSparse.rawText, label).toMatch(/\{variant:3\}\{desecrated\}[^\n]*\+13 to Intelligence/);
       const reimpSparse = Object.values(importBuildFromCode(encodeBuildToPobCode(
         allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedSparse, id: 'uh-sparse-prov' }, tree),
       )).build.items)[0]!;

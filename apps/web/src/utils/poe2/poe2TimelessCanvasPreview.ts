@@ -36,6 +36,7 @@ export interface Poe2TimelessTreeHandoff {
   initialSelectedNodes?: readonly number[];
   initialExactSeed?: number;
   initialDesecratedOverrides?: readonly string[];
+  initialDesecratedPassiveGrants?: readonly string[];
   initialResults?: readonly Poe2TimelessLiveMatch[];
   initialActiveSeed?: number;
   initialLastSearchMode?: Poe2TimelessFinderMode;

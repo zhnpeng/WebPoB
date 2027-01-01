@@ -891,6 +891,51 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     }));
   });
 
+  it.each(['undyingHate', 'heroicTragedy'] as const)('hands off and scores only grants compatible with %s', async jewelKey => {
+    const armour = 'Conquered Small Passive Skills also grant 4% increased Armour';
+    const grants = ['{unscalable}' + armour, 'Conquered Attribute Passive Skills also grant +5 to Tribute'];
+    const onDockOnTree = vi.fn();
+    props = {
+      ...props, initialJewelKey: jewelKey, initialConqueror: jewelKey === 'undyingHate' ? 'Amanamu' : 'Medved',
+      initialExactSeed: 100, initialDesecratedPassiveGrants: grants, onDockOnTree,
+    };
+    const expected = jewelKey === 'undyingHate' ? grants : undefined;
+    const view = await mounted();
+    if (expected) {
+      const list = view.field('desecrated-passive-grants');
+      expect(renderToStaticMarkup(list)).toContain(armour);
+      expect(renderToStaticMarkup(list)).not.toContain('{unscalable}');
+    } else {
+      expect(view.byId('desecrated-passive-grants')).toBeUndefined();
+    }
+    expect(scoreModsWorker).toHaveBeenLastCalledWith(build, { jewelKey, socketNodeId, desecratedPassiveGrants: expected },
+      locale, expect.any(AbortSignal), 15_000);
+    const scoreRequests = scoreModsWorker.mock.calls.length;
+    render();
+    expect(scoreModsWorker).toHaveBeenCalledTimes(scoreRequests);
+    searchWorker.mockResolvedValueOnce([match(100)]);
+    await view.click('search-btn');
+    expect(searchWorker).toHaveBeenLastCalledWith(build, expect.objectContaining({ jewelKey, desecratedPassiveGrants: expected }),
+      locale, expect.any(AbortSignal), 30_000);
+    await render().click('dock-on-tree-btn');
+    const [handoff] = onDockOnTree.mock.lastCall!;
+    expect(handoff.initialDesecratedPassiveGrants).toEqual(expected);
+    if (expected) expect(handoff.initialDesecratedPassiveGrants).not.toBe(grants);
+  });
+
+  it('carries an explicitly empty Undying Hate grant list through docking', async () => {
+    build = equipPoe2TimelessFinderItem(build, socketNodeId, createPoe2TimelessJewelItem({
+      jewelKey: 'undyingHate', conqueror: 'Amanamu', seed: 100, dataset,
+      desecratedPassiveGrants: ['Conquered Attribute Passive Skills also grant +5 to Tribute'],
+    }), dataset, tree);
+    const onDockOnTree = vi.fn();
+    props = { ...props, initialJewelKey: 'undyingHate', initialDesecratedPassiveGrants: [], onDockOnTree };
+    const view = await mounted();
+    expect(view.byId('desecrated-passive-grants')).toBeUndefined();
+    await view.click('dock-on-tree-btn');
+    expect(onDockOnTree).toHaveBeenCalledWith(expect.objectContaining({ initialDesecratedPassiveGrants: [] }));
+  });
+
   it('transfers and restores active seed results on Items->Tree Locate, rejects ineligible Sinister Jewel Socket toggles, and disables aria-modal/Tab trap in desktop dock', async () => {
     locale = 'en';
     const onDockOnTree = vi.fn();

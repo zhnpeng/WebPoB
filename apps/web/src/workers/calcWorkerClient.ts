@@ -84,7 +84,7 @@ export function searchPoe2TimelessJewelsInWorker(
 
 export function scorePoe2TimelessModsInWorker(
   build: Build,
-  options: Pick<Poe2TimelessSearchOptions, 'jewelKey' | 'socketNodeId'>,
+  options: Pick<Poe2TimelessSearchOptions, 'jewelKey' | 'socketNodeId' | 'desecratedPassiveGrants'>,
   locale?: Locale,
   signal?: AbortSignal,
   timeoutMs = 30_000,

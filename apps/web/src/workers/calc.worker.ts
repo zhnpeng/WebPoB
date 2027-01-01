@@ -105,7 +105,7 @@ export type CalcWorkerRequest =
       type: 'SCORE_POE2_TIMELESS_MODS';
       requestId: number;
       build: Build;
-      options: Pick<Poe2TimelessSearchOptions, 'jewelKey' | 'socketNodeId'>;
+      options: Pick<Poe2TimelessSearchOptions, 'jewelKey' | 'socketNodeId' | 'desecratedPassiveGrants'>;
       locale?: Locale;
     }
   | {

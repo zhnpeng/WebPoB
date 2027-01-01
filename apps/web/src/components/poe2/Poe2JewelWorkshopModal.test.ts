@@ -110,7 +110,7 @@ it.each([
         expect(finder.props.children).toBe(finderText);
         finder.props.onClick();
         expect(onOpenTimelessFinder).toHaveBeenLastCalledWith({
-          socketNodeId, jewelKey, conqueror, seed: 123, desecratedOverrides: overrides,
+          socketNodeId, jewelKey, conqueror, seed: 123, desecratedOverrides: overrides, desecratedPassiveGrants: [],
         });
 
         const trade = field('trade-seed-link')!;
@@ -250,6 +250,30 @@ it.each([['en', 'en'], ['zh-CN', 'zhCn'], ['zh-TW', 'zhTw']] as const)('offers a
   } finally {
     locale = 'en';
   }
+});
+
+it('hands the clamped Workshop grants to the Finder only for Undying Hate', async () => {
+  const { render, onOpenTimelessFinder } = await openTimelessWorkshop('1_0', 38615);
+  render()('kind')!.props.onChange({ target: { value: 'Undying Hate' } });
+  const grants = [
+    ['attr', 'Conquered Attribute Passive Skills also grant +{0} to Tribute', '5'],
+    ['small', 'Conquered Small Passive Skills also grant {0}% increased Armour', '4'],
+  ] as const;
+  for (const [scope, template] of grants) {
+    const grant = POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS.find(entry => entry.en === template)!;
+    render()(`desecrated-${scope}-grant`)!.props.onChange({ target: { value: grant.id } });
+    render()(`desecrated-${scope}-value`)!.props.onChange({ currentTarget: { value: '99' } });
+  }
+  render()('open-timeless-finder')!.props.onClick();
+  expect(onOpenTimelessFinder).toHaveBeenLastCalledWith(expect.objectContaining({
+    jewelKey: 'undyingHate',
+    desecratedPassiveGrants: grants.map(([, template, value]) => template.replace('{0}', value)),
+  }));
+  render()('kind')!.props.onChange({ target: { value: 'Heroic Tragedy' } });
+  render()('open-timeless-finder')!.props.onClick();
+  expect(onOpenTimelessFinder).toHaveBeenLastCalledWith(expect.objectContaining({
+    jewelKey: 'heroicTragedy', desecratedPassiveGrants: [],
+  }));
 });
 
 it('offers exact seed trade on historical trees without opening an unsupported Finder', async () => {

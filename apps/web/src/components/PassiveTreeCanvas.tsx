@@ -2179,6 +2179,7 @@ export function PassiveTreeCanvas() {
       initialSelectedNodes: handoff.initialSelectedNodes,
       initialExactSeed: handoff.initialExactSeed,
       initialDesecratedOverrides: handoff.initialDesecratedOverrides,
+      initialDesecratedPassiveGrants: handoff.initialDesecratedPassiveGrants,
       initialResults: handoff.initialResults,
       initialActiveSeed: handoff.initialActiveSeed,
       initialLastSearchMode: handoff.initialLastSearchMode,
@@ -4328,6 +4329,7 @@ export function PassiveTreeCanvas() {
               initialConqueror: opts.conqueror,
               initialExactSeed: opts.seed,
               initialDesecratedOverrides: opts.desecratedOverrides,
+              initialDesecratedPassiveGrants: opts.desecratedPassiveGrants,
               sessionEpoch: buildSessionEpoch,
             });
           }} />

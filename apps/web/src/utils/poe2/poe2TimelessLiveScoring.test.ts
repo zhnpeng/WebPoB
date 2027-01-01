@@ -8,6 +8,7 @@ import {
 import type { TimelessJewelDataset } from '@webpob/core';
 import {
   createEmptyBuild,
+  findShortestPathToNode,
   hydrateCompactTree,
   registerTimelessJewelData,
   registerTreeData,
@@ -62,6 +63,45 @@ describe('PoE 2 Timeless Jewel live scoring', () => {
     });
     expect(Object.values(impacts).every(impact => Object.values(impact).every(Number.isFinite))).toBe(true);
     expect(build.config.customMods).toBe('+250 to maximum Energy Shield');
+  });
+
+  it.each(['score', 'dps', 'ehp'] as const)('scores the pasted Strength grant in %s mode like direct equip', rankBy => {
+    const socketNodeId = 38615;
+    const build = makeBuild();
+    build.classId = 'Monk';
+    const start = tree.classStartNodeIds.Monk!;
+    build.tree.allocatedNodeIds = [start, ...findShortestPathToNode(tree, new Set([start]), socketNodeId)];
+    const desecratedPassiveGrants = ['{desecrated}Conquered Attribute Passive Skills also grant +8 to Strength'];
+    const params = { jewelKey: 'undyingHate', conqueror: 'Amanamu', dataset, desecratedPassiveGrants } as const;
+    const item = createPoe2TimelessJewelItem({ ...params, seed: 100 });
+    const equipped = equipPoe2TimelessFinderItem(build, socketNodeId, item, dataset, tree);
+    const equippedDelta = calculateBuild(equipped).defence.str - calculateBuild(build).defence.str;
+    expect(equippedDelta).toBe(8);
+    const [row] = runPoe2TimelessLiveSearch({
+      build, tree, dataset,
+      options: { ...params, socketNodeId, scope: 'allocated', desiredMods: [], exactSeed: 100, rankBy },
+    });
+    expect(row?.seed).toBe(100);
+    expect(row?.impact?.strDexIntDelta.str).toBe(equippedDelta);
+  });
+
+  it('uses extra Tribute from each conquered grant scope for per-notable sensitivity', () => {
+    const socketNodeId = 38615;
+    const build = makeBuild();
+    build.classId = 'Monk';
+    const start = tree.classStartNodeIds.Monk!;
+    build.tree.allocatedNodeIds = [start, ...findShortestPathToNode(tree, new Set([start]), socketNodeId)];
+    const params = { build, jewelKey: 'undyingHate', socketNodeId, tree, dataset } as const;
+    const before = scorePoe2TimelessModImpacts(params);
+    const after = scorePoe2TimelessModImpacts({
+      ...params, desecratedPassiveGrants: [
+        '{desecrated}Conquered Attribute Passive Skills also grant +100 to Tribute',
+        'Conquered Small Passive Skills also grant +10 to Tribute',
+        'Conquered Notable Passive Skills also grant +10 to Tribute',
+        'Conquered Passive Skills also grant +10 to Tribute',
+      ],
+    });
+    expect(after.abyss_notable_25!.ehpDelta).toBeGreaterThan(before.abyss_notable_25!.ehpDelta);
   });
 
   it('preserves seed score order and evaluates the first five planned seeds even with an exhausted budget', () => {
