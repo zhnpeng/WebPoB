@@ -1,3 +1,7 @@
+## v0.9.100 - 2027-01-01
+
+- PoE 2 Timeless Jewel Finder Obsidian & Gold workbench with 4-mode live DPS/EHP scoring and official conquered icons, live Passive Tree canvas docking with non-destructive seed previews and one-click node location, and searchable 60-socket jewel selector with toolbar quick actions
+
 ## v0.9.99 - 2027-01-01
 
 - PoE 2 multi-grant item skills & Storm Caster DPS, dual-game charge/curse phase contract & multi-hit mitigation kernel, zero-divergence bilingual passive tree parsing, and lossless config/share-code round-trips
