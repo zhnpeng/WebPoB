@@ -36,6 +36,44 @@
           "oracleIds": [
             "poe1_loc_militant_faith_dominus"
           ]
+        },
+        {
+          "caseId": "poe1_loc_weapon_trigger_rotation",
+          "oracleIds": [
+            "poe1_loc_weapon_trigger_rotation",
+            "poe1_loc_weapon_trigger_rotation_wrong_slot",
+            "poe1_loc_weapon_trigger_rotation_attack_off",
+            "poe1_loc_weapon_trigger_rotation_swap"
+          ]
+        },
+        {
+          "caseId": "poe1_loc_automation_disgorged",
+          "oracleIds": [
+            "poe1_loc_automation_disgorged",
+            "poe1_loc_automation_disgorged_active",
+            "poe1_loc_automation_disgorged_case",
+            "poe1_loc_automation_disgorged_automation",
+            "poe1_loc_automation_disgorged_manual"
+          ]
+        },
+        {
+          "caseId": "poe1_loc_invention_web",
+          "oracleIds": [
+            "poe1_loc_invention_web",
+            "poe1_loc_invention_web_2s",
+            "poe1_loc_invention_web_5s",
+            "poe1_loc_invention_web_10s",
+            "poe1_loc_invention_web_web3",
+            "poe1_loc_invention_web_web12"
+          ]
+        },
+        {
+          "caseId": "poe1_loc_rejuvenation_totem",
+          "oracleIds": [
+            "poe1_loc_rejuvenation_totem",
+            "poe1_loc_rejuvenation_totem_bare",
+            "poe1_loc_rejuvenation_totem_disabled"
+          ]
         }
       ]
     },
@@ -89,6 +127,24 @@
           "caseId": "poe2_loc_issue78_dueling_wand_and_storm_caster_wand",
           "oracleIds": [
             "poe2_loc_issue78_dueling_wand_and_storm_caster_wand"
+          ]
+        },
+        {
+          "caseId": "poe2_loc_vorana_multigrant",
+          "oracleIds": [
+            "poe2_loc_vorana_multigrant",
+            "poe2_loc_vorana_multigrant_mark_off",
+            "poe2_loc_vorana_multigrant_no_companion",
+            "poe2_loc_vorana_multigrant_swap"
+          ]
+        },
+        {
+          "caseId": "poe2_loc_tecrod_set_cost",
+          "oracleIds": [
+            "poe2_loc_tecrod_set_cost",
+            "poe2_loc_tecrod_set_cost_full",
+            "poe2_loc_tecrod_set_cost_swap",
+            "poe2_loc_tecrod_set_cost_empty"
           ]
         }
       ]

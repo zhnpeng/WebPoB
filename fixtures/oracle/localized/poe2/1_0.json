@@ -438,5 +438,237 @@
         }
       }
     ]
+  },
+  {
+    "caseId": "poe2_loc_vorana_multigrant",
+    "title": "Vorana and Pounce",
+    "locales": {
+      "en": {
+        "clipboard": [
+          "Item Class: Jewels\nRarity: Unique\nHeroic Tragedy\nTimeless Jewel\n--------\nRemembrancing 712 songworthy deeds by the line of Vorana",
+          "Item Class: Talismans\nRarity: Rare\nMoon Fang\nFamilial Talisman\n--------\n+10 to Dexterity"
+        ],
+        "customMods": "+100 to Dexterity"
+      },
+      "zh-CN": {
+        "clipboard": [
+          "物品种类：珠宝\n稀有度：传奇\n英雄的悲歌\n永恒珠宝\n--------\n纪念 712 件沃拉娜世系值得传唱的事迹",
+          "物品种类：魔符\n稀有度：稀有\n月牙\n血亲魔符\n--------\n+10 敏捷"
+        ],
+        "customMods": "+100 敏捷"
+      },
+      "zh-TW": {
+        "clipboard": [
+          "物品種類：珠寶\n稀有度：傳奇\n英雄悲劇\n永恆珠寶\n--------\n緬懷712個沃拉娜血脈值得歌頌的事蹟",
+          "物品種類：魔符\n稀有度：稀有\n月牙\n家族魔符\n--------\n+10 敏捷"
+        ],
+        "customMods": "+100 敏捷"
+      }
+    },
+    "xml": "<PathOfBuilding2>\n<Build level=\"90\" targetVersion=\"0_1\" className=\"Witch\" ascendClassName=\"None\" bandit=\"None\" mainSocketGroup=\"1\"/>\n<Tree activeSpec=\"1\"><Spec treeVersion=\"1_0\" classId=\"1\" ascendClassId=\"0\" nodes=\"54447,44871,56216,9485,60685,42736,4203,49046,8569,46034,41029,25557,4059,10382,48736,61403,14446,58022,5186,6800,32438,47055,56349,9654,14354,17386,34570,46213,48343,49123,49308,55625\"><Sockets><Socket nodeId=\"47055\" itemId=\"1\"/></Sockets></Spec></Tree>\n<Skills activeSkillSet=\"1\"><SkillSet id=\"1\"><Skill enabled=\"true\" mainActiveSkill=\"1\" set1=\"true\" set2=\"true\" slot=\"Body Armour\"><Gem nameSpec=\"Spark\" skillId=\"SparkPlayer\" gemId=\"Metadata/Items/Gems/SkillGemSpark\" level=\"20\" quality=\"0\" enabled=\"true\" /></Skill><Skill enabled=\"true\" mainActiveSkill=\"1\" set1=\"true\" set2=\"false\" slot=\"Gloves\"><Gem nameSpec=\"Pounce\" skillId=\"WolfPouncePlayer\" gemId=\"Metadata/Items/Gems/SkillGemWolfPounce\" level=\"12\" quality=\"0\" enabled=\"true\" variantId=\"WolfPounce\" enableGlobal1=\"true\" enableGlobal2=\"true\"/></Skill><Skill enabled=\"true\" mainActiveSkill=\"1\" set1=\"true\" set2=\"true\" slot=\"Helmet\"><Gem nameSpec=\"Cackling Companions\" skillId=\"HyenaCacklePlayer\" gemId=\"Metadata/Items/Gems/SkillGemHyenaCackle\" level=\"16\" quality=\"0\" enabled=\"true\" /></Skill></SkillSet></Skills>\n<Items activeItemSet=\"1\"><Item id=\"1\">\nRarity: UNIQUE\nHeroic Tragedy\nTimeless Jewel\nLimited to: 1 Historic\nRadius: Very Large\nImplicits: 0\nRemembrancing 712 songworthy deeds by the line of Vorana\nPassives in radius are Conquered by the Kalguur\nHistoric\n</Item><Item id=\"2\">\nRarity: RARE\nMoon Fang\nFamilial Talisman\nImplicits: 0\n+10 to Dexterity\n</Item><ItemSet id=\"1\"><Slot name=\"Weapon 1\" itemId=\"2\"/></ItemSet></Items>\n<Config activeConfigSet=\"1\"><ConfigSet id=\"1\"><Input name=\"customMods\" string=\"+100 to Dexterity\"/></ConfigSet></Config></PathOfBuilding2>",
+    "steps": [
+      {
+        "oracleId": "poe2_loc_vorana_multigrant",
+        "expected": {
+          "DamageTaken": 24,
+          "Life": 1172,
+          "Mana": 441,
+          "EnergyShield": 10,
+          "Ward": 0,
+          "CombinedDPS": 109.576143,
+          "TotalDPS": 109.576143,
+          "FullDPS": 0,
+          "AverageDamage": 76.7033,
+          "Speed": 1.428571,
+          "ManaCost": 56,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "Tribute": 0
+        }
+      },
+      {
+        "oracleId": "poe2_loc_vorana_multigrant_mark_off",
+        "expected": {
+          "DamageTaken": 0,
+          "Life": 1172,
+          "Mana": 441,
+          "EnergyShield": 10,
+          "Ward": 0,
+          "CombinedDPS": 88.367857,
+          "TotalDPS": 88.367857,
+          "FullDPS": 0,
+          "AverageDamage": 61.8575,
+          "Speed": 1.428571,
+          "ManaCost": 56,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "Tribute": 0
+        },
+        "disableGrant": true
+      },
+      {
+        "oracleId": "poe2_loc_vorana_multigrant_no_companion",
+        "expected": {
+          "DamageTaken": 0,
+          "Life": 1172,
+          "Mana": 441,
+          "EnergyShield": 10,
+          "Ward": 0,
+          "CombinedDPS": 88.367857,
+          "TotalDPS": 88.367857,
+          "FullDPS": 0,
+          "AverageDamage": 61.8575,
+          "Speed": 1.428571,
+          "ManaCost": 56,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "Tribute": 0
+        },
+        "disableGroup": 3
+      },
+      {
+        "oracleId": "poe2_loc_vorana_multigrant_swap",
+        "expected": {
+          "DamageTaken": 0,
+          "Life": 1172,
+          "Mana": 441,
+          "EnergyShield": 10,
+          "Ward": 0,
+          "CombinedDPS": 88.367857,
+          "TotalDPS": 88.367857,
+          "FullDPS": 0,
+          "AverageDamage": 61.8575,
+          "Speed": 1.428571,
+          "ManaCost": 56,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "Tribute": 0
+        },
+        "swap": true,
+        "disableGrant": true
+      }
+    ]
+  },
+  {
+    "caseId": "poe2_loc_tecrod_set_cost",
+    "title": "Tecrod and Bone Cage",
+    "locales": {
+      "en": {
+        "clipboard": [
+          "Item Class: Jewels\nRarity: Unique\nUndying Hate\nTimeless Jewel\n--------\nGlorifying the defilement of 712 souls in tribute to Tecrod"
+        ],
+        "customMods": "50% of Skill Mana Costs Converted to Life Costs"
+      },
+      "zh-CN": {
+        "clipboard": [
+          "物品种类：珠宝\n稀有度：传奇\n不朽之恨\n永恒珠宝\n--------\n赞颂以特克罗之名亵渎的 712 个灵魂"
+        ],
+        "customMods": "技能的魔力消耗的 50% 转化为生命消耗"
+      },
+      "zh-TW": {
+        "clipboard": [
+          "物品種類：珠寶\n稀有度：傳奇\n不朽恨意\n永恆珠寶\n--------\n以712個玷污的靈魂榮耀特克羅德之名"
+        ],
+        "customMods": "50%技能魔力消耗轉換為生命消耗"
+      }
+    },
+    "xml": "<PathOfBuilding2>\n<Build level=\"90\" targetVersion=\"0_1\" className=\"Witch\" ascendClassName=\"None\" bandit=\"None\" mainSocketGroup=\"1\"/>\n<Tree activeSpec=\"1\"><Spec treeVersion=\"1_0\" classId=\"1\" ascendClassId=\"0\" nodes=\"54447,44871,56216,9485,60685,42736,4203,49046,8569,46034,41029,25557,4059,10382,48736,61403,14446,58022,5186,6800,32438,47055,56349,9654,14354,17386,34570,46213,48343,49123,49308,55625\"><Sockets><Socket nodeId=\"47055\" itemId=\"1\"/></Sockets></Spec></Tree>\n<Skills activeSkillSet=\"1\"><SkillSet id=\"1\"><Skill enabled=\"true\" mainActiveSkill=\"1\" slot=\"Body Armour\" set1=\"true\" set2=\"true\"><Gem gemId=\"Metadata/Items/Gems/SkillGemBoneCage\" skillId=\"BoneCagePlayer\" nameSpec=\"Bone Cage\" level=\"20\" quality=\"0\" enabled=\"true\"/></Skill><Skill enabled=\"true\" mainActiveSkill=\"1\" set1=\"false\" set2=\"true\" slot=\"Gloves\"><Gem nameSpec=\"Pounce\" skillId=\"WolfPouncePlayer\" gemId=\"Metadata/Items/Gems/SkillGemWolfPounce\" level=\"12\" quality=\"0\" enabled=\"true\" variantId=\"WolfPounce\" enableGlobal1=\"true\" enableGlobal2=\"true\"/></Skill></SkillSet></Skills>\n<Items activeItemSet=\"1\"><Item id=\"1\">\nRarity: UNIQUE\nUndying Hate\nTimeless Jewel\nLimited to: 1 Historic\nRadius: Very Large\nImplicits: 0\nGlorifying the defilement of 712 souls in tribute to Tecrod\nPassives in radius are Conquered by the Abyssals\nHistoric\n</Item><ItemSet id=\"1\"/></Items>\n<Config activeConfigSet=\"1\"><ConfigSet id=\"1\"><Input name=\"customMods\" string=\"50% of Skill Mana Costs Converted to Life Costs\"/></ConfigSet></Config></PathOfBuilding2>",
+    "steps": [
+      {
+        "oracleId": "poe2_loc_tecrod_set_cost",
+        "expected": {
+          "DamageTaken": 0,
+          "Life": 1187,
+          "Mana": 441,
+          "EnergyShield": 10,
+          "Ward": 0,
+          "CombinedDPS": 196.582785,
+          "TotalDPS": 196.582785,
+          "FullDPS": 0,
+          "AverageDamage": 196.582785,
+          "Speed": 1,
+          "ManaCost": 40,
+          "LifeCost": 48,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "Tribute": 26
+        }
+      },
+      {
+        "oracleId": "poe2_loc_tecrod_set_cost_full",
+        "expected": {
+          "DamageTaken": 0,
+          "Life": 1187,
+          "Mana": 441,
+          "EnergyShield": 10,
+          "Ward": 0,
+          "CombinedDPS": 196.582785,
+          "TotalDPS": 196.582785,
+          "FullDPS": 0,
+          "AverageDamage": 196.582785,
+          "Speed": 1,
+          "ManaCost": 0,
+          "LifeCost": 96,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "Tribute": 26
+        },
+        "fullCost": true
+      },
+      {
+        "oracleId": "poe2_loc_tecrod_set_cost_swap",
+        "expected": {
+          "DamageTaken": 0,
+          "Life": 1187,
+          "Mana": 441,
+          "EnergyShield": 10,
+          "Ward": 0,
+          "CombinedDPS": 196.582785,
+          "TotalDPS": 196.582785,
+          "FullDPS": 0,
+          "AverageDamage": 196.582785,
+          "Speed": 1,
+          "ManaCost": 40,
+          "LifeCost": 48,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "Tribute": 26
+        },
+        "swap": true
+      },
+      {
+        "oracleId": "poe2_loc_tecrod_set_cost_empty",
+        "expected": {
+          "DamageTaken": 0,
+          "Life": 1,
+          "Mana": 441,
+          "EnergyShield": 10,
+          "Ward": 0,
+          "CombinedDPS": 196.582785,
+          "TotalDPS": 196.582785,
+          "FullDPS": 0,
+          "AverageDamage": 196.582785,
+          "Speed": 1,
+          "ManaCost": 40,
+          "LifeCost": 40,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "Tribute": 0
+        },
+        "emptySocket": true
+      }
+    ]
   }
 ]

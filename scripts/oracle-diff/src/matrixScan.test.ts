@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { xmlToBuild } from '../../../packages/codec/src/index.js';
-import { baselineProbe, buildProbeXml, classify, compareBaseline, evaluate, parseOptions, selectWeapon, type Effect, type MatrixReport } from './matrixScan.js';
+import { baselineProbe, buildProbeXml, classify, compareBaseline, evaluate, parseOptions, selectWeapon, validateCarrier, type Effect, type MatrixReport } from './matrixScan.js';
 
 const sword = { name: 'Gladius', type: 'One Handed Sword', oneHand: true, damage: 80, level: 60 };
 const axe = { name: 'Tomahawk', type: 'One Handed Axe', oneHand: true, damage: 79, level: 60 };
@@ -281,4 +281,13 @@ describe('matrix baseline ratchet', () => {
     };
     expect(compareBaseline(report([corruptedExtra]), report([before]))).toEqual(['probe CritChance: non-finite metric value']);
   });
+});
+
+it.each([
+  ['skill-poe1_bloodshrineuniquetriggeredexplodingtoad', '<Skill><Gem nameSpec="Explosive Toad" level="20"/></Skill>'],
+  ['support-poe1-catalog-poe1_supportbrandsupport', '<Skill><Gem nameSpec="Fireball"/><Gem skillId="SupportBrandSupport"/></Skill>'],
+  ['support-poe1-catalog-poe1_supporttriggerbowskillonbowattack', '<Skill slot="Body Armour"><Gem nameSpec="Lightning Arrow"/></Skill>'],
+  ['unique-poe2-From%20Nothing-Diamond', '<Item>Rarity: UNIQUE\nFrom Nothing\nDiamond\nImplicits: 0</Item>'],
+])('rejects the unbound carrier for %s before launching Lua', (id, xml) => {
+  expect(() => validateCarrier(id, xml)).toThrow('Malformed probe');
 });

@@ -45,6 +45,18 @@ describe('primary passive differential probes', () => {
     for (const id of [39728, 11455]) expect(row(0, id).status).toBe('PASS');
     for (const id of [4086, 2745, 3921, 41753, 14793, 15044, 41861, 52971, 61942,
       49340, 60913, 8525, 61039, 22908, 33570, 55375]) expect(row(1, id).status, String(id)).toBe('PASS');
+    for (const [id, effect, delta] of [[18158, 60556, 13.235714], [42416, 41875, 17.517857], [60287, 37397, 22.578571]] as const) {
+      expect(row(1, id)).toMatchObject({ variant: { n: id, e: effect }, changes: { TotalDPS: [delta, expect.any(Number)] } });
+      expect(row(1, id).status).toBe(id === 42416 ? 'DELTA_GAP' : 'PASS');
+    }
+    expect(row(1, 52068)).toMatchObject({ status: 'PASS', rawChanges: { BlockEffect: [100, 85, 100, 85] } });
+    const target = plan('poe2').find(n => n.id === 46444)!;
+    const [control, experiment] = pair('poe2', target);
+    expect(control).not.toContain('46444');
+    expect(experiment).toContain('<WeaponSet1 nodes="46444"');
+    const { tree } = xmlToBuild(experiment);
+    expect(tree.allocatedNodeIds).not.toContain(46444);
+    expect(tree.weaponSet1NodeIds).toEqual([46444]);
     expect(row(1, 57785).status).toBe('NO_SIGNAL');
     expect(row(1, 33570)).toMatchObject({ changes: { ManaRegen: [74.8, 74.8] } });
   });
@@ -60,7 +72,7 @@ describe('primary passive differential probes', () => {
     expect(score(-20, -19)).toBe('DELTA_GAP');
   });
 
-  it('preserves all original IDs, exact paths, carrier selection and special classifications', () => {
+  it('preserves all original IDs, exact paths, carrier selection and special classifications', async () => {
     expect(reports.map(r => r.game)).toEqual(['poe1', 'poe2']);
     expect(text).not.toMatch(/\.cache[\\/]|[\\/]Users[\\/]|[\\/]home[\\/]|[A-Z]:\\\\/);
     for (const { game, version, revision, rows, counts } of reports) {
@@ -72,6 +84,7 @@ describe('primary passive differential probes', () => {
       expect(rows.map(n => n.id)).toEqual(targets.map(n => n.id));
       const actual: Record<string, number> = {};
       for (const [index, target] of targets.entries()) {
+        if (index % 100 === 0) await new Promise<void>(resolve => setImmediate(resolve));
         const row = rows[index]!;
         actual[row.status] = (actual[row.status] ?? 0) + 1;
         expect(row).toMatchObject(JSON.parse(JSON.stringify(target)));
@@ -103,6 +116,14 @@ describe('primary passive differential probes', () => {
     expect(isolated(node, experiment, experiment)).toBe(false);
     expect(isolated(node, control, [...experiment, 0])).toBe(false);
   });
+
+  it.skipIf(!available('poe2'))('does not apply the selected Spark bonus to alternate choices', async () => {
+    const tree = plan('poe2');
+    const alternatives = [[18158, 14424], [18158, 10155], [42416, 59542], [60287, 32952], [60287, 63259]] as const;
+    const targets = alternatives.map(([n, e]) => ({ ...tree.find(t => t.id === n)!, variant: { n, e } }));
+    const { rows } = await runGame('poe2', targets, 1);
+    expect(rows.map(row => row.status)).toEqual(targets.map(() => 'NO_SIGNAL'));
+  }, 30_000);
 
   // Local upstream checkouts are optional in public CI. Cycle through all
   // notables with PASSIVE_PROBE_SHARD=0..36, retaining every keystone each time.
