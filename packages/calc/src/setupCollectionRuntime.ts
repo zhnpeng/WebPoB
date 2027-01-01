@@ -28,6 +28,7 @@ import {
   type PassiveTreeData,
 } from '@webpob/core';
 import { getBaseItemStats, getGemById } from '@webpob/data';
+import { itemOrigin } from './modProvenance.js';
 import { findBarePoe2Keystone } from './jewelAndTreeSetup.js';
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { applyPreStatAscendancyMechanics } from './ascendancyMods.js';
@@ -272,9 +273,9 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     }
     const isJewelSlot = slot.includes('Jewel');
     const isCorrupted = (build.game === 'poe2' ? item : rawItem).corrupted;
-    if (isCorrupted && (build.game === 'poe1' || !isJewelSlot)) corruptedEquippedCount++;
     if (!isJewelSlot) {
-      if (!isCorrupted) nonCorruptedEquippedCount++;
+      if (isCorrupted) corruptedEquippedCount++;
+      else nonCorruptedEquippedCount++;
       const rarityKey = (rawItem.rarity ?? 'NORMAL').toUpperCase() as keyof typeof rarityCounts;
       if (rarityKey in rarityCounts) {
         rarityCounts[rarityKey]++;
@@ -594,8 +595,39 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       }
       return out;
     };
-    const parsedImpMods = parseModLines(filterAndStripHandSlot(effectiveImplicits), `${src} [Implicit]`, thisItemModOpts).filter(keepGlobalWeaponMod);
-    const parsedExpMods = parseModLines(filterAndStripHandSlot(effectiveExplicits), src, thisItemModOpts).filter(keepGlobalWeaponMod);
+    const collectGlobal = (raw: readonly string[], source: string) => {
+      const lines = filterAndStripHandSlot(raw);
+      const mods = parseModLines(lines, source, thisItemModOpts).filter(keepGlobalWeaponMod);
+      if (build.game === 'poe1') {
+        // Preserve the item origin when a legacy affix has no compiled resistance mod.
+        for (const [sourceLine, line] of lines.entries()) {
+          if (!line.includes('Resistance') || mods.some(mod => mod.sourceLine === sourceLine)) continue;
+          const origin = { ...itemOrigin(build.game, slot, item.name), source, sourceLine, flags: 0, keywordFlags: 0 };
+          const fixed = /^(Fire|Cold|Lightning|Chaos) Resistance is (-?\d+)%$/.exec(line);
+          const per = /^\+(\d+)% to Chaos Resistance per (\d+)% (Fire|Cold|Lightning) Resistance$/.exec(line);
+          if (fixed) mods.push({ ...origin, name: fixed[1] + 'Resist', type: 'OVERRIDE', value: Number(fixed[2]) });
+          if (line === 'Elemental Resistances are Zero') {
+            mods.push({ ...origin, name: 'ZeroElementalResistances', type: 'FLAG', value: true });
+          }
+          if (per) mods.push({ ...origin, name: 'ChaosResist', type: 'BASE', value: Number(per[1]),
+            tags: [{ type: 'PerStat', stat: per[3] + 'Resist', div: Number(per[2]) }] });
+        }
+      } else {
+        for (const mod of mods) {
+          // This legacy affix expresses the gain as a fraction of the final pool.
+          if (mod.name === 'Armour' && mod.type === 'BASE' && typeof mod.value === 'number' &&
+              mod.tags?.[0]?.type === 'PerStat' && mod.tags[0].stat === 'Mana' &&
+              /^Gain [\d.]+% of Maximum Mana as Armour$/i.test(lines[mod.sourceLine ?? -1] ?? '')) {
+            mod.name = 'ManaGainAsArmour';
+            mod.value *= 100;
+            mod.tags = undefined;
+          }
+        }
+      }
+      return mods;
+    };
+    const parsedImpMods = collectGlobal(effectiveImplicits, `${src} [Implicit]`);
+    const parsedExpMods = collectGlobal(effectiveExplicits, src);
     if (build.game === 'poe2' && slot === 'Belt') {
       const alreadyHasCharmSlotsMod = [...parsedImpMods, ...parsedExpMods].some(
         (mod) => mod.name === 'CharmSlots' && mod.type === 'BASE',
@@ -1041,6 +1073,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   db.setMultiplier('RareItem', rarityCounts.RARE);
   db.setMultiplier('MagicItem', rarityCounts.MAGIC);
   db.setMultiplier('NormalItem', rarityCounts.NORMAL);
+  db.setMultiplier('CorruptedItem', corruptedEquippedCount);
   db.setMultiplier('NonCorruptedItem', nonCorruptedEquippedCount);
 
   // Count PoE 2 Idols / Non-Idol Augments AFTER disabled slots and Charms have been filtered out

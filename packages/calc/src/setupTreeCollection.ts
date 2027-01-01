@@ -670,6 +670,19 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
         tattooOverride?.name ?? poe2ClassOpt?.name ?? node.name.en);
     const parserOptions = { game: build.game, origin: { sourceId } };
     const parsedNodeMods = parseModLines(effectiveStats, nodeSource, parserOptions);
+    if (build.game === 'poe1') {
+      // These tattoo/keystone lines can be absent in older compiled passive tables.
+      for (const [sourceLine, line] of effectiveStats.entries()) {
+        const base = line.match(/^Base Ignite Duration is ([\d.]+) seconds?$/i);
+        const extra = /^You can inflict an additional Ignite on each Enemy$/i.test(line);
+        if (!base && !extra) continue;
+        const name = base ? 'IgniteDurationBase' : 'AdditionalIgniteStack';
+        if (!parsedNodeMods.some(mod => mod.name === name)) {
+          parsedNodeMods.push({ name, type: base ? 'OVERRIDE' : 'BASE', value: base ? Number(base[1]) : 1,
+            flags: 0, keywordFlags: 0, source: nodeSource, sourceId, sourceLine });
+        }
+      }
+    }
     if (!selectedVariant && !tattooOverride && !poe2ClassOpt && !chosenAttr && !replacedRadiusStats &&
         effectiveStats.some(line => parseModLines([line], nodeSource, parserOptions).length === 0)) {
       recoverPassiveMods(parsedNodeMods, build.game, nodeId, nodeSource, tree.version);

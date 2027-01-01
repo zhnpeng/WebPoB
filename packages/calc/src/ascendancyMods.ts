@@ -1032,7 +1032,7 @@ function applyFireMaxResistConversion(db: ModDB, src: string): void {
 }
 
 function applyFireResistHalfConversion(db: ModDB, src: string): void {
-  const converted = Math.trunc(fireOnly(db, 'Resist') * 0.5);
+  const converted = fireOnly(db, 'Resist') * 0.5;
   if (converted !== 0) {
     addMod(db, 'ColdResist', 'BASE', converted, src);
     addMod(db, 'LightningResist', 'BASE', converted, src);

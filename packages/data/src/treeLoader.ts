@@ -9,6 +9,7 @@ import {
   type GameId,
   type GemDefinition,
   type GrantV1,
+  type Item,
   type GemLevelStats,
   type Locale,
   type ModTag,
@@ -31,6 +32,19 @@ import {
   cleanDynamicEntityName,
   interpolateLocaleStat,
 } from './localeOverlay.js';
+
+// Duplicate English base names in the 1.0 compact catalog resolve to the later
+// tier. Reconstruct the native base identity only for an equipped item.
+const legacyEvasionBases = [
+  { id: 'Metadata/Items/Armours/Boots/FourBootsDex4', name: 'Studded Boots', unique: 'Thunderstep', evasion: 102 },
+  { id: 'Metadata/Items/Armours/Shields/FourShieldDex11', name: 'Ornate Buckler', unique: "Calgyra's Arc", evasion: 124 },
+];
+
+export function resolvePoe2BaseEvasion(item: Pick<Item, 'baseTypeId' | 'baseName' | 'name' | 'rarity'>) {
+  return legacyEvasionBases.find(base => item.baseTypeId
+    ? item.baseTypeId === base.id
+    : item.rarity === 'UNIQUE' && item.name === base.unique && item.baseName === base.name)?.evasion;
+}
 
 export interface CompactTreeNode {
   /** Official multiple-choice variant effects (not passive graph nodes). */

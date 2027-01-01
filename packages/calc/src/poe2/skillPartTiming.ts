@@ -9,9 +9,27 @@ const resonatingShieldManaPerMinute = [
   6163, 6586, 7034, 7508, 8009, 8539, 9100, 9692, 10318, 10980,
 ];
 
+const furyManaPerMinute = [
+  444, 513, 588, 668, 753, 845, 943, 1048, 1160, 1279,
+  1406, 1542, 1687, 1841, 2006, 2180, 2366, 2564, 2774, 2997,
+  3235, 3486, 3754, 4037, 4338, 4657, 4994, 5353, 5732, 6134,
+  6559, 7010, 7486, 7990, 8524, 9088, 9685, 10315, 10982, 11686,
+];
+// 1c42e596 other.lua, native Life cost (not converted Mana).
+const perfectDrawLife = [
+  1, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6, 7, 7,
+  8, 9, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 27, 28, 30,
+];
+
+export function poe2BaseLifeCost(gem: GemDefinition, level: number, data?: Record<string, number>) {
+  return data?.baseLifeCost ?? data?.LifeCost ?? gem.skillData?.baseLifeCost ??
+    (gem.altIds?.includes('PerfectDrawPlayer') ? perfectDrawLife[Math.min(level, 40) - 1] : undefined);
+}
+
 export function poe2ManaPerMinute(gem: GemDefinition, level: number, data?: Record<string, number>) {
   const raw = data?.ManaPerMinute ?? data?.manaPerMinute ?? gem.skillData?.ManaPerMinute ?? gem.skillData?.manaPerMinute;
   if (raw !== undefined) return raw;
+  if (gem.altIds?.includes('BearFuryOfTheMountainPlayer')) return furyManaPerMinute[Math.min(level, 40) - 1];
   if (gem.altIds?.includes('ResonatingShieldPlayer')) {
     return resonatingShieldManaPerMinute[Math.min(level, resonatingShieldManaPerMinute.length) - 1];
   }
@@ -106,7 +124,7 @@ export function applyPoe2PartTiming(
     data.hitTimeOverride ??= 0.35;
     data.maxHitRatePerEnemy ??= 0.5;
   }
-  if (data.hitTimeOverride) data.showAverage = false;
+  if (data.hitTimeOverride && !gem.skillTypes?.includes('InbuiltTrigger')) data.showAverage = false;
   const ensure = (name: string, type: 'BASE' | 'FLAG', value: number | boolean) => {
     if (!mods.some(mod => mod.name === name)) mods.push({ name, type, value, flags: 0, keywordFlags: 0 });
   };

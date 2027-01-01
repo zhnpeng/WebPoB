@@ -35,7 +35,7 @@ export function getUnsupportedTagTypesSeen(): readonly string[] { return [...uns
 export const SUPPORTED_MOD_TAG_TYPES: ReadonlySet<string> = new Set([
   'Condition', 'Multiplier', 'PerStat', 'SkillType', 'SocketedIn', 'DistanceRamp',
   'MultiplierThreshold', 'StatThreshold', 'Limit', 'PercentStat', 'SkillName', 'SkillId',
-  'SkillPart', 'SlotName', 'SlotNumber', 'InSlot', 'ActorCondition', 'ItemCondition', 'ModFlagOr', 'KeywordFlagAnd', 'BaseFlag', 'MonsterTag',
+  'SkillPart', 'SlotName', 'SlotNumber', 'DisablesItem', 'InSlot', 'ActorCondition', 'ItemCondition', 'ModFlagOr', 'KeywordFlagAnd', 'BaseFlag', 'MonsterTag',
 ]);
 
 export interface ModTagEvalResult {
@@ -1073,6 +1073,8 @@ export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResul
         if (tag.neg ? match : !match) return { active: false, scale: 0 };
         break;
       }
+      // Target metadata is consumed when deriving the effective equipment view.
+      case 'DisablesItem': break;
       case 'SlotNumber': {
         const rawSlot = ctx?.slotName ?? ctx?.socketedIn;
         const normalizedSlot = rawSlot ? getBaseWeaponSlotName(rawSlot) : undefined;

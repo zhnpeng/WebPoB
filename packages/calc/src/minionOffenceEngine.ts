@@ -1395,7 +1395,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
       bleedDps: perMinionAilments.bleed.totalDps,
       igniteDps: perMinionAilments.ignite.totalDps,
       skillDotDps: perMinionAilments.skillDot.totalDps,
-      totalDps: round2((game === 'poe1' && input.skillData?.minionShowAverage ? avgHitWithCrit : perMinionTotalDps) * cullMultiplier),
+      totalDps: round2((input.skillData?.minionShowAverage ? avgHitWithCrit : perMinionTotalDps) * cullMultiplier),
     },
     total: {
       hitDps: round2(totalHitDps),

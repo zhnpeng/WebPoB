@@ -127,9 +127,42 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
   return prepareCalcSetup(build)(options?.reconciledAllies);
 }
 
+/** Resolve paired slots before weapon, granted skill and socketed support discovery.
+ * Use a calculation view so switching sets never loses the suppressed equipment. */
+function resolvePairedSlotExclusions(build: Build): Build {
+  const { main, off } = getWeaponSlotsForSet(build.activeWeaponSet);
+  const disabled = new Set<EquipmentSlotId>();
+  for (const pair of [[main, off], ['Ring 1', 'Ring 2']] as const) {
+    for (const index of [0, 1] as const) {
+      const slot = pair[index];
+      const opposite = pair[index === 0 ? 1 : 0];
+      const item = build.items[build.equipped[slot] ?? ''];
+      if (!item || disabled.has(slot) || !build.equipped[opposite]) continue;
+      const mods = parseModLines(collectCleanItemLines(item), item.name, { game: build.game });
+      if (mods.some(mod => {
+        if (mod.type !== 'FLAG' || !mod.value) return false;
+        if (mod.name !== 'CanNotUseItem') return false;
+        const number = mod.tags?.find(tag => tag.type === 'SlotNumber');
+        if (!number || number.num !== index + 1) return false;
+        const target = mod.tags?.find(tag => tag.type === 'DisablesItem');
+        return target && !target.neg && target.slotName === getBaseWeaponSlotName(opposite);
+      })) disabled.add(opposite);
+    }
+  }
+  if (!disabled.size) return build;
+  const equipped = { ...build.equipped };
+  for (const slot of disabled) delete equipped[slot];
+  const suppressedIds = new Set([...disabled].map(slot => build.equipped[slot]));
+  const skills = build.skills.map(group => (group.slot && disabled.has(group.slot)) ||
+    (group.sourceItemId && suppressedIds.has(group.sourceItemId))
+    ? { ...group, enabled: false } : group);
+  return { ...build, equipped, skills };
+}
+
 /** The tree, equipment and configuration above the first presence read are
  * invariant for a weapon set. Each replay starts with clean actor databases. */
 export function prepareCalcSetup(build: Build) {
+  if (build.game === 'poe1') build = resolvePairedSlotExclusions(build);
   const virtual = synthesizeUnmountedTreeSkillGroups(build);
   const prepared = virtual.length ? { ...build, skills: [...build.skills, ...virtual] } : build;
   const seed = collectSetupSeed(prepared);
@@ -931,6 +964,9 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
     }
   }
   // Keep resolved ally/companion presence authoritative after rawInputs ingestion.
+  if (build.game === 'poe2' && cfg.rawInputs?.multiplierSummonedMinion === undefined) {
+    db.setMultiplier('SummonedMinion', allyPresence.autoDetectedAllyCount);
+  }
   db.setMultiplier('NearbyAlly', allyPresence.effectiveNearbyAllies);
   db.setStat('NearbyAlly', allyPresence.effectiveNearbyAllies);
   if (build.game === 'poe2') {
@@ -1671,6 +1707,14 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
     // PoE 2 Sigil of Power effective level scaling (includes +Spell / +All Skill levels from its source
     // weapon set, including cross-weapon-set Chiming Staff in Weapon Set 2 while casting from Weapon Set 1).
     let bestSigilEffLevel = 0;
+    for (const grant of db.rawMods('GrantedSkill')) {
+      if (grant.value !== 'Sigil of Power' || !grant.sourceSlot) continue;
+      const item = build.items[build.equipped[grant.sourceSlot as EquipmentSlotId] ?? ''];
+      if (!item || build.skills.some(group => (group.slot === grant.sourceSlot || group.sourceItemId === item.id) &&
+          group.gems.some(gem => gem.gemId === 'poe2_sigilofpower'))) continue;
+      const match = collectCleanItemLines(item).join('\n').match(/Grants Skill: Level (\d+) Sigil of Power/i);
+      if (match) bestSigilEffLevel = Math.max(bestSigilEffLevel, Number(match[1]));
+    }
     const swapSigilBonusCache = new Map<WeaponSetId, ModDB>();
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
@@ -2212,7 +2256,8 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
       if (blindOverride !== null) {
         blindEffect = Math.min(blindOverride / 100, blindEffect);
       }
-      const penalty = Math.floor(-20 * blindEffect);
+      const reversed = db.flag(['BlindEffectReversed', 'ReverseBlindEffect']);
+      const penalty = Math.floor((reversed ? 20 : -20) * blindEffect);
       db.addMod({ name: 'Accuracy', type: 'MORE', value: penalty, flags: 0, keywordFlags: 0, source: 'Blind' });
       db.addMod({ name: 'Evasion', type: 'MORE', value: penalty, flags: 0, keywordFlags: 0, source: 'Blind' });
     }

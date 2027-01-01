@@ -14,6 +14,7 @@ export interface DamageConversionInput {
   /** Already evaluated against the active skill's flags and conditions. */
   sum: DamageStatSum;
   damageGainIsOnlyCold?: boolean;
+  physMode?: string;
   /** Legacy call-site metadata; non-chaos gains apply to all skills. */
   castOnCrit?: boolean;
 }
@@ -123,7 +124,11 @@ function poe1Conversion(input: DamageConversionInput, packets: DamagePackets): v
     const skill = targets.map(to => Math.max(0, sum(`Skill${from}DamageConvertTo${to}`)));
     const skillTotal = skill.reduce((a, b) => a + b, 0);
     const remaining = Math.max(0, 100 - Math.min(100, skillTotal));
-    const global = targets.map(to => Math.max(0, sum([`${from}DamageConvertTo${to}`,
+    const mode = input.physMode?.toUpperCase() ?? 'AVERAGE';
+    const random = from === 'Physical' ? sum('PhysicalDamageConvertToRandom') : 0;
+    const split = (to: DamageType) => !elemental(to) ? 0 :
+      mode === 'AVERAGE' ? random / 3 : mode === to.toUpperCase() ? random : 0;
+    const global = targets.map(to => Math.max(0, split(to) + sum([`${from}DamageConvertTo${to}`,
       ...(elemental(from) ? [`ElementalDamageConvertTo${to}`] : []),
       ...(from !== 'Chaos' ? [`NonChaosDamageConvertTo${to}`] : [])])));
     const globalTotal = global.reduce((a, b) => a + b, 0);

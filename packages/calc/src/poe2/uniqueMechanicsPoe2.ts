@@ -71,6 +71,15 @@ export function applyPoe2EquipmentScopes(build: Build, db: ModDB) {
     if (mod.type !== 'INC' || mod.value !== 20) continue;
     if (sourceLines(mod).some(line => /^Onslaught$/i.test(line))) mod.value = 10;
   }
+  // Pinnacle of Power routes elemental ailments independently of charges spent.
+  for (const grant of db.rawMods('GrantedSkill')) {
+    if (grant.value !== 'Pinnacle of Power' || build.skills.some(g => g.gems.some(gem =>
+        gem.gemId === 'poe2_pinnacleofpower'))) continue;
+    for (const name of ['ColdCanIgnite', 'ColdCanShock', 'FireCanFreeze', 'FireCanShock',
+      'LightningCanFreeze', 'LightningCanIgnite']) {
+      db.addMod({ ...grant, name, type: 'FLAG', value: true });
+    }
+  }
   // Item-granted Impurity has no cost. An explicitly mounted group owns
   // its own activation switches and aura scaling.
   for (const mod of db.rawMods('GrantedSkill')) {

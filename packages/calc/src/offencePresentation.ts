@@ -30,9 +30,16 @@ export interface OffencePresentationResult {
  * leaking game-specific item/enchant presentation hacks into `calcOffence.ts`.
  */
 export function resolveOffencePresentation(input: OffencePresentationInput): OffencePresentationResult {
-  if (input.game === 'poe2') return poe2TriggerPresentation(input);
+  if (input.game === 'poe2') {
+    const result = poe2TriggerPresentation(input);
+    // Queen's Procession is an ongoing attack while sprinting.
+    if (input.activeDef.id === 'poe2_queensprocession') result.showAverage = false;
+    return result;
+  }
   return {
-    showAverage: input.defaultShowAverage || isInfernoOnKill(input.activeDef.id),
+    // The transfigured Leap Slam omits the normal gem's average display stat.
+    showAverage: (input.defaultShowAverage && input.activeDef.id !== 'poe1_leapslamaltx') ||
+      isInfernoOnKill(input.activeDef.id),
     displaySpeed: input.defaultDisplaySpeed,
     ailmentRate: input.hitRateForDps,
     ailmentSinglePreview: false,

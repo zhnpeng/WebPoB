@@ -20,7 +20,7 @@ import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import { resolvePoe2LinkedGemBonuses } from './poe2/bannerSupports.js';
-import { poe2ManaPerMinute } from './poe2/skillPartTiming.js';
+import { poe2BaseLifeCost, poe2ManaPerMinute } from './poe2/skillPartTiming.js';
 import { type ActorModBuses } from './skillActorRuntime.js';
 import type { PostPoolUniqueResult } from './uniqueMechanicsRuntime.js';
 
@@ -687,6 +687,8 @@ export function computeSkillResourceCosts(input: {
   const manaPerMinute = build.game === 'poe2'
     ? poe2ManaPerMinute(activeDef, activeLevel, activeLevelEntry?.skillData)
     : undefined;
+  const nativeLifeCost = build.game === 'poe2'
+    ? poe2BaseLifeCost(activeDef, activeLevel, activeLevelEntry?.skillData) : undefined;
   const isPerSecondManaCost =
     build.game === 'poe2' &&
     (manaPerMinute !== undefined || POE2_PER_SECOND_MANA_COST_SKILL_IDS.has(activeDef.id) ||
@@ -700,7 +702,7 @@ export function computeSkillResourceCosts(input: {
     (activeDef.manaCost === undefined || (activeDef.manaCost === 0 &&
       // Older compact catalogs hydrate absent entries as zero even on native triggers.
       (activeDef.skillTypes?.includes('InbuiltTrigger') || activeDef.skillTypes?.includes('Triggered')))) &&
-    !isPerSecondManaCost &&
+    !isPerSecondManaCost && nativeLifeCost === undefined &&
     !activeLevelEntry?.skillData?.wardCost && !activeDef.skillData?.wardCost &&
     !skillDb.sum('BASE', 'WardCost', flags, kwFlags) && skillDb.override('BaseManaCostOverride', flags, kwFlags) === null;
   if (noCostTable || skillDb.flag('HasNoCost', flags, kwFlags)) {
@@ -819,8 +821,12 @@ export function computeSkillResourceCosts(input: {
   if (isPerSecondManaCost) {
     // CalcOffence rounds the raw per-minute rate to cents per second, then
     // floors after support multipliers. Older rate-only exports are already scaled.
+    // Preserve the existing whole-number shield channel cost contract.
+    const attackRateCost = manaPerMinute !== undefined && activeDef.id !== 'poe2_resonatingshield' &&
+      skillDb.flag('AttackSpeedScalesCost', flags, kwFlags);
     const baseRate = Math.max(0, manaPerMinute === undefined || baseOverride !== null
       ? levelScaledMana * supCostMult
+      : attackRateCost ? manaPerMinute * supCostMult / 60
       : Math.floor(Math.round(manaPerMinute / 60 * 100) / 100 * supCostMult + 1e-9));
     const rateFor = (resource: 'Mana' | 'Life' | 'ES', base: number): number => {
       const inc = skillDb.sum('INC', [`${resource}Cost`, 'Cost', 'SkillCost'], flags, kwFlags);
@@ -828,7 +834,8 @@ export function computeSkillResourceCosts(input: {
       const efficiency = Math.max(0.01,
         (1 + skillDb.sum('INC', [`${resource}CostEfficiency`, 'CostEfficiency'], flags, kwFlags) / 100) *
         skillDb.more([`${resource}CostEfficiency`, 'CostEfficiency'], flags, kwFlags));
-      return Math.round(Math.max(0, base * (1 + inc / 100) * more / efficiency) * 10) / 10;
+      const precision = attackRateCost ? 100 : 10;
+      return Math.round(Math.max(0, base * (1 + inc / 100) * more / efficiency) * precision) / precision;
     };
     const lifeFraction = costLifeInstead ? 1 : hybridLifeCostPct / 100;
     return finishCosts({
@@ -889,7 +896,7 @@ export function computeSkillResourceCosts(input: {
 
   const baseLifeOverride = skillDb.override('BaseLifeCostOverride', flags, kwFlags);
   const baseLifeFromGem =
-    baseLifeOverride ??
+    baseLifeOverride ?? nativeLifeCost ??
     (build.game === 'poe1' ? resolvePoe1ActiveBaseLifeCost(activeDef.id, activeLevel) : undefined) ??
     (typeof activeLevelEntry?.skillData?.baseLifeCost === 'number'
       ? activeLevelEntry.skillData.baseLifeCost

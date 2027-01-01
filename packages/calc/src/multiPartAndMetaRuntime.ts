@@ -116,6 +116,7 @@ export function getPoe1TotemBaseLife(totemLevel: number, totemLifeMult = 1): num
 }
 
 export interface ResolveSkillPartOptions {
+  activeEffectId?: string;
   /** Override enemy / corpse level (defaults to 84 for PoE 1, 82 for PoE 2). */
   enemyLevel?: number;
   /** Override explicit corpse life for Detonate Dead / Bodyswap variants. */
@@ -293,8 +294,14 @@ export function resolveActiveSkillPartAndStats(
 ): ResolvedSkillPartStats {
   const game = options.game ?? gemDef.game;
   const clampedLevel = Math.max(1, Math.min(40, Math.round(effLevel)));
-  const explicitPartIdx =
-    gemInst.skillPart ?? gemInst.statSetIndex ?? group.skillPart ?? group.statSetIndex;
+  const effectId = options.activeEffectId ?? gemDef.grantedEffectId ?? gemDef.grants?.find(grant => grant.origin === 'primary')?.effectId ??
+    gemInst.skillIdAttr;
+  const savedSet = game === 'poe2' && effectId ? gemInst.statSetByEffect?.[effectId] : undefined;
+  // The editor updates the scalar on the primary effect. Secondary effects
+  // retain their own saved selection, independent of edits to that scalar.
+  const secondary = gemInst.skillIdAttr && effectId !== gemInst.skillIdAttr;
+  const selectedSet = secondary ? savedSet ?? gemInst.statSetIndex : gemInst.statSetIndex ?? savedSet;
+  const explicitPartIdx = gemInst.skillPart ?? selectedSet ?? group.skillPart ?? group.statSetIndex;
   const parts = (game === 'poe2' ? explosiveConcoctionParts(gemDef) : gemDef.parts) ?? [];
   // Saved PoE 2 stat sets can disappear between data versions. Resolve stale
   // selections exactly like part 1, including skills without exported parts.
@@ -313,6 +320,7 @@ export function resolveActiveSkillPartAndStats(
   if (
     game === 'poe2' &&
     !gemInst.skillIdAttr &&
+    explicitPartIdx === undefined &&
     requestedIdx === 1 &&
     selectedPart &&
     parts.length > 1 &&
@@ -539,11 +547,20 @@ export function resolveActiveSkillPartAndStats(
   // explicit flag (`spell`, `attack`, `melee`, `projectile`, `area`, or `hit`), while `spell`/`attack` only override the
   // gem's class flags when the part itself specifies `spell` or `attack` (so Herald of Blood Explosion `{ area: true }`
   // preserves its gem's `attack` flag).
+  // A flagless setup set has no hit of its own. The gem union may describe
+  // only the follow-up, even when the saved index explicitly selects setup.
+  const emptyContainer = game === 'poe2' && parts.length > 1 && selectedPart === parts[0] &&
+    selectedPart && !selectedPart.hit && !selectedPart.attack && !selectedPart.spell &&
+    !selectedPart.area && !selectedPart.melee && !selectedPart.projectile &&
+    !partHasDamagingStats(selectedPart, partLevelEntry) &&
+    parts.slice(1).some(part => partHasDamagingStats(part, resolveLevelFromMap(part.levels, clampedLevel)));
   const hasExplicitPartClassFlags =
+    emptyContainer ||
     (game === 'poe2' && Boolean(selectedPart && (selectedPart.spell || selectedPart.attack))) ||
     (game === 'poe1' && Boolean(selectedPart?.attack));
   const hasExplicitPartDeliveryFlags =
     hasExplicitPartClassFlags ||
+    (game === 'poe1' && Boolean(selectedPart?.projectile)) ||
     (game === 'poe2' &&
       Boolean(
         selectedPart &&
@@ -584,6 +601,11 @@ export function resolveActiveSkillPartAndStats(
     corpseExplosionDamageType = 'Chaos';
     baseDamage.Chaos = [corpseLife * 0.1, corpseLife * 0.1];
     skillData.CritChance = 0;
+    skillData.FireMin = 0;
+    skillData.FireMax = 0;
+    // The cloud can poison without a hit. Added damage and all-damage ignite
+    // permissions must not turn its ground effect into an igniting hit.
+    compiledMods.push({ name: 'CannotIgnite', type: 'FLAG', value: true, flags: 0, keywordFlags: 0 });
     skillData.poisonDurationIsSkillDuration = true;
     skillData.noDirectHit = true;
   }
@@ -778,7 +800,8 @@ export function resolveActiveSkillPartAndStats(
     melee,
     projectile,
     area,
-    ...(selectedPart?.hit !== undefined ? { hit: selectedPart.hit } : gemDef.hit !== undefined ? { hit: gemDef.hit } : {}),
+    ...(emptyContainer ? { hit: false } : selectedPart?.hit !== undefined ? { hit: selectedPart.hit } :
+      gemDef.hit !== undefined ? { hit: gemDef.hit } : {}),
     baseDamage,
     damageEffectivenessPct,
     ...(attackDamageMultiplierPct !== undefined ? { attackDamageMultiplierPct } : {}),
