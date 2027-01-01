@@ -105,12 +105,20 @@ export function searchPoe2TimelessJewelsInWorker(
         const worker = poe2TimelessWorker;
         const startMs = Date.now();
         let settled = false;
+        let released = false;
         const active = poe2ActiveScore;
+        poe2ActiveSearchCount++;
+        const releaseSearchWait = () => {
+          if (released) return;
+          released = true;
+          poe2ActiveSearchCount = Math.max(0, poe2ActiveSearchCount - 1);
+        };
         const onAbort = () => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
           active.waiters.delete(waiter);
+          releaseSearchWait();
           if (worker) resetPoe2TimelessWorker(worker, signal?.reason);
           reject(signal?.reason);
         };
@@ -119,6 +127,7 @@ export function searchPoe2TimelessJewelsInWorker(
           settled = true;
           signal?.removeEventListener('abort', onAbort);
           active.waiters.delete(waiter);
+          releaseSearchWait();
           if (worker) resetPoe2TimelessWorker(worker, new TimelessTimeoutError());
           reject(new TimelessTimeoutError());
         }, timeoutMs);
@@ -129,6 +138,7 @@ export function searchPoe2TimelessJewelsInWorker(
             clearTimeout(timer);
             signal?.removeEventListener('abort', onAbort);
             const remaining = Math.max(1, timeoutMs - (Date.now() - startMs));
+            // Dispatch first so poe2ActiveSearchCount stays > 0 across the handoff into SEARCH.
             dispatchPoe2Search(
               { type: 'SEARCH_POE2_TIMELESS_JEWEL', build, options: { ...options, modImpacts }, locale },
               signal,
@@ -136,12 +146,14 @@ export function searchPoe2TimelessJewelsInWorker(
               resolve,
               reject,
             );
+            releaseSearchWait();
           },
           onError(error: unknown) {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
             signal?.removeEventListener('abort', onAbort);
+            releaseSearchWait();
             reject(error);
           },
         };
@@ -196,7 +208,7 @@ export function scorePoe2TimelessModsInWorker(
         timer: setTimeout(() => {
           if (poe2QueuedScore !== queued) return;
           const stalledWorker = poe2TimelessWorker;
-          if (stalledWorker && poe2ActiveSearchCount === 0) {
+          if (stalledWorker && poe2ActiveSearchCount === 0 && (poe2ActiveScore?.waiters.size ?? 0) === 0) {
             resetPoe2TimelessWorker(stalledWorker, new TimelessTimeoutError());
           } else {
             dropQueuedPoe2Score(new TimelessTimeoutError());

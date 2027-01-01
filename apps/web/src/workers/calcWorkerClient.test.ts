@@ -300,6 +300,39 @@ describe('dedicated PoE 2 Timeless worker lifecycle', () => {
     worker2.replyTimeless();
     await expect(activeSearch).resolves.toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
+
+    // 4. A queued background score timing out at 60s while a ranked Search is STILL awaiting in-flight score impacts
+    // MUST reject ONLY the queued score and leave the worker & ranked Search alive for its full 120s budget.
+    const undyingSocket2 = { jewelKey: 'undyingHate', socketNodeId: 999 } as const;
+    const heroicSocket2 = { jewelKey: 'heroicTragedy', socketNodeId: 999 } as const;
+    const slowScore = client.scorePoe2TimelessModsInWorker(build, undyingSocket2, 'en');
+    const slowScoreTimedOut = expect(slowScore).rejects.toBeInstanceOf(TimelessTimeoutError);
+    await vi.advanceTimersByTimeAsync(59_900);
+    const waitingRankedSearch = client.searchPoe2TimelessJewelsInWorker(
+      build,
+      { jewelKey: 'undyingHate', socketNodeId: 999, conqueror: 'any', scope: 'allocated', desiredMods: [], rankBy: 'ehp' },
+      'en',
+    );
+    const queuedOtherScore = client.scorePoe2TimelessModsInWorker(build, heroicSocket2, 'en');
+    const queuedOtherTimedOut = expect(queuedOtherScore).rejects.toBeInstanceOf(TimelessTimeoutError);
+    await vi.advanceTimersByTimeAsync(100);
+    await slowScoreTimedOut;
+    await vi.advanceTimersByTimeAsync(59_899);
+    expect(worker2.terminate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await queuedOtherTimedOut;
+    expect(worker2.terminate).not.toHaveBeenCalled();
+
+    // Late score reply delivers modImpacts to the still-living ranked Search, which completes within its remaining budget.
+    const lateScoreReq = worker2.requests.at(-1)!;
+    const lateImpacts = { abyss_notable_25: { dpsDeltaPct: 0, ehpDeltaPct: 6, dpsDelta: 0, ehpDelta: 700, lifeDelta: 0 } };
+    worker2.onmessage?.({ data: { type: 'SCORE_POE2_TIMELESS_MODS_RESULT', requestId: lateScoreReq.requestId, modImpacts: lateImpacts } });
+    const postedSearch = worker2.requests.at(-1)!;
+    expect(postedSearch.type).toBe('SEARCH_POE2_TIMELESS_JEWEL');
+    expect(postedSearch.type === 'SEARCH_POE2_TIMELESS_JEWEL' ? postedSearch.options.modImpacts : undefined).toEqual(lateImpacts);
+    worker2.replyTimeless();
+    await expect(waitingRankedSearch).resolves.toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
