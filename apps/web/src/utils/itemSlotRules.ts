@@ -27,8 +27,11 @@ import {
   type PassiveNode,
   type PassiveTreeData,
 } from '@webpob/core';
-import { baseMatchesEquipmentSlot, getBaseItemStats, getRuleset, getTreeForGame } from '@webpob/data';
-import { normalizeStatLineToPoe2En, toTraditionalZh, uiText } from '@webpob/i18n';
+import {
+  baseMatchesEquipmentSlot, getBaseItemStats, getRuleset, getTreeForGame,
+  lookupUniqueNameZhTw, lookupUniqueOfficialBaseZh, type CompactUniqueEntry,
+} from '@webpob/data';
+import { normalizeStatLineToPoe2En, toSimplifiedZh, toTraditionalZh, uiText } from '@webpob/i18n';
 import { canSocketPoe2JewelInNode, POE2_VOICES_SINISTER_SOCKET_IDS } from './poe2/poe2JewelSockets';
 
 const TWO_HANDED_IN_ONE_HAND_MOD_RE =
@@ -477,26 +480,27 @@ export function reconcilePoe2MainHandOffHand(
   return cleaned;
 }
 
-/**
- * Matches a Unique Library search query across EN, zh-CN, official zh-TW, and
- * Traditional-converted zh-CN aliases so both official TW names (e.g. 神聖烈焰)
- * and converted CN spellings (e.g. 神聖之火) find the item.
- */
+type UniqueNames = Pick<CompactUniqueEntry, 'en' | 'zh' | 'zhTw' | 'b' | 'bz' | 'bzTw'>;
+
+/** Both pickers accept either script for each client's distinct official names. */
+export function uniqueSearchTerms(entry: UniqueNames) {
+  // Detached entries can predate the locale overlay. Check the name/base pair
+  // before borrowing a label from a loaded game's dictionary.
+  const game = !entry.zhTw && entry.bz && (['poe1', 'poe2'] as const)
+    .find(id => lookupUniqueOfficialBaseZh(entry.en, id) === entry.bz);
+  const tw = entry.zhTw ?? (game ? lookupUniqueNameZhTw(entry.en, game) : undefined);
+  return [entry.en, entry.b, entry.zh, entry.bz, tw, entry.bzTw,
+    entry.zh && toTraditionalZh(entry.zh), entry.bz && toTraditionalZh(entry.bz),
+    tw && toSimplifiedZh(tw), entry.bzTw && toSimplifiedZh(entry.bzTw)].join(' ');
+}
+
 export function matchesUniqueLibrarySearch(
-  entry: {
-    en: string;
-    zh?: string;
-    zhTw?: string;
-    b: string;
-    bz?: string;
-    bzTw?: string;
-    e: readonly string[];
-  },
+  entry: UniqueNames & { e: readonly string[] },
   query: string,
   variants: ReadonlyArray<{ en: string; zh?: string; zhTw?: string; e: readonly string[] }> = [],
 ): boolean {
   const q = query.trim().toLowerCase().replace(/^(?:暗金|传奇|傳奇)\s*/, '');
   if (!q) return true;
-  const hay = `${entry.en} ${entry.zh ?? ''} ${entry.zhTw ?? ''} ${entry.zh ? toTraditionalZh(entry.zh) : ''} ${entry.b} ${entry.bz ?? ''} ${entry.bzTw ?? ''} ${entry.bz ? toTraditionalZh(entry.bz) : ''} ${entry.e.join(' ')} ${variants.map(v => `${v.en} ${v.zh ?? ''} ${v.zhTw ?? ''} ${v.zh ? toTraditionalZh(v.zh) : ''} ${v.e.join(' ')}`).join(' ')}`.toLowerCase();
+  const hay = `${uniqueSearchTerms(entry)} ${entry.e.join(' ')} ${variants.map(v => `${v.en} ${v.zh ?? ''} ${v.zhTw ?? ''} ${v.zh ? toTraditionalZh(v.zh) : ''} ${v.e.join(' ')}`).join(' ')}`.toLowerCase();
   return hay.includes(q);
 }

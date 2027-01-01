@@ -63,7 +63,6 @@ import {
   getActiveItemTags,
   getAffixCapacities,
   getApplicableCraftRunes,
-  importCoreItemToCrafting,
   normalizeCraftSockets,
   instantiateRolledMod,
   isBreachSkillPromotionComplete,
@@ -87,6 +86,7 @@ import {
 } from '@webpob/craft';
 import { getSlotLabel, localizeStatLine, localizeText, toTraditionalZh, t, uiText } from '@webpob/i18n';
 import { useWebPobStore, weaponComparisonSlot } from '../../store/useWebPobStore';
+import { uniqueSearchTerms } from '../../utils/itemSlotRules';
 import { calculateBatchInWorker, calculateBuildInWorker } from '../../workers/calcWorkerClient';
 import {
   isAnointRecipeAllowedForTree,
@@ -146,7 +146,7 @@ import {
   type CraftWorkbenchDraftSnapshot, type PersistedGuidedSessionRef, type SavedCraftPlanRecord,
 } from '../../storage/craftStorage';
 import { CraftingRoutePlannerModal, loadSavedCraftPrices, summarizeCraftRoute } from './CraftingRoutePlannerModal';
-import { localizedUniqueLine } from '../../utils/poe2/uniqueWorkbench';
+import { importWorkbenchItem, localizedUniqueLine } from '../../utils/poe2/uniqueWorkbench';
 import { CraftMaterialIcon } from './CraftMaterialIcon';
 import { CraftWorkbenchHeader } from './CraftWorkbenchHeader';
 import { CraftAutoRollBar } from './CraftAutoRollBar';
@@ -459,8 +459,7 @@ export function searchCraftUniques(ctx: CraftDataContext, locale: Locale, query:
     const itemClassLabel = formatItemClassLabel(itemClass, locale);
     const label = uniqueLabel(unique.en, unique.zh, unique.zhTw, locale);
     const baseName = formatBaseDisplayName(unique.b, locale, unique);
-    const text = [unique.en, unique.zh, unique.zhTw, unique.b, unique.bz, unique.bzTw,
-      label, baseName, itemClass, itemClassLabel].join(' ').toLowerCase();
+    const text = [uniqueSearchTerms(unique), label, baseName, itemClass, itemClassLabel].join(' ').toLowerCase();
     return tokens.every(t => text.includes(t)) ? [{
       enName: unique.en, itemClass, itemClassLabel, unique, displayName: label + ' · ' + baseName,
     }] : [];
@@ -541,7 +540,7 @@ export function bootstrapWorkbench(
   const targetSlot = handoff?.slot ?? slot;
   const source = handoff ? handoff.item : equipped;
   const craftState = source && (source.rarity === 'UNIQUE' || handoff || Object.hasOwn(ctx.bases, source.baseName))
-    ? importCoreItemToCrafting(source, ctx)
+    ? importWorkbenchItem(source, ctx)
     : createBlankCraftingItem(defaultBase(targetSlot, ctx), ctx, { itemLevel: 82, slotType: targetSlot });
   const draft: Draft = {
     targetSlot, craftState, selectedBaseName: craftState.baseName, itemLevelInput: craftState.itemLevel,
@@ -1269,7 +1268,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
       handleStartNewBase(defBase, 'NORMAL');
       return;
     }
-    const imported = importCoreItemToCrafting(eqItem, ctx);
+    const imported = importWorkbenchItem(eqItem, ctx);
     setSelectedBaseName(imported.baseName);
     setItemLevelInput(imported.itemLevel);
     setActiveOmenIds([]);
@@ -1660,7 +1659,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
 
   const handleConfirmPasteImport = (parsed: Item, route = false) => {
     if (!ctx) return;
-    const imported = importCoreItemToCrafting(parsed, ctx);
+    const imported = importWorkbenchItem(parsed, ctx);
     setActiveOmenIds([]);
     setSelectedBaseName(imported.baseName);
     setItemLevelInput(imported.itemLevel);

@@ -1,15 +1,15 @@
 import { getDisplayItemModEntries, stripItemModTags, type GameId, type Item, type ItemModLine, type Locale } from '@webpob/core';
 import { formatItemToPobText, interpolateModRanges, parseItemText } from '@webpob/codec';
 import {
-  cultivatedModifiers, cultivationBaseline, cultivationSlots, inferUniqueRolls as inferRolls, numericField,
-  resolveUniqueVariant, sameStatShape, uniqueModShape, uniqueVariantOptions, variantForMutation,
-  type CultivableUnique, type CraftedCoreItem, type UniqueModProvenance,
+  cultivatedModifiers, cultivationBaseline, cultivationSlots, importCoreItemToCrafting, inferUniqueRolls as inferRolls, numericField,
+  isCultivatedVariant, resolveUniqueVariant, sameStatShape, uniqueModShape as statShape, uniqueVariantOptions, variantForMutation,
+  type CraftDataContext, type CultivableUnique, type CraftedCoreItem, type UniqueModProvenance,
 } from '@webpob/craft';
 import {
   evaluateModSpawnTag, getBaseItemStats, getCraftMetaForGame, getItemModsForGame, getUniquesForGame,
-  lookupUniqueNameEnFromZh, type CompactItemModEntry, type CraftCatalystDef,
+  lookupUniqueNameEnFromZh, resolveBaseItemName, type CompactItemModEntry, type CraftCatalystDef,
 } from '@webpob/data';
-import { localizeStatLine } from '@webpob/i18n';
+import { localizeStatLine, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { getItemPoe2Runes, getPoe2SocketLimits, resolveCanonicalPoe2RuneName, setPoe2SocketCount } from './poe2RuneEditor';
 import { convertsAugmentsToJewel, getPoe2ItemSockets } from './poe2ItemSockets';
 import { isPoE2JewelItem } from './poe2JewelSockets';
@@ -36,12 +36,83 @@ export interface UniqueRoll {
 const range = /([+-]?)\(([+-]?\d+(?:\.\d+)?)\s*-\s*([+-]?\d+(?:\.\d+)?)\)/;
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
 const plain = (line: string) => stripItemModTags(line).replace(/\[(?:[^\]|]*\|)?([^\]]+)\]/g, '$1');
-export { uniqueModShape };
+const canonicalStat = (line: string) => line.replace(/\bGrants (?=(?:\d+|\(\d+-\d+\)) Rage on Hit$)/i, 'Gain ');
+export const uniqueModShape = (line: string) => statShape(canonicalStat(line));
 
 function findEntry(game: GameId, item: Item) {
-  const name = lookupUniqueNameEnFromZh(item.name, game) ?? item.name;
+  const resolvedBase = resolveBaseItemName(item.baseName, game) ?? item.baseName;
+  const name = lookupUniqueNameEnFromZh(item.name, game, resolvedBase) ?? item.name;
   const matches = getUniquesForGame(game).filter(entry => entry.en.toLowerCase() === name.toLowerCase());
-  return matches.find(entry => entry.b === item.baseName) ?? matches[0];
+  return matches.find(entry => entry.b === resolvedBase) ?? matches[0];
+}
+
+function fitsRolls(template: string, line: string) {
+  const values = plain(line).match(numericField) ?? [];
+  const polarity = uniqueModShape(template) === uniqueModShape(line) ? 1 : -1;
+  return [...plain(template).matchAll(numericField)].every(([token, sign, low, high], i) => {
+    const value = Number(values[i]);
+    if (low === undefined) return value === Number(token);
+    const roll = polarity * (sign === '-' ? -value : value);
+    return roll >= Math.min(Number(low), Number(high)) && roll <= Math.max(Number(low), Number(high));
+  });
+}
+
+// A cultivated replacement can remove the only distinguishing stat. Compare the
+// surviving rolls against each curated template without counting missing lines.
+function rolledVariant(entry: CultivableUnique, item: Item, selectedId?: string) {
+  const variants = entry.variants ?? [];
+  if (entry.variant === undefined || variants.length < 2 || variants.some(isCultivatedVariant) ||
+      !variants.some(v => v.er?.some(line => range.test(line)))) return;
+  // Keep explicit historical selections, original range templates and complete
+  // matches (including older subsets of a newer variant's stats).
+  if (selectedId) {
+    const selected = variants.find(v => v.id === selectedId);
+    if (!selected || /^\s*Selected Version\s*[:：]/im.test(item.rawText ?? '')) return;
+    const templates = selected.er ?? selected.e;
+    if (templates.length === item.explicits.length && templates.every((template, i) => {
+      const line = item.explicits[i]!;
+      return plain(selected.e[i] ?? template) === plain(line) ||
+        (sameStatShape(template, canonicalStat(line)) && fitsRolls(template, line));
+    })) return;
+    const raw = item.rawText ?? '';
+    if (raw.includes('{range:') && selected.er?.some(t => range.test(t) && raw.includes(t) &&
+        !variants.some(other => other !== selected && other.er?.includes(t)))) return;
+  }
+  const explicit = item.explicits.map(line => {
+    const meta: (ItemModLine & UniqueModProvenance) | undefined =
+      item.modLines?.find(m => m.bucket === 'explicit' && plain(m.line) === plain(line));
+    const text = /[\u3400-\u9fff]/.test(line) ? normalizeStatLineToPoe2En(line) : line;
+    return { line: canonicalStat(text), isMutated: meta?.mutated || line.includes('{mutated}'),
+      cultivatedModId: meta?.cultivatedModId };
+  });
+  const mutated = explicit.some(row => row.isMutated);
+  // A player-selected variant can lose its distinguishing mod to cultivation.
+  // Without that selection, ambiguous rolls belong to the catalog default.
+  const selectedNumber = item.selectedVariant ?? item.variant;
+  const preferred = variants.find(v => v.variant !== undefined && v.variant === selectedNumber)?.variant ?? entry.variant;
+  let bestScore = -1;
+  let bestId: string | undefined;
+  for (const variant of variants) {
+    const candidate = resolveUniqueVariant(entry, variant.id);
+    const remaining = [...(candidate.er ?? candidate.e)];
+    let score = 0;
+    for (const { line, isMutated } of explicit) {
+      if (isMutated) continue;
+      const index = sourceIndex(remaining, line);
+      if (index < 0) continue;
+      score += fitsRolls(remaining.splice(index, 1)[0]!, line) ? 2 : 1;
+    }
+    if (mutated && candidate.cultivated) {
+      const choices = cultivatedModifiers(candidate, getItemModsForGame('poe2'));
+      const slots = cultivationSlots(candidate, explicit, choices);
+      score += slots.filter(slot => slot.mod && slot.baselineIndex >= 0).length;
+    }
+    if (score > bestScore || (score === bestScore && variant.variant === preferred)) {
+      bestScore = score;
+      bestId = variant.id;
+    }
+  }
+  return bestId;
 }
 
 export function getUniqueVariantOptions(game: GameId, item: Item) {
@@ -57,14 +128,46 @@ export function getUniqueVariantOptions(game: GameId, item: Item) {
         ? scaleLineNumeric(plain(line), 1 / m.corruptedRange, 1, false)
         : line;
     });
-    return uniqueVariantOptions(entry, { ...item, explicits: unscaledExplicits }, true);
+    item = { ...item, explicits: unscaledExplicits };
   }
-  return uniqueVariantOptions(entry, item, true);
+  const options = uniqueVariantOptions(entry, item, true);
+  if (game !== 'poe2' || !options) return options;
+  const id = rolledVariant(entry, item, options.currentVariantId);
+  return id ? { ...options, currentVariantId: id } : options;
 }
 
 export function uniqueEntry(item: Item) {
   const options = getUniqueVariantOptions('poe2', item);
   return options ? resolveUniqueVariant(options.entry, options.currentVariantId) : findEntry('poe2', item);
+}
+
+// The codec takes precision from the template. Match by numeric field so fixed
+// numbers and integer rolls in the same modifier retain their original format.
+function withRollPrecision(template: string, observed: string) {
+  if (!/\d\.\d/.test(observed)) return template;
+  const values = observed.match(numericField) ?? [];
+  let index = 0;
+  return template.replace(numericField, (token, sign, low, high) => {
+    const places = Math.min(2, values[index++]?.split('.')[1]?.length ?? 0);
+    if (!places || low === undefined || low.includes('.') || high.includes('.')) return token;
+    return sign + '(' + Number(low).toFixed(places) + '-' + Number(high).toFixed(places) + ')';
+  });
+}
+
+/** Use the same variant, stat wording and precision in the simulator and Items editor. */
+export function importWorkbenchItem(item: Item, ctx: CraftDataContext) {
+  if (item.rarity !== 'UNIQUE') return importCoreItemToCrafting(item, ctx);
+  const options = getUniqueVariantOptions('poe2', item);
+  const entry = options?.entry ?? findEntry('poe2', item);
+  const source = {
+    ...item, name: entry?.en ?? item.name, baseName: resolveBaseItemName(item.baseName, 'poe2') ?? item.baseName,
+    explicits: item.explicits.map(canonicalStat),
+    modLines: item.modLines?.map(m => ({ ...m, line: canonicalStat(m.line) })),
+  };
+  const state = importCoreItemToCrafting(source, ctx, entry, options?.currentVariantId);
+  const preserve = (mods: typeof state.uniqueExplicits) =>
+    mods?.map(mod => ({ ...mod, template: withRollPrecision(mod.template, mod.line) }));
+  return { ...state, uniqueImplicits: preserve(state.uniqueImplicits), uniqueExplicits: preserve(state.uniqueExplicits) };
 }
 
 export function corruptionMode(item: Item): CorruptionMode {
@@ -173,7 +276,7 @@ function structuredTags(meta?: ItemModLine) {
 }
 
 function liveModifiers(rows: UniqueRoll[]) {
-  return rows.map(row => ({ line: row.text, template: row.source, modTags: row.tags,
+  return rows.map(row => ({ line: canonicalStat(row.text), template: row.source, modTags: row.tags,
     isMutated: row.source.includes('{mutated}'), cultivatedModId: row.cultivatedModId,
     baselineIndex: row.baselineIndex, corruptedMultiplier: row.multiplier }));
 }
@@ -373,7 +476,7 @@ export function uniqueRolls(item: Item, selection: Selection | undefined = uniqu
       const lineCatMult = !unscalable && lineCatBaked && tags.some(tag => catTags.includes(tag)) ? catFactor : 1;
 
       const useTemplate = !enchant && !rune && !anoint && !unscalable &&
-        !range.test(source) && template && range.test(template) && sameStatShape(template, line);
+        !range.test(source) && template && range.test(template) && sameStatShape(template, canonicalStat(line));
       let body = useTemplate ? template : source;
       const scalable = !implicit && !unscalable && /\d/.test(plain(body)) &&
         !/^(Has \d+ (?:Augment |Jewel |Charm )?Sockets?|Grants Skill:|Requires |Limited to:|Maximum Quality)/i.test(plain(body));
@@ -496,13 +599,16 @@ export function uniqueRolls(item: Item, selection: Selection | undefined = uniqu
       }
     }
   }
+  for (const row of result) {
+    if (row.rolls) row.source = withRollPrecision(row.source, row.text);
+  }
   return result;
 }
 
 /** Build an unscaled PoB source and let the codec resolve both live stats and XML provenance. */
 export function saveUnique(item: Item, rows = uniqueRolls(item)): Item {
   if (item.rarity !== 'UNIQUE') return item;
-  const base = getBaseItemStats(item.baseName, 0, 'poe2', item);
+  const base = getBaseItemStats(resolveBaseItemName(item.baseName, 'poe2') ?? item.baseName, 0, 'poe2', item);
   const raw: Item = { ...item, localStatsPrecomputed: false, implicits: [], explicits: [], modLines: undefined };
   for (const row of rows) {
     const { implicit, tags, source, roll, rolls } = row;

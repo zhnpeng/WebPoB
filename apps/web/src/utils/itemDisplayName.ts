@@ -352,8 +352,10 @@ export function resolveLocalizedItemDisplay(
   game: GameId,
 ): LocalizedItemDisplay {
   const plannerId = PLANNER_UNIQUE_ID.test(item.name.trim());
+  const canonicalBase = item.rarity === 'UNIQUE' && HAS_CJK_RE.test(item.baseName)
+    ? resolveBaseItemName(item.baseName, game) ?? item.baseName : item.baseName;
   const displayBase = resolveLocalizedBaseName(
-    PLANNER_UNIQUE_ID.test(item.baseName.trim()) ? '' : item.baseName,
+    PLANNER_UNIQUE_ID.test(canonicalBase.trim()) ? '' : canonicalBase,
     locale,
     game,
     item.baseNameZh,
@@ -371,12 +373,14 @@ export function resolveLocalizedItemDisplay(
   }
 
   let displayName = item.name;
+  const enUnique = (item.rarity === 'UNIQUE' || locale === 'en') && HAS_CJK_RE.test(item.name)
+    ? lookupUniqueNameEnFromZh(item.name, game, canonicalBase) : undefined;
+  const uniqueName = enUnique ?? item.name;
   const isNormalOrMagic = item.rarity === 'NORMAL' || item.rarity === 'MAGIC';
   const hasCjkBase = HAS_CJK_RE.test(displayBase);
 
   if (locale === 'en') {
     if (HAS_CJK_RE.test(item.name)) {
-      const enUnique = lookupUniqueNameEnFromZh(item.name, game);
       if (enUnique) {
         displayName = enUnique;
       } else if (isNormalOrMagic && displayBase && !HAS_CJK_RE.test(displayBase)) {
@@ -387,7 +391,7 @@ export function resolveLocalizedItemDisplay(
     if (item.nameZh?.trim()) {
       displayName = item.nameZh.trim();
     } else if (item.rarity === 'UNIQUE') {
-      const cnUnique = getLocalizedUniqueName(item.name, 'zh-CN', game);
+      const cnUnique = getLocalizedUniqueName(uniqueName, 'zh-CN', game);
       if (cnUnique !== item.name && HAS_CJK_RE.test(cnUnique)) {
         displayName = cnUnique;
       }
@@ -398,13 +402,13 @@ export function resolveLocalizedItemDisplay(
     if (isMeaningfulTraditionalName(item.nameZhTw, item.name)) {
       displayName = item.nameZhTw.trim();
     } else if (item.rarity === 'UNIQUE') {
-      const twUnique = getLocalizedUniqueName(item.name, 'zh-TW', game);
-      if (twUnique !== item.name && HAS_CJK_RE.test(twUnique)) {
+      const twUnique = getLocalizedUniqueName(uniqueName, 'zh-TW', game);
+      if (twUnique !== uniqueName && HAS_CJK_RE.test(twUnique)) {
         displayName = twUnique;
       } else if (item.nameZh?.trim()) {
         displayName = toTraditionalZh(item.nameZh.trim());
       } else {
-        const cnUnique = getLocalizedUniqueName(item.name, 'zh-CN', game);
+        const cnUnique = getLocalizedUniqueName(uniqueName, 'zh-CN', game);
         if (cnUnique !== item.name && HAS_CJK_RE.test(cnUnique)) {
           displayName = toTraditionalZh(cnUnique);
         }
