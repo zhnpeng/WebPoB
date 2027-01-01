@@ -1617,7 +1617,7 @@ export function analyzeConfigRelevance(
   pushControl({
     id: 'multiplierLifeSpentRecently', section: 'buffsAndAilments',
     labelEn: 'Life Spent Recently (past 4s)', labelZhCn: '近期消耗的生命（过去 4 秒）', labelZhTw: '近期消耗的生命（過去 4 秒）',
-    keywords: ['LifeSpentRecently', 'life spent', 'sacrifice of blood', 'tecrod', 'undying hate', '鲜血牺牲', '鮮血犧牲', '特克罗德', '泰克羅德', '消耗生命', '不朽之恨'],
+    keywords: ['LifeSpentRecently', 'life spent', 'sacrifice of blood', 'tecrod', 'undying hate', '鲜血牺牲', '鮮血犧牲', '特克罗德', '特克罗', '泰克羅德', '消耗生命', '不朽之恨'],
     mechanicallyRelevant: /life\s+spent\s+(?:recently|in\s+the\s+past\s+\d+\s+seconds?)|sacrifice\s+of\s+blood|tecrod|鲜血牺牲|鮮血犧牲|(?:近期|过去\s*\d+\s*秒|過去\s*\d+\s*秒)[^\n]*消耗[^\n]*生命/i.test(sig.corpus),
     isCustomized: customized(numeric.lifeSpentRecently),
   });

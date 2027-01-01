@@ -6,7 +6,7 @@ import { parseTimelessJewel, solvePoe2TimelessSocket } from '@webpob/calc';
 import { stripItemModTags, type Build, type Item, type Locale } from '@webpob/core';
 import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerGemsData, registerTreeData } from '@webpob/data';
 import { buildToPobXml, encodeBuildToPobCode, importBuildFromCode, parseItemText, xmlToBuild } from '@webpob/codec';
-import { localizeStatLine, localizeText, POE2_TIMELESS_DESECRATED_OVERRIDES, toSimplifiedZh } from '@webpob/i18n';
+import { localizeStatLine, localizeText, POE2_TIMELESS_DESECRATED_OVERRIDES, POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS, toSimplifiedZh } from '@webpob/i18n';
 import { Poe2JewelWorkshopModal } from '../../components/poe2/Poe2JewelWorkshopModal';
 import { allocateAndSocketJewelInBuild, resolveReusableSocketJewelId } from '../itemBuildTransition';
 import { listDiscoverableJewelSockets } from '../jewelSocketDiscovery';
@@ -57,6 +57,97 @@ const rawOnly = (rawText: string): Item => ({
 describe('PoE 2 workshop item hydration', () => {
   it('covers the complete workshop catalog', () => {
     expect(cases.map(entry => entry.kind).sort()).toEqual(POE2_WORKSHOP_JEWEL_NAMES.map(entry => entry[0]).sort());
+  });
+  it.each(POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS)('clamps and round-trips $id in every language', grant => {
+    const attr = grant.scope === 'attribute';
+    const id = attr ? 'desecratedAttrGrantId' : 'desecratedSmallGrantId';
+    const value = attr ? 'desecratedAttrGrantValue' : 'desecratedSmallGrantValue';
+    const params = { kind: 'Undying Hate', seed: 712, conqueror: 'Tecrod', [id]: grant.id } as const;
+    for (const [input, clamped] of [[grant.min - 2, grant.min], [grant.max + 2, grant.max]]) {
+      const canonical = grant.en.replace('{0}', String(clamped));
+      expect(craft({ ...params, [value]: input }).explicits).toContain(`{desecrated}${canonical}`);
+      for (const [template, header] of [
+        [grant.en, ['Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Glorifying the defilement of 712 souls in tribute to Tecrod']],
+        [grant.zhCn, ['稀有度: 传奇', '不朽之恨', '永恒珠宝', '赞颂以特克罗之名亵渎的 712 个灵魂']],
+        [grant.zhTw, ['稀有度: 傳奇', '不朽恨意', '永恆珠寶', '贊頌以特克羅之名褻瀆的 712 個靈魂']],
+      ] as const) {
+        const raw = [...header, `{desecrated}${template.replace('{0}', String(clamped))}`].join('\n');
+        for (const source of [rawOnly(raw), parseItemText(raw, 'source', 'poe2')!]) {
+          const hydrated = parse(source)!;
+          expect(hydrated).toMatchObject({ ...params, [value]: clamped });
+          const edited = craft({ ...hydrated, seed: 713 });
+          const merged = mergePoe2WorkshopItemWithSource(edited, source, { edited: true, tree });
+          expect(merged.rawText!.split('\n').filter(line => stripItemModTags(line).toLowerCase() === canonical.toLowerCase()))
+            .toEqual([`{desecrated}${canonical}`]);
+          expect(parse(parseItemText(merged.rawText!, 'round-trip', 'poe2'))).toMatchObject({ ...params, seed: 713, [value]: clamped });
+        }
+      }
+    }
+  });
+
+  it('hydrates legacy Chinese grant text and replaces its managed rolls', () => {
+    const source = {
+      ...craft({ kind: 'Undying Hate', conqueror: 'Tecrod', seed: 712 }),
+      explicits: [
+        '赞颂以特克罗德之名亵渎的 712 个灵魂',
+        '{desecrated}被抑制的属性天赋同时提供 +5 点贡品',
+        '{desecrated}被征服的小型天賦技能同時提供 增加 4% 護甲值',
+      ],
+    };
+    const hydrated = parse(source)!;
+    expect(hydrated).toMatchObject({ desecratedAttrGrantValue: 5, desecratedSmallGrantValue: 4 });
+    const merged = mergePoe2WorkshopItemWithSource(craft({ ...hydrated, desecratedAttrGrantValue: 4, desecratedSmallGrantValue: 2 }), source, { edited: true, tree });
+    expect(merged.explicits.filter(line => line.startsWith('{desecrated}'))).toEqual([
+      '{desecrated}Conquered Attribute Passive Skills also grant +4 to Tribute',
+      '{desecrated}Conquered Small Passive Skills also grant 2% increased Armour',
+    ]);
+  });
+
+  it('replaces only the editable roll and preserves duplicate, out-of-range, implicit, corrupted, custom and inactive grants', () => {
+    const tribute = 'Conquered Attribute Passive Skills also grant +5 to Tribute';
+    const strength = 'Conquered Attribute Passive Skills also grant +8 to Strength';
+    const implicit = 'Conquered Small Passive Skills also grant 2% increased Armour';
+    const armour = 'Conquered Small Passive Skills also grant 4% increased Armour';
+    const evasion = 'Conquered Small Passive Skills also grant 4% increased Evasion Rating';
+    const custom = 'Conquered Small Passive Skills also grant +15 to maximum Mana';
+    const outOfRange = strength.replace('+8', '+99');
+    const source = parseItemText([
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Selected Variant: 1',
+      'Implicits: 1', implicit,
+      'Glorifying the defilement of 712 souls in tribute to Tecrod',
+      `{desecrated}${tribute}`, `{desecrated}${tribute}`, `{desecrated}${strength}`,
+      `{desecrated}${outOfRange}`, `{desecrated}${armour}`, `{desecrated}{unscalable}${evasion}`, custom,
+      `{variant:2}{desecrated}${evasion}`, `{variant:2}${custom}`, 'Corrupted',
+    ].join('\n'), 'imported', 'poe2')!;
+    const hydrated = parse(source)!;
+    expect(hydrated).toMatchObject({ desecratedAttrGrantValue: 5, desecratedSmallGrantValue: 4 });
+    const preserve = (params: Parameters) => mergePoe2WorkshopItemWithSource(craft(params), source, {
+      edited: true, tree, clearedDesecratedGrantScopes: params.desecratedSmallGrantId === '' ? ['small'] : [],
+    });
+    const seedOnly = preserve({ ...hydrated, seed: 713 });
+    expect(seedOnly.explicits.filter(line => stripItemModTags(line) === tribute)).toHaveLength(2);
+    const edited = preserve({ ...hydrated, seed: 713, desecratedAttrGrantValue: 3, desecratedSmallGrantId: '' });
+    expect(edited).toMatchObject({ corrupted: true, implicits: [implicit] });
+    expect(edited.explicits.filter(line => stripItemModTags(line) === tribute)).toHaveLength(1);
+    expect(edited.rawText).toContain(`{desecrated}${tribute.replace('+5', '+3')}`);
+    expect(edited.rawText).toContain(`{desecrated}${strength}`);
+    expect(edited.rawText).toContain(`{desecrated}${outOfRange}`);
+    expect(edited.rawText).toContain(`{variant:2}{desecrated}${evasion}`);
+    expect(edited.rawText).toContain(`{variant:2}${custom}`);
+    expect(edited.rawText).toContain(custom);
+    expect(edited.rawText).not.toContain(armour);
+    const roundTrip = parseItemText(edited.rawText!, 'round-trip', 'poe2')!;
+    expect(roundTrip.modLines).toContainEqual(expect.objectContaining({ line: evasion, desecrated: true, unscalable: true }));
+    expect(roundTrip.explicits.filter(line => stripItemModTags(line) === evasion)).toHaveLength(1);
+  });
+
+  it.each([
+    ['Heroic Tragedy', 'Medved', '纪念 712 件梅德韦德世系值得传唱的事迹'],
+    ['Heroic Tragedy', 'Medved', '纪念 712 件梅德维德世系值得传唱的事迹'],
+    ['Undying Hate', 'Tecrod', '赞颂以特克罗德之名亵渎的 712 个灵魂'],
+    ['Undying Hate', 'Tecrod', '赞颂以特克罗之名亵渎的 712 个灵魂'],
+  ] as const)('hydrates %s %s from %s', (kind, conqueror, seedLine) => {
+    expect(parse(rawOnly(`${kind}\n${seedLine}`))).toMatchObject({ kind, conqueror, seed: 712 });
   });
   it.each(cases)('round-trips $kind from structured, clipboard and PoB data', params => {
     const item = craft(params);
@@ -288,7 +379,10 @@ describe('PoE 2 workshop item hydration', () => {
       const roundTrip = parseItemText(merged.rawText!, 'round-trip', 'poe2')!;
       expect(roundTrip.corrupted).toBe(true);
       expect(roundTrip.implicits).toEqual(merged.implicits);
-      expect(parse(roundTrip)).toEqual({ ...params, desecratedOverrides });
+      expect(parse(roundTrip)).toEqual({
+        ...params, desecratedOverrides,
+        desecratedAttrGrantId: 'HistoricAbyssJewelAttributesGrantExtraTribute', desecratedAttrGrantValue: 2,
+      });
     }
     expect(source).toEqual(before);
   });

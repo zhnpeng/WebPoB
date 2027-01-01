@@ -1,10 +1,13 @@
-import { getWeaponSetNodeIds, type Build, type Locale, type PassiveTreeData, type TimelessJewelDataset } from '@webpob/core';
+import { getWeaponSetNodeIds, stripItemModTags, type Build, type Locale, type PassiveTreeData, type TimelessJewelDataset } from '@webpob/core';
 import {
   filterActiveHistoricJewels, getJewelRadiusPx, getPoe2TimelessTreeSolverData, parseTimelessJewel,
   prunePoe2OrphanAllocations, resolveActiveSocketedJewels, solvePoe2TimelessSocket,
 } from '@webpob/calc';
 import { getTimelessJewelData } from '@webpob/data';
-import { localizeStatLine, matchPoe2TimelessNotable, POE2_TIMELESS_DESECRATED_OVERRIDES, toTraditionalZh, uiText } from '@webpob/i18n';
+import {
+  localizeStatLine, matchPoe2TimelessNotable, normalizeStatLineToPoe2En,
+  POE2_TIMELESS_DESECRATED_OVERRIDES, POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS, toTraditionalZh, uiText,
+} from '@webpob/i18n';
 import { isPoe2SinisterJewelSocketId } from './poe2JewelSockets';
 
 export interface Poe2TimelessPassive {
@@ -187,6 +190,19 @@ export function cleanPoe2TimelessText(line: string) {
   return line.replace(/\[(?:[^|\]\r\n]+\|)?([^\]\r\n]+)\]/g, '$1').trim();
 }
 
+const desecratedPassiveGrantByTemplate = new Map(POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS.map(grant =>
+  [grant.en.toLowerCase(), grant] as const));
+
+export function matchPoe2TimelessDesecratedPassiveGrant(raw: string) {
+  const clean = cleanPoe2TimelessText(stripItemModTags(raw).replace(/^\s*【(?:渎灵|瀆靈|亵渎|褻瀆)】/, ''));
+  if (!/^(?:Conquered\s+(?:Attribute|Small)\b|被)/i.test(clean)) return undefined;
+  const line = normalizeStatLineToPoe2En(clean, { target: 'import' }).trim().replace(/[ \t]+/g, ' ');
+  const roll = line.match(/-?\d+(?:\.\d+)?/);
+  const grant = roll && desecratedPassiveGrantByTemplate.get(line.replace(roll[0], '{0}').toLowerCase());
+  const value = Number(roll?.[0]);
+  return grant && Number.isFinite(value) ? { grant, value } : undefined;
+}
+
 export function localizePoe2TimelessStat(raw: string, locale: Locale): string {
   const line = cleanPoe2TimelessText(raw);
   if (locale === 'en') return line;
@@ -229,8 +245,8 @@ export function formatPoe2TimelessPassiveStats(passive: Pick<Poe2TimelessPassive
 }
 
 export const conquerorZh: Record<string, string> = {
-  Vorana: '沃拉娜', Medved: '梅德韦德', Olroth: '欧罗什', Amanamu: '阿曼娜姆',
-  Kulemak: '库勒马克', Kurgal: '古加尔', Tecrod: '特克罗德', Ulaman: '乌拉曼',
+  Vorana: '沃拉娜', Medved: '梅德维德', Olroth: '欧罗什', Amanamu: '阿曼娜姆',
+  Kulemak: '库勒马克', Kurgal: '古加尔', Tecrod: '特克罗', Ulaman: '乌拉曼',
 };
 
 export const conquerorZhTw: Record<string, string> = {
