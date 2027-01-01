@@ -49,6 +49,7 @@ import {
   detectEquippedPoe2TimelessJewel,
   equipPoe2TimelessFinderItem,
   evaluatePoe2TimelessSearchGuard,
+  filterPoe2FinderSocketOptions,
   filterPoe2TimelessMods,
   getPoe2ActiveAllocatedNodeSet,
   listPoe2FinderSocketOptions,
@@ -56,6 +57,7 @@ import {
   parsePoe2TimelessJewelPaste,
   resolveInitialPoe2FinderMode,
   summarizePoe2TimelessMatchedEffects,
+  type Poe2SocketFilterMode,
   type Poe2TimelessFinderMode,
 } from '../../utils/poe2/poe2TimelessFinderHelpers';
 import type {
@@ -206,6 +208,9 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   const searchRef = useRef<AbortController | null>(null);
   const modSearchRef = useRef<HTMLDivElement>(null);
   const modInputRef = useRef<HTMLInputElement>(null);
+  const socketPickerRef = useRef<HTMLDivElement>(null);
+  const socketTriggerRef = useRef<HTMLButtonElement>(null);
+  const socketSearchInputRef = useRef<HTMLInputElement>(null);
   const pasteToggleRef = useRef<HTMLButtonElement>(null);
   const [dataset, setDataset] = useState<TimelessJewelDataset | null>(null);
   const [sprites, setSprites] = useState<TreeNodeSpriteManifest | null>(() => getLoadedTreeNodeSprites('poe2'));
@@ -223,6 +228,9 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   const [browseAllMods, setBrowseAllMods] = useState(false);
   const [query, setQuery] = useState('');
   const [modOpen, setModOpen] = useState(false);
+  const [socketPickerOpen, setSocketPickerOpen] = useState(false);
+  const [socketQuery, setSocketQuery] = useState('');
+  const [socketFilterMode, setSocketFilterMode] = useState<Poe2SocketFilterMode>('all');
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [pasteError, setPasteError] = useState(false);
@@ -297,6 +305,18 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   }, [modOpen]);
 
   useEffect(() => {
+    if (!socketPickerOpen) return;
+    socketSearchInputRef.current?.focus();
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !socketPickerRef.current?.contains(event.target)) {
+        setSocketPickerOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [socketPickerOpen]);
+
+  useEffect(() => {
     if (busy) cancelButtonRef.current?.focus();
     else if (wasSearching.current && document.activeElement === document.body) searchButtonRef.current?.focus();
     wasSearching.current = busy;
@@ -357,7 +377,19 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     requireOverride: false,
   };
   const mode = editor.mode;
-  const socket = sockets.find(entry => entry.nodeId === editor.socket)?.nodeId;
+  const socketOption = sockets.find(entry => entry.nodeId === editor.socket);
+  const socket = socketOption?.nodeId;
+  const allocatedSocketCount = useMemo(() => sockets.filter(entry => entry.allocated).length, [sockets]);
+  const nearbySocketCount = useMemo(
+    () => sockets.filter(entry => entry.allocated || entry.pointsToAllocate <= 8).length,
+    [sockets],
+  );
+  const filteredSocketOptions = useMemo(
+    () => socketPickerOpen
+      ? filterPoe2FinderSocketOptions(sockets, socketQuery, socketFilterMode, tree, locale, dataset)
+      : [],
+    [socketPickerOpen, sockets, socketQuery, socketFilterMode, tree, locale, dataset],
+  );
 
   // Live background per-notable DPS/EHP sensitivity scoring for the active build & socket
   useEffect(() => {
@@ -754,13 +786,27 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     pasteToggleRef.current?.focus();
   }
 
+  function closeSocketPicker(restoreFocus = true) {
+    setSocketPickerOpen(false);
+    setSocketQuery('');
+    if (restoreFocus) socketTriggerRef.current?.focus();
+  }
+
+  function selectSocketOption(nextSocketId: number) {
+    const next = choosePoe2TimelessFinderSocket(sockets, nextSocketId);
+    if (next) updateSelection({ socket: next.socketNodeId, scope: next.scope, selectedNodes: null });
+    closeSocketPicker(false);
+  }
+
   const isDocked = Boolean(props.dockedToTree);
   const isNonBlockingDock = Boolean(props.dockedToTree && isLargeViewport);
 
   function handleDialogKey(event: KeyboardEvent<HTMLElement>) {
     if (event.key === 'Escape') {
       event.stopPropagation();
-      if (pasteOpen) {
+      if (socketPickerOpen) {
+        closeSocketPicker(true);
+      } else if (pasteOpen) {
         closePastePanel();
       } else if (showModList) {
         closeModOptions();
@@ -1278,18 +1324,45 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                   {jewel?.conquerors.map(entry => <option key={entry.id} value={entry.id}>{entry.name} — {entry.keystoneName}</option>)}
                 </select>
               </label>
-              <div className="flex min-w-0 flex-wrap items-end gap-2 sm:col-span-2">
-                <label className="min-w-0 flex-1 space-y-1 text-xs text-[var(--muted)]">
-                  {text('珠宝插槽', 'Jewel Socket', '珠寶插槽')}
-                  <select className={control} data-testid="poe2-timeless-socket-select" value={socket ?? ''}
-                    onChange={event => {
-                      const next = choosePoe2TimelessFinderSocket(sockets, Number(event.target.value));
-                      if (next) updateSelection({ socket: next.socketNodeId, scope: next.scope, selectedNodes: null });
-                    }}>
+              <div ref={socketPickerRef} className="relative flex min-w-0 flex-wrap items-end gap-2 sm:col-span-2">
+                <div className="min-w-0 flex-1 space-y-1 text-xs text-[var(--muted)]">
+                  <span>{text('珠宝插槽', 'Jewel Socket', '珠寶插槽')}</span>
+                  <select
+                    aria-hidden="true"
+                    tabIndex={-1}
+                    className="sr-only"
+                    data-testid="poe2-timeless-socket-select"
+                    value={socket ?? ''}
+                    onChange={event => selectSocketOption(Number(event.target.value))}
+                  >
                     {socket === undefined && <option value="">{text('无可用插槽', 'No available sockets', '無可用插槽')}</option>}
                     {sockets.map(entry => <option key={entry.nodeId} value={entry.nodeId}>{entry.label}</option>)}
                   </select>
-                </label>
+                  <button
+                    ref={socketTriggerRef}
+                    type="button"
+                    data-testid="poe2-timeless-socket-picker-trigger"
+                    aria-haspopup="listbox"
+                    aria-expanded={socketPickerOpen}
+                    disabled={sockets.length === 0}
+                    onClick={() => {
+                      setSocketPickerOpen(open => {
+                        if (open) setSocketQuery('');
+                        return !open;
+                      });
+                    }}
+                    className={`${control} flex items-center justify-between gap-2 text-left`}
+                  >
+                    <span className="min-w-0 truncate text-[var(--ink)]">
+                      {socketOption?.label ?? text('无可用插槽', 'No available sockets', '無可用插槽')}
+                    </span>
+                    <ChevronDown
+                      size={14}
+                      aria-hidden="true"
+                      className={`shrink-0 text-[var(--muted)] transition-transform ${socketPickerOpen ? 'rotate-180 text-[var(--accent)]' : ''}`}
+                    />
+                  </button>
+                </div>
                 {canLocate && socket !== undefined && (
                   <button
                     type="button"
@@ -1314,6 +1387,144 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                   <ClipboardPaste size={14} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
                   <span>{text('粘贴', 'Paste', '貼上')}</span>
                 </button>
+
+                {socketPickerOpen && (
+                  <div
+                    data-testid="poe2-timeless-socket-picker-panel"
+                    className="absolute left-0 right-0 top-full z-30 mt-1 space-y-2 rounded-[var(--radius)] border border-[var(--hair)] bg-[var(--plate)] p-2 shadow-[0_18px_40px_rgba(0,0,0,0.82)]"
+                  >
+                    <div className="relative">
+                      <Search size={13} aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)]" />
+                      <input
+                        ref={socketSearchInputRef}
+                        type="text"
+                        data-testid="poe2-timeless-socket-search"
+                        value={socketQuery}
+                        autoComplete="off"
+                        placeholder={text(
+                          '搜索插槽号、附近大点或范围内任意天赋名（如：23788、灌装、武装力量）…',
+                          'Search socket ID, landmark, or any notable in radius…',
+                          '搜尋插槽號、附近大點或範圍內任意天賦名…',
+                        )}
+                        onChange={event => setSocketQuery(event.target.value)}
+                        onKeyDown={event => {
+                          if (event.key === 'ArrowDown') {
+                            event.preventDefault();
+                            socketPickerRef.current?.querySelector<HTMLButtonElement>('[data-testid^="poe2-timeless-socket-option-"]')?.focus();
+                          } else if (event.key === 'Enter' && filteredSocketOptions.length === 1) {
+                            event.preventDefault();
+                            selectSocketOption(filteredSocketOptions[0]!.option.nodeId);
+                          }
+                        }}
+                        className={`${control} pl-7 pr-7 py-1.5 text-xs`}
+                      />
+                      {socketQuery && (
+                        <button
+                          type="button"
+                          aria-label={text('清空搜索', 'Clear search', '清空搜尋')}
+                          onClick={() => { setSocketQuery(''); socketSearchInputRef.current?.focus(); }}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--muted)] hover:text-[var(--lit)]"
+                        >
+                          <X size={13} aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1" role="group" aria-label={text('插槽筛选', 'Socket Filter', '插槽篩選')}>
+                      <button
+                        type="button"
+                        data-testid="poe2-timeless-socket-filter-all"
+                        aria-pressed={socketFilterMode === 'all'}
+                        onClick={() => setSocketFilterMode('all')}
+                        className={`${toggle} px-2 py-0.5 text-[11px]`}
+                      >
+                        {text(`全部 (${sockets.length})`, `All (${sockets.length})`, `全部 (${sockets.length})`)}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="poe2-timeless-socket-filter-allocated"
+                        aria-pressed={socketFilterMode === 'allocated'}
+                        disabled={allocatedSocketCount === 0}
+                        onClick={() => setSocketFilterMode('allocated')}
+                        className={`${toggle} px-2 py-0.5 text-[11px]`}
+                      >
+                        {text(`已点亮 (${allocatedSocketCount})`, `Allocated (${allocatedSocketCount})`, `已點亮 (${allocatedSocketCount})`)}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="poe2-timeless-socket-filter-nearby"
+                        aria-pressed={socketFilterMode === 'nearby'}
+                        disabled={nearbySocketCount === 0}
+                        onClick={() => setSocketFilterMode('nearby')}
+                        className={`${toggle} px-2 py-0.5 text-[11px]`}
+                      >
+                        {text(`较近 ≤8点 (${nearbySocketCount})`, `Nearby ≤8 pts (${nearbySocketCount})`, `較近 ≤8點 (${nearbySocketCount})`)}
+                      </button>
+                    </div>
+
+                    <div
+                      role="listbox"
+                      aria-label={text('珠宝插槽列表', 'Jewel Sockets', '珠寶插槽清單')}
+                      className="max-h-56 space-y-1 overflow-y-auto overscroll-contain pr-0.5"
+                    >
+                      {filteredSocketOptions.length === 0 ? (
+                        <p className="px-2 py-3 text-center text-xs text-[var(--muted)]">
+                          {text('未找到匹配的珠宝插槽，请尝试其他编号或天赋名。', 'No matching jewel sockets found.', '找不到符合的珠寶插槽。')}
+                        </p>
+                      ) : (
+                        filteredSocketOptions.map(({ option, matchedNotableName }) => {
+                          const selected = option.nodeId === socket;
+                          return (
+                            <button
+                              key={option.nodeId}
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              data-testid={`poe2-timeless-socket-option-${option.nodeId}`}
+                              onClick={() => selectSocketOption(option.nodeId)}
+                              className={`flex w-full items-center justify-between gap-2 rounded-[var(--small)] border px-2 py-1.5 text-left text-xs transition ${
+                                selected
+                                  ? 'border-[var(--accent)] bg-[var(--fade)] text-[var(--lit)]'
+                                  : 'border-[var(--line)] bg-[var(--field)] text-[var(--ink)] hover:border-[var(--hair)] hover:bg-[var(--high)]'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono font-semibold text-[var(--lit)]">#{option.nodeId}</span>
+                                  {option.nearestLandmarkName && (
+                                    <span className="truncate text-[var(--ink)]">
+                                      {text(`近「${option.nearestLandmarkName}」`, `Near ${option.nearestLandmarkName}`, `近「${option.nearestLandmarkName}」`)}
+                                    </span>
+                                  )}
+                                  {matchedNotableName && (
+                                    <span className="rounded bg-[var(--accent)]/18 px-1.5 py-0.5 text-[10px] font-medium text-[var(--lit)]">
+                                      {text(`含：${matchedNotableName}`, `Covers: ${matchedNotableName}`, `含：${matchedNotableName}`)}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--muted)]">
+                                  {option.allocated ? (
+                                    <span className="font-medium text-emerald-300">{text('已点亮', 'Allocated', '已點亮')}</span>
+                                  ) : (
+                                    <span>{text(`+${option.pointsToAllocate} 点`, `+${option.pointsToAllocate} pts`, `+${option.pointsToAllocate} 點`)}</span>
+                                  )}
+                                  <span>
+                                    {text(
+                                      `${option.allocatedNotableCount}/${option.totalNotableCount} 核心天赋`,
+                                      `${option.allocatedNotableCount}/${option.totalNotableCount} notables`,
+                                      `${option.allocatedNotableCount}/${option.totalNotableCount} 核心天賦`,
+                                    )}
+                                  </span>
+                                </div>
+                              </div>
+                              {selected && <Check size={14} aria-hidden="true" className="shrink-0 text-[var(--accent)]" />}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 

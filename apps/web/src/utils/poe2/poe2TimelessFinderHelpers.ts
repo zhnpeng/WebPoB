@@ -39,6 +39,74 @@ export interface Poe2TimelessFinderSocketOption extends Poe2TimelessFinderSocket
   nearestLandmarkName?: string;
 }
 
+export type Poe2SocketFilterMode = 'all' | 'allocated' | 'nearby';
+
+export interface FilteredPoe2FinderSocketOption {
+  option: Poe2TimelessFinderSocketOption;
+  matchedNotableName?: string;
+}
+
+export function filterPoe2FinderSocketOptions(
+  sockets: readonly Poe2TimelessFinderSocketOption[],
+  query: string,
+  mode: Poe2SocketFilterMode,
+  tree: PassiveTreeData | null,
+  locale: Locale,
+  dataset?: TimelessJewelDataset | null,
+): FilteredPoe2FinderSocketOption[] {
+  const modeFiltered = sockets.filter(option => {
+    if (mode === 'allocated') return option.allocated;
+    if (mode === 'nearby') return option.allocated || option.pointsToAllocate <= 8;
+    return true;
+  });
+  const tokens = toSimplifiedZh(query.trim())
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!tokens.length) {
+    return modeFiltered.map(option => ({ option }));
+  }
+  const solverSockets = tree ? getPoe2TimelessTreeSolverData(tree.version, dataset)?.sockets : undefined;
+  const results: FilteredPoe2FinderSocketOption[] = [];
+  for (const option of modeFiltered) {
+    const baseHaystack = toSimplifiedZh(
+      `#${option.nodeId} ${option.nodeId} ${option.label} ${option.nearestLandmarkName ?? ''} ${
+        option.allocated ? 'allocated 已点亮 已分配' : ''
+      }`,
+    ).toLowerCase();
+    const candidateIds = solverSockets?.[String(option.nodeId)]?.candidates ?? [];
+    let matchedNotableName: string | undefined;
+    let allTokensMatched = true;
+    for (const token of tokens) {
+      const bareToken = token.startsWith('#') ? token.slice(1) : token;
+      if (baseHaystack.includes(token) || (bareToken && baseHaystack.includes(bareToken))) continue;
+      let foundNotable: string | undefined;
+      if (tree) {
+        for (const nodeId of candidateIds) {
+          const node = tree.nodes[nodeId];
+          if (!node) continue;
+          const nodeHaystack = toSimplifiedZh(
+            `${node.name.en} ${node.name.zh ?? ''} ${node.name.zhTw ?? ''}`,
+          ).toLowerCase();
+          if (nodeHaystack.includes(token)) {
+            foundNotable = localizeText(node.name, locale);
+            break;
+          }
+        }
+      }
+      if (!foundNotable) {
+        allTokensMatched = false;
+        break;
+      }
+      if (!matchedNotableName) matchedNotableName = foundNotable;
+    }
+    if (allTokensMatched) {
+      results.push(matchedNotableName ? { option, matchedNotableName } : { option });
+    }
+  }
+  return results;
+}
+
 export interface ParsedPoe2TimelessJewelPaste {
   jewelKey: Poe2TimelessFinderJewelId;
   conqueror: string;

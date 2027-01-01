@@ -951,4 +951,34 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     expect(afterIneligibleToggle.html()).toContain(`(${eligibleCount}/${eligibleCount})`);
     expect(onPreviewChange.mock.calls.at(-1)?.[0]?.targetNodeIds).not.toContain(11184);
   });
+
+  it('filters the 60 PoE 2 jewel sockets by ID, notable inside radius, or quick filter chips, and closes socket picker on Escape', async () => {
+    locale = 'zh-CN';
+    const view = await mounted();
+    await view.click('socket-picker-trigger');
+    expect(render().byId('socket-picker-panel')).toBeDefined();
+
+    // Search by a notable inside socket #28544's radius ("武装力量" / Armed Force #49088)
+    render().change('socket-search', '武装力量');
+    const byNotable = render();
+    expect(byNotable.byId('socket-option-28544')).toBeDefined();
+    expect(byNotable.byId('socket-option-344')).toBeUndefined();
+    expect(renderToStaticMarkup(byNotable.field('socket-option-28544'))).toContain('含：武装力量');
+
+    // Selecting the matched socket updates value, closes the popover, and clears query
+    await byNotable.click('socket-option-28544');
+    const afterPick = render();
+    expect(afterPick.byId('socket-picker-panel')).toBeUndefined();
+    expect(afterPick.field('socket-select').props.value).toBe(28544);
+
+    // Re-open socket picker, verify Escape closes the socket popover BEFORE closing the Finder dialog
+    await afterPick.click('socket-picker-trigger');
+    expect(render().byId('socket-picker-panel')).toBeDefined();
+    const dlg = elements(render().node).find(el => el.props.role === 'dialog')!;
+    (dlg.props.onKeyDown as (event: { key: string; stopPropagation: () => void }) => void)(
+      { key: 'Escape', stopPropagation: vi.fn() },
+    );
+    expect(render().byId('socket-picker-panel')).toBeUndefined();
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });
