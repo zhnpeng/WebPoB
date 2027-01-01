@@ -7379,8 +7379,12 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   }
   if (game === 'poe2') {
     // Older passive descriptions used per-use wording for this 20-second condition.
-    const gloryRage = normalized.match(/^过去\s*20\s*秒内(?:每使用一次|若你使用了|如果你使用过)需要荣耀的技能时?[，,]\s*怒火上限\s*\+(\d+)$/);
-    if (gloryRage) return wrapBonded(`+${gloryRage[1]} maximum Rage if you've used a Skill that Requires Glory in the past 20 seconds`);
+    const gloryRage = normalized.match(/^过去\s*20\s*秒内(?:每使用一次|(?:若|如果)你使用[了过])需[要求]荣耀的技能时?[，,]\s*(?:怒火上限\s*\+(\d+)|\+(\d+)\s*(?:层\s*)?最大(?:盛怒|怒火))$/);
+    if (gloryRage) return wrapBonded(`+${gloryRage[1] ?? gloryRage[2]} maximum Rage if you've used a Skill that Requires Glory in the past 20 seconds`);
+    const rageOnHit = normalized.match(/^击中时(获得|赋予)\s*(\d+)\s*层?盛怒$/);
+    if (rageOnHit) return wrapBonded(`${rageOnHit[1] === '获得' ? 'Gain' : 'Grants'} ${rageOnHit[2]} Rage on Hit`);
+    const rageCharge = normalized.match(/^达到最大盛怒时获得一颗(?:能量球|随机充能球)[，,]\s*(?:效果)?每\s*(\d+(?:\.\d+)?)\s*秒(?:只能|最多)触发一次$/);
+    if (rageCharge) return wrapBonded(`Gain a random Charge on reaching Maximum Rage, no more than once every ${rageCharge[1]} seconds`);
     const requiredClass = normalized.match(/^限定(.+?)职业$/);
     const name = POE2_CN_ENTITY_TO_EN.get(requiredClass?.[1] ?? normalized);
     if (name) return wrapBonded(requiredClass ? `Requires Class ${name}` : name);

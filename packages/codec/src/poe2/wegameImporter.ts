@@ -1080,16 +1080,29 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       if (simTrim && !baseZhLookup.has(simTrim)) baseZhLookup.set(simTrim, enBase);
     }
   }
-  for (const u of getUniquesForGame(game)) {
-    if (u.zh && u.s) {
-      const key = `${u.zh.trim()}::${slotToUniqueBucket(u.s)}`;
-      if (!uniqueZhBySlot.has(key)) {
-        uniqueZhBySlot.set(key, { nameEn: u.en, baseEn: u.b });
-      }
-    }
+  const uniques = getUniquesForGame(game);
+  const addUniqueName = (u: typeof uniques[number], name?: string) => {
+    if (!name || !u.s) return;
+    const key = `${name.trim()}::${slotToUniqueBucket(u.s)}`;
+    if (!uniqueZhBySlot.has(key)) uniqueZhBySlot.set(key, { nameEn: u.en, baseEn: u.b });
+  };
+  // Give native CN names priority even when a TW alias occurs earlier in the catalog.
+  for (const u of uniques) {
+    addUniqueName(u, u.zh);
     if (u.bz && u.b) {
       baseZhLookup.set(u.bz.trim(), u.b);
       baseZhLookup.set(toSimplifiedZh(u.bz).trim(), u.b);
+    }
+  }
+  for (const u of uniques) {
+    if (u.zhTw) {
+      addUniqueName(u, u.zhTw);
+      addUniqueName(u, toSimplifiedZh(u.zhTw));
+    }
+    if (u.bzTw && u.b) {
+      for (const alias of [u.bzTw.trim(), toSimplifiedZh(u.bzTw).trim()]) {
+        if (alias && !baseZhLookup.has(alias)) baseZhLookup.set(alias, u.b);
+      }
     }
   }
   for (const [zh, en] of Object.entries(POE2_CN_BASE_ALIASES)) {

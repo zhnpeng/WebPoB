@@ -1150,6 +1150,14 @@ const baseNameCatalogCache: Partial<Record<GameId, {
   candidates: ReadonlyArray<readonly [string, string[]]>;
 }>> = {};
 
+// The unique catalog may arrive before either the base catalog or the TW overlay.
+let poe2UniqueBaseAliases: readonly { b: string; bzTw?: string }[] = [];
+
+export function registerPoe2UniqueBaseAliases(uniques: typeof poe2UniqueBaseAliases): void {
+  poe2UniqueBaseAliases = uniques;
+  delete baseNameCatalogCache.poe2;
+}
+
 const LOCALIZED_ITEM_CLASS_TO_CANONICAL: Readonly<Record<string, string>> = {
   匕首: 'dagger',
   单手剑: 'one hand sword',
@@ -1199,6 +1207,14 @@ const LOCALIZED_ITEM_CLASS_TO_CANONICAL: Readonly<Record<string, string>> = {
   生命药剂: 'life flask',
   魔力药剂: 'mana flask',
 };
+
+const englishItemClasses = new Set(Object.values(LOCALIZED_ITEM_CLASS_TO_CANONICAL));
+
+export function isItemClassSubtitle(line: string): boolean {
+  const label = toSimplifiedZh(line).replace(/^(?:瓦尔\s*|Vaal\s+)/i, '');
+  return Object.hasOwn(LOCALIZED_ITEM_CLASS_TO_CANONICAL, label) ||
+    englishItemClasses.has(label.toLowerCase()) || englishItemClasses.has(label.toLowerCase().replace(/s$/, ''));
+}
 
 /** Looks up a Simplified Chinese base name from loaded base contracts and curated aliases. */
 export function lookupBaseNameZh(enBaseName: string, game: GameId): string | undefined {
@@ -1289,6 +1305,11 @@ export function refreshBaseItemLocaleIndex(game: GameId): void {
   }
   for (const [en, traditional] of Object.entries(getLocaleOverlay(game, 'zh-TW')?.bases ?? {})) {
     if (/[\u3400-\u9fff]/.test(traditional)) add(tw, traditional, en);
+  }
+  if (game === 'poe2') {
+    for (const { b, bzTw } of poe2UniqueBaseAliases) {
+      if (bzTw && /[\u3400-\u9fff]/.test(bzTw)) add(tw, bzTw, b);
+    }
   }
   for (const [traditional, names] of tw) {
     for (const en of names) add(simplifiedTw, toSimplifiedZh(traditional), en);

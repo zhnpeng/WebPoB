@@ -12,7 +12,7 @@ import type {
   WeaponBaseStats,
 } from '@webpob/core';
 import {
-  getPoe2RunesData, isPoe2RenamedOldBase, getBaseItemStats, getUniquesForGame, listBaseItemsForGame,
+  findUniqueTemplate, getPoe2RunesData, isItemClassSubtitle, isPoe2RenamedOldBase, getBaseItemStats, getUniquesForGame, listBaseItemsForGame,
   lookupUniqueNameEnFromZh, resolveBaseItemName, resolvePoe2RuneNameToEn,
 } from '@webpob/data';
 import {
@@ -78,6 +78,7 @@ const GRANTED_SKILL_LINE = /^(?:Grants\s+Skill|授予技能|获得技能|獲得�
 const MODIFIER_LINE_SIGNAL = /[\d%+]|\b(?:You|Your|Grants?|Gain|Cannot|Can|Skills?|Hits?|Damage|Converts?|Socketed|Allocates|Has|Have|Counts|Always|Never|Immune|Unaffected|Enemies|Allies|Minions?|Companions?|Nearby|While|When|Adds?|Deals?|Inflict|Trigger|Spells?|Attacks?|Projectiles?|Critical|Armour|Evasion|Energy Shield|Life|Mana|Spirit|Resistances?|Ailments?|Curses?|Flasks?|Charms?|Charges?|Block|Dodge|Stun|Freeze|Chill|Shock|Ignite|Bleed|Poison|Wither|Lucky|Unlucky)\b|技能|伤害|傷害|获得|獲得|无法|無法|不能|可以|抗性|生命|魔力|精魂|护盾|護盾|护甲|護甲|闪避|閃避|暴击|暴擊/i;
 const FLAVOUR_SENTENCE_PUNCTUATION = /[.!?…—"”「」『』。！？]/;
 const EXPLICIT_FLAVOUR_PLACEHOLDER = /\bflavou?r\s+text\b/i;
+const INLINE_LEVEL_REQUIREMENT = /^(?:Require(?:s|ments)\s+Level\s+|需求\s*等[級级]\s*)(\d+)/i;
 
 // Clipboard flavour has no marker of its own. Only discard a positively identified
 // trailing prose section after explicits have started, never sections carrying
@@ -645,6 +646,7 @@ export function parseItemText(
   if (lines.length === 0) return null;
 
   let rarity: ItemRarity = 'RARE';
+  let hasRarityHeader = false;
   let itemClassHint = '';
   let quality = 0;
   let sockets: string | undefined;
@@ -718,6 +720,7 @@ export function parseItemText(
       continue;
     }
     if (header?.key === 'rarity' && header.value) {
+      hasRarityHeader = true;
       rarity = parseClientRarity(header.value) ?? 'RARE';
       if (/^稀\s*缺\s*度$/.test(header.rawKey)) baseLocaleHint = 'zh-CN';
       continue;
@@ -730,7 +733,7 @@ export function parseItemText(
     const expectedHeaderLines = rarity === 'NORMAL' || rarity === 'MAGIC' ? 1 : 2;
     for (let k = 0; k < expectedHeaderLines && idx < lines.length; k++) {
       const candidate = lines[idx]!;
-      if (isClientItemHeaderOrMetaLine(candidate)) break;
+      if (isClientItemHeaderOrMetaLine(candidate) || INLINE_LEVEL_REQUIREMENT.test(candidate)) break;
       nameCandidates.push(candidate);
       idx++;
     }
@@ -770,6 +773,9 @@ export function parseItemText(
     }, baseLocaleHint) ?? raw;
   };
   baseName = resolveHeaderBase(baseName);
+  const headerlessPoe2 = game === 'poe2' && !hasRarityHeader;
+  const pastedUnique = headerlessPoe2 ? findUniqueTemplate(game, name, baseName) : undefined;
+  if (pastedUnique) rarity = 'UNIQUE';
 
   interface RawCollectedLine {
     rawLine: string;
@@ -792,6 +798,10 @@ export function parseItemText(
   const bodyLines = hasSeparators
     ? sections.slice(1).flatMap((sec, idx) => (idx > 0 ? ['__SEC__', ...sec] : sec))
     : lines.slice(bodyStartIdxInFlatLines);
+  if (headerlessPoe2 && bodyLines[0] && isItemClassSubtitle(bodyLines[0])) {
+    itemClassHint ||= bodyLines[0];
+    bodyLines.shift();
+  }
 
   // Pre-scan variant / version / base-variant / variant-group metadata so tagged base-swap
   // lines and default version/group selections match upstream PoB2 `Item.lua:418-459,618-691`.
@@ -978,11 +988,14 @@ export function parseItemText(
   const parsedInfluences: string[] = [];
   let inReminderBlock = false;
   let pendingAdvancedHeader: ClientAdvancedModHeader | undefined;
+  let pendingTooltipTag = '';
   const rawCollectedSections: RawCollectedSection[] = [{ entries: [], hasAdvancedModHeader: false }];
   // Catalog lookups need the original TW grammar and spelling, including after PoB tags.
   const catalogModStart = /^(?:\{[^}]+\}\s*)*(?:(?:授予|获得|獲得|赋予|賦予)技能[：:]|獲得等級|此物品插槽中的寶石受到等級|已配置|配置|分配|設定|设定)/;
 
   for (const rawLine of bodyLines) {
+    let tooltipTag = pendingTooltipTag;
+    pendingTooltipTag = '';
     if (rawLine === '__SEC__') {
       inReminderBlock = false;
       pendingAdvancedHeader = undefined;
@@ -994,6 +1007,18 @@ export function parseItemText(
 
     if (isViscera && (VISCERA_SUBTITLES[rawLine.toLowerCase()] || WICKERMAN_ATTACHMENT.test(rawLine))) continue;
     const line = toSimplifiedZh(rawLine);
+    if (headerlessPoe2) {
+      if (/^来源\s*[:：]/.test(line)) continue;
+      if (/^(?:红\[R\]|蓝\[B\]|绿\[G\]|白\[W\])$/.test(line)) {
+        pendingTooltipTag = '{rune}';
+        continue;
+      }
+      if (line === 'V' || line === '[V]') {
+        pendingTooltipTag = '{mutated}';
+        continue;
+      }
+      if (line.startsWith('[V]')) tooltipTag = '{mutated}';
+    }
 
     // Strip clipboard parenthetical reminder text `(...)` (single-line or multi-line within section)
     if (inReminderBlock) {
@@ -1099,7 +1124,7 @@ export function parseItemText(
     }
 
     const requiredLevel = property === 'levelReq' ? value.match(/^(\d+)/) :
-      property === 'requires' ? value.match(/^Level\s+(\d+)/i) : line.match(/^Requires\s+Level\s+(\d+)/i);
+      property === 'requires' ? value.match(/^(?:Level|等级)\s*(\d+)/i) : line.match(INLINE_LEVEL_REQUIREMENT);
     if (requiredLevel) {
       levelReq = Number(requiredLevel[1]);
       continue;
@@ -1284,8 +1309,10 @@ export function parseItemText(
       continue;
     }
 
-    // Preserve section boundaries here; clipboard flavour is handled after grouping.
-    const modText = catalogModStart.test(rawLine) ? rawLine : line;
+    // Headerless web tooltips put unlabelled flavour after the corruption marker.
+    if (pastedUnique && corrupted && !/\d/.test(line)) continue;
+    const text = catalogModStart.test(rawLine) ? rawLine : line;
+    const modText = tooltipTag ? tooltipTag + text.replace(/^\[V\]\s*/, '') : text;
     const collectedEntry: RawCollectedLine = pendingAdvancedHeader
       ? { rawLine: modText, headerMeta: pendingAdvancedHeader }
       : { rawLine: modText };
@@ -2042,9 +2069,13 @@ export function parseItemText(
     }
     if (socketCount === undefined && /\{variant:[^}]+\}.*Has \d+ Augment Sockets?/i.test(trimmed)) socketCount = 0;
   }
-  if (game === 'poe2' && runes.length === 0 && socketCount && hasSeparators) {
+  if (game === 'poe2' && runes.length === 0) {
     const pastedRunes = modLines.filter(mod => mod.bucket === 'rune').map(mod => mod.line);
-    runes.push(...inferPastedPoe2Runes(baseName, socketCount, pastedRunes, [...implicits, ...explicits]));
+    if (pastedRunes.length > 0 && socketCount !== 0) {
+      socketCount ??= pastedRunes.length;
+      sockets ??= Array(socketCount).fill('S').join(' ');
+      runes.push(...inferPastedPoe2Runes(baseName, socketCount, pastedRunes, [...implicits, ...explicits]));
+    }
   }
   baseTypeId ??= officialBase?.baseTypeId;
   const isChineseName = /[\u3400-\u9fff]/.test(name);
@@ -2058,7 +2089,7 @@ export function parseItemText(
 
   return {
     id: idOverride ?? `item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    name: rarity === 'UNIQUE' && isChineseName ? lookupUniqueNameEnFromZh(name, game, baseName) ?? name : name,
+    name: pastedUnique?.en ?? (rarity === 'UNIQUE' && isChineseName ? lookupUniqueNameEnFromZh(name, game, baseName) ?? name : name),
     nameZh: isChineseName ? name : undefined,
     baseName,
     ...(baseTypeId ? { baseTypeId } : {}),

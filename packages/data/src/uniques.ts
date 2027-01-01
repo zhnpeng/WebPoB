@@ -1,6 +1,6 @@
 import { isVariantActiveForItem, stripItemModTags, type EquipmentSlotId, type GameId, type Item, type ItemModLine } from '@webpob/core';
-import { toTraditionalZh } from '@webpob/i18n';
-import { getBaseItemStats, resolveBaseItemName } from './baseItems.js';
+import { toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
+import { getBaseItemStats, registerPoe2UniqueBaseAliases, resolveBaseItemName } from './baseItems.js';
 import { applyLocaleOverlayToUniques, getLocaleOverlay } from './localeOverlay.js';
 import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
 
@@ -201,6 +201,9 @@ export function refreshUniqueLocaleIndex(game: GameId): void {
   // aliases cannot steal the canonical name of another unique.
   for (const u of registeredUniques[game]) {
     if (u.zh) addZhCandidate(toTraditionalZh(u.zh), u.en, u.b.trim().toLowerCase());
+    if (u.zhTw && /[\u3400-\u9fff]/.test(u.zhTw)) {
+      addZhCandidate(toSimplifiedZh(u.zhTw), u.en, u.b.trim().toLowerCase());
+    }
   }
   // Nightfall moved to Glacial Fortress in 1.0 and shares its CN title
   // with Darkness Enthroned. Retain the old shield hint after current names.
@@ -361,6 +364,7 @@ export function registerUniques(payload: CompactUniquesPayload): number {
   }
   applyLocaleOverlayToUniques(payload.game, payload.uniques);
   registeredUniques[payload.game] = payload.uniques;
+  if (payload.game === 'poe2') registerPoe2UniqueBaseAliases(payload.uniques);
   loadedUniquesFlag[payload.game] = true;
   refreshUniqueLocaleIndex(payload.game);
   return payload.uniques.length;
