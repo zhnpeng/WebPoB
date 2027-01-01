@@ -25,7 +25,17 @@ export * from './offenceBreakdown.js';
 export * from './itemPseudoLinks.js';
 export * from './calcBreakdown.js';
 export * from './calcCoverage.js';
-export * from './engine.js';
+export {
+  arePreparedNodeModsSafe,
+  calculateBuild,
+  canReusePassiveNodeStats,
+  computeNodePower,
+  evaluateCustomModLinesBatch,
+  evaluateDefencePhase,
+  isOffenceOnlySupport,
+  prepareBuildOffenceRunner,
+  type PreparedBuildOffenceRunner,
+} from './engine.js';
 export * from './skillAutoSelector.js';
 export * from './supportOptimizer.js';
 export * from './itemOptimizer.js';
