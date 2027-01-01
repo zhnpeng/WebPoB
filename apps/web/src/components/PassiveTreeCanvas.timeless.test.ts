@@ -82,6 +82,7 @@ vi.mock('../store/useWebPobStore', async original => {
   return { ...actual, useWebPobStore: Object.assign(() => actual.useWebPobStore.getState(), actual.useWebPobStore) };
 });
 vi.mock('../workers/calcWorkerClient', () => ({
+  warmCalcWorker: vi.fn(),
   calculateBuildInWorker: vi.fn(async (build: Build) => createEmptyCalcOutput(build)),
   calculateBatchInWorker: vi.fn(async (batch: Array<{ key: string; build: Build }>) =>
     Object.fromEntries(batch.map(({ key, build }) => [key, createEmptyCalcOutput(build)]))),
@@ -679,7 +680,7 @@ it.each([
   }
 });
 
-it('keeps Finder seed preview lossless on right-click and outside-circle clicks, validates modal owner, and clears Locate tooltip on close', () => {
+it('keeps Finder seed preview lossless on right-click and outside-circle clicks, validates modal owner, and clears Locate tooltip on close', async () => {
   const read = (file: string) => JSON.parse(readFileSync(new URL('../../public/data/' + file, import.meta.url), 'utf8'));
   const tree = hydrateCompactTree(read('poe2-tree-1_0.json'));
   registerTreeData(tree);
@@ -845,6 +846,30 @@ it('keeps Finder seed preview lossless on right-click and outside-circle clicks,
     const poe1Root = render().root;
     expect(byId(poe1Root, 'tree-top-bar').props.className).toContain('hidden xl:flex');
     expect(byId(poe1Root, 'tree-quick-timeless-finder-btn').props.title).toBe('Open Timeless Jewel Finder');
+
+    // Session replacement (replaceBuild advancing buildSessionEpoch) clears pending handoffs for either game AND closes a mounted PoE 2 dock previewing seed #500
+    store.setState({ build: withSplit, locale: 'en' });
+    byId(render().root, 'tree-hud-timeless-finder-btn').props.onClick();
+    finderProps().onPreviewChange({
+      socketNodeId: 28544,
+      jewelKey: 'heroicTragedy',
+      eligibleNodeIds: [49088, 8483],
+      targetNodeIds: [49088, 8483],
+      matchedNodeIds: [49088],
+      previewSeed: { seed: 500, conqueror: 'Vorana', desecratedOverrideNames: [] },
+    });
+    expect(byId(render().root, 'poe2-timeless-canvas-hud')).toBeDefined();
+    store.getState().openPoe2TimelessFinderOnTree({ socketNodeId: 28544, initialExactSeed: 500 });
+    expect(store.getState().pendingPoe2TimelessFinder).not.toBeNull();
+    await store.getState().replaceBuild({ ...withSplit, id: 'poe2-replaced-session' }, { skipBeforeReplaceBackup: true });
+    expect(store.getState().pendingPoe2TimelessFinder).toBeNull();
+    const afterPoe2Replace = render();
+    expect(finderProps()).toBeUndefined();
+    expect(byId(afterPoe2Replace.root, 'poe2-timeless-canvas-hud')).toBeUndefined();
+
+    store.getState().openPoe2TimelessFinderOnTree({ socketNodeId: 28544, initialExactSeed: 500 });
+    await store.getState().replaceBuild({ ...createEmptyBuild('poe1'), id: 'poe1-replaced-session' }, { skipBeforeReplaceBackup: true });
+    expect(store.getState().pendingPoe2TimelessFinder).toBeNull();
   } finally {
     registerTimelessJewelData('poe2', null);
   }

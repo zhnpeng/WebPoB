@@ -293,14 +293,8 @@ export function runPoe2TimelessLiveSearch(params: {
     }
   }
 
-  const startMs = performance.now();
-  const maxLive = rankBy === 'score' ? 20 : 30;
-  for (const [index, match] of items.slice(0, maxLive).entries()) {
-    if (index >= 5 && performance.now() - startMs >= (params.budgetMs ?? 3500)) break;
-    match.impact = index === 0 && firstSeedCachedImpact
-      ? firstSeedCachedImpact
-      : resolveConquerorImpact(match.seed, conqueror);
-    if (resolvedAnyConqueror) {
+  if (resolvedAnyConqueror) {
+    for (const match of items) {
       match.simulatedConqueror = resolvedAnyConqueror;
       if (resolvedKeystoneReplaces?.length) {
         match.keystoneReplace = resolvedKeystoneReplaces[0];
@@ -308,14 +302,14 @@ export function runPoe2TimelessLiveSearch(params: {
       }
     }
   }
-  if (resolvedAnyConqueror) {
-    for (const match of items.slice(maxLive)) {
-      match.simulatedConqueror = resolvedAnyConqueror;
-      if (resolvedKeystoneReplaces?.length) {
-        match.keystoneReplace = resolvedKeystoneReplaces[0];
-        match.keystoneReplaces = resolvedKeystoneReplaces;
-      }
-    }
+
+  const startMs = performance.now();
+  const maxLive = rankBy === 'score' ? 20 : 30;
+  for (const [index, match] of items.slice(0, maxLive).entries()) {
+    if (index >= 5 && performance.now() - startMs >= (params.budgetMs ?? 3500)) break;
+    match.impact = index === 0 && firstSeedCachedImpact
+      ? firstSeedCachedImpact
+      : resolveConquerorImpact(match.seed, conqueror);
   }
 
   if (rankBy !== 'score') {

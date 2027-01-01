@@ -165,6 +165,29 @@ describe('PoE 2 Timeless Jewel live scoring', () => {
     });
     expect(first.impact?.ehpDeltaPct).toBeCloseTo(explicit[0]!.impact!.ehpDeltaPct, 5);
     expect(first.impact?.lifeDelta).toBe(explicit[0]!.impact!.lifeDelta);
+
+    // Budget break after the first 5 live-scored rows must still propagate resolved conqueror & keystone metadata to rows 6..20 and 21+.
+    const budgeted = runPoe2TimelessLiveSearch({
+      build: { ...build, tree: { ...build.tree, allocatedNodeIds: [tree.classStartNodeIds.Sorceress!, 344, 49363] } },
+      options: {
+        jewelKey: 'heroicTragedy',
+        conqueror: 'any',
+        socketNodeId: 344,
+        scope: 'all_in_radius',
+        selectedNodeIds: [58016],
+        desiredMods: [{ passiveId: 'kalguur_notable1', weight: 1, minCount: 1 }],
+      },
+      tree,
+      dataset,
+      budgetMs: 0,
+    });
+    expect(budgeted.length).toBeGreaterThan(20);
+    expect(budgeted.slice(0, 5).every(row => row.impact !== undefined)).toBe(true);
+    expect(budgeted.slice(5, 20).every(row => row.impact === undefined)).toBe(true);
+    for (const row of budgeted) {
+      expect(row.simulatedConqueror).toBe(first.simulatedConqueror);
+      expect(row.keystoneReplaces?.[0]?.targetKeystoneNodeId).toBe(49363);
+    }
   });
 
   it('does not double-count Tribute when Undying Hate is already equipped in the target socket', () => {

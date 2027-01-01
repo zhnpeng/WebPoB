@@ -78,7 +78,10 @@ vi.mock('../../utils/treeNodeSprites', async original => ({
   loadTreeNodeSprites: vi.fn(async () => spriteManifest),
 }));
 vi.mock('../../store/useWebPobStore', () => ({
-  useWebPobStore: () => ({ build, locale, transformBuild }),
+  useWebPobStore: Object.assign(
+    () => ({ build, locale, transformBuild, buildSessionEpoch }),
+    { getState: () => ({ build, locale, transformBuild, buildSessionEpoch }) },
+  ),
 }));
 
 const loadMetadata = vi.mocked(loadOfficialTimelessJewels);
@@ -91,6 +94,7 @@ const onClose = vi.fn();
 const socketNodeId = 344;
 let build: Build;
 let locale: Locale;
+let buildSessionEpoch = 0;
 let tree: PassiveTreeData;
 let dataset: TimelessJewelDataset;
 let spriteManifest: TreeNodeSpriteManifest;
@@ -187,6 +191,7 @@ beforeEach(() => {
   hooks.slots = [];
   hooks.pendingEffects = [];
   locale = 'en';
+  buildSessionEpoch = 0;
   props = { socketNodeId, onClose };
   build = createEmptyBuild('poe2');
   build.classId = 'Ranger';
@@ -1037,5 +1042,23 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     );
     expect(render().byId('socket-picker-panel')).toBeUndefined();
     expect(onClose).not.toHaveBeenCalled();
+
+    // Session replacement (buildSessionEpoch bump) clears seed #500 results, aborts in-flight worker searches, and drops late completions
+    let resolveLate!: (rows: Poe2TimelessLiveMatch[]) => void;
+    let capturedSignal: AbortSignal | undefined;
+    searchWorker.mockImplementationOnce((_build, _opts, _loc, signal) => {
+      capturedSignal = signal;
+      return new Promise(resolve => { resolveLate = resolve; });
+    });
+    const pendingSearch = render().click('search-btn');
+    expect(capturedSignal?.aborted).toBe(false);
+    buildSessionEpoch += 1;
+    build = { ...createEmptyBuild('poe2'), tree: { ...build.tree, allocatedNodeIds: [allocatedNotableId] } };
+    const afterEpoch = render();
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(afterEpoch.byId('active-preview-bar')).toBeUndefined();
+    resolveLate([match(500)]);
+    await pendingSearch;
+    expect(render().byId('active-preview-bar')).toBeUndefined();
   });
 });

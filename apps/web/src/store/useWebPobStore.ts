@@ -1369,6 +1369,9 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         buildSessionEpoch: opts?.backgroundHydration
           ? state.buildSessionEpoch
           : state.buildSessionEpoch + 1,
+        ...(opts?.backgroundHydration
+          ? {}
+          : { pendingPoe2TimelessFinder: null, pendingFocusNodeId: null }),
         build: nextBuild,
         calcReady: false,
         calcError: null,
@@ -1485,7 +1488,11 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     pendingFocusNodeId: null,
     focusPassiveNode: (nodeId) => set({ activeTab: 'tree', pendingFocusNodeId: nodeId }),
     pendingPoe2TimelessFinder: null,
-    openPoe2TimelessFinderOnTree: (handoff) => set({ activeTab: 'tree', pendingPoe2TimelessFinder: handoff }),
+    openPoe2TimelessFinderOnTree: (handoff) =>
+      set((state) => ({
+        activeTab: 'tree',
+        pendingPoe2TimelessFinder: { ...handoff, sessionEpoch: state.buildSessionEpoch },
+      })),
     clearPendingPoe2TimelessFinder: () => set({ pendingPoe2TimelessFinder: null }),
     craftHandoff: null,
     treePaintMode: 'shared',
@@ -2254,6 +2261,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         set((state) => ({
           treePaintMode: 'shared',
           craftHandoff: null,
+          pendingPoe2TimelessFinder: null,
           recoverableDraft: null,
           ...(game === 'poe1' && state.activeTab === 'craft' ? { activeTab: 'items' as ActiveTab } : {}),
         }));
@@ -2269,6 +2277,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       return applyProtectedDestructiveAction(cur, sample, () => {
         set((state) => ({
           treePaintMode: 'shared',
+          pendingPoe2TimelessFinder: null,
           recoverableDraft: null,
           ...(targetGame === 'poe1' && state.activeTab === 'craft' ? { activeTab: 'items' as ActiveTab, craftHandoff: null } : {}),
         }));
@@ -2283,6 +2292,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       applyProtectedDestructiveAction(cur, blank, () => {
         set((state) => ({
           treePaintMode: 'shared',
+          pendingPoe2TimelessFinder: null,
           recoverableDraft: null,
           ...(targetGame === 'poe1' && state.activeTab === 'craft' ? { activeTab: 'items' as ActiveTab, craftHandoff: null } : {}),
         }));
@@ -2345,6 +2355,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         treePaintMode: 'shared',
         recoverableDraft: null,
         craftHandoff: null,
+        pendingPoe2TimelessFinder: null,
         ...(effectiveBuild.game === 'poe1' && state.activeTab === 'craft' ? { activeTab: 'items' as ActiveTab } : {}),
       }));
       const replaceMutationSeq = ++buildMutationSeq;

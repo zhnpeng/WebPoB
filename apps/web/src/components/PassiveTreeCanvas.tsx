@@ -702,14 +702,19 @@ export function PassiveTreeCanvas() {
   const [endgameBuilderSocket, setEndgameBuilderSocket] = useState<number | null>(null);
   const closeEndgameBuilder = useCallback(() => setEndgameBuilderSocket(null), []);
   const [workshopSocket, setWorkshopSocket] = useState<number | null>(null);
-  const [poe2FinderTarget, setPoe2FinderTarget] = useState<(Omit<Poe2TimelessTreeHandoff, 'focusNodeId'> & { initialFocusNodeId?: number }) | null>(null);
-  const [poe2FinderPreview, setPoe2FinderPreview] = useState<Poe2TimelessCanvasPreview | null>(null);
+  const [rawPoe2FinderTarget, setRawPoe2FinderTarget] = useState<(Omit<Poe2TimelessTreeHandoff, 'focusNodeId'> & { initialFocusNodeId?: number; sessionEpoch: number }) | null>(null);
+  const [rawPoe2FinderPreview, setPoe2FinderPreview] = useState<Poe2TimelessCanvasPreview | null>(null);
+  const poe2FinderTarget =
+    build.game === 'poe2' && rawPoe2FinderTarget !== null && rawPoe2FinderTarget.sessionEpoch === buildSessionEpoch
+      ? rawPoe2FinderTarget
+      : null;
+  const poe2FinderPreview = poe2FinderTarget !== null ? rawPoe2FinderPreview : null;
   const [dockedDrawerEdgePx, setDockedDrawerEdgePx] = useState(0);
   const poe2FinderToggleNodeRef = useRef<((nodeId: number) => void) | null>(null);
   const activeFinderFocusRef = useRef<{ nodeId: number; mode: 'socket_radius' | 'node_focus'; userMoved: boolean } | null>(null);
   const poe2FinderReturnFocusRef = useRef<HTMLElement | null>(null);
   const wasPoe2FinderOpenRef = useRef(false);
-  const isPoe2FinderOpen = build.game === 'poe2' && poe2FinderTarget !== null;
+  const isPoe2FinderOpen = poe2FinderTarget !== null;
   const poe2FinderOpenRef = useRef(false);
   poe2FinderOpenRef.current = isPoe2FinderOpen;
   const registerPoe2FinderCanvasToggle = useCallback((fn: ((nodeId: number) => void) | null) => {
@@ -722,7 +727,7 @@ export function PassiveTreeCanvas() {
     ) => {
       poe2FinderReturnFocusRef.current =
         triggerEl ?? (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null);
-      setPoe2FinderTarget(target);
+      setRawPoe2FinderTarget({ ...target, sessionEpoch: useWebPobStore.getState().buildSessionEpoch });
     },
     [],
   );
@@ -733,7 +738,7 @@ export function PassiveTreeCanvas() {
     }
     tooltipHoverRef.current = false;
     activeFinderFocusRef.current = null;
-    setPoe2FinderTarget(null);
+    setRawPoe2FinderTarget(null);
     setPoe2FinderPreview(null);
     setDockedDrawerEdgePx(0);
     setHighlightedNodeId(null);
@@ -741,11 +746,14 @@ export function PassiveTreeCanvas() {
     setHoveredClusterNode(null);
   }, []);
   useEffect(() => {
-    if (build.game !== 'poe2' && poe2FinderTarget !== null) {
+    if (
+      (build.game !== 'poe2' || (rawPoe2FinderTarget !== null && rawPoe2FinderTarget.sessionEpoch !== buildSessionEpoch)) &&
+      (rawPoe2FinderTarget !== null || rawPoe2FinderPreview !== null)
+    ) {
       poe2FinderReturnFocusRef.current = null;
       closePoe2Finder();
     }
-  }, [build.game, poe2FinderTarget, closePoe2Finder]);
+  }, [build.game, buildSessionEpoch, rawPoe2FinderTarget, rawPoe2FinderPreview, closePoe2Finder]);
   useEffect(() => {
     if (wasPoe2FinderOpenRef.current && !isPoe2FinderOpen) {
       const target = poe2FinderReturnFocusRef.current;
@@ -2155,9 +2163,14 @@ export function PassiveTreeCanvas() {
 
   // Apply an ItemsTab -> Tree docked Timeless Jewel Finder handoff once the tree is ready.
   useEffect(() => {
-    if (!pendingPoe2TimelessFinder || dataLoading || build.game !== 'poe2') return;
+    if (!pendingPoe2TimelessFinder) return;
+    if (pendingPoe2TimelessFinder.sessionEpoch !== undefined && pendingPoe2TimelessFinder.sessionEpoch !== buildSessionEpoch) {
+      clearPendingPoe2TimelessFinder();
+      return;
+    }
+    if (dataLoading || build.game !== 'poe2') return;
     const handoff = pendingPoe2TimelessFinder;
-    setPoe2FinderTarget({
+    setRawPoe2FinderTarget({
       socketNodeId: handoff.socketNodeId,
       initialMode: handoff.initialMode,
       initialJewelKey: handoff.initialJewelKey,
@@ -2170,9 +2183,10 @@ export function PassiveTreeCanvas() {
       initialActiveSeed: handoff.initialActiveSeed,
       initialLastSearchMode: handoff.initialLastSearchMode,
       initialFocusNodeId: handoff.focusNodeId,
+      sessionEpoch: buildSessionEpoch,
     });
     clearPendingPoe2TimelessFinder();
-  }, [pendingPoe2TimelessFinder, dataLoading, build.game, clearPendingPoe2TimelessFinder]);
+  }, [pendingPoe2TimelessFinder, dataLoading, build.game, buildSessionEpoch, clearPendingPoe2TimelessFinder]);
 
   const jumpToNodeId = useCallback(
     (nodeId: number) => {
@@ -4308,17 +4322,19 @@ export function PassiveTreeCanvas() {
         <Poe2Workshop socketNodeId={workshopSocket || undefined} onClose={closeWorkshop} onOpenPicker={openJewelPicker}
           hidden={poe2FinderTarget !== null}
           onOpenTimelessFinder={opts => {
-            setPoe2FinderTarget({
+            setRawPoe2FinderTarget({
               socketNodeId: opts.socketNodeId,
               initialJewelKey: opts.jewelKey,
               initialConqueror: opts.conqueror,
               initialExactSeed: opts.seed,
               initialDesecratedOverrides: opts.desecratedOverrides,
+              sessionEpoch: buildSessionEpoch,
             });
           }} />
       </Suspense>}
       {poe2FinderTarget !== null && build.game === 'poe2' && <Suspense fallback={null}>
         <Poe2TimelessFinder
+          key={poe2FinderTarget.sessionEpoch}
           {...poe2FinderTarget}
           dockedToTree
           onPreviewChange={setPoe2FinderPreview}
@@ -5767,7 +5783,7 @@ export function PassiveTreeCanvas() {
                     '✦ Open PoE 2 Jewel Workshop (Unique / Timeless / Time-Lost)', '✦ 開啟 PoE 2 特殊珠寶工坊（傳奇 / 永恆 / 失落）')}
                 </button>
                 <button type="button" data-testid="socket-open-poe2-timeless-finder-btn"
-                  onClick={() => { setPoe2FinderTarget({ socketNodeId: jewelModalNodeId }); setJewelModalNodeId(null); }}
+                  onClick={() => { openPoe2Finder({ socketNodeId: jewelModalNodeId }); setJewelModalNodeId(null); }}
                   className="inline-flex min-w-0 max-w-full flex-1 items-center gap-1.5 rounded border border-[var(--hair)] bg-[var(--fade)] px-3 py-2 text-left text-[var(--lit)] hover:border-[var(--accent)]">
                   <Sparkles className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" />
                   <span>{uiText(locale, '永恒珠宝种子查找', 'Timeless Jewel Finder', '永恆珠寶種子搜尋')}</span>

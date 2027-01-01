@@ -673,6 +673,8 @@ export function ItemsTab() {
   useEffect(() => {
     setSelectedSubSocketKey(null);
     setSelectedJewelSocketId(null);
+    setPoe2FinderInit(null);
+    setJewelTool(null);
   }, [build.game, buildSessionEpoch]);
 
   const ruleset = getRuleset(build.game);
@@ -1970,6 +1972,7 @@ export function ItemsTab() {
                   }} />}
               {(jewelTool === 'timeless' || Boolean(poe2FinderInit)) && build.game === 'poe2' && (
                 <Poe2TimelessJewelFinderModal
+                  key={buildSessionEpoch}
                   socketNodeId={poe2FinderInit?.socketNodeId ?? toolSocketId}
                   initialJewelKey={poe2FinderInit?.jewelKey}
                   initialConqueror={poe2FinderInit?.conqueror}

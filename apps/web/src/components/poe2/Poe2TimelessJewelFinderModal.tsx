@@ -195,7 +195,7 @@ function ModDeltaPills({
 }
 
 export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModalProps) {
-  const { build, locale, transformBuild } = useWebPobStore();
+  const { build, locale, transformBuild, buildSessionEpoch = 0 } = useWebPobStore();
   const text = (cn: string, en: string, tw: string) => uiText(locale, cn, en, tw);
   const titleId = useId();
   const subtitleId = useId();
@@ -208,6 +208,9 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   const resultsSectionRef = useRef<HTMLElement>(null);
   const wasSearching = useRef(false);
   const searchRef = useRef<AbortController | null>(null);
+  const latestSessionEpochRef = useRef(buildSessionEpoch);
+  latestSessionEpochRef.current = buildSessionEpoch;
+  const prevSessionEpochRef = useRef(buildSessionEpoch);
   const modSearchRef = useRef<HTMLDivElement>(null);
   const modInputRef = useRef<HTMLInputElement>(null);
   const socketPickerRef = useRef<HTMLDivElement>(null);
@@ -238,9 +241,13 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   const [pasteError, setPasteError] = useState(false);
   const [modImpacts, setModImpacts] = useState<Record<string, Poe2TimelessModImpact> | null>(null);
   const [scoringMods, setScoringMods] = useState(false);
-  const [rows, setRows] = useState<Poe2TimelessLiveMatch[] | null>(() =>
-    props.initialResults?.length ? [...props.initialResults] : null,
-  );
+  const [rowsState, setRowsState] = useState<{ epoch: number; rows: Poe2TimelessLiveMatch[] | null }>(() => ({
+    epoch: buildSessionEpoch,
+    rows: props.initialResults?.length ? [...props.initialResults] : null,
+  }));
+  const rows = rowsState.epoch === buildSessionEpoch ? rowsState.rows : null;
+  const setRows = (nextRows: Poe2TimelessLiveMatch[] | null) =>
+    setRowsState({ epoch: latestSessionEpochRef.current, rows: nextRows });
   const [lastSearchMode, setLastSearchMode] = useState<Poe2TimelessFinderMode | null>(() =>
     props.initialLastSearchMode ?? (props.initialResults?.length ? (props.initialMode ?? 'exact') : null),
   );
@@ -295,6 +302,24 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (prevSessionEpochRef.current === buildSessionEpoch) return;
+    prevSessionEpochRef.current = buildSessionEpoch;
+    searchRef.current?.abort();
+    searchRef.current = null;
+    setBusy(false);
+    setSelection(null);
+    setRows(null);
+    setActiveSeed(null);
+    setPickedSeeds([]);
+    setCopiedSeed(null);
+    setError(null);
+    setEquipped(null);
+    setClipboardResult(null);
+    setModImpacts(null);
+    setScoringMods(false);
+  }, [buildSessionEpoch]);
 
   useEffect(() => {
     if (!props.dockedToTree || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
@@ -418,24 +443,25 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
       return;
     }
     const controller = new AbortController();
+    const startSessionEpoch = latestSessionEpochRef.current;
     let active = true;
     setModImpacts(null);
     setScoringMods(true);
     void scorePoe2TimelessModsInWorker(build, { jewelKey, socketNodeId: socket }, locale, controller.signal, 15_000)
       .then(result => {
-        if (active && !controller.signal.aborted) {
+        if (active && !controller.signal.aborted && latestSessionEpochRef.current === startSessionEpoch) {
           setModImpacts(result);
           setScoringMods(false);
         }
       })
       .catch(() => {
-        if (active) setScoringMods(false);
+        if (active && latestSessionEpochRef.current === startSessionEpoch) setScoringMods(false);
       });
     return () => {
       active = false;
       controller.abort();
     };
-  }, [build, jewelKey, socket, locale, supported, dataset]);
+  }, [build, buildSessionEpoch, jewelKey, socket, locale, supported, dataset]);
 
   const allocated = useMemo(() => getPoe2ActiveAllocatedNodeSet(build), [build]);
   const notables = useMemo(() => tree && socket !== undefined
@@ -886,6 +912,12 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     searchRef.current?.abort();
     const controller = new AbortController();
     searchRef.current = controller;
+    const searchEpoch = latestSessionEpochRef.current;
+    const isStaleEpoch = () => {
+      const storeEpoch = useWebPobStore.getState?.()?.buildSessionEpoch;
+      return latestSessionEpochRef.current !== searchEpoch ||
+        (storeEpoch !== undefined && storeEpoch !== searchEpoch);
+    };
     const currentMode = mode;
     const isExact = currentMode === 'exact';
     const isRanking = currentMode === 'best_dps' || currentMode === 'best_ehp';
@@ -907,7 +939,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
         requireDesecratedOverrideOnTarget: currentMode === 'effects' && requireOverride,
         ...(isRanking ? { rankBy: currentMode === 'best_ehp' ? 'ehp' : 'dps', ...(modImpacts ? { modImpacts } : {}) } : {}),
       }, locale, controller.signal, 30_000);
-      if (searchRef.current !== controller || controller.signal.aborted) return;
+      if (searchRef.current !== controller || controller.signal.aborted || isStaleEpoch()) return;
       setRows(matches);
       setLastSearchMode(currentMode);
       setActiveSeed(matches[0]?.seed ?? null);
@@ -915,7 +947,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
       setTradeScope(matches.length > 0 ? 'results' : 'results');
       setResultsView(isRanking && matches.some(entry => entry.impact) ? 'map' : 'list');
     } catch (caught) {
-      if (searchRef.current !== controller || controller.signal.aborted) return;
+      if (searchRef.current !== controller || controller.signal.aborted || isStaleEpoch()) return;
       setError(caught instanceof TimelessTimeoutError ? 'timeout' : 'search');
     } finally {
       if (searchRef.current === controller) {

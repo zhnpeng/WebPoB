@@ -39,6 +39,7 @@ export interface Poe2TimelessTreeHandoff {
   initialActiveSeed?: number;
   initialLastSearchMode?: Poe2TimelessFinderMode;
   focusNodeId?: number;
+  sessionEpoch?: number;
 }
 
 export interface DockedTimelessCameraResult {
