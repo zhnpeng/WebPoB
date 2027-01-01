@@ -148,13 +148,16 @@ describe('passive tree toolbar structure and interactions', () => {
     expect(top.props.className).toContain('flex-nowrap');
     expect(top.props.className).not.toContain('flex-wrap');
     const input = byId(top, 'tree-search-input');
-    expect(input.props.className).toContain('w-48 lg:w-52');
-    expect(input.props.className).toContain('xl:w-52 2xl:w-64');
+    expect(input.props.className).toContain('w-52 lg:w-56');
+    expect(input.props.className).toContain('xl:w-64');
     expect(input.props.placeholder).toBe(t('en', 'tree.searchPlaceholder'));
     expect(byId(top, 'tree-quick-timeless-finder-btn')).toBeDefined();
+    const mobileTimelessBtn = byId(view, 'mobile-tree-quick-timeless-finder-btn');
+    expect(mobileTimelessBtn.props['aria-label']).toBe('Timeless');
+    expect(find(mobileTimelessBtn, el => el.type === 'span')?.props.className).toBe('hidden sm:inline');
     expect(byId(top, 'tree-version-select').type).toBe('select');
     expect(find(top, el => el.props.variant === 'desktop')).toBeDefined();
-    for (const label of ['Power', 'Keystones', 'Allocated']) {
+    for (const label of ['Power', 'Keystones', 'Allocated', 'Timeless']) {
       const button = find(top, el => el.props['aria-label'] === label)!;
       expect(button).toBeDefined();
       expect(find(button, el => el.type === 'span')?.props.className).toBe('hidden 2xl:inline');

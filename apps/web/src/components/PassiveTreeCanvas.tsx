@@ -4485,6 +4485,7 @@ export function PassiveTreeCanvas() {
           <button
             type="button"
             data-testid="mobile-tree-quick-timeless-finder-btn"
+            aria-label={uiText(locale, '永恒珠宝', 'Timeless', '永恆珠寶')}
             onClick={event => {
               closeTreeTools();
               setJumpDrawerOpen(false);
@@ -4494,10 +4495,10 @@ export function PassiveTreeCanvas() {
               else setFinderSocket(0);
             }}
             title={uiText(locale, '打开永恒珠宝种子查找', 'Open Timeless Jewel Finder', '開啟永恆珠寶種子搜尋')}
-            className="flex items-center gap-1 px-2 py-1.5 rounded border border-[var(--hair)] bg-[var(--fade)] text-xs font-semibold text-[var(--lit)] hover:border-[var(--accent)] cursor-pointer shrink-0 whitespace-nowrap transition"
+            className="flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--hair)] bg-[var(--fade)] text-xs font-semibold text-[var(--lit)] hover:border-[var(--accent)] cursor-pointer shrink-0 whitespace-nowrap transition"
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" />
-            <span>{uiText(locale, '永恒珠宝', 'Timeless', '永恆珠寶')}</span>
+            <span className="hidden sm:inline">{uiText(locale, '永恒珠宝', 'Timeless', '永恆珠寶')}</span>
           </button>
           <button
             type="button"
@@ -4772,10 +4773,10 @@ export function PassiveTreeCanvas() {
                   : searchQuery.trim()
                     ? 'pr-10'
                     : 'pr-3'
-              } py-1.5 text-xs w-48 lg:w-52 ${
+              } py-1.5 text-xs w-52 lg:w-56 ${
                 poe2Points && (poe2Points.hasThirdWeaponSet || poe2Points.weaponSet3Used > 0 || treePaintMode === 'set3')
-                  ? 'xl:w-44 2xl:w-60'
-                  : 'xl:w-52 2xl:w-64'
+                  ? 'xl:w-48 2xl:w-64'
+                  : 'xl:w-64'
               } shadow-lg`}
             />
             {searchQuery.trim() && (
@@ -4963,6 +4964,7 @@ export function PassiveTreeCanvas() {
           <button
             type="button"
             data-testid="tree-quick-timeless-finder-btn"
+            aria-label={uiText(locale, '永恒珠宝', 'Timeless', '永恆珠寶')}
             onClick={event => {
               closeTreeTools();
               setJumpDrawerOpen(false);
@@ -4974,10 +4976,10 @@ export function PassiveTreeCanvas() {
             title={build.game === 'poe2'
               ? uiText(locale, '一键打开永恒珠宝种子查找（支持最高秒伤/最高生存/大画布实时预览）', 'Open Timeless Jewel Finder (Best DPS / Best EHP / Live Canvas Preview)', '一鍵開啟永恆珠寶種子搜尋（支援最高秒傷/最高生存/大畫布即時預覽）')
               : uiText(locale, '打开永恒珠宝种子查找', 'Open Timeless Jewel Finder', '開啟永恆珠寶種子搜尋')}
-            className="flex h-[30px] items-center gap-1 rounded border border-[var(--hair)] bg-[var(--fade)] px-2 text-xs font-semibold text-[var(--lit)] shadow-[0_0_10px_var(--halo)] hover:border-[var(--accent)] cursor-pointer whitespace-nowrap shrink-0 transition"
+            className="flex h-[30px] min-w-[30px] justify-center items-center gap-1 rounded border border-[var(--hair)] bg-[var(--fade)] px-1.5 2xl:px-2 text-xs font-semibold text-[var(--lit)] shadow-[0_0_10px_var(--halo)] hover:border-[var(--accent)] cursor-pointer whitespace-nowrap shrink-0 transition"
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" />
-            <span>{uiText(locale, '永恒珠宝', 'Timeless', '永恆珠寶')}</span>
+            <span className="hidden 2xl:inline">{uiText(locale, '永恒珠宝', 'Timeless', '永恆珠寶')}</span>
           </button>
           <div ref={toolsMenuRef} className="relative">
             <button
