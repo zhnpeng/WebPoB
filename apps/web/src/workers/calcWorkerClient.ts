@@ -72,7 +72,7 @@ export function searchPoe2TimelessJewelsInWorker(
   options: Poe2TimelessSearchOptions,
   locale?: Locale,
   signal?: AbortSignal,
-  timeoutMs = 30_000,
+  timeoutMs = 120_000,
 ): Promise<Poe2TimelessLiveMatch[]> {
   return requestPoe2TimelessWorker(
     { type: 'SEARCH_POE2_TIMELESS_JEWEL', build, options, locale },
@@ -87,7 +87,7 @@ export function scorePoe2TimelessModsInWorker(
   options: Pick<Poe2TimelessSearchOptions, 'jewelKey' | 'socketNodeId' | 'desecratedPassiveGrants'>,
   locale?: Locale,
   signal?: AbortSignal,
-  timeoutMs = 30_000,
+  timeoutMs = 60_000,
 ): Promise<Record<string, Poe2TimelessModImpact>> {
   return requestPoe2TimelessWorker(
     { type: 'SCORE_POE2_TIMELESS_MODS', build, options, locale },
@@ -95,6 +95,51 @@ export function scorePoe2TimelessModsInWorker(
     signal,
     timeoutMs,
   );
+}
+
+let poe2TimelessWorker: Worker | null = null;
+const poe2TimelessPending = new Map<number, {
+  receive: (msg: AnySuccessResponse) => void;
+  fail: (error: unknown) => void;
+}>();
+
+function resetPoe2TimelessWorker(worker: Worker, error: unknown): void {
+  if (poe2TimelessWorker !== worker) return;
+  poe2TimelessWorker = null;
+  worker.onmessage = worker.onerror = worker.onmessageerror = null;
+  worker.terminate();
+  for (const pending of poe2TimelessPending.values()) pending.fail(error);
+}
+
+function getPoe2TimelessWorker(): Worker {
+  if (poe2TimelessWorker) return poe2TimelessWorker;
+  if (typeof Worker === 'undefined') throw new Error('Web Worker is unavailable in this environment');
+
+  const worker = new Worker(new URL('./calc.worker.ts', import.meta.url), { type: 'module' });
+  poe2TimelessWorker = worker;
+  worker.onmessage = (event: MessageEvent<CalcWorkerResponse>) => {
+    if (poe2TimelessWorker !== worker) return;
+    const msg = event.data;
+    const pending = poe2TimelessPending.get(msg.requestId);
+    if (!pending) return;
+    if (msg.type === 'ERROR') {
+      if (msg.name === 'TimelessTimeoutError') resetPoe2TimelessWorker(worker, new TimelessTimeoutError());
+      else pending.fail(new Error(msg.message));
+    } else {
+      pending.receive(msg);
+    }
+  };
+  worker.onerror = event => resetPoe2TimelessWorker(worker, new Error(event.message || 'Calc worker error'));
+  worker.onmessageerror = () => resetPoe2TimelessWorker(worker, new Error('Calculation worker response could not be decoded'));
+  try {
+    if (isDataCdnDisabledBySearch()) {
+      worker.postMessage({ type: 'CONFIG_DATA_CDN', requestId: 0, forceDisable: true } satisfies CalcWorkerRequest);
+    }
+  } catch (error) {
+    resetPoe2TimelessWorker(worker, error);
+    throw error;
+  }
+  return worker;
 }
 
 function requestPoe2TimelessWorker<T>(
@@ -105,45 +150,37 @@ function requestPoe2TimelessWorker<T>(
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
-    if (typeof Worker === 'undefined') {
-      reject(new Error('Web Worker is unavailable in this environment'));
-      return;
-    }
-    const worker = new Worker(new URL('./calc.worker.ts', import.meta.url), { type: 'module' });
+    const worker = getPoe2TimelessWorker();
     const requestId = ++seq;
     const cleanup = () => {
+      poe2TimelessPending.delete(requestId);
       clearTimeout(timer);
       signal?.removeEventListener('abort', cancel);
-      worker.terminate();
     };
     const fail = (error: unknown) => {
       cleanup();
       reject(error);
     };
-    const cancel = () => fail(signal?.reason);
-    const timer = setTimeout(() => fail(new TimelessTimeoutError()), timeoutMs);
-    signal?.addEventListener('abort', cancel, { once: true });
-    worker.onmessage = (event: MessageEvent<CalcWorkerResponse>) => {
-      const msg = event.data;
-      if (msg.requestId !== requestId) return;
-      if (msg.type === 'ERROR') {
-        fail(msg.name === 'TimelessTimeoutError' ? new TimelessTimeoutError() : new Error(msg.message));
-        return;
-      }
-      const result = selectResult(msg);
-      if (result !== undefined) {
-        cleanup();
-        resolve(result);
-      }
+    const cancel = () => {
+      if (request.type === 'SEARCH_POE2_TIMELESS_JEWEL') resetPoe2TimelessWorker(worker, signal?.reason);
+      else fail(signal?.reason);
     };
-    worker.onerror = event => fail(new Error(event.message || 'Calc worker error'));
+    const timer = setTimeout(() => resetPoe2TimelessWorker(worker, new TimelessTimeoutError()), timeoutMs);
+    poe2TimelessPending.set(requestId, {
+      fail,
+      receive(msg) {
+        const result = selectResult(msg);
+        if (result !== undefined) {
+          cleanup();
+          resolve(result);
+        }
+      },
+    });
+    signal?.addEventListener('abort', cancel, { once: true });
     try {
-      if (isDataCdnDisabledBySearch()) {
-        worker.postMessage({ type: 'CONFIG_DATA_CDN', requestId: 0, forceDisable: true } satisfies CalcWorkerRequest);
-      }
       worker.postMessage({ ...request, requestId } satisfies CalcWorkerRequest);
     } catch (error) {
-      fail(error);
+      resetPoe2TimelessWorker(worker, error);
     }
   });
 }

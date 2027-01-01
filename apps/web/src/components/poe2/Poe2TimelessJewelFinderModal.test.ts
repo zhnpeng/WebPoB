@@ -427,7 +427,7 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
         .sort((a, b) => tree.nodes[a]!.name.en.localeCompare(tree.nodes[b]!.name.en, 'en') || a - b),
       desiredMods: [{ passiveId: 'kalguur_notable35', weight: 1, minCount: 0 }], minTotalWeight: 0,
       exactSeed: undefined, desecratedOverrideNames: [], requireDesecratedOverrideOnTarget: false,
-    }, 'en', expect.any(AbortSignal), 30_000);
+    }, 'en', expect.any(AbortSignal), 120_000);
     const result = render();
     expect(result.byId('result-1234')).toBeDefined();
     expect(renderToStaticMarkup(result.field('matched-summary-1234'))).toContain('Natural Energies');
@@ -614,7 +614,7 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
       exactSeed: 12345,
       selectedNodeIds: undefined,
       desecratedOverrideNames: [spiritkeeperId, kingslayerId],
-    }), 'zh-CN', expect.any(AbortSignal), 30_000);
+    }), 'zh-CN', expect.any(AbortSignal), 120_000);
 
     // Applying exact seed preserves both Spiritkeeper and Kingslayer on the equipped jewel
     await render().click('apply-seed-btn');
@@ -676,7 +676,7 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
       jewelKey: 'heroicTragedy',
       rankBy: 'dps',
       desiredMods: [],
-    }), 'zh-CN', expect.any(AbortSignal), 30_000);
+    }), 'zh-CN', expect.any(AbortSignal), 120_000);
 
     // Best DPS results default to scatter Map view and allow switching to List + Picking seeds for Trade2
     const mapResult = render();
@@ -909,18 +909,52 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
       expect(view.byId('desecrated-passive-grants')).toBeUndefined();
     }
     expect(scoreModsWorker).toHaveBeenLastCalledWith(build, { jewelKey, socketNodeId, desecratedPassiveGrants: expected },
-      locale, expect.any(AbortSignal), 15_000);
+      locale, expect.any(AbortSignal), 60_000);
     const scoreRequests = scoreModsWorker.mock.calls.length;
+    props = { ...props, initialDesecratedPassiveGrants: [...grants] };
     render();
     expect(scoreModsWorker).toHaveBeenCalledTimes(scoreRequests);
     searchWorker.mockResolvedValueOnce([match(100)]);
     await view.click('search-btn');
     expect(searchWorker).toHaveBeenLastCalledWith(build, expect.objectContaining({ jewelKey, desecratedPassiveGrants: expected }),
-      locale, expect.any(AbortSignal), 30_000);
+      locale, expect.any(AbortSignal), 120_000);
     await render().click('dock-on-tree-btn');
     const [handoff] = onDockOnTree.mock.lastCall!;
     expect(handoff.initialDesecratedPassiveGrants).toEqual(expected);
     if (expected) expect(handoff.initialDesecratedPassiveGrants).not.toBe(grants);
+  });
+
+  it.each([
+    ['en', 'best_ehp', 'Complex builds may take a moment.'],
+    ['zh-CN', 'best_dps', '复杂构筑可能需要多等一会儿。'],
+    ['zh-TW', 'best_ehp', '複雜的配置可能需要多等一下。'],
+  ] as const)('cancels background scoring and keeps Cancel available while ranking in %s', async (language, mode, message) => {
+    locale = language;
+    props = { ...props, initialMode: mode, initialJewelKey: 'undyingHate', initialDesecratedPassiveGrants: [
+      'Conquered Attribute Passive Skills also grant +5 to Tribute',
+    ] };
+    scoreModsWorker.mockImplementation((_build, _options, _locale, signal) => new Promise((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }));
+    searchWorker.mockImplementation((_build, _options, _locale, signal) => new Promise((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }));
+    const view = await mounted();
+    const scoreSignal = scoreModsWorker.mock.lastCall?.[3];
+    expect(scoreSignal?.aborted).toBe(false);
+    expect(scoreModsWorker.mock.lastCall?.[4]).toBe(60_000);
+
+    const search = view.click('search-btn');
+    expect(scoreSignal?.aborted).toBe(true);
+    expect(searchWorker.mock.lastCall?.[4]).toBe(120_000);
+    const searching = render();
+    expect(searching.html()).toContain(message);
+    expect(searching.field('search-btn').props.disabled).toBe(true);
+    expect(searching.field('cancel-btn').props.disabled).toBeUndefined();
+    await searching.click('cancel-btn');
+    await search;
+    expect(searchWorker.mock.lastCall?.[3]?.aborted).toBe(true);
+    expect(render().byId('cancel-btn')).toBeUndefined();
   });
 
   it('carries an explicitly empty Undying Hate grant list through docking', async () => {

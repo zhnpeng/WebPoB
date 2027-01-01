@@ -211,6 +211,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   const resultsSectionRef = useRef<HTMLElement>(null);
   const wasSearching = useRef(false);
   const searchRef = useRef<AbortController | null>(null);
+  const scoreModsRef = useRef<AbortController | null>(null);
   const latestSessionEpochRef = useRef(buildSessionEpoch);
   latestSessionEpochRef.current = buildSessionEpoch;
   const prevSessionEpochRef = useRef(buildSessionEpoch);
@@ -447,7 +448,11 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     [socketPickerOpen, sockets, socketQuery, effectiveSocketFilterMode, tree, locale, dataset],
   );
 
-  const scoringGrants = jewelKey === 'undyingHate' ? editor.desecratedPassiveGrants : undefined;
+  const scoringGrantsKey = jewelKey === 'undyingHate' ? editor.desecratedPassiveGrants.join('\n') : '';
+  const scoringGrants = useMemo(
+    () => jewelKey === 'undyingHate' ? [...editor.desecratedPassiveGrants] : undefined,
+    [jewelKey, scoringGrantsKey],
+  );
 
   // Live background per-notable DPS/EHP sensitivity scoring for the active build & socket
   useEffect(() => {
@@ -457,11 +462,12 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
       return;
     }
     const controller = new AbortController();
+    scoreModsRef.current = controller;
     const startSessionEpoch = latestSessionEpochRef.current;
     let active = true;
     setModImpacts(null);
     setScoringMods(true);
-    void scorePoe2TimelessModsInWorker(build, { jewelKey, socketNodeId: socket, desecratedPassiveGrants: scoringGrants }, locale, controller.signal, 15_000)
+    void scorePoe2TimelessModsInWorker(build, { jewelKey, socketNodeId: socket, desecratedPassiveGrants: scoringGrants }, locale, controller.signal, 60_000)
       .then(result => {
         if (active && !controller.signal.aborted && latestSessionEpochRef.current === startSessionEpoch) {
           setModImpacts(result);
@@ -470,9 +476,13 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
       })
       .catch(() => {
         if (active && latestSessionEpochRef.current === startSessionEpoch) setScoringMods(false);
+      })
+      .finally(() => {
+        if (scoreModsRef.current === controller) scoreModsRef.current = null;
       });
     return () => {
       active = false;
+      if (scoreModsRef.current === controller) scoreModsRef.current = null;
       controller.abort();
     };
   }, [build, buildSessionEpoch, jewelKey, socket, locale, supported, dataset, scoringGrants]);
@@ -927,6 +937,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
 
   async function search() {
     if (!ready || socket === undefined || searchGuidance || !guard.allowed) return;
+    scoreModsRef.current?.abort();
     searchRef.current?.abort();
     const controller = new AbortController();
     searchRef.current = controller;
@@ -957,7 +968,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
         desecratedPassiveGrants: scoringGrants,
         requireDesecratedOverrideOnTarget: currentMode === 'effects' && requireOverride,
         ...(isRanking ? { rankBy: currentMode === 'best_ehp' ? 'ehp' : 'dps', ...(modImpacts ? { modImpacts } : {}) } : {}),
-      }, locale, controller.signal, 30_000);
+      }, locale, controller.signal, 120_000);
       if (searchRef.current !== controller || controller.signal.aborted || isStaleEpoch()) return;
       setRows(matches);
       setLastSearchMode(currentMode);
@@ -2201,10 +2212,16 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                             : text(`按效果搜索种子（全扫 ${totalSeedCount} 颗）`, `Find Matching Seeds (${totalSeedCount})`, `依效果搜尋種子（全掃 ${totalSeedCount} 顆）`)}
                     </button>
                     {busy && <>
-                      <p role="status" className="text-xs text-[var(--accent)]">{text('正在实时扫描并测算构筑收益…', 'Scanning seeds & simulating build impact…', '正在即時掃描並測算構築收益…')}</p>
-                      <button ref={cancelButtonRef} type="button" className={`${button} text-xs`} data-testid="poe2-timeless-cancel-btn" onClick={cancelSearch}>
+                      <button ref={cancelButtonRef} type="button" className={`${button} shrink-0 text-xs`} data-testid="poe2-timeless-cancel-btn" onClick={cancelSearch}>
                         {text('取消', 'Cancel', '取消')}
                       </button>
+                      <p role="status" className="basis-full min-w-0 break-words text-xs text-[var(--accent)]">
+                        {isRankMode ? text(
+                          '正在全量扫描种子并实时测算最优结果。复杂构筑可能需要多等一会儿。',
+                          'Scanning all seeds and live-scoring the best matches. Complex builds may take a moment.',
+                          '正在掃描所有種子並即時試算最佳結果。複雜的配置可能需要多等一下。',
+                        ) : text('正在实时扫描并测算构筑收益…', 'Scanning seeds & simulating build impact…', '正在即時掃描並測算構築收益…')}
+                      </p>
                     </>}
                   </div>
                   {error && <p role="alert" className="text-sm text-[var(--error)]">{searchError}</p>}
