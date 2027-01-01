@@ -1,3 +1,7 @@
+## v0.9.99 - 2027-01-01
+
+- PoE 2 multi-grant item skills & Storm Caster DPS, dual-game charge/curse phase contract & multi-hit mitigation kernel, zero-divergence bilingual passive tree parsing, and lossless config/share-code round-trips
+
 ## v0.9.98 - 2026-12-31
 
 - Calibrated PoE 1 and PoE 2 active/support gem and conditional stage calculations, completed Simplified and Traditional Chinese Calcs breakdown source localization, and unified bilingual in-game item clipboard paste, share-code round-trips, and cross-realm Trade search normalization.
