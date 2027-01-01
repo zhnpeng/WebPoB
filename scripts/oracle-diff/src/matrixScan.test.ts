@@ -1,6 +1,11 @@
+import { existsSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { calculateBuild } from '../../../packages/calc/src/engine.js';
 import { describe, expect, it } from 'vitest';
-import { xmlToBuild } from '../../../packages/codec/src/index.js';
-import { baselineProbe, buildProbeXml, classify, compareBaseline, evaluate, parseOptions, selectWeapon, uniqueText, validateCarrier, type Effect, type MatrixReport } from './matrixScan.js';
+import { buildToPobXml, encodeBuildToPobCode, importBuildFromCode, xmlToBuild } from '../../../packages/codec/src/index.js';
+import { planProbes, readUpstreamCatalog, runChunk, upstreamPaths, baselineProbe, buildProbeXml, classify, compareBaseline, evaluate, parseOptions, selectWeapon, uniqueText, validateCarrier, type Effect, type MatrixReport } from './matrixScan.js';
 
 const sword = { name: 'Gladius', type: 'One Handed Sword', oneHand: true, damage: 80, level: 60 };
 const axe = { name: 'Tomahawk', type: 'One Handed Axe', oneHand: true, damage: 79, level: 60 };
@@ -302,3 +307,73 @@ it('uses the original PoB1 jewel radii and canonical staff spelling only in carr
   expect(text('Other Jewel')).not.toContain('Radius:');
   expect(text('Duskdawn', 'Maelström Staff')).toContain('\nMaelstrom Staff\n');
 });
+
+const impacts = {
+  BitterDeadPlayer: 297.546667,
+  ElementalSunderingPlayer: 474.411,
+  FrostflameNovaPlayer: 81.2,
+  RollingSlamPlayer: 59.43631,
+  VolatileDeadPlayer: 16.384375,
+  FungalTerrainPlayer: 91.882681,
+  SandblastPlayer: 28,
+};
+const impactFilter = '^skill-poe2_(' + Object.keys(impacts).map(id => id.replace(/Player$/, '')).join('|') + ')$';
+const poe2 = upstreamPaths('poe2');
+
+it('plans all seven damage phases even without the desktop cache', () => {
+  const effects = Object.keys(impacts).map(skillId => ({
+    skillId, support: false, name: skillId.replace(/Player$/, '').replace(/([a-z])([A-Z])/g, '$1 $2'),
+    weaponTypes: skillId === 'ElementalSunderingPlayer' ? ['Spear']
+      : skillId === 'SandblastPlayer' ? ['One Hand Sword', 'Two Hand Sword']
+      : skillId === 'RollingSlamPlayer' ? ['One Hand Mace', 'Two Hand Mace'] : [],
+  }));
+  const weapons = [
+    { damage: 260, level: 61, name: 'Giant Maul', oneHand: false, type: 'Two Hand Mace' },
+    { damage: 88, level: 61, name: 'Gothic Sword', oneHand: true, type: 'One Hand Sword' },
+    { damage: 109, level: 61, name: 'Helix Spear', oneHand: true, type: 'Spear' },
+  ];
+  const probes = planProbes('poe2', { effects, weapons }, ['skills'], { filter: impactFilter });
+  expect(probes).toHaveLength(7);
+  for (const probe of probes) {
+    const id = probe.expectedSkills![0] as keyof typeof impacts;
+    expect(probe.xml).toContain(`<StatSetIndex grantedEffect="${id}" index="2"/>`);
+    const build = xmlToBuild(probe.xml!);
+    expect(calculateBuild(build).offence.hitDps, id).toBeCloseTo(impacts[id], 2);
+    build.skills[0]!.gems[0]!.statSetIndex = 1;
+    expect(calculateBuild(build).offence.hitDps, id).toBe(0);
+  }
+});
+
+it.skipIf(!existsSync(poe2.cwd))('distinguishes seven zero windups from PASS impacts on desktop and Web', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'webpob-impacts-'));
+  try {
+    const catalog = await readUpstreamCatalog(poe2, dir);
+    const probes = planProbes('poe2', catalog, ['skills'], { filter: impactFilter });
+    expect(probes.map(p => p.expectedSkills![0]).sort()).toEqual(Object.keys(impacts).sort());
+    const files = probes.flatMap(({ id, xml }) => {
+      const windup = xml!.replace('index="2"', 'index="1"');
+      const build = xmlToBuild(xml!);
+      const saved = importBuildFromCode(encodeBuildToPobCode(build)).build;
+      expect(saved.skills[0]!.gems[0]!.statSetIndex).toBe(2);
+      expect(calculateBuild(xmlToBuild(windup)).offence.hitDps, id).toBe(0);
+      return [{ id, xml: xml! }, { id: id + '-windup', xml: windup },
+        { id: id + '-share', xml: buildToPobXml(saved) }];
+    });
+    const records = new Map((await runChunk(poe2, files, dir)).map(row => [row.id, row]));
+    for (const probe of probes) {
+      const skillId = probe.expectedSkills![0] as keyof typeof impacts;
+      expect(records.get(probe.id + '-windup')).toMatchObject({ ok: true, skillId, statSet: 1, TotalDPS: 0 });
+      for (const id of [probe.id, probe.id + '-share']) {
+        const row = records.get(id)!;
+        expect(row, id).toMatchObject({ ok: true, skillId, statSet: 2, minion: false });
+        expect(row.TotalDPS, id).toBeCloseTo(impacts[skillId], 6);
+        const xml = files.find(file => file.id === id)!.xml;
+        expect(evaluate({ ...probe, id, xml }, records), id).toMatchObject({
+          status: 'PASS', web: { TotalDPS: Number(impacts[skillId].toFixed(2)) },
+        });
+      }
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);

@@ -1087,5 +1087,575 @@
         }
       }
     ]
+  },
+  {
+    "caseId": "poe2_loc_tecrod_tribute_augments",
+    "title": "Tecrod tribute, weapon sets and socketed augments",
+    "locales": {
+      "en": {
+        "customMods": "50% of Skill Mana Costs Converted to Life Costs",
+        "skills": [
+          "Bone Cage",
+          "Pounce",
+          "Arctic Armour"
+        ],
+        "clipboard": [
+          "Item Class: Jewels\nRarity: Unique\nUndying Hate\nTimeless Jewel\n--------\nGlorifying the defilement of 712 souls in tribute to Tecrod\nPassives in radius are Conquered by the Abyssals",
+          "Item Class: Sceptres\nRarity: Rare\nDusk Call\nAromatic Sceptre\n--------\n+30 to Spirit",
+          "Item Class: Shields\nRarity: Rare\nBone Wall\nSplintered Tower Shield\n--------\n+30 to maximum Life",
+          "Item Class: Body Armours\nRarity: Rare\nSun Wrap\nSilk Robe\n--------\nRune: Desert Rune\nRune: Soul Core of Citaqualotl\n--------\n+14% to Fire Resistance (rune)\n+6% to all Elemental Resistances (rune)\n--------\n+30 to maximum Life (desecrated)"
+        ]
+      },
+      "zh-CN": {
+        "customMods": "技能的魔力消耗的 50% 转化为生命消耗",
+        "skills": [
+          "画地为牢",
+          "巨狼猛扑",
+          "极地装甲"
+        ],
+        "clipboard": [
+          "物品种类：珠宝\n稀有度：传奇\n不朽之恨\n永恒珠宝\n--------\n赞颂以特克罗之名亵渎的 712 个灵魂\n范围内的天赋被深渊抑制",
+          "物品种类：权杖\n稀有度：稀有\n暮色之唤\n芳香权杖\n--------\n+30 精魂",
+          "物品种类：盾牌\n稀有度：稀有\n骨墙\n朽木塔盾\n--------\n+30 最大生命",
+          "物品种类：胸甲\n稀有度：稀有\n炎袍\n丝质之袍\n--------\n符文：沙漠符文\n符文：奇塔夸雷特的灵核\n--------\n+14% 火焰抗性（符文）\n+6% 所有元素抗性（符文）\n--------\n+30 最大生命（亵渎）"
+        ]
+      },
+      "zh-TW": {
+        "customMods": "50%技能魔力消耗轉換為生命消耗",
+        "skills": [
+          "骨牢",
+          "猛撲",
+          "極地裝甲"
+        ],
+        "clipboard": [
+          "物品種類：珠寶\n稀有度：傳奇\n不朽恨意\n永恆珠寶\n--------\n以712個玷污的靈魂榮耀特克羅德之名\n範圍內的天賦被深淵抑制",
+          "物品種類：權杖\n稀有度：稀有\n暮色之喚\n芳香權杖\n--------\n+30 精魂",
+          "物品種類：盾牌\n稀有度：稀有\n骨牆\n朽木塔盾\n--------\n+30 最大生命",
+          "物品種類：胸甲\n稀有度：稀有\n炎袍\n絲質之袍\n--------\n符文：沙漠符文\n符文：希特克拉多的靈魂核心\n--------\n+14% 火焰抗性（符文）\n+6% 全部元素抗性（符文）\n--------\n+30 最大生命（褻瀆）"
+        ]
+      }
+    },
+    "xml": "<PathOfBuilding2>\n<Build level=\"90\" targetVersion=\"0_1\" className=\"Witch\" ascendClassName=\"None\" bandit=\"None\" mainSocketGroup=\"1\"/>\n<Tree activeSpec=\"1\"><Spec treeVersion=\"1_0\" classId=\"1\" ascendClassId=\"0\" nodes=\"54447,44871,56216,9485,60685,42736,4203,49046,8569,46034,41029,25557,4059,10382,48736,61403,14446,58022,5186,6800,32438,47055,56349,9654,14354,17386,34570,46213,48343,49123,49308,55625\"><Sockets><Socket nodeId=\"47055\" itemId=\"1\"/></Sockets></Spec></Tree>\n<Skills activeSkillSet=\"1\"><SkillSet id=\"1\"><Skill enabled=\"true\" mainActiveSkill=\"1\" slot=\"Body Armour\" set1=\"true\" set2=\"true\"><Gem gemId=\"Metadata/Items/Gems/SkillGemBoneCage\" skillId=\"BoneCagePlayer\" nameSpec=\"Bone Cage\" level=\"20\" quality=\"0\" enabled=\"true\"/></Skill><Skill enabled=\"true\" mainActiveSkill=\"1\" set1=\"false\" set2=\"true\" slot=\"Gloves\"><Gem nameSpec=\"Pounce\" skillId=\"WolfPouncePlayer\" gemId=\"Metadata/Items/Gems/SkillGemWolfPounce\" level=\"12\" quality=\"0\" enabled=\"true\" variantId=\"WolfPounce\" enableGlobal1=\"true\" enableGlobal2=\"true\"/></Skill><Skill enabled=\"true\" mainActiveSkill=\"1\" set1=\"true\" set2=\"false\" slot=\"Helmet\"><Gem enabled=\"true\" variantId=\"ArcticArmour\" skillId=\"ArcticArmourPlayer\" gemId=\"Metadata/Items/Gems/SkillGemArcticArmour\" nameSpec=\"Arctic Armour\" level=\"12\" quality=\"0\" enableGlobal1=\"true\"/></Skill></SkillSet></Skills>\n<Items activeItemSet=\"1\"><Item id=\"1\">\nRarity: UNIQUE\nUndying Hate\nTimeless Jewel\nLimited to: 1 Historic\nRadius: Very Large\nImplicits: 0\nGlorifying the defilement of 712 souls in tribute to Tecrod\nPassives in radius are Conquered by the Abyssals\nHistoric\n</Item><Item id=\"2\">\nRarity: RARE\nDusk Call\nAromatic Sceptre\nImplicits: 0\n+30 to Spirit\n</Item><Item id=\"3\">\nRarity: RARE\nBone Wall\nSplintered Tower Shield\nImplicits: 0\n+30 to maximum Life\n</Item><Item id=\"4\">\nRarity: RARE\nSun Wrap\nSilk Robe\nSockets: S S\nRune: Desert Rune\nRune: Soul Core of Citaqualotl\nImplicits: 2\n{rune}+14% to Fire Resistance\n{rune}+6% to all Elemental Resistances\n{desecrated}+30 to maximum Life\n</Item><ItemSet id=\"1\"><Slot name=\"Weapon 1\" itemId=\"2\"/><Slot name=\"Weapon 2\" itemId=\"3\"/><Slot name=\"Body Armour\" itemId=\"4\"/></ItemSet></Items>\n<Config activeConfigSet=\"1\"><ConfigSet id=\"1\"><Input name=\"customMods\" string=\"50% of Skill Mana Costs Converted to Life Costs\"/></ConfigSet></Config></PathOfBuilding2>",
+    "steps": [
+      {
+        "oracleId": "poe2_loc_tecrod_tribute_augments_unarmoured",
+        "variant": "tecrodUnarmoured",
+        "unequip": "Body Armour",
+        "expected": {
+          "Life": 1218,
+          "Mana": 441,
+          "EnergyShield": 10,
+          "Ward": 0,
+          "CombinedDPS": 196.582785,
+          "TotalDPS": 196.582785,
+          "FullDPS": 0,
+          "AverageDamage": 196.582785,
+          "Speed": 1,
+          "DamageTaken": 0,
+          "ManaCost": 40,
+          "LifeCost": 48,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "FireResist": -50,
+          "Tribute": 26,
+          "Spirit": 230,
+          "SpiritReserved": 0,
+          "SpiritUnreserved": 230,
+          "ColdResist": -50,
+          "LightningResist": -50,
+          "BlockChance": 26
+        },
+        "disableGroup": 3
+      },
+      {
+        "oracleId": "poe2_loc_tecrod_tribute_augments_swap",
+        "variant": "tecrodSwap",
+        "unequip": "Body Armour",
+        "swap": true,
+        "expected": {
+          "Life": 1187,
+          "Mana": 441,
+          "EnergyShield": 10,
+          "Ward": 0,
+          "CombinedDPS": 196.582785,
+          "TotalDPS": 196.582785,
+          "FullDPS": 0,
+          "AverageDamage": 196.582785,
+          "Speed": 1,
+          "DamageTaken": 0,
+          "ManaCost": 40,
+          "LifeCost": 48,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "FireResist": -50,
+          "Tribute": 26,
+          "Spirit": 100,
+          "SpiritReserved": 0,
+          "SpiritUnreserved": 100,
+          "ColdResist": -50,
+          "LightningResist": -50,
+          "BlockChance": 0
+        }
+      },
+      {
+        "oracleId": "poe2_loc_tecrod_tribute_augments_rune",
+        "variant": "tecrodRune",
+        "robe": "rune",
+        "expected": {
+          "Life": 1218,
+          "Mana": 441,
+          "EnergyShield": 74,
+          "Ward": 0,
+          "CombinedDPS": 196.582785,
+          "TotalDPS": 196.582785,
+          "FullDPS": 0,
+          "AverageDamage": 196.582785,
+          "Speed": 1,
+          "DamageTaken": 0,
+          "ManaCost": 40,
+          "LifeCost": 48,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "FireResist": -36,
+          "Tribute": 26,
+          "Spirit": 230,
+          "SpiritReserved": 0,
+          "SpiritUnreserved": 230,
+          "ColdResist": -50,
+          "LightningResist": -50,
+          "BlockChance": 26
+        },
+        "disableGroup": 3
+      },
+      {
+        "oracleId": "poe2_loc_tecrod_tribute_augments_core",
+        "variant": "tecrodCore",
+        "robe": "core",
+        "expected": {
+          "Life": 1218,
+          "Mana": 441,
+          "EnergyShield": 74,
+          "Ward": 0,
+          "CombinedDPS": 196.582785,
+          "TotalDPS": 196.582785,
+          "FullDPS": 0,
+          "AverageDamage": 196.582785,
+          "Speed": 1,
+          "DamageTaken": 0,
+          "ManaCost": 40,
+          "LifeCost": 48,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "FireResist": -44,
+          "Tribute": 26,
+          "Spirit": 230,
+          "SpiritReserved": 0,
+          "SpiritUnreserved": 230,
+          "ColdResist": -44,
+          "LightningResist": -44,
+          "BlockChance": 26
+        },
+        "disableGroup": 3
+      },
+      {
+        "oracleId": "poe2_loc_tecrod_tribute_augments_both",
+        "variant": "tecrodBoth",
+        "robe": "both",
+        "expected": {
+          "Life": 1218,
+          "Mana": 441,
+          "EnergyShield": 74,
+          "Ward": 0,
+          "CombinedDPS": 196.582785,
+          "TotalDPS": 196.582785,
+          "FullDPS": 0,
+          "AverageDamage": 196.582785,
+          "Speed": 1,
+          "DamageTaken": 0,
+          "ManaCost": 40,
+          "LifeCost": 48,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "FireResist": -30,
+          "Tribute": 26,
+          "Spirit": 230,
+          "SpiritReserved": 0,
+          "SpiritUnreserved": 230,
+          "ColdResist": -44,
+          "LightningResist": -44,
+          "BlockChance": 26
+        },
+        "disableGroup": 3
+      },
+      {
+        "oracleId": "poe2_loc_tecrod_tribute_augments",
+        "variant": "tecrod",
+        "expected": {
+          "Life": 1250,
+          "Mana": 441,
+          "EnergyShield": 74,
+          "Ward": 0,
+          "CombinedDPS": 196.582785,
+          "TotalDPS": 196.582785,
+          "FullDPS": 0,
+          "AverageDamage": 196.582785,
+          "Speed": 1,
+          "DamageTaken": 0,
+          "ManaCost": 40,
+          "LifeCost": 48,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "FireResist": -30,
+          "Tribute": 26,
+          "Spirit": 230,
+          "SpiritReserved": 0,
+          "SpiritUnreserved": 230,
+          "ColdResist": -44,
+          "LightningResist": -44,
+          "BlockChance": 26
+        },
+        "disableGroup": 3
+      },
+      {
+        "oracleId": "poe2_loc_tecrod_tribute_augments_noShield",
+        "variant": "tecrodNoshield",
+        "unequip": "Weapon 2",
+        "expected": {
+          "Life": 1218,
+          "Mana": 441,
+          "EnergyShield": 74,
+          "Ward": 0,
+          "CombinedDPS": 196.582785,
+          "TotalDPS": 196.582785,
+          "FullDPS": 0,
+          "AverageDamage": 196.582785,
+          "Speed": 1,
+          "DamageTaken": 0,
+          "ManaCost": 40,
+          "LifeCost": 48,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "FireResist": -30,
+          "Tribute": 26,
+          "Spirit": 230,
+          "SpiritReserved": 0,
+          "SpiritUnreserved": 230,
+          "ColdResist": -44,
+          "LightningResist": -44,
+          "BlockChance": 0
+        },
+        "disableGroup": 3
+      },
+      {
+        "oracleId": "poe2_loc_tecrod_tribute_augments_noJewel",
+        "variant": "tecrodNojewel",
+        "emptySocket": true,
+        "expected": {
+          "Life": 1,
+          "Mana": 441,
+          "EnergyShield": 74,
+          "Ward": 0,
+          "CombinedDPS": 196.582785,
+          "TotalDPS": 196.582785,
+          "FullDPS": 0,
+          "AverageDamage": 196.582785,
+          "Speed": 1,
+          "DamageTaken": 0,
+          "ManaCost": 40,
+          "LifeCost": 40,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "FireResist": -30,
+          "Tribute": 0,
+          "Spirit": 230,
+          "SpiritReserved": 0,
+          "SpiritUnreserved": 230,
+          "ColdResist": -44,
+          "LightningResist": -44,
+          "BlockChance": 26
+        },
+        "disableGroup": 3
+      },
+      {
+        "oracleId": "poe2_loc_tecrod_tribute_augments_armouredSwap",
+        "variant": "tecrodArmouredswap",
+        "swap": true,
+        "expected": {
+          "Life": 1218,
+          "Mana": 441,
+          "EnergyShield": 74,
+          "Ward": 0,
+          "CombinedDPS": 196.582785,
+          "TotalDPS": 196.582785,
+          "FullDPS": 0,
+          "AverageDamage": 196.582785,
+          "Speed": 1,
+          "DamageTaken": 0,
+          "ManaCost": 40,
+          "LifeCost": 48,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "FireResist": -30,
+          "Tribute": 26,
+          "Spirit": 100,
+          "SpiritReserved": 0,
+          "SpiritUnreserved": 100,
+          "ColdResist": -44,
+          "LightningResist": -44,
+          "BlockChance": 0
+        }
+      },
+      {
+        "oracleId": "poe2_loc_tecrod_tribute_augments_pounceOff",
+        "variant": "tecrodPounceoff",
+        "swap": true,
+        "disableGroup": 2,
+        "expected": {
+          "Life": 1218,
+          "Mana": 441,
+          "EnergyShield": 74,
+          "Ward": 0,
+          "CombinedDPS": 196.582785,
+          "TotalDPS": 196.582785,
+          "FullDPS": 0,
+          "AverageDamage": 196.582785,
+          "Speed": 1,
+          "DamageTaken": 0,
+          "ManaCost": 40,
+          "LifeCost": 48,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "FireResist": -30,
+          "Tribute": 26,
+          "Spirit": 100,
+          "SpiritReserved": 0,
+          "SpiritUnreserved": 100,
+          "ColdResist": -44,
+          "LightningResist": -44,
+          "BlockChance": 0
+        }
+      },
+      {
+        "oracleId": "poe2_loc_tecrod_tribute_augments_reserved",
+        "variant": "tecrodReserved",
+        "expected": {
+          "Life": 1250,
+          "Mana": 441,
+          "EnergyShield": 74,
+          "Ward": 0,
+          "CombinedDPS": 196.582785,
+          "TotalDPS": 196.582785,
+          "FullDPS": 0,
+          "AverageDamage": 196.582785,
+          "Speed": 1,
+          "DamageTaken": 0,
+          "ManaCost": 40,
+          "LifeCost": 48,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 17.6,
+          "LifeRegen": 0,
+          "FireResist": -30,
+          "Tribute": 26,
+          "Spirit": 230,
+          "SpiritReserved": 30,
+          "SpiritUnreserved": 200,
+          "ColdResist": -44,
+          "LightningResist": -44,
+          "BlockChance": 26
+        }
+      }
+    ]
+  },
+  {
+    "caseId": "poe2_loc_rolling_slam_multihit",
+    "title": "Rolling Slam windup and impact with local damage rolls",
+    "locales": {
+      "en": {
+        "customMods": "",
+        "skills": [
+          "Rolling Slam"
+        ],
+        "clipboard": [
+          "Item Class: Two Hand Maces\nRarity: Rare\nDawn Blow\nGiant Maul\n--------\n100% increased Physical Damage\nAdds 10 to 20 Fire Damage",
+          "Item Class: Amulets\nRarity: Rare\nStar Knot\nAzure Amulet\n--------\n+400 to all Attributes\n+30% to Fire Resistance"
+        ]
+      },
+      "zh-CN": {
+        "customMods": "",
+        "skills": [
+          "轰动猛击"
+        ],
+        "clipboard": [
+          "物品种类：双手锤\n稀有度：稀有\n破晓之击\n伟岸巨锤\n--------\n物理伤害提高 100%\n附加 10 到 20 点火焰伤害",
+          "物品种类：项链\n稀有度：稀有\n星结\n碧蓝项链\n--------\n+400 全属性\n+30% 火焰抗性"
+        ]
+      },
+      "zh-TW": {
+        "customMods": "",
+        "skills": [
+          "翻騰重擊"
+        ],
+        "clipboard": [
+          "物品種類：雙手錘\n稀有度：稀有\n破曉之擊\n巨型重錘\n--------\n增加 100% 物理傷害\n附加 10 至 20 火焰傷害",
+          "物品種類：項鍊\n稀有度：稀有\n星結\n蒼藍項鍊\n--------\n+400點全部能力值\n+30% 火焰抗性"
+        ]
+      }
+    },
+    "xml": "<PathOfBuilding2>\n<Build level=\"90\" targetVersion=\"0_1\" className=\"Sorceress\" ascendClassName=\"None\" bandit=\"None\" mainSocketGroup=\"1\"/>\n<Tree activeSpec=\"1\"><Spec treeVersion=\"1_0\" classId=\"7\" classInternalId=\"7\" ascendClassId=\"0\" nodes=\"54447,9654,14354,17386,34570,46213,48343,49123,49308,55625\"/></Tree>\n<Skills activeSkillSet=\"1\"><SkillSet id=\"1\"><Skill enabled=\"true\" mainActiveSkill=\"1\" slot=\"Body Armour\" set1=\"true\" set2=\"true\"><Gem gemId=\"Metadata/Items/Gems/SkillGemRollingSlam\" variantId=\"RollingSlam\" skillId=\"RollingSlamPlayer\" nameSpec=\"Rolling Slam\" level=\"20\" quality=\"0\" enabled=\"true\"><StatSetIndex grantedEffect=\"RollingSlamPlayer\" index=\"2\"/><StatSetCalcsIndex grantedEffect=\"RollingSlamPlayer\" index=\"2\"/></Gem></Skill></SkillSet></Skills>\n<Items activeItemSet=\"1\"><Item id=\"1\">\nRarity: RARE\nDawn Blow\nGiant Maul\nImplicits: 0\n100% increased Physical Damage\nAdds 10 to 20 Fire Damage\n</Item><Item id=\"2\">\nRarity: RARE\nStar Knot\nAzure Amulet\nImplicits: 0\n+400 to all Attributes\n+30% to Fire Resistance\n</Item><ItemSet id=\"1\"><Slot name=\"Weapon 1\" itemId=\"1\"/><Slot name=\"Amulet\" itemId=\"2\"/></ItemSet></Items>\n<Config activeConfigSet=\"1\"><ConfigSet id=\"1\"/></Config>\n</PathOfBuilding2>",
+    "steps": [
+      {
+        "oracleId": "poe2_loc_rolling_slam_multihit_windup",
+        "variant": "rollingWindup",
+        "statSet": 1,
+        "expected": {
+          "Life": 2027,
+          "Mana": 1281,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 0,
+          "TotalDPS": 0,
+          "FullDPS": 0,
+          "AverageDamage": 0,
+          "Speed": 0.5,
+          "DamageTaken": 0,
+          "ManaCost": 96,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 51.2,
+          "LifeRegen": 0,
+          "FireResist": -20,
+          "Tribute": 0,
+          "Spirit": 100,
+          "SpiritReserved": 0,
+          "SpiritUnreserved": 100,
+          "IgniteDPS": 0
+        }
+      },
+      {
+        "oracleId": "poe2_loc_rolling_slam_multihit",
+        "variant": "rolling",
+        "statSet": 2,
+        "expected": {
+          "Life": 2027,
+          "Mana": 1281,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 380.460238,
+          "TotalDPS": 190.230119,
+          "FullDPS": 0,
+          "AverageDamage": 380.460238,
+          "Speed": 0.5,
+          "DamageTaken": 0,
+          "ManaCost": 96,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 51.2,
+          "LifeRegen": 0,
+          "FireResist": -20,
+          "Tribute": 0,
+          "Spirit": 100,
+          "SpiritReserved": 0,
+          "SpiritUnreserved": 100,
+          "IgniteDPS": 0.005127
+        }
+      },
+      {
+        "oracleId": "poe2_loc_rolling_slam_multihit_physical",
+        "variant": "rollingPhysical",
+        "statSet": 2,
+        "maul": "physical",
+        "expected": {
+          "Life": 2027,
+          "Mana": 1281,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 359.197738,
+          "TotalDPS": 179.598869,
+          "FullDPS": 0,
+          "AverageDamage": 359.197738,
+          "Speed": 0.5,
+          "DamageTaken": 0,
+          "ManaCost": 96,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 51.2,
+          "LifeRegen": 0,
+          "FireResist": -20,
+          "Tribute": 0,
+          "Spirit": 100,
+          "SpiritReserved": 0,
+          "SpiritUnreserved": 100,
+          "IgniteDPS": 0
+        }
+      },
+      {
+        "oracleId": "poe2_loc_rolling_slam_multihit_fire",
+        "variant": "rollingFire",
+        "statSet": 2,
+        "maul": "fire",
+        "expected": {
+          "Life": 2027,
+          "Mana": 1281,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 140.13512,
+          "TotalDPS": 70.06756,
+          "FullDPS": 0,
+          "AverageDamage": 140.13512,
+          "Speed": 0.5,
+          "DamageTaken": 0,
+          "ManaCost": 96,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 51.2,
+          "LifeRegen": 0,
+          "FireResist": -20,
+          "Tribute": 0,
+          "Spirit": 100,
+          "SpiritReserved": 0,
+          "SpiritUnreserved": 100,
+          "IgniteDPS": 0.005127
+        }
+      },
+      {
+        "oracleId": "poe2_loc_rolling_slam_multihit_plain",
+        "variant": "rollingPlain",
+        "statSet": 2,
+        "maul": "plain",
+        "expected": {
+          "Life": 2027,
+          "Mana": 1281,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 118.87262,
+          "TotalDPS": 59.43631,
+          "FullDPS": 0,
+          "AverageDamage": 118.87262,
+          "Speed": 0.5,
+          "DamageTaken": 0,
+          "ManaCost": 96,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 51.2,
+          "LifeRegen": 0,
+          "FireResist": -20,
+          "Tribute": 0,
+          "Spirit": 100,
+          "SpiritReserved": 0,
+          "SpiritUnreserved": 100,
+          "IgniteDPS": 0
+        }
+      }
+    ]
   }
 ]

@@ -1,6 +1,6 @@
 import { beforeAll, expect, it } from 'vitest';
 import type { Build, Item } from '@webpob/core';
-import { getGemById } from '@webpob/data';
+import { getGemById, getLocalizedBaseName } from '@webpob/data';
 import { buildToPobXml, xmlToBuild } from '@webpob/codec';
 import { runCalcSetup } from './calcSetup.js';
 import { runCalcDefence } from './calcDefence.js';
@@ -17,32 +17,41 @@ function itemContract(item: Item) {
     baseName: item.baseName, sockets: item.sockets, rarity: item.rarity, quality: item.quality,
     unique: item.rarity === 'UNIQUE' ? item.name : undefined,
     implicits: item.implicits, explicits: item.explicits, mods: item.modLines,
-    grants: item.grantedSkills, mirrored: item.mirrored,
+    grants: item.grantedSkills, mirrored: item.mirrored, runes: item.runes, corrupted: item.corrupted,
   };
 }
 
 // Rare names are user text. Compare their actual source locations and IDs using
 // the paired clipboard names, without filtering numerical fields or source rows.
-function compareSources(value: unknown, names: Map<string, string>, key = ''): unknown {
-  if (Array.isArray(value)) return value.map(v => compareSources(v, names));
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, compareSources(v, names, k)]));
+function compareSources(value: unknown, names: Map<string, Item>, game: Build['game'], key = ''): unknown {
+  if (Array.isArray(value)) return value.map(v => compareSources(v, names, game));
+  if (key === 'sourceLabel' && value && typeof value === 'object' && 'en' in value) {
+    const item = names.get(String(value.en));
+    if (item) {
+      expect(value).toEqual({ en: value.en, zh: value.en });
+      return { en: item.name, zh: getLocalizedBaseName(item.baseName, 'zh-CN', game) };
+    }
   }
-  if (typeof value !== 'string' || (key !== 'source' && key !== 'sourceId')) return value;
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, compareSources(v, names, game, k)]));
+  }
+  if (typeof value !== 'string') return value;
+  const itemGrant = (key === 'grantKey' || key === 'id') && /^(grant:)?item:/.test(value);
+  if (!itemGrant && key !== 'source' && key !== 'sourceId') return value;
   let text = value;
-  for (const [name, en] of names) text = text.replaceAll(name, key === 'sourceId' ? en.toLowerCase() : en);
+  for (const [name, item] of names) text = text.replaceAll(name, key === 'sourceId' || itemGrant ? item.name.toLowerCase() : item.name);
   return text;
 }
 
 function replay(build: Build, reference: Build) {
-  const names = new Map<string, string>();
+  const names = new Map<string, Item>();
   expect(build.equipped).toEqual(reference.equipped);
   expect(build.tree.socketedJewels).toEqual(reference.tree.socketedJewels);
   expect(Object.keys(build.items)).toEqual(Object.keys(reference.items));
   for (const [id, item] of Object.entries(build.items)) {
     const control = reference.items[id]!;
     expect(itemContract(item), id).toEqual(itemContract(control));
-    if (item.name !== control.name) names.set(item.name, control.name);
+    if (item.name !== control.name) names.set(item.name, control);
   }
 
   const setup = runCalcSetup(build);
@@ -57,7 +66,7 @@ function replay(build: Build, reference: Build) {
   expect(custom.map(e => e.original)).toEqual(build.config.customMods?.split('\n').filter(Boolean) ?? []);
   for (const line of custom) line.original = line.canonical;
   return {
-    output: compareSources(output, names),
+    output: compareSources(output, names, build.game),
     activation,
     weaponSet: build.activeWeaponSet,
     groups: build.skills.map(g => [g.id, g.slot, g.enabled, g.weaponSets,
@@ -207,5 +216,34 @@ it.each(locales)('isolates Pounce grants, companion sources and conquered socket
     expect(Boolean(b.tree.socketedJewels?.[47055])).toBe(tribute > 0);
     expect(runCalcSetup(b).db.sum('BASE', 'Tribute')).toBe(tribute);
     expect(calculateBuild(b).offence).toMatchObject({ mainSkillName: { en: 'Bone Cage' }, manaCost: mana, lifeCost: life });
+  }
+});
+
+it.each(locales)('counts only equipped items for Vivinsect with both jewels allocated in %s', locale => {
+  const id = 'poe1_loc_dominus_cluster_vivinsect';
+  for (const [suffix, count, corrupted] of [
+    ['', 2, 0], ['_ring', 1, 0], ['_mask', 1, 0], ['_neither', 0, 0], ['_corrupted', 1, 1],
+  ] as const) {
+    const entry = localizedCase(id + suffix);
+    const build = pasteBuild(entry, locale);
+    expect(build.tree.socketedJewels).toMatchObject({ 26196: 'imp_item_1', 21984: 'imp_item_4' });
+    const { db } = runCalcSetup(build);
+    expect(db.getEvalContext().multipliers).toMatchObject({ NonCorruptedItem: count, CorruptedItem: corrupted });
+    expect(db.rawMods('LightningPenetration')).toContainEqual(expect.objectContaining({
+      source: 'Cluster Notable (21984): Storm Drinker', value: 8,
+    }));
+    expect(db.rawMods('FireResist')).toContainEqual(expect.objectContaining({
+      source: 'Cluster Notable (21984): Prismatic Heart', value: 10,
+    }));
+    const { defence, offence } = calculateBuild(build);
+    expect(offence.manaCost).toBe(29 - 2 * corrupted);
+    expect(defence.lifeRegen).toBe(build.equipped['Ring 1'] ? 15 * count : 0);
+    if (build.equipped.Helmet) {
+      for (const [key, value] of [['Life', 35], ['Mana', 35], ['EnergyShield', 35],
+        ['FireResist', -35], ['ColdResist', -35], ['LightningResist', -35]] as const) {
+        expect(db.rawMods(key)).toContainEqual(expect.objectContaining({ sourceSlot: 'Helmet', type: 'INC', value }));
+      }
+      expect(defence).toMatchObject({ chaosResist: 0, fireResist: -7, coldResist: -7, lightningResist: -7 });
+    }
   }
 });

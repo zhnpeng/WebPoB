@@ -11,6 +11,8 @@ beforeAll(registerLocalizedItems);
 
 describe.each(locales)('Timeless clipboard trade projection / %s', lang => {
   it.each([
+    ['poe1_loc_dominus_cluster_vivinsect', 26196, 4096, 'explicit.pseudo_timeless_jewel_dominus'],
+    ['poe2_loc_tecrod_tribute_augments', 47055, 712, 'explicit.stat_3418580811|27'],
     ['poe1_loc_militant_faith_dominus', 26196, 4096, 'explicit.pseudo_timeless_jewel_dominus'],
     ['poe2_loc_undying_hate_kulemak', 36130, 100, 'explicit.stat_3418580811|25'],
     ['poe2_loc_undying_hate_tecrod', 36130, 100, 'explicit.stat_3418580811|27'],
@@ -49,6 +51,8 @@ describe.each(locales)('Timeless clipboard trade projection / %s', lang => {
 
 describe.each(locales)('unique equipment in both Standard markets / %s', lang => {
   it.each([
+    ['poe1_loc_dominus_cluster_vivinsect', 2, 'Vivinsect', 'Unset Ring', '活解', '潜能之戒'],
+    ['poe1_loc_dominus_cluster_vivinsect', 3, 'Glimpse of Chaos', 'Vaal Mask', '混沌一瞥', '瓦尔之面'],
     ['poe1_loc_spider_squire_set', 1, "Arakaali's Fang", 'Fiend Dagger', '阿拉卡力之牙', '兽血短匕'],
     ['poe1_loc_spider_squire_set', 2, 'The Squire', 'Elegant Round Shield', '侍从', '权贵圆盾'],
     ['poe1_loc_aul_reservation_curse', 1, "Aul's Uprising", 'Onyx Amulet', '奥尔之兴', '黑曜护身符'],

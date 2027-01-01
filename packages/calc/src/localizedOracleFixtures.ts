@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { Build, GameId } from '@webpob/core';
-import { parseItemText, xmlToBuild } from '@webpob/codec';
+import { formatItemToPobText, parseItemText, xmlToBuild } from '@webpob/codec';
 import { findGemByName, getLocalizedUniqueName, registerLocaleOverlay, registerUniques } from '@webpob/data';
 
 export const locales = ['en', 'zh-CN', 'zh-TW'] as const;
@@ -27,7 +27,11 @@ interface Step {
   swap?: boolean;
   fullCost?: boolean;
   emptySocket?: boolean;
-  unequip?: string;
+  unequip?: string | string[];
+  corruptRing?: boolean;
+  robe?: 'rune' | 'core' | 'both';
+  statSet?: number;
+  maul?: 'physical' | 'fire' | 'plain';
   variant?: string;
   moveGroup?: number;
   moveWeapons?: boolean;
@@ -75,8 +79,24 @@ function reference(sample: Sample, step: Step) {
   if (step.disableGrant) xml = xml.replace('enableGlobal2="true"', 'enableGlobal2="false"');
   if (step.fullCost) xml = xml.replace('50%', '100%');
   if (step.emptySocket) xml = xml.replace(/<Sockets>.*?<\/Sockets>/, '');
+  if (step.corruptRing) xml = xml.replace(/(<Item id="2">[\s\S]*?)<\/Item>/, '$1Corrupted\n</Item>');
+  if (step.statSet) xml = xml.replace(/(<StatSet(?:Calcs)?Index [^>]*index=")\d+"/g, `$1${step.statSet}"`);
+  if (step.maul) {
+    if (step.maul !== 'physical') xml = xml.replace('100% increased Physical Damage\n', '');
+    if (step.maul !== 'fire') xml = xml.replace('Adds 10 to 20 Fire Damage\n', '');
+  }
+  if (step.robe) {
+    xml = xml.replace('{desecrated}+30 to maximum Life\n', '');
+    if (step.robe !== 'both') {
+      xml = xml.replace('Implicits: 2', 'Implicits: 1');
+      xml = step.robe === 'rune'
+        ? xml.replace('Rune: Soul Core of Citaqualotl\n', '').replace('{rune}+6% to all Elemental Resistances\n', '')
+        : xml.replace('Rune: Desert Rune\n', '').replace('{rune}+14% to Fire Resistance\n', '');
+    }
+  }
+  const removed = Array.isArray(step.unequip) ? step.unequip : [step.unequip];
   if (step.unequip) xml = xml.replace(/<Slot name="([^"]+)" itemId="\d+"\/>/g,
-    (tag, slot) => slot === step.unequip ? '' : tag);
+    (tag, slot) => removed.includes(slot) ? '' : tag);
   let group = 0;
   if (step.disableGroup) xml = xml.replace(/<Skill enabled="true"/g,
     text => ++group === step.disableGroup ? '<Skill enabled="false"' : text);
@@ -139,6 +159,22 @@ export function pasteBuild(entry: LocalizedCase, locale: SampleLocale, amulet = 
     const id = 'imp_item_' + (i + 1);
     if (!ids.includes(id)) throw new Error('Missing item ' + id);
     if (entry.step.extraCurse && i === 0) text += '\n' + input.extraCurse;
+    if (entry.step.corruptRing && i === 1) {
+      text += '\n--------\n' + { en: 'Corrupted', 'zh-CN': '已腐化', 'zh-TW': '已汙染' }[locale];
+    }
+    if (entry.step.maul && i === 0) {
+      const [header, mods] = text.split('\n--------\n');
+      const lines = mods!.split('\n');
+      text = entry.step.maul === 'plain' ? header! :
+        header + '\n--------\n' + lines[entry.step.maul === 'physical' ? 0 : 1];
+    }
+    if (entry.step.robe && i === 3) {
+      // The two augment names and two socket modifiers are paired in paste order.
+      const [header, names, mods] = text.split('\n--------\n');
+      const select = (block: string) => entry.step.robe === 'both' ? block
+        : block.split('\n')[entry.step.robe === 'rune' ? 0 : 1];
+      text = [header, select(names!), select(mods!)].join('\n--------\n');
+    }
     const item = paste(entry.game, text, id);
     // A TW paste can populate the legacy nameZh slot. Keep both official
     // labels on the granted skill source across an English XML round trip.
@@ -153,6 +189,9 @@ export function pasteBuild(entry: LocalizedCase, locale: SampleLocale, amulet = 
       item.socketCount = source.socketCount;
       item.filledSocketCount = source.filledSocketCount;
     }
+    // Desktop rune refresh reads tagged raw lines. Carry the parsed clipboard
+    // buckets through the codec before comparing sources with a restored build.
+    if (item.runes?.length) item.rawText = formatItemToPobText(item, entry.game);
     if (entry.sample.fixedMods) {
       for (const mod of entry.sample.fixedMods) {
         if (mod.item !== i + 1 || (entry.step.removeFree && mod.line === 'Determination has no Reservation')) continue;

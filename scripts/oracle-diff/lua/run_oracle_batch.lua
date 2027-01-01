@@ -133,6 +133,8 @@ local function scan(id, path)
     off = output.Minion
   end
   local result = { id = id, ok = true, supports = {}, minion = off ~= output }
+  local loadout = build.itemsTab.activeItemSet
+  result.weaponSet = loadout.weaponSet or (loadout.useSecondWeaponSet and 2 or 1)
   if off == output.Minion and tab.mainEnv.minion then
     local action = tab.mainEnv.minion.mainSkill
     result.action = action and action.activeEffect.grantedEffect.id
@@ -146,6 +148,8 @@ local function scan(id, path)
   if skill then
     local effect = skill.activeEffect.grantedEffect
     result.skillId = effect.id
+    result.statSet = skill.activeEffect.statSet and skill.activeEffect.statSet.index
+    result.showAverage = not not (skill.skillData and skill.skillData.showAverage)
     result.skillName = effect.name
     result.triggerChance = skill.activeEffect.srcInstance and skill.activeEffect.srcInstance.triggerChance
     result.part = skill.skillPartName
@@ -174,6 +178,12 @@ local function scan(id, path)
     result.TotalPoisonDPS = off.PoisonDPS
   end
   addFields(result, player, output)
+  -- Match run_oracle.lua's six-decimal snapshot rounding before JSON encoding.
+  if id:match("^poe[12]_loc_") then
+    for key, value in pairs(result) do
+      if type(value) == "number" then result[key] = tonumber(string.format("%.6f", value)) end
+    end
+  end
   return result
 end
 

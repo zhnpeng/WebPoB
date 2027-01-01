@@ -1078,5 +1078,182 @@
         "line": "Determination has no Reservation"
       }
     ]
+  },
+  {
+    "caseId": "poe1_loc_dominus_cluster_vivinsect",
+    "title": "Dominus and Storm Drinker with Vivinsect and Glimpse of Chaos",
+    "locales": {
+      "en": {
+        "customMods": "+100 to Dexterity",
+        "skills": [
+          "Arc"
+        ],
+        "clipboard": [
+          "Item Class: Jewels\nRarity: Unique\nMilitant Faith\nTimeless Jewel\n--------\nCarved to glorify 4096 new faithful converted by High Templar Dominus\n+2% to all Elemental Resistances per 10 Devotion\n4% increased Elemental Damage per 10 Devotion\nPassives in radius are Conquered by the Templars",
+          "Item Class: Rings\nRarity: Unique\nVivinsect\nUnset Ring\n--------\n+20 to all Attributes\nRegenerate 15 Life per second for each Uncorrupted Item Equipped\n-2 to Total Mana Cost of Skills for each Corrupted Item Equipped",
+          "Item Class: Helmets\nRarity: Unique\nGlimpse of Chaos\nVaal Mask\n--------\n35% increased maximum Life and reduced Fire Resistance\n35% increased maximum Mana and reduced Cold Resistance\n35% increased Global maximum Energy Shield and reduced Lightning Resistance\nChaos Resistance is Zero",
+          "Item Class: Jewels\nRarity: Rare\nStorm Cluster\nLarge Cluster Jewel\n--------\nAdds 8 Passive Skills (implicit)\n2 Added Passive Skills are Jewel Sockets (implicit)\nAdded Small Passive Skills grant: 12% increased Lightning Damage (implicit)\n--------\n1 Added Passive Skill is Storm Drinker\n1 Added Passive Skill is Prismatic Heart"
+        ]
+      },
+      "zh-CN": {
+        "customMods": "+100 敏捷",
+        "skills": [
+          "电弧"
+        ],
+        "clipboard": [
+          "物品种类：珠宝\n稀有度：传奇\n好战的信仰\n永恒珠宝\n--------\n赞颂 4096 名被大圣堂武僧多米纳斯转化的新信徒\n每 10 点奉献使所有元素抗性 +2%\n每 10 点奉献使元素伤害提高 4%\n范围内的天赋被圣堂教团抑制",
+          "物品种类：戒指\n稀有度：传奇\n活解\n潜能之戒\n--------\n+20 全属性\n每件未腐化装备每秒再生 15 生命\n每件已腐化装备使技能总魔力消耗 -2",
+          "物品种类：头盔\n稀有度：传奇\n混沌一瞥\n瓦尔之面\n--------\n生命上限提高 35%，火焰抗性降低 35%\n魔力上限提高 35%，冰霜抗性降低 35%\n全局能量护盾上限提高 35%，闪电抗性降低 35%\n混沌抗性为零",
+          "物品种类：珠宝\n稀有度：稀有\n风暴之团\n大型星团珠宝\n--------\n增加 8 个天赋技能（固有）\n其中 2 个增加的天赋为珠宝槽（固有）\n新增小型天赋技能提供：闪电伤害提高 12%（固有）\n--------\n其中 1 个增加的天赋为风暴痛饮\n其中 1 个增加的天赋为棱光之心"
+        ]
+      },
+      "zh-TW": {
+        "customMods": "+100 敏捷",
+        "skills": [
+          "電弧"
+        ],
+        "clipboard": [
+          "物品種類：珠寶\n稀有度：傳奇\n激進的信仰\n永恆珠寶\n--------\n贊頌 4096 名被大聖堂武僧多米納斯轉化的新信徒\n每 10 點奉獻使所有元素抗性 +2%\n每 10 點奉獻使元素傷害提高 4%\n範圍內的天賦被聖堂教團抑制",
+          "物品種類：戒指\n稀有度：傳奇\n寄生惡魔\n潛能之戒\n--------\n+20點全部能力值\n每件未汙染裝備每秒回復 15 生命\n每件已汙染裝備使技能總魔力消耗 -2",
+          "物品種類：頭盔\n稀有度：傳奇\n混沌一瞥\n瓦爾之面\n--------\n增加 35% 最大生命，減少 35% 火焰抗性\n增加 35% 最大魔力，減少 35% 冰冷抗性\n增加 35% 全域最大能量護盾，減少 35% 閃電抗性\n混沌抗性為零",
+          "物品種類：珠寶\n稀有度：稀有\n風暴之團\n巨型星團珠寶\n--------\n增加 8 個天賦技能（固有）\n其中 2 個增加的天賦為珠寶槽（固有）\n新增小型天賦技能提供：增加 12% 閃電傷害（固有）\n--------\n其中 1 個增加的天賦為 風暴狂飲\n其中 1 個增加的天賦為 多稜之心"
+        ]
+      }
+    },
+    "xml": "<PathOfBuilding>\n<Build level=\"90\" targetVersion=\"3_0\" className=\"Templar\" ascendClassName=\"None\" bandit=\"None\" mainSocketGroup=\"1\"/>\n<Tree activeSpec=\"1\"><Spec treeVersion=\"3_30\" classId=\"5\" ascendClassId=\"0\" nodes=\"61525,26196,10575,15064,494,6712,11730,13164,19732,37999,29199,31931,44908,35556,39916,20228,58402,17735,27564,14151,63965,63306,15631,36949,10031,40766,41251,55993,29061,60472,23027,26270,46897,35958,40508,64210,7444,36678,39841,63447,44184,4367,19501,5296,33310,49605,22618,21033,21984,65888,65890,65893,65895,65894,65898,64583,13170\"><Sockets><Socket nodeId=\"26196\" itemId=\"1\"/><Socket nodeId=\"21984\" itemId=\"4\"/></Sockets></Spec></Tree>\n<Skills activeSkillSet=\"1\"><SkillSet id=\"1\"><Skill enabled=\"true\" mainActiveSkill=\"1\" slot=\"Body Armour\"><Gem gemId=\"Metadata/Items/Gems/SkillGemArc\" skillId=\"Arc\" nameSpec=\"Arc\" level=\"20\" quality=\"0\" enabled=\"true\"/></Skill></SkillSet></Skills>\n<Items activeItemSet=\"1\"><Item id=\"1\">\nRarity: UNIQUE\nMilitant Faith\nTimeless Jewel\nLimited to: 1 Historic\nRadius: Large\nImplicits: 0\nCarved to glorify 4096 new faithful converted by High Templar Dominus\n+2% to all Elemental Resistances per 10 Devotion\n4% increased Elemental Damage per 10 Devotion\nPassives in radius are Conquered by the Templars\nHistoric\n</Item><Item id=\"2\">\nRarity: UNIQUE\nVivinsect\nUnset Ring\nImplicits: 0\n+20 to all Attributes\nRegenerate 15 Life per second for each Uncorrupted Item Equipped\n-2 to Total Mana Cost of Skills for each Corrupted Item Equipped\n</Item><Item id=\"3\">\nRarity: UNIQUE\nGlimpse of Chaos\nVaal Mask\nImplicits: 0\n35% increased maximum Life and reduced Fire Resistance\n35% increased maximum Mana and reduced Cold Resistance\n35% increased Global maximum Energy Shield and reduced Lightning Resistance\nChaos Resistance is Zero\n</Item><Item id=\"4\">\nRarity: RARE\nStorm Cluster\nLarge Cluster Jewel\nImplicits: 3\nAdds 8 Passive Skills\n2 Added Passive Skills are Jewel Sockets\nAdded Small Passive Skills grant: 12% increased Lightning Damage\n1 Added Passive Skill is Storm Drinker\n1 Added Passive Skill is Prismatic Heart\n</Item><ItemSet id=\"1\"><Slot name=\"Ring 1\" itemId=\"2\"/><Slot name=\"Helmet\" itemId=\"3\"/></ItemSet></Items>\n<Config activeConfigSet=\"1\"><ConfigSet id=\"1\"><Input name=\"customMods\" string=\"+100 to Dexterity\"/></ConfigSet></Config></PathOfBuilding>",
+    "steps": [
+      {
+        "oracleId": "poe1_loc_dominus_cluster_vivinsect",
+        "variant": "dominus",
+        "expected": {
+          "Life": 1842,
+          "Mana": 971,
+          "EnergyShield": 74,
+          "Ward": 0,
+          "CombinedDPS": 3690.936333,
+          "TotalDPS": 3690.936333,
+          "FullDPS": 0,
+          "AverageDamage": 2214.5618,
+          "Speed": 1.666667,
+          "DamageTaken": 0,
+          "ManaCost": 29,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 20.4,
+          "LifeRegen": 30,
+          "FireResist": -7,
+          "ColdResist": -7,
+          "LightningResist": -7,
+          "ChaosResist": 0
+        }
+      },
+      {
+        "oracleId": "poe1_loc_dominus_cluster_vivinsect_ring",
+        "variant": "dominusRing",
+        "unequip": "Helmet",
+        "expected": {
+          "Life": 1431,
+          "Mana": 733,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 3690.936333,
+          "TotalDPS": 3690.936333,
+          "FullDPS": 0,
+          "AverageDamage": 2214.5618,
+          "Speed": 1.666667,
+          "DamageTaken": 0,
+          "ManaCost": 29,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 15.4,
+          "LifeRegen": 15,
+          "FireResist": -12,
+          "ColdResist": -12,
+          "LightningResist": -12,
+          "ChaosResist": -60
+        }
+      },
+      {
+        "oracleId": "poe1_loc_dominus_cluster_vivinsect_mask",
+        "variant": "dominusMask",
+        "unequip": "Ring 1",
+        "expected": {
+          "Life": 1826,
+          "Mana": 957,
+          "EnergyShield": 74,
+          "Ward": 0,
+          "CombinedDPS": 3690.936333,
+          "TotalDPS": 3690.936333,
+          "FullDPS": 0,
+          "AverageDamage": 2214.5618,
+          "Speed": 1.666667,
+          "DamageTaken": 0,
+          "ManaCost": 29,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 20.1,
+          "LifeRegen": 0,
+          "FireResist": -7,
+          "ColdResist": -7,
+          "LightningResist": -7,
+          "ChaosResist": 0
+        }
+      },
+      {
+        "oracleId": "poe1_loc_dominus_cluster_vivinsect_neither",
+        "variant": "dominusNeither",
+        "unequip": [
+          "Helmet",
+          "Ring 1"
+        ],
+        "expected": {
+          "Life": 1419,
+          "Mana": 723,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 3690.936333,
+          "TotalDPS": 3690.936333,
+          "FullDPS": 0,
+          "AverageDamage": 2214.5618,
+          "Speed": 1.666667,
+          "DamageTaken": 0,
+          "ManaCost": 29,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 15.2,
+          "LifeRegen": 0,
+          "FireResist": -12,
+          "ColdResist": -12,
+          "LightningResist": -12,
+          "ChaosResist": -60
+        }
+      },
+      {
+        "oracleId": "poe1_loc_dominus_cluster_vivinsect_corrupted",
+        "variant": "dominusCorrupted",
+        "corruptRing": true,
+        "expected": {
+          "Life": 1842,
+          "Mana": 971,
+          "EnergyShield": 74,
+          "Ward": 0,
+          "CombinedDPS": 3690.936333,
+          "TotalDPS": 3690.936333,
+          "FullDPS": 0,
+          "AverageDamage": 2214.5618,
+          "Speed": 1.666667,
+          "DamageTaken": 0,
+          "ManaCost": 27,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 20.4,
+          "LifeRegen": 15,
+          "FireResist": -7,
+          "ColdResist": -7,
+          "LightningResist": -7,
+          "ChaosResist": 0
+        }
+      }
+    ]
   }
 ]

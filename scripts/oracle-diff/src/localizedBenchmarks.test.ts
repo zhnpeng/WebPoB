@@ -14,7 +14,7 @@ import { registerOracleData, rootDir } from '../../../packages/calc/src/oracleTe
 import { buildItemViaCanonicalPipeline } from '../../../packages/codec/src/canonicalItemBuilder.js';
 import { resolveLuaCacheDir } from '../../sync-data/src/exportGuard.js';
 import { runUpstreamOracle } from './generate.js';
-import { LOCALIZED_ORACLE_BENCHMARKS as benchmarks } from './localizedBenchmarks.js';
+import { endgameMetrics, LOCALIZED_ORACLE_BENCHMARKS as benchmarks } from './localizedBenchmarks.js';
 
 const root = path.join(rootDir, 'fixtures/oracle/localized');
 const index = JSON.parse(readFileSync(path.join(root, 'index.json'), 'utf8'));
@@ -33,7 +33,7 @@ it('indexes every version, case and English reference exactly once', () => {
     ...shard, cases: cases.map(c => ({ caseId: c.caseId, oracleIds: c.steps.map(s => s.oracleId) })),
   })));
   const cases = shards.flatMap(s => s.cases);
-  expect(cases).toHaveLength(22);
+  expect(cases).toHaveLength(25);
   expect(new Set(cases.map(c => c.caseId)).size).toBe(cases.length);
   expect(new Set(benchmarks.map(b => b.id)).size).toBe(benchmarks.length);
   expect(benchmarks.map(b => b.id)).toEqual(cases.flatMap(c => c.steps.map(s => s.oracleId)));
@@ -88,8 +88,10 @@ for (const { cases, game } of shards) {
           ...item, game, grantedSkills: undefined, // already encoded by the implicit lines
           enchantMods: mods.filter(m => m.bucket === 'enchant').map(m => m.line),
           implicitMods: mods.filter(m => m.bucket === 'implicit').map(m => m.line),
+          runeMods: mods.filter(m => m.bucket === 'rune').map(m => m.line),
+          desecratedMods: mods.filter(m => m.desecrated).map(m => m.line),
           fracturedMods: mods.filter(m => m.fractured).map(m => m.line),
-          explicitMods: mods.filter(m => m.bucket === 'explicit' && !m.fractured).map(m => m.line),
+          explicitMods: mods.filter(m => m.bucket === 'explicit' && !m.fractured && !m.desecrated).map(m => m.line),
         });
         expect(canonical.modLines ?? []).toEqual(mods);
         expect(canonical.grantedSkills ?? []).toEqual(item.grantedSkills ?? []);
@@ -114,6 +116,7 @@ function metrics(build: Build, expanded = false) {
   const speed = o.mainSkillName.en === 'Skyfall' ? o.hitDps / o.averageHit : o.speed;
   return {
     ...(setup && {
+      Spirit: d.spirit, SpiritReserved: d.spiritReserved, SpiritUnreserved: d.spiritUnreserved,
       Tribute: setup.db.sum('BASE', 'Tribute'), DamageTaken: setup.auraEnemyDb.sum('INC', 'DamageTaken'),
       ManaCost: o.manaCost, LifeCost: o.lifeCost ?? 0, SkillTriggerRate: o.triggerRate ?? 0,
       ManaRegen: d.manaRegen, ProjectileCount: o.projectileCount ?? 0,
@@ -162,7 +165,7 @@ it.each(benchmarks)('$id matches the frozen upstream metrics offline', async ben
   const expanded = 'ManaCost' in entry.step.expected;
   const values = metrics(pasteBuild(entry, 'en'), expanded);
   const keys = ['Life', 'Mana', 'EnergyShield', 'Ward', 'CombinedDPS', 'TotalDPS', 'FullDPS', 'AverageDamage', 'Speed'] as const;
-  const required: string[] = [...keys];
+  const required: string[] = [...keys, ...endgameMetrics(entry.sample.caseId)];
   const variant = entry.step.variant;
   if (variant?.startsWith('fang')) required.push('TotalPoisonDPS', 'BlockChance');
   if (variant?.startsWith('aul')) required.push('ManaUnreserved', 'LifeRegen', 'Armour');
