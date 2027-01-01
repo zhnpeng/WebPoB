@@ -15,6 +15,7 @@ import { allocateAndSocketJewelInBuild, poe2LimitedJewelKey, resolveReusableSock
 import { formatPoe2TimelessPassiveStats, poe2ConquerorLabel } from '../../utils/poe2/poe2ConqueredNotables';
 import { listDiscoverableJewelSockets } from '../../utils/jewelSocketDiscovery';
 import { getPoe2WorkshopSessionDraft, savePoe2WorkshopSessionDraft } from '../../utils/jewelWorkshopSession';
+import { extractPoe2TimelessDesecratedPassiveGrants } from '../../utils/poe2/poe2TimelessFinderHelpers';
 import { isPoe2BasicOnlyJewelSocket, isPoe2SinisterJewelSocketId } from '../../utils/poe2/poe2JewelSockets';
 import {
   adornedModes, buildPoe2WorkshopItem, buildTimeLostExplicitLines, canAddTimeLostMod, clampAdornedEffect, clampDesecratedPassiveGrant,
@@ -63,6 +64,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
     conqueror: string;
     seed?: number;
     desecratedOverrides?: string[];
+    desecratedPassiveGrants?: string[];
   }) => void;
   hidden?: boolean;
 }) {
@@ -466,6 +468,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
                   onClick={() => openTimelessFinder({
                     socketNodeId: socket, jewelKey, conqueror: leader, seed: seedValid ? seed : undefined,
                     desecratedOverrides: kind === 'Undying Hate' ? desecratedOverrides.filter(Boolean) : [],
+                    desecratedPassiveGrants: kind === 'Undying Hate' ? extractPoe2TimelessDesecratedPassiveGrants(effectiveItem) : [],
                   })}>
                   {text('查找理想种子', 'Find Ideal Seeds', '搜尋理想種子')}
                 </button>

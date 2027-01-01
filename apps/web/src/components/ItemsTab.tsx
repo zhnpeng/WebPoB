@@ -631,6 +631,7 @@ export function ItemsTab() {
     conqueror: string;
     seed?: number;
     desecratedOverrides?: string[];
+    desecratedPassiveGrants?: string[];
   } | null>(null);
   const closeJewelTool = useCallback(() => {
     setPoe2FinderInit(null);
@@ -1978,6 +1979,7 @@ export function ItemsTab() {
                   initialConqueror={poe2FinderInit?.conqueror}
                   initialExactSeed={poe2FinderInit?.seed}
                   initialDesecratedOverrides={poe2FinderInit?.desecratedOverrides}
+                  initialDesecratedPassiveGrants={poe2FinderInit?.desecratedPassiveGrants}
                   onDockOnTree={handoff => {
                     setPoe2FinderInit(null);
                     setJewelTool(null);
