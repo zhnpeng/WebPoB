@@ -1,4 +1,4 @@
-import { spiderWebStacks as resolveSpiderWebStacks } from './poe1/gemTagProducersPoe1.js';
+import { poe1CostMultiplier, precisionManaReservation, spiderWebStacks as resolveSpiderWebStacks } from './poe1/gemTagProducersPoe1.js';
 import { canSupportActiveSkill } from './supportCompatibility.js';
 import { activeGrants, grantSourceId, identifyGrantLine } from './grantedEffects.js';
 import { applyItemCurse } from './poe2/itemCurses.js';
@@ -22,7 +22,6 @@ import { injectCompiledGemMods, isReaperMinionPenalty } from './actorBusRuntime.
 import {
   collectModsFromDb,
   computeReservationAmounts,
-  enlightenReservationMultiplier,
   hasSocketedNoReservation,
   inspectSlotItemAuraModifiers,
   parseWatchersEyeCondition,
@@ -429,8 +428,12 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     // Legacy synthesized aura definitions can carry a default 35% charge.
     // For Vaal pairs only the effect with an actual upstream cost reserves.
     const ownsCost = !cand.grant?.baseEffectId || cand.grant.reservationRef === cand.grant.effectId;
-    const basePct = ownsCost ? def.manaReservationPct ?? 0 : 0;
-    const baseFlat = ownsCost ? (def.manaReservationFlat ?? 0) * mineCount : 0;
+    const inferredAura = build.game === 'poe1' && def.manaReservationPct === 35 &&
+      def.skillTypes?.length && !def.skillTypes.includes('HasReservation');
+    const basePct = ownsCost && !inferredAura ? def.manaReservationPct ?? 0 : 0;
+    const flat = build.game === 'poe1' && def.id === 'poe1_precision'
+      ? precisionManaReservation[effLevel - 1] ?? def.manaReservationFlat : def.manaReservationFlat;
+    const baseFlat = ownsCost ? (flat ?? 0) * mineCount : 0;
     const hasManaOrLifeRes = basePct > 0 || baseFlat > 0;
     const zeroedByBlessing = isAura && cand.groupHasBlessing;
 
@@ -465,7 +468,9 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
           (cand.groupHasArrogance ? cand.arroganceResMult : 1) *
           (supremeEgo && isAura ? 1.4 : 1);
         if (build.game === 'poe1') {
-          reservationMult = cand.zeroSocketedReservation ? 0 : truncateReservationMultiplier(reservationMult);
+          const free = !def.skillTypes?.includes('Blessing') && playerDb.flag(
+            [`NoReservation:${lowerAuraName}`, `NoReservation:${baseAuraNameLower}`]);
+          reservationMult = cand.zeroSocketedReservation || free ? 0 : truncateReservationMultiplier(reservationMult);
         }
 
         const totalEff =
@@ -1381,7 +1386,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
           }
           const level = Math.max(1, Math.min(40, gm.level + resolveGemBonuses(gd, playerDb, socketedRules).levelBonus));
           const costMult = gd.levelScaling?.[level]?.skillData?.supportCostMultiplier ?? gd.skillData?.supportCostMultiplier ??
-            (sName === 'enlighten' || sName === 'awakened enlighten' ? enlightenReservationMultiplier(level) : 1);
+            poe1CostMultiplier(gd.id, level);
           if (Number.isFinite(costMult) && costMult > 0 && costMult !== 1) {
             groupMult *= costMult;
           }
@@ -2277,7 +2282,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
             const support = other.enabled && lookupGem('poe1', other.gemId);
             if (!support || !canSupportActiveSkill(support, def)) return product;
             return product * Number(resolveGemLevelEntry(support, other.level)?.skillData?.supportCostMultiplier ??
-              support.skillData?.supportCostMultiplier ?? 1);
+              support.skillData?.supportCostMultiplier ?? poe1CostMultiplier(support.id, other.level));
           }, 1);
           const reservationIncPct = globalReservationInc(true);
           const basePct = 2 * stages;

@@ -7,6 +7,7 @@ import type {
   WeaponBaseStats,
 } from '@webpob/core';
 import type { ActiveCharmEvaluation, ActiveFlaskEvaluation } from './equipmentAndFlasks.js';
+import { collectCleanItemLines } from './reservationHelpers.js';
 import {
   getBaseWeaponSlotName,
   isShieldItemType,
@@ -231,7 +232,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   let yndasStandReplacesBodyDef = false;
   let nightgripWardChaosPct = 0;
   const pairedMainSlot = getWeaponSlotsForSet(
-    build.game === 'poe2' ? (getWeaponSetForSlot(offWeaponSlot) ?? build.activeWeaponSet) : 1,
+    getWeaponSetForSlot(offWeaponSlot) ?? build.activeWeaponSet,
   ).main;
   const pairedMainItem = build.items[build.equipped[pairedMainSlot] ?? ''];
   const mainWeaponHandedness = resolveItemWeaponHandedness(pairedMainItem, build.game, mainWeaponResolved);
@@ -288,7 +289,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     }
     const isNecromanticAegisShield =
       hasNecromanticAegis &&
-      slot === 'Weapon 2' &&
+      slot === offWeaponSlot &&
       (Boolean(item.armourStats) || isShieldItemType(getBaseItemStats(item.baseName, 0, build.game)?.itemType) || /shield|buckler|targe/i.test(item.baseName));
     if (isNecromanticAegisShield) {
       const aegisSrc = `Necromantic Aegis (Shield): ${item.name}`;
@@ -509,10 +510,14 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     const effEs = resolved.armourStats?.energyShield ?? 0;
     const isShield = isOffHandWeaponSlot(slot) &&
       ((resolved.armourStats?.blockChance ?? 0) > 0 || isShieldItemType(getBaseItemStats(item.baseName, 0, build.game)?.itemType) || /shield|buckler|targe/i.test(item.baseName));
+    // No Chance to Block is an ArmourData override on the shield, not a global prohibition.
+    const localBlock = build.game === 'poe1' && isShield && collectCleanItemLines(item).some(line => /^No Chance to Block$/i.test(line))
+      ? 0 : resolved.armourStats?.blockChance ?? 0;
     const penaltyFreeBase = build.game === 'poe1'
       ? ['Glorious Plate', "Assassin's Garb", 'Golden Mantle'].includes(item.baseName)
       : /buckler|^(?:Rune(?:forged|mastered) )?Garment$|Golden Mantle|Runefather's Grasping Mail/i.test(item.baseName);
-    if (!penaltyFreeBase && ((slot === 'Body Armour' && resolved.armourStats) || isShield)) {
+    if (!penaltyFreeBase && ((slot === 'Body Armour' && (resolved.armourStats ||
+        (build.game === 'poe1' && getBaseItemStats(item.baseName, 0, build.game)))) || isShield)) {
       const heavy = slot === 'Body Armour' && effArmour > 0 && effEvasion === 0 &&
         !/\bplate vest\b/i.test(item.baseName);
       const ignoresPenalty = allAllocatedNodeDefs.some(node =>
@@ -551,7 +556,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       }
       if (isShield) {
         usingShield = true;
-        shieldBaseBlock = resolved.armourStats.blockChance ?? 0;
+        shieldBaseBlock = localBlock;
       }
     }
     if (effArmour) {
@@ -566,8 +571,8 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     if (resolved.armourStats?.ward) {
       db.addMod({ name: 'Ward', type: 'BASE', value: resolved.armourStats.ward, flags: 0, keywordFlags: 0, source: src });
     }
-    if (resolved.armourStats?.blockChance) {
-      db.addMod({ name: 'BlockChance', type: 'BASE', value: resolved.armourStats.blockChance, flags: 0, keywordFlags: 0, source: src });
+    if (localBlock) {
+      db.addMod({ name: 'BlockChance', type: 'BASE', value: localBlock, flags: 0, keywordFlags: 0, source: src });
     }
     // Imported virtual/unknown weapons may have cached local damage text without
     // weaponStats. Bare local damage must not become global added spell damage.

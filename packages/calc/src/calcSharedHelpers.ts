@@ -40,6 +40,9 @@ export function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlo
   const ring3Enabled = build.game === 'poe2' ? hasPoe2ExtraRingSlotUnlock(build) : true;
   const slots = [...ruleset.equipmentSlots];
   if (build.game === 'poe1') {
+    for (const slot of ['Weapon 1 Swap', 'Weapon 2 Swap'] as const) {
+      if (!slots.includes(slot)) slots.push(slot);
+    }
     const treeVer = build.tree.treeVersion || '';
     if (/3_27/.test(treeVer)) {
       for (const slot of ['Graft 1', 'Graft 2'] as const) {
@@ -67,7 +70,7 @@ export function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlo
     if (build.game === 'poe2' && isProsperoCoinSlot(slot) && !coinsEnabled) continue;
     if (build.game === 'poe2' && slot === POE2_EXTRA_RING_SLOT && !ring3Enabled) continue;
     // Empty active weapon sets remain unarmed; other sets never supply fallback gear.
-    if (build.game === 'poe2' && !isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
+    if (!isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
 
     const itemId = build.equipped[slot];
     if (!itemId) continue;
@@ -313,7 +316,7 @@ export function hasCantUseHelmet(
 }
 
 export function getActiveWeapons(build: Build): { main?: Item; off?: Item } {
-  const slots = getWeaponSlotsForSet(build.game === 'poe2' ? build.activeWeaponSet : 1);
+  const slots = getWeaponSlotsForSet(build.activeWeaponSet);
   const mId = build.equipped[slots.main];
   const oId = build.equipped[slots.off];
   // Older imports can represent a PoE 2 Sceptre as a Mace. Keep its equipment

@@ -5,6 +5,7 @@ import { appendDecayBreakdowns } from './offenceBreakdown.js';
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 /** FullDPS group evaluation and strongest non-stacking ailment aggregation. */
 import {
+  isSlotActiveForWeaponSet,
   type Build,
   type CalcDefenceOutput,
   type CalcOffenceOutput,
@@ -16,11 +17,11 @@ import { isVirtualTreeGroup } from './grantedSkills.js';
 import { isAllySummonGem, isSkillGroupValidForActiveWeaponSet, isTreeSkillGroup, manualTreeGem } from './skillGroupEligibility.js';
 import { computeAllActiveGemQualityBonuses } from './activeSkillResolver.js';
 import { round2 } from './actorRuntimeTypes.js';
-import { getActiveEquippedItems, mergeModDbInto } from './calcSharedHelpers.js';
+import { mergeModDbInto } from './calcSharedHelpers.js';
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { isMartialArtistSkill, martialArtistOption, type HollowBellInput } from './poe2/martialArtistRuntime.js';
 import { ModDB } from './modDb.js';
-import { collectSquireSupportsForMainHand } from './multiPartAndMetaRuntime.js';
+import { activeSquireBridge } from './itemPseudoLinks.js';
 import type { GroupOffenceCalculator } from './offenceRuntimeTypes.js';
 import { reconcilePoe1StrongestScorch } from './poe1/poe1MinionRuntime.js';
 import { splitModDBIntoActorBuses } from './skillActorRuntime.js';
@@ -242,12 +243,7 @@ export function aggregateFullDps(
   const baseBuses = buildOffenceBaseBuses(build, globalDb, auraMinionDb, auraEnemyDb);
   baseBuses.activation = activation;
 
-  const squireEquippedList = getActiveEquippedItems(build);
-  const squireBridge = collectSquireSupportsForMainHand(
-    build.skills,
-    squireEquippedList,
-    (id) => getGemById(build.game, id),
-  );
+  const squireBridge = activeSquireBridge(build);
 
   const decaySummary = build.game === 'poe2'
     ? computePoe2DecaySummary(build, baseBuses, defence, squireBridge.bridgedSupports, uniqueGearResult) : undefined;
@@ -279,9 +275,11 @@ export function aggregateFullDps(
       preUniqueRes, postUniqueRes, expandPoe2LocalRunes, undefined, false, false, decaySummary,
     ).offence);
   }
+  const preview = build.game === 'poe1' && selected && mainGroup === selected &&
+    !isSlotActiveForWeaponSet(selected.slot, build.activeWeaponSet, build.game);
   let mainResult = computeGroupOffence(
     build,
-    baseBuses,
+    preview ? { ...baseBuses, activation: undefined } : baseBuses,
     defence,
     mainGroup,
     uniqueGearResult,
@@ -365,7 +363,8 @@ export function aggregateFullDps(
   // skill DoT stacks by count only when `dotCanStack`; ignite/bleed/burningGround/causticGround
   // take the strongest source; total combined DoT is capped at PoE's 32-bit/min cap;
   // highest culling & enemy reservation multipliers apply to the aggregated Full DPS.
-  const fullDpsGroups = build.skills.filter(group => group.includeInFullDps && valid(group));
+  const fullDpsGroups = build.skills.filter(group => group.includeInFullDps &&
+    (valid(group) || (build.game === 'poe1' && group === selected)));
   // Direct computeOffence callers can omit the graph. Keep their selection
   // deterministic too, without changing ordinary socket display order.
   if (!activation && fullDpsGroups.some(group => group.sourceItemId)) {
@@ -439,7 +438,7 @@ export function aggregateFullDps(
       for (const activeIndex of indices) {
         const res = evaluated.get(activeIndex);
         if (!res || res.activeCount <= 0) continue;
-        const node = groupActivation(activation, originalGroup.id, activeIndex);
+        const node = preview && originalGroup === selected ? undefined : groupActivation(activation, originalGroup.id, activeIndex);
         const entry = entries[activeIndex - 1];
         const owner = node?.grantOwnerKey ?? node?.contributionKey ??
           (entry && grantOwnerKey(candidateIdentity(build, originalGroup, entry)));

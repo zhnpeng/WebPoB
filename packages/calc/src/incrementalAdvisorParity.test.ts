@@ -624,6 +624,57 @@ describe('Advisor isolation and invalidation', () => {
       (id === 111 ? 102 : id) !== 101 + activeWeaponSet));
   });
 
+  it('reports the path actually simulated for mastery unlocks and a shared jewel across weapon sets', () => {
+    const build = buildFor('poe2');
+    const tree = structuredClone(getTreeForGame('poe2', 'advisor-parity'));
+    tree.version = 'advisor-unlocked-paths';
+    const edges: Record<number, number[]> = {
+      100: [101, 102, 110], 101: [100, 103], 103: [101, 104], 104: [103],
+      102: [100, 112], 110: [100, 111], 111: [110, 112], 112: [102, 111],
+    };
+    for (const [id, adjacent] of Object.entries(edges)) tree.nodes[Number(id)]!.adjacent = adjacent;
+    tree.nodes[101]!.variantEffects = [{ id: 900, name: { en: 'Choice', zh: '选择' }, stats: [] }];
+    tree.nodes[103]!.variantRequirement = { nodeId: 101, effectId: 900 };
+    tree.nodes[112]!.kind = 'jewel';
+    registerTreeData(tree);
+    build.activeWeaponSet = 1;
+    build.tree = { ...build.tree, treeVersion: tree.version, allocatedNodeIds: [100, 101],
+      weaponSet1NodeIds: [102], weaponSet2NodeIds: [110], masteryEffects: { 101: '900' } };
+    const before = structuredClone(build);
+    const heat = computeHeatmapBatch(build, [112, 104, 112, 101]);
+    expect(heat.pathCosts.get(104)).toBe(2);
+    // The one-step path from 102 cannot allocate a global jewel on a weapon set.
+    expect(heat.pathCosts.get(112)).toBe(2);
+    expect(heat.pathCosts.has(101)).toBe(false);
+    for (const [id, delta] of heat.deltas) deepStrictEqual(delta, engine.computeNodePower(build, id));
+    deepStrictEqual(build, before);
+    build.tree.masteryEffects = {};
+    expect(computeHeatmapBatch(build, [104]).pathCosts.has(104)).toBe(false);
+  });
+
+  it.each(['poe1', 'poe2'] as const)('invalidates in-place catalog changes only for %s', game => {
+    const build = buildFor(game);
+    const catalog = getGemsForGame(game);
+    const gem = catalog.find(entry => entry.id === build.skills[0]!.gems[0]!.gemId)!;
+    const original = gem.castTime;
+    const cache = new engine.AdvisorResultCache<number>();
+    const compute = vi.fn(() => [gem.castTime ?? 0]);
+    const rank = () => cache.rank(build, {}, 1, compute);
+    try {
+      rank();
+      gem.castTime = 11;
+      engine.invalidateAdvisorAssets(game === 'poe1' ? 'poe2' : 'poe1');
+      rank();
+      expect(compute).toHaveBeenCalledOnce();
+      engine.invalidateAdvisorAssets(game);
+      expect(rank()).toEqual([11]);
+      expect(compute).toHaveBeenCalledTimes(2);
+    } finally {
+      gem.castTime = original;
+      engine.invalidateAdvisorAssets(game);
+    }
+  });
+
   it('preserves root and edge tie order across resumed BFS, unlocks and weapon-set restrictions', () => {
     const tree = structuredClone(getTreeForGame('poe2', 'advisor-parity'));
     const edges: Record<number, number[]> = {

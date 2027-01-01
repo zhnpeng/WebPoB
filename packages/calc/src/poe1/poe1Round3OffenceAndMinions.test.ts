@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { KeywordFlag, ModFlag, type Build, type GemInstance, type Item, type Mod, type SkillGroup } from '@webpob/core';
-import { createEmptyBuild, getGemById, registerGemsData, resolveDefaultEnemyDefences,
+import { registerOracleWorkerData } from '../oracleTestFixtures.js';
+import { resolveSkillGroupPseudoLinks } from '../itemPseudoLinks.js';
+import { hydrateCompactTree, registerBaseItems, registerTreeData, createEmptyBuild, getGemById, registerGemsData, resolveDefaultEnemyDefences,
   type CompactTreePayload } from '@webpob/data';
 import { resolveGroupActiveCandidates } from '../activeSkillResolver.js';
 import { computeOffence } from '../calcOffence.js';
@@ -475,6 +477,237 @@ describe('PoE 1 selected skills and minion offence', () => {
         flags: 0, keywordFlags: 0, source: 'Fixture' });
       const noScaling = computeOffence(build, db, overlap.defence);
       expect(noScaling.damageByType.Physical).toMatchObject({ min, max });
+    }
+  });
+});
+
+describe('PoE 1 weapon sets, reservation and skill cadence', () => {
+  beforeAll(() => {
+    const data = (name: string) => JSON.parse(readFileSync(new URL(`../../../../apps/web/public/data/poe1-${name}.json`, import.meta.url), 'utf8'));
+    registerTreeData(hydrateCompactTree(tree));
+    registerGemsData('poe1', data('gems'));
+    registerBaseItems(data('bases'));
+    registerOracleWorkerData('poe1');
+  });
+
+  function witch(...groups: SkillGroup[]) {
+    const build = createEmptyBuild('poe1');
+    build.classId = 'Witch';
+    build.level = 90;
+    build.tree.treeVersion = '3_30';
+    build.tree.allocatedNodeIds = [54447];
+    Object.assign(build.config, { enemyIsBoss: 'Pinnacle', enemyLevel: 84, ...resolveDefaultEnemyDefences('poe1', 'Pinnacle', 84),
+      usePowerCharges: false, enemyShocked: false, shockValue: 0 });
+    build.skills = groups;
+    build.mainSkillGroupId = groups[0]!.id;
+    return build;
+  }
+
+  function spiders() {
+    const support = (id: string) => gem(id, { level: 21, quality: 20 });
+    const build = witch(
+      group('shield', ['poe1_supportwitheringtouch', 'poe1_supportunboundailments', 'poe1_supportdamageonfulllife'].map(support),
+        { slot: 'Weapon 2' }),
+      group('spiders', [gem('poe1_raisespiders', { level: 1, fromItem: true, count: 20, skillMinion: 'SpiderMinion', skillMinionSkill: 1 })],
+        { slot: 'Weapon 1', source: 'Item:1:Arakaali\'s Fang, Fiend Dagger', sourceItemId: 'dagger', includeInFullDps: true }),
+      group('dagger', [gem('poe1_supportgreatermultistrike', { level: 4, quality: 11 }),
+        support('poe1_sup_minion_damage'), support('poe1_supportpredator')], { slot: 'Weapon 1' }),
+    );
+    build.mainSkillGroupId = 'spiders';
+    build.items.dagger = item('dagger', 'Weapon 1', { name: "Arakaali's Fang", baseName: 'Fiend Dagger',
+      rarity: 'UNIQUE', sockets: 'R-B-B', implicits: ['Trigger Level 1 Raise Spiders on Kill'] });
+    build.items.shield = item('shield', 'Weapon 2', { name: 'The Squire', baseName: 'Elegant Round Shield',
+      rarity: 'UNIQUE', sockets: 'G-B-R', armourStats: { blockChance: 25 },
+      explicits: ['+6% to Quality of Socketed Support Gems', 'Socketed Support Gems can also Support Skills from your Main Hand',
+        '+4% Chance to Block'] });
+    build.equipped = { 'Weapon 1': 'dagger', 'Weapon 2': 'shield' };
+    Object.assign(build.config, { enemyArmour: 0, witheredStacks: 15, rawInputs: { deathmarkDeathmarkActive: true, minionsConditionFullLife: true } });
+    return build;
+  }
+
+  // LuaJIT 55021d35, twenty spiders. Full DPS sums unrounded contributions.
+  it.each([
+    ['linked', 7258.64, 29235.14, 729875.67, 29],
+    ['moved', 7258.64, 29235.14, 729875.67, 29],
+    ['off', 3242.37, 3285.24, 130552.22, 29],
+    ['disabled', 3242.37, 3285.24, 130552.22, 29],
+    ['bare', 3242.37, 3285.24, 130552.22, 0],
+    ['noMain', 1800.73, 6124.62, 158507.07, 29],
+    ['swap', 774.47, 650.55, 28500.35, 0],
+  ] as const)('keeps only active links and block in the %s layout', (layout, hit, poison, full, block) => {
+    const build = spiders();
+    if (layout === 'off') build.skills[0]!.slot = 'Weapon 2 Swap';
+    if (layout === 'disabled') build.skills[0]!.enabled = false;
+    if (layout === 'noMain') build.skills[2]!.slot = 'Weapon 1 Swap';
+    if (layout === 'bare') delete build.equipped['Weapon 2'];
+    if (layout === 'swap' || layout === 'moved') build.activeWeaponSet = 2;
+    if (layout === 'moved') {
+      build.equipped = { 'Weapon 1 Swap': 'dagger', 'Weapon 2 Swap': 'shield' };
+      for (const g of build.skills) g.slot = g.slot === 'Weapon 1' ? 'Weapon 1 Swap' : 'Weapon 2 Swap';
+    }
+    const { offence, defence } = calculateBuild(build);
+    expect(offence.hitDps).toBeCloseTo(hit, 1);
+    expect(offence.poisonDps).toBeCloseTo(poison, 1);
+    expect(offence.fullDps).toBeCloseTo(full, 0);
+    expect(defence.blockChance).toBe(block);
+    const links = resolveSkillGroupPseudoLinks(build, build.skills[1]!).squireBridgedSupports;
+    expect(links.filter(link => link.applied).map(link => link.quality))
+      .toEqual(['linked', 'moved', 'noMain'].includes(layout) ? [36, 36, 36] : []);
+    expect(build.skills[0]!.gems[0]!.quality).toBe(20);
+  });
+
+  it('requires a Withered source or an explicit enemy condition for configured stacks', () => {
+    const build = spiders();
+    build.activeWeaponSet = 2;
+    const poison = () => calculateBuild(build).offence.poisonDps;
+    expect(poison()).toBeCloseTo(650.55, 1);
+    build.skills.push(group('wither', [gem('poe1_wither')]));
+    expect(poison()).toBeCloseTo(1236.05, 1);
+    build.skills[3]!.enabled = false;
+    expect(poison()).toBeCloseTo(650.55, 1);
+    build.config.rawInputs = { ...build.config.rawInputs, conditionEnemyWithered: true };
+    expect(poison()).toBeCloseTo(1236.05, 1);
+  });
+
+  it.each([
+    [25309, 1236.05], [40813, 1528.80], [65153, 1236.05],
+  ] as const)('keeps passive Withered sources on node %i with the swap set empty', (node, poison) => {
+    const build = spiders();
+    build.activeWeaponSet = 2;
+    build.tree.allocatedNodeIds.push(node);
+    expect(calculateBuild(build).offence.poisonDps).toBeCloseTo(poison, 1);
+  });
+
+  it.each([
+    ['poe1_bladevortex', 1, 1 / 0.6], ['poe1_bladevortex', 2, 2.5 / 0.6], ['poe1_bladevortex', 3, 4 / 0.6],
+    ['poe1_cremation', 1, 1], ['poe1_cremationalty', 1, 1], ['poe1_voidsphere', 1, 2.5],
+    ['poe1_flamethrowertrap', 1, 10], ['poe1_flamethrowertrap', 2, 1 / 0.3],
+    ['poe1_lightningspiretrap', 1, 1 / 0.36], ['poe1_tornado', 1, 4],
+  ] as const)('computes the hit frequency of %s part %i independently of cast speed', (id, skillPart, rate) => {
+    const build = witch(group('spell', [gem(id, { skillPart })]));
+    const { hitDps, averageHit } = calculateBuild(build).offence;
+    expect(hitDps / averageHit).toBeCloseTo(rate, 2);
+  });
+
+  it.each([
+    ['poe1_summonholyrelic', 1], ['poe1_summonholyrelicaltx', 1],
+    ['poe1_summonlightninggolem', 0.125], ['poe1_summonlightninggolemaltx', 0.125],
+  ] as const)('applies the default minion ability cadence for %s', (id, rate) => {
+    const build = witch(group('minion', [gem(id)]));
+    expect(calculateBuild(build).offence.speed).toBe(rate);
+  });
+
+  it.each([[790, 338.79], [799, 338.79], [800, 344.74], [845, 344.74], [895, 344.74]] as const)(
+    'uses complete 100-mana brackets for Bladefall of Trarthus at %i mana', (mana, dps) => {
+      const build = witch(group('bladefall', [gem('poe1_bladefallaltz')]));
+      build.config.customMods = `+400 to all Attributes\n+${mana - 790} to maximum Mana`;
+      const result = calculateBuild(build);
+      expect(result.defence.mana).toBe(mana);
+      expect(result.offence.totalDps).toBeCloseTo(dps, 1);
+    },
+  );
+
+  it('exempts only the named aura for both socketed and granted skills', () => {
+    const build = witch(group('fireball', [gem('poe1_fireball')]), group('armour', [gem('poe1_determination')]),
+      group('wrath', [gem('poe1_wrath')]));
+    build.equipped.Amulet = 'amulet';
+    const amulet = item('amulet', 'Amulet', { explicits: ['+13 to all Attributes', 'Determination has no Reservation'] });
+    build.items.amulet = amulet;
+    expect(calculateBuild(build).defence.manaUnreserved).toBe(298);
+    amulet.explicits.pop();
+    expect(calculateBuild(build).defence.manaUnreserved).toBe(0);
+    build.skills.length = 1;
+    amulet.explicits = ['+30 to all Attributes', 'Grants Level 15 Envy', 'Envy has no Reservation'];
+    const { manaUnreserved, mana } = calculateBuild(build).defence;
+    expect(manaUnreserved).toBe(mana);
+    amulet.explicits.pop();
+    expect(calculateBuild(build).defence.manaUnreserved).toBeLessThan(mana);
+  });
+
+  it.each([
+    ['poe1_supportawakenedenlighten', 4, 10], ['poe1_supportenlighten', 3, 11],
+    ['poe1_supportelementalpenetration', 20, 15], ['poe1_supporthextouch', 20, 15],
+    ['poe1_supportencumbrance', 1, 24],
+  ] as const)('uses the effective level of %s for Heavy Strike cost', (id, level, cost) => {
+    const build = witch(group('strike', [gem('poe1_heavystrike'), gem(id, { level })]));
+    build.items.sword = sword('sword');
+    build.equipped['Weapon 1'] = 'sword';
+    expect(calculateBuild(build).offence.manaCost).toBe(cost);
+  });
+
+  it('uses the granted Precision level before its local reservation efficiency', () => {
+    const build = witch(group('spell', [gem('poe1_fireball')]));
+    build.equipped.Amulet = 'amulet';
+    build.items.amulet = item('amulet', 'Amulet', {
+      explicits: ['Grants Level 30 Precision', 'Precision has 100% increased Mana Reservation Efficiency'],
+    });
+    expect(calculateBuild(build).defence.manaUnreserved).toBe(462);
+  });
+
+  it('excludes the granting armour from the check for other equipped Life modifiers', () => {
+    const build = witch(group('spell', [gem('poe1_fireball')]));
+    build.equipped['Body Armour'] = 'body';
+    build.items.body = item('body', 'Body Armour', {
+      explicits: ['Recover 2% of Life on Kill', '+850 to maximum Life if there are no Life Modifiers on other Equipped Items'],
+    });
+    const before = calculateBuild(build).defence.life;
+    build.items.ring = item('ring', 'Ring 1', { explicits: ['+10 to maximum Life'] });
+    build.equipped['Ring 1'] = 'ring';
+    expect(calculateBuild(build).defence.life).toBe(before - 850 + 10);
+  });
+
+  it('distinguishes zero Intelligence from disabling only its mana bonus', () => {
+    const build = witch(group('spell', [gem('poe1_fireball')]));
+    build.config.customMods = 'You have no Intelligence';
+    expect(calculateBuild(build).defence).toMatchObject({ int: 0, mana: 574 });
+    build.config.customMods = 'Intelligence provides no inherent bonus to Maximum Mana';
+    expect(calculateBuild(build).defence).toMatchObject({ int: 32, mana: 574 });
+  });
+
+  it.each([
+    ['+10% Chance to Block Attack Damage while not Cursed', 'conditionCursed', 35, 25],
+    ['You are at Maximum Chance to Block Attack Damage if you have not Blocked Recently', 'conditionBlockedRecently', 75, 25],
+    ['No Chance to Block', 'conditionCursed', 0, 0],
+  ] as const)('evaluates conditional and local block for %s', (line, condition, before, after) => {
+    const build = witch(group('spell', [gem('poe1_fireball')]));
+    build.equipped['Weapon 2'] = 'shield';
+    build.items.shield = item('shield', 'Weapon 2', { baseName: 'Elegant Round Shield',
+      armourStats: { blockChance: 25 }, explicits: [line] });
+    expect(calculateBuild(build).defence.blockChance).toBe(before);
+    build.config.rawInputs = { [condition]: true };
+    expect(calculateBuild(build).defence.blockChance).toBe(after);
+  });
+
+  it.each([
+    ['Duelist', 'Champion', [50986, 24984, 41433], 13374, 88.6625],
+    ['Templar', 'Guardian', [61525, 409, 40010, 4494, 16745], 19641, 723.3083],
+    ['Shadow', 'Assassin', [44683, 58229, 12850, 4242, 55686], 48239, 153.2203],
+    ['Witch', '', [54447, 9920, 48836], 52553, 22.96],
+  ] as const)('preserves the %s %s passive contribution to Fireball hit DPS', (classId, ascendancyId, path, node, delta) => {
+    const build = witch(group('spell', [gem('poe1_fireball')]));
+    build.classId = classId;
+    build.ascendancyId = ascendancyId;
+    build.tree.allocatedNodeIds = [...path];
+    build.config.customMods = '+400 to all Attributes';
+    const before = calculateBuild(build).offence.hitDps;
+    build.tree.allocatedNodeIds.push(node);
+    const after = calculateBuild(build).offence.hitDps;
+    expect(Math.abs((after - before) / delta - 1)).toBeLessThan(0.005);
+  });
+
+  it('counts the totem limit for Ritual of Awakening and respects an explicit count', () => {
+    const build = witch(group('totem', [gem('poe1_fireball'), gem('poe1_sup_spell_totem')]));
+    build.classId = 'Templar';
+    build.ascendancyId = 'Hierophant';
+    build.tree.allocatedNodeIds = [61525, 30940, 26714, 1105, 14870];
+    build.config.customMods = '+400 to all Attributes';
+    const base = calculateBuild(build).defence;
+    build.tree.allocatedNodeIds.push(34434);
+    for (const count of [undefined, 0, 1] as const) {
+      build.config.rawInputs = count === undefined ? {} : { TotemsSummoned: count };
+      const result = calculateBuild(build).defence;
+      expect(result.lifeRegen - base.lifeRegen).toBeCloseTo(13.3 * (count ?? 2), 1);
+      expect(result.manaRegen - base.manaRegen).toBeCloseTo(5.5 * (count ?? 2), 1);
     }
   });
 });

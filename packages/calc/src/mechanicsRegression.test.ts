@@ -7425,11 +7425,15 @@ Implicits: 2
       expect(picked.changed).toBe(true);
       expect(picked.totalDps).toBe(set1Out.offence.totalDps);
 
-      // Control without weaponSets retains the active Set 2 tie-breaker when both sets are available.
+      // Give both hands equivalent gear so this remains a tie after isolating the sets.
       const unmasked: Build = {
         ...build,
+        items: { ...build.items, mainWand: { ...swapWand, id: 'mainWand', slotType: 'Weapon 1' } },
+        equipped: { ...build.equipped, 'Weapon 1': 'mainWand', 'Weapon 2': undefined },
         skills: [{ ...build.skills[0]!, weaponSets: undefined }],
       };
+      expect(calculateBuild(unmasked).offence.totalDps)
+        .toBe(calculateBuild({ ...unmasked, activeWeaponSet: 1 }).offence.totalDps);
       const unmaskedPick = pickBestDpsSkillAndWeaponSet(unmasked);
       expect(unmaskedPick.activeWeaponSet).toBe(2);
       expect(unmaskedPick.changed).toBe(false);
@@ -9754,6 +9758,7 @@ Implicits: 2
       it('shows spider speed, base crit and separate hit and poison contributors', () => {
         const { build } = spiderBuild();
         build.config.witheredStacks = 10;
+        build.config.rawInputs = { ...build.config.rawInputs, conditionEnemyWithered: true };
         build.config.customMods = 'Minions deal 40% increased Damage';
         build.skills.push({ id: 'supports', label: 'Supports', enabled: true, slot: 'Weapon 2',
           gems: ['sup_minion_damage', 'supportgreatermultistrike'].map(id => ({
@@ -14508,5 +14513,33 @@ Implicits: 0
     ]) {
       expect(calculateBuild(candidate).offence.totalDps).toBe(0);
     }
+  });
+});
+
+describe('PoE 2 totem placement speed', () => {
+  beforeAll(() => {
+    const data = (name: string) => JSON.parse(fs.readFileSync(new URL(`../../../apps/web/public/data/poe2-${name}.json`, import.meta.url), 'utf8'));
+    registerTreeData(hydrateCompactTree(data('tree-1_0')));
+    registerGemsData('poe2', data('gems'));
+  });
+
+  it.each([
+    ['', 2, 1.67],
+    ['40% increased Cast Speed', 2.8, 2.33],
+    ['40% increased Skill Speed', 2.8, 2.33],
+    ['Spells Cast by Totems have 40% increased Cast Speed', 2, 1.67],
+  ] as const)('separates placement from the spell cast by the totem for "%s"', (line, spell, shockwave) => {
+    const build = createEmptyBuild('poe2');
+    build.tree.treeVersion = '1_0';
+    build.mainSkillGroupId = 'placement';
+    build.config.customMods = line;
+    function speed(gemId: string) {
+      build.skills = [{ id: 'placement', label: 'Placement', enabled: true, gems: [
+        { instanceId: 'totem', gemId, level: 20, quality: 0, enabled: true },
+      ] }];
+      return calculateBuild(build).offence.speed;
+    }
+    expect(speed('poe2_metaspelltotem')).toBe(spell);
+    expect(speed('poe2_shockwavetotem')).toBe(shockwave);
   });
 });

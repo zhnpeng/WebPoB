@@ -1,5 +1,4 @@
 /// <reference lib="webworker" />
-import { getWeaponSetNodeIds } from '@webpob/core';
 import type {
   Build,
   CalcOutput,
@@ -12,7 +11,6 @@ import {
   configureDataCdnBase,
   fetchVersionedDataJson,
   findShortestPathToNode,
-  createShortestPathFinder,
   getTreeForGame,
   hasRegisteredClasses,
   POE1_GEMS,
@@ -258,8 +256,7 @@ async function ensureWorkerCoreMetadata(game: GameId, locale?: Locale): Promise<
           game === 'poe2' ? loadOfficialPoe2Runes('/data') : Promise.resolve(null),
           game === 'poe2' ? loadOfficialPoe2Spectres('/data').catch(() => 0) : Promise.resolve(0),
           loadOfficialGameConstants(game, '/data').catch(() => null),
-        ]);
-        invalidateAdvisorAssets(game);
+        ]).finally(() => invalidateAdvisorAssets(game));
         const evidence: WorkerCoreEvidence = { manifest,
           templates: templates > 0, classes: classes.length > 0 && hasRegisteredClasses(game), bases: bases > 0,
           matcher: Boolean(matcher?.rules?.length), passives: Boolean(passives?.defs?.length && passives.nodes && Object.keys(passives.nodes).length),
@@ -286,7 +283,8 @@ async function ensureWorkerCoreMetadata(game: GameId, locale?: Locale): Promise<
     if (!overlayTask) {
       overlayTask = loadDataManifest('/data')
         .then((manifest) =>
-          loadLocaleOverlay(game, 'zh-TW', '/data', manifest?.games?.[game]?.i18n?.['zh-TW']),
+          loadLocaleOverlay(game, 'zh-TW', '/data', manifest?.games?.[game]?.i18n?.['zh-TW'])
+            .finally(() => invalidateAdvisorAssets(game)),
         )
         .catch((err) => {
           overlayPromises.delete(overlayKey);
@@ -304,6 +302,7 @@ function ensureWorkerUniques(game: GameId): Promise<void> {
   let task = gameUniquesPromises.get(game);
   if (!task) {
     task = loadOfficialUniques(game)
+      .finally(() => invalidateAdvisorAssets(game))
       .then(count => {
         if (!count) gameUniquesPromises.delete(game);
       })
@@ -325,6 +324,7 @@ async function ensureWorkerData(game: GameId, treeVersion?: string, locale?: Loc
   let gemsTask = gameGemsPromises.get(game);
   if (!gemsTask) {
     gemsTask = loadOfficialGems(game)
+      .finally(() => invalidateAdvisorAssets(game))
       .then(gems => {
         const ready = gems.length > 0 && gems !== (game === 'poe1' ? POE1_GEMS : POE2_GEMS);
         if (!ready) gameGemsPromises.delete(game);
@@ -340,7 +340,7 @@ async function ensureWorkerData(game: GameId, treeVersion?: string, locale?: Loc
   const treeKey = `${game}:${treeVersion ?? ''}`;
   let treeTask = treePromises.get(treeKey);
   if (!treeTask) {
-    treeTask = loadOfficialTree(game, '/data', treeVersion).catch((err) => {
+    treeTask = loadOfficialTree(game, '/data', treeVersion).finally(() => invalidateAdvisorAssets(game)).catch((err) => {
       treePromises.delete(treeKey);
       throw err;
     });
@@ -354,6 +354,7 @@ async function ensureWorkerData(game: GameId, treeVersion?: string, locale?: Loc
   const tree = getTreeForGame(game, treeVersion);
   if (game === 'poe2' && (lastPoe2Tree !== tree || lastPoe2Passives !== current)) {
     impactCache.clear();
+    invalidateAdvisorAssets(game);
     lastPoe2Tree = tree;
     lastPoe2Passives = current;
   }
@@ -385,6 +386,7 @@ function applicableTimelessJewels(build: Build, tree: WorkerDataEvidence['tree']
 async function timelessAsset(key: string, loader: () => Promise<unknown>): Promise<void> {
   // R2 buffers can leave the data package's LRU after their fetch promise settles.
   if (key.startsWith('r2:') && resolvedTimelessTasks.has(key) && !getTimelessLutBuffer(key)) {
+    invalidateAdvisorAssets('poe1');
     timelessTasks.delete(key);
     resolvedTimelessTasks.delete(key);
   }
@@ -607,23 +609,14 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
 
     if (msg.type === 'HEATMAP') {
       const t0 = performance.now();
-      const { baseline, deltas } = computeHeatmapBatch(msg.build, msg.candidateNodeIds);
+      const { baseline, deltas, pathCosts } = computeHeatmapBatch(msg.build, msg.candidateNodeIds);
       const baseEhp = Math.max(1, baseline.defence.effectiveHitPool);
-      const tree = loadedBuild!.tree;
-      const allAllocated = new Set<number>([
-        ...msg.build.tree.allocatedNodeIds,
-        ...(msg.build.game === 'poe2'
-          ? getWeaponSetNodeIds(msg.build.tree, msg.build.activeWeaponSet)
-          : []),
-      ]);
       const items: NodePowerHeatItem[] = [];
-
-      // UI cost uses the original display roots, independent of the scoring unlock sets.
-      const pathTo = createShortestPathFinder(tree, new Set([...allAllocated, ...resolveActiveAlternateClassStartIds(msg.build, tree)]));
       for (const [nodeId, delta] of deltas) {
         const ehpDeltaPct = Math.round((delta.ehpDelta / baseEhp) * 1000) / 10;
         if (delta.dpsDeltaPct > 0.3 || ehpDeltaPct > 0.3) {
-          const pathLen = Math.max(1, pathTo(nodeId).length);
+          const pathLen = pathCosts.get(nodeId);
+          if (!pathLen) continue;
           items.push({
             nodeId,
             dpsDeltaPct: delta.dpsDeltaPct,

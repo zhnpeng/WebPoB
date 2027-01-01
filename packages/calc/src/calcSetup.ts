@@ -1,6 +1,8 @@
 import { synthesizeUnmountedTreeSkillGroups } from './grantedSkills.js';
 import { isSkillGroupValidForActiveWeaponSet } from './skillGroupEligibility.js';
 import { activeGrants, grantDefinition, hasEnabledEffect } from './grantedEffects.js';
+import { activeSquireBridge, siblingSupports } from './itemPseudoLinks.js';
+import { resolveCompatibleSupports } from './skillActorRuntime.js';
 import { collectSetupEquipment } from './setupCollectionRuntime.js';
 import { primePreCurseCharges, primeCombatStancesAndResources, primeSetupConfig } from './setupConfigAndCharges.js';
 import { evaluateModTags } from './modTagEval.js';
@@ -24,7 +26,7 @@ import {
   CONFIG_NUMERIC_FIELDS,
   findBossSkillPreset,
   getBaseWeaponSlotName,
-  isSlotActiveForWeaponSet,
+  isSlotActiveForWeaponSet, getWeaponSlotsForSet,
   KeywordFlag,
   ModFlag,
   type Build,
@@ -38,7 +40,7 @@ import {
   type PassiveTreeData,
   type WeaponSetId,
 } from '@webpob/core';
-import { getBaseItemStats, getGemById } from '@webpob/data';
+import { getBaseItemStats, getGemById, resolveGemFromPobRef } from '@webpob/data';
 import { resolveAllyPresenceState, type DetectedAllyPresence } from './allySummary.js';
 import { resolveGemLevelEntry } from './calcSharedHelpers.js';
 import {
@@ -55,7 +57,7 @@ import { MECHANIC_SOURCE, ModDB, evaluateAttributesTwoPass } from './modDb.js';
 import { collectCleanItemLines } from './reservationHelpers.js';
 import {
   evaluatePersistentBuffAndStanceSkills,
-  resolveEffectiveBuffGemLevel,
+  resolveEffectiveBuffGemLevel, resolvePoe1TotemLimit,
   resolveWarcryBuffTiming,
 } from './multiPartAndMetaRuntime.js';
 import { computePoe2BlasphemyCurseMultiplier } from './offenceUpgrade.js';
@@ -144,6 +146,7 @@ function collectSetupSeed(build: Build) {
     activeSocketedJewels, ruleset, activeWeapons, isDualWielding,
     warnings, nodeOverrides, timelessEval,
   } = collectSetupTree({ build });
+  if (build.game === 'poe1') offWeaponSlot = getWeaponSlotsForSet(build.activeWeaponSet).off;
 
   // Assign identity to the legacy tree seed before equipment can contribute similar lines.
   if (build.game === 'poe1' && isDualWielding) {
@@ -1335,6 +1338,23 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
       return nextGm;
     }),
   }));
+  // Mount passive grants only for the buff/curse pass. A saved group owns its
+  // enable state. These grants must not displace the selected damage skill.
+  if (build.game === 'poe1') {
+    for (const mod of db.rawMods('GrantedSkill')) {
+      if (mod.sourceNodeId === undefined || typeof mod.value !== 'string') continue;
+      const def = resolveGemFromPobRef('poe1', { nameSpec: mod.value });
+      if (!def || (def.id !== 'poe1_summonelementalrelic' && !def.skillTypes?.includes('Mark'))) continue;
+      if (normalizedSkillsForAuras.some(group => group.gems.some(gem => gem.gemId === def.id))) continue;
+      const node = allAllocatedNodeDefs.find(n => n.id === mod.sourceNodeId);
+      const line = node?.stats?.[mod.sourceLine ?? 0];
+      const level = Number(line?.match(/^Grants Level (\d+) /i)?.[1]);
+      if (!level) continue;
+      const id = `tree_${mod.sourceNodeId}_${def.id}`;
+      normalizedSkillsForAuras.push({ id, enabled: true, label: def.name.en, source: `Tree:${mod.sourceNodeId}`,
+        gems: [{ instanceId: id, gemId: def.id, level, quality: 0, enabled: true, fromItem: true }] });
+    }
+  }
   // Player movement is evaluated before the individual totem's offence.
   if (build.game === 'poe1' && initialMainGroup?.enabled && mainHitDef &&
       isSkillGroupValidForActiveWeaponSet(build, initialMainGroup) &&
@@ -1344,8 +1364,9 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
           (def.name.en === 'Spell Totem' ? mainHitDef.tags.includes('spell') : mainHitDef.tags.includes('attack'));
       }))) {
     const configured = cfg.rawInputs?.TotemsSummoned ?? cfg.rawInputs?.totemsSummoned ?? cfg.rawInputs?.multiplierSummonedTotem;
-    const limit = db.override('ActiveTotemLimit') ?? Math.max(1, db.sum('BASE', 'ActiveTotemLimit'));
-    db.setMultiplier('SummonedTotem', typeof configured === 'number' ? Math.max(0, configured) : limit);
+    const limit = resolvePoe1TotemLimit(db, mainHitDef.modFlags, mainHitDef.keywordFlags, mainHitDef.tags.includes('ballista'));
+    const count = typeof configured === 'number' ? Math.max(0, configured) : limit;
+    for (const key of ['SummonedTotem', 'ActiveTotem', 'TotemsSummoned']) db.setMultiplier(key, count);
   }
   const attackAuraMain = build.game === 'poe1' && Boolean(initialMainGroup?.gems.some((gem) =>
     gem.enabled && ((getGemById('poe1', gem.gemId)?.modFlags ?? 0) & ModFlag.Attack)));
@@ -2049,9 +2070,52 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
     (id) => getGemById(build.game, id),
   );
 
+  // CalcPerform.lua builds WitherEffectStack from active skills and their linked supports.
+  // A requested stack count alone does not grant the ability to inflict Withered.
+  const canWither = () => {
+    if (cfg.rawInputs?.conditionEnemyWithered || cfg.rawInputs?.buffUnholyMight || cfg.rawInputs?.minionbuffUnholyMight ||
+        db.flag(['Condition:CanWither', 'CanWither', 'WitherOnHit', 'WitheredOnNearbyEnemies',
+          'UnholyMight', 'Condition:UnholyMight', 'MinionUnholyMight']) ||
+        db.flag('WitherOnHit', ModFlag.Melee) || db.sum('BASE', 'WitherOnHitChance') > 0 ||
+        db.sum('BASE', 'MinionWitherOnHitChance', 0, KeywordFlag.Minion) > 0 ||
+        db.getEvalContext().conditions.CanWither || auraMinionDb.flag(['Condition:CanWither', 'UnholyMight'])) return true;
+    const { main } = getWeaponSlotsForSet(build.activeWeaponSet);
+    const bridge = activeSquireBridge(build);
+    return build.skills.some(group => {
+      if (!isSkillGroupValidForActiveWeaponSet(build, group, allAllocatedNodeDefs, db)) return false;
+      const slotItem = group.slot ? build.items[build.equipped[group.slot] ?? ''] : undefined;
+      const gems = [...group.gems, ...siblingSupports(build, group, slotItem),
+        ...(group.slot === main ? bridge.bridgedSupports : [])].flatMap(instance => {
+        const gem = instance.enabled && getGemById('poe1', instance.gemId);
+        return gem ? [{ gem, instance, enabled: true }] : [];
+      });
+      const sources = gems.filter(({ gem }) => gem.compiledMods?.some(mod =>
+        mod.name === 'Condition:CanWither' || mod.name === 'CanWither') ||
+        ['poe1_wither', 'poe1_witheringstep'].includes(gem.id));
+      if (!sources.length) return false;
+      if (sources.some(({ gem }) => gem.category === 'active')) return true;
+      return gems.some(({ gem, instance }) => gem.category === 'active' &&
+        resolveCompatibleSupports(gem, sources, { activeInstance: instance }).compatible.length > 0);
+    });
+  };
+  if (build.game === 'poe1') {
+    if (cfg.rawInputs?.conditionLowMana) db.setCondition('LowMana', true);
+    if (cfg.rawInputs?.conditionBlockedRecently) db.setCondition('BlockedRecently', true);
+    if (cfg.rawInputs?.conditionCursed) db.setCondition('Cursed', true);
+    if (db.flag('MaxBlockIfNotBlockedRecently')) {
+      const cap = db.override('BlockChanceMax') ?? ruleset.maxBlockChance + db.sum('BASE', 'BlockChanceMax');
+      const current = db.sum('BASE', 'BlockChance');
+      const mod = db.rawMods('MaxBlockIfNotBlockedRecently')[0]!;
+      db.addMod({ name: 'BlockChance', type: 'BASE', value: Math.max(0, cap - current),
+        flags: 0, keywordFlags: 0, source: mod.source, sourceId: mod.sourceId });
+    }
+  }
+  const configForEffects = build.game === 'poe1' && CONFIG_FIELDS.poe1.witheredStacks.resolve(cfg).value > 0 &&
+    !canWither() ? { ...cfg, witheredStacks: 0, rawInputs: { ...cfg.rawInputs, multiplierWitheredStackCount: 0 } } : cfg;
+
   // 5. Build Configuration (Charges, Onslaught, Custom Mods)
   let { attackShrines, usingTwoHanded, maxPower, maxFrenzy, maxEndurance, activePower, effEnemyDist } = primeSetupConfig({
-    build, cfg, db, flaskEval,
+    build, cfg: configForEffects, db, flaskEval,
     allAllocatedNodeDefs, auraEnemyDb, attackAuraMain, mainWeaponResolved,
     auraEval, bodyArmourEquipped, bodyArmourHasLifeMod, mainFitsOneHand,
     activeWeapons, usingShield, focusLocalEs, initialMainGroup,

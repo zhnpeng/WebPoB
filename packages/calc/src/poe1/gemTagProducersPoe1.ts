@@ -2,6 +2,32 @@ import { getGemById } from '@webpob/data';
 import { CONFIG_FIELDS, type BuildConfig } from '@webpob/core';
 import type { ModDB } from '../modDb.js';
 
+// sup_{dex,int,str}.lua and other.lua. Compact entries without the upstream
+// manaMultiplier need a fallback. An explicit exported level always wins.
+export function poe1CostMultiplier(id: string, level: number) {
+  switch (id) {
+    case 'poe1_supportcrabtotem':
+    case 'poe1_supportearthbreaker':
+    case 'poe1_supportencumbrance': return 2;
+    case 'poe1_supportelementalpenetration':
+    case 'poe1_supporthextouch': return 1.3;
+    case 'poe1_supporttriggerspellonskilluse': return 2.5;
+    case 'poe1_supportawakenedenlighten':
+    case 'poe1_supportenlighten': {
+      const steps = Math.max(0, Math.min(level, id === 'poe1_supportenlighten' ? 10 : 20) - 1);
+      return (100 - 4 * Math.min(9, steps) - 2 * Math.max(0, steps - 9)) / 100;
+    }
+    case 'poe1_supporteclipse': return 1 - Math.min(19, level + Math.min(level, 4)) / 100;
+    default: return 1;
+  }
+}
+
+// Precision's flat cost is level-specific. The compact payload only stores level 20.
+export const precisionManaReservation = [
+  22, 32, 40, 50, 59, 68, 76, 86, 94, 102, 110, 118, 126, 135, 142, 151, 159, 167, 176, 186,
+  195, 202, 208, 215, 222, 228, 235, 242, 248, 255, 270, 278, 286, 294, 303, 311, 319, 327, 335, 343,
+];
+
 const sentinelOptions = [
   ['divineSentinelChaosResistance', 'DivineSentinelChaosResistance'],
   ['divineSentinelPhysAsFire', 'DivineSentinelPhysAsFire'],

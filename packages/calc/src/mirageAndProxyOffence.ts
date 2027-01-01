@@ -245,15 +245,17 @@ export function computeProxySequence(input: ProxySequenceInput): ProxySequenceRe
       ? Math.max(1, Math.round(skillDb.sum('BASE', 'BrandsAttachedLimit', flags, kwFlags)))
       : 1;
   let seismicPulseRate: number | undefined;
-  if (build.game === 'poe1' && activeNameLower === 'seismic trap') {
+  const spire = build.game === 'poe1' && activeDef.id.startsWith('poe1_lightningspiretrap');
+  if (build.game === 'poe1' && (activeNameLower === 'seismic trap' || spire)) {
+    const frequencyStats = spire ? 'TrapThrowingSpeed' : ['TrapThrowingSpeed', 'SeismicPulseFrequency'];
     seismicPulseRate = Math.max(0.01,
-      (1 + skillDb.sum('INC', ['TrapThrowingSpeed', 'SeismicPulseFrequency'], flags, kwFlags) / 100) *
-      skillDb.more(['TrapThrowingSpeed', 'SeismicPulseFrequency'], flags, kwFlags) / Number(activeSkillData?.repeatInterval ?? 0.9));
+      (1 + skillDb.sum('INC', frequencyStats, flags, kwFlags) / 100) *
+      skillDb.more(frequencyStats, flags, kwFlags) / Number(activeSkillData?.repeatInterval ?? 0.9));
     const area = Math.max(0, 1 + skillDb.sum('INC', 'AreaOfEffect', flags, kwFlags) / 100) *
       skillDb.more('AreaOfEffect', flags, kwFlags);
     const radius = (base: number) => Math.floor(base * Math.floor(100 * Math.sqrt(area)) / 100);
     const enemyRadius = skillDb.override('EnemyRadius', flags, kwFlags) ?? Number(build.config.rawInputs?.enemyRadius ?? 3);
-    const fullRadius = Math.max(1, radius(Number(activeSkillData?.radius ?? 18)));
+    const fullRadius = Math.max(1, spire ? Number(activeSkillData?.radius ?? 24) : radius(Number(activeSkillData?.radius ?? 18)));
     const waveRadius = radius(Number(activeSkillData?.radiusSecondary ?? 9));
     const overlap = Math.min(1, Math.pow((waveRadius + enemyRadius - 1) / fullRadius, 2));
     const waves = Math.max(1, skillDb.sum('BASE', 'MaximumWaves', flags, kwFlags));
@@ -261,9 +263,31 @@ export function computeProxySequence(input: ProxySequenceInput): ProxySequenceRe
       Math.max(0, 1 + skillDb.sum('INC', 'Duration', flags, kwFlags) / 100) * skillDb.more('Duration', flags, kwFlags);
     const trapCooldown = (effCooldown ?? 8) /
       ((1 + skillDb.sum('INC', ['CooldownRecovery', 'TrapCooldownRecovery'], flags, kwFlags) / 100) * skillDb.more('CooldownRecovery', flags, kwFlags));
-    const activeTraps = Math.floor(duration * seismicPulseRate) / seismicPulseRate / Math.max(0.001, trapCooldown);
+    const activeTraps = spire && !effCooldown ? duration * speedExact :
+      Math.floor(duration * seismicPulseRate) / seismicPulseRate /
+        Math.max(0.001, spire ? Math.ceil(trapCooldown / 0.033 - 1e-9) * 0.033 : trapCooldown);
     dynamicPreDamageDpsMult *= (partIdxForDps >= 4 ? activeTraps : 1) *
       ([2, 5].includes(partIdxForDps) ? waves * overlap : [3, 6].includes(partIdxForDps) ? waves : 1);
+  }
+  const bladeBlast = build.game === 'poe1' && (activeDef.id === 'poe1_bladeblast' || activeDef.id === 'poe1_bladeblastaltx');
+  const flameTrap = build.game === 'poe1' && activeDef.id.startsWith('poe1_flamethrowertrap');
+  const stormRain = build.game === 'poe1' && activeDef.id.startsWith('poe1_stormrain');
+  if (stormRain && partIdxForDps === 2) {
+    const limit = skillDb.sum('BASE', 'StormRainAllowedStormArrows', flags, kwFlags);
+    if (activeDef.id === 'poe1_stormrainalty') dynamicPreDamageDpsMult *= Math.max(1, limit);
+    if (activeDef.id === 'poe1_stormrainaltx') {
+      const arrows = Number(build.config.rawInputs?.stormRainActiveArrows ?? activeSkillData?.activeArrowMultiplier ?? 1);
+      dynamicPreDamageDpsMult *= Math.max(1, Math.min(arrows, limit));
+    }
+  }
+  if (bladeBlast) dynamicPreDamageDpsMult *= Math.max(1, skillDb.sum('BASE', 'dpsBaseMultiplier', flags, kwFlags));
+  if (activeDef.id === 'poe1_tornadoalty') {
+    dynamicPreDamageDpsMult *= skillDb.getEvalContext().multipliers.TornadoofElementalTurbulenceStage ?? 1;
+  }
+  if (flameTrap && (partIdxForDps >= 3 || activeDef.id === 'poe1_flamethrowertrapaltx')) {
+    const duration = Number(activeSkillData?.duration ?? 0) *
+      (1 + skillDb.sum('INC', 'Duration', flags, kwFlags) / 100) * skillDb.more('Duration', flags, kwFlags);
+    dynamicPreDamageDpsMult *= duration * speedExact;
   }
   const sdataDpsMult =
     typeof activeSkillData?.dpsMultiplier === 'number' && activeSkillData.dpsMultiplier > 0
@@ -287,9 +311,20 @@ export function computeProxySequence(input: ProxySequenceInput): ProxySequenceRe
   const isShowAvgSkill = Boolean(activeSkillData?.showAverage) && !effCooldown;
   if (seismicPulseRate !== undefined) {
     hitRateForDps = seismicPulseRate;
+  } else if (bladeBlast && partIdxForDps === 2) {
+    hitRateForDps = 1;
+  } else if (flameTrap) {
+    hitRateForDps = 1 / ([2, 4].includes(partIdxForDps) ? 0.3 : 0.1);
+  } else if (stormRain) {
+    if (partIdxForDps === 2) hitRateForDps = (1 + skillDb.sum('INC', 'StormRainBeamFrequency', flags, kwFlags) / 100) /
+      Number(activeSkillData?.hitFrequency);
+  } else if (build.game === 'poe1' && Number(activeSkillData?.cremationFireRate) > 0) {
+    hitRateForDps = (1 + Number(activeSkillData?.cremationFireRateIncrease ?? 0)) / Number(activeSkillData?.cremationFireRate);
+  } else if (build.game === 'poe1' && activeDef.id.startsWith('poe1_tornado') && Number(activeSkillData?.damageInterval) > 0) {
+    hitRateForDps = 1 / Number(activeSkillData?.damageInterval);
   } else if (build.game === 'poe1' && /^flameblast(?: of|$)/.test(activeNameLower)) {
     hitRateForDps = speedExact / Math.max(1, declaredMaxStages - skillDb.sum('BASE', 'Multiplier:FlameblastMinimumStage', flags, kwFlags));
-  } else if (build.game === 'poe1' && activeNameLower === 'void sphere of rending') {
+  } else if (build.game === 'poe1' && (activeNameLower === 'void sphere of rending' || activeNameLower === 'void sphere')) {
     hitRateForDps = (1 + skillDb.sum('INC', 'VoidSphereFrequency', flags, kwFlags) / 100) / Number(activeSkillData?.repeatFrequency ?? 0.25);
   } else if (typeof activeSkillData?.hitTimeOverride === 'number' && activeSkillData.hitTimeOverride > 0) {
     hitRateForDps = 1 / activeSkillData.hitTimeOverride;
@@ -344,10 +379,11 @@ export function computeProxySequence(input: ProxySequenceInput): ProxySequenceRe
     const bladeStages = Math.max(
       0,
       activeNameLower === 'blade vortex'
-        ? (skillDb.getEvalContext().multipliers.BladeVortexBlade ?? declaredMaxStages)
+        ? (skillDb.getEvalContext().multipliers.BladeVortexBlade ?? skillDb.sum('BASE', 'Multiplier:BladeVortexBlade', flags, kwFlags))
         : declaredMaxStages,
     );
-    hitRateForDps = (1 + bladeStages * perBlade) / activeSkillData.hitFrequency;
+    const volleyInc = skillDb.sum('BASE', 'incVolleyFrequency', flags, kwFlags);
+    hitRateForDps = (1 + bladeStages * perBlade + volleyInc / 100) / activeSkillData.hitFrequency;
   } else if (
     build.game === 'poe1' &&
     activeNameLower === 'winter orb' &&

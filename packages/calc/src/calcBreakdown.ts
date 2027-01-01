@@ -1461,6 +1461,7 @@ function simulateNodePower(
   baseOut: CalcOutput,
   context: NodePowerContext,
   getPaths: () => ReturnType<typeof createNodePowerPaths>,
+  pathCosts?: Map<number, number>,
 ): NodePowerDelta {
   const { tree, rootIds, allAllocated, canonicalShared, canonicalSets } = context;
   const targetNodeId = resolveCanonicalPassiveNodeId(tree, rawNodeId);
@@ -1536,6 +1537,9 @@ function simulateNodePower(
         }
       }
     }
+    // The chosen path includes mastery unlocks and any fallback to shared
+    // allocations for a keystone or jewel. Unreachable candidates have no cost.
+    pathCosts?.set(rawNodeId, path.length);
     const pathSet = new Set(path);
 
     // Preserve the runner's identity guards only for unchanged, already canonical sets.
@@ -1661,9 +1665,10 @@ function runNodePowerBatch(build: Build, candidateNodeIds: readonly number[], un
     return calculateBuild(candidate);
   };
   const results = new Map<number, NodePowerDelta>();
+  const pathCosts = new Map<number, number>();
   for (const nodeId of candidateNodeIds) {
     if (results.has(nodeId) || (unallocatedOnly && allocated.has(resolveCanonicalPassiveNodeId(tree, nodeId)))) continue;
-    results.set(nodeId, simulateNodePower(build, nodeId, calculateCandidate, baseOut, context, getPaths));
+    results.set(nodeId, simulateNodePower(build, nodeId, calculateCandidate, baseOut, context, getPaths, unallocatedOnly ? pathCosts : undefined));
   }
-  return { baseline: baseOut, deltas: results };
+  return { baseline: baseOut, deltas: results, pathCosts };
 }
