@@ -150,7 +150,7 @@ const finderGrantTags = /\{(?:crafted|fractured|mutated|veiled|unscalable|enchan
 const grantTags = (line: string) => (line.match(finderGrantTags) ?? []).map(tag => tag.toLowerCase().replace(/\s+/g, ''));
 const selectorKey = (line: string) => (line.match(POE2_TIMELESS_SELECTOR_TAGS) ?? []).map(tag => tag.replace(/\s+/g, '').toLowerCase()).sort().join('');
 
-export function extractPoe2TimelessDesecratedPassiveGrants(item: Item): string[] {
+export function extractPoe2TimelessDesecratedPassiveGrantsRaw(item: Item): string[] {
   const selection = resolveRawItemVariantSelection(item);
   const bodyKey = (line: string) => normalizePoe2TimelessGrantLine(line).toLowerCase().replace(/\s+/g, ' ').trim();
   const records = (item.modLines ?? [])
@@ -160,7 +160,7 @@ export function extractPoe2TimelessDesecratedPassiveGrants(item: Item): string[]
       selectors: selectorKey(mod.line),
       tags: [...new Set([...grantTags(mod.line), ...poe2TimelessModProvenance(mod).filter(tag => tag !== '{desecrated}' && tag !== '{rune}')])],
     }));
-  const grants = new Map<string, string>();
+  const grants: string[] = [];
   for (const line of extractActiveItemRawLines(item)) {
     const matched = matchPoe2TimelessDesecratedPassiveGrant(interpolateModRanges(line));
     const bodies = matched
@@ -181,11 +181,20 @@ export function extractPoe2TimelessDesecratedPassiveGrants(item: Item): string[]
     if (record) records.splice(records.indexOf(record), 1);
     const tags = [...new Set([...inline, ...(record?.tags ?? [])])].sort().join('');
     for (const canonicalBody of bodies) {
-      const key = tags + canonicalBody.toLowerCase().replace(/\s+/g, ' ');
-      if (!grants.has(key)) grants.set(key, tags + canonicalBody);
+      grants.push(tags + canonicalBody);
     }
   }
-  return [...grants.values()];
+  return grants;
+}
+
+export function extractPoe2TimelessDesecratedPassiveGrants(item: Item): string[] {
+  const seen = new Set<string>();
+  return extractPoe2TimelessDesecratedPassiveGrantsRaw(item).filter(grant => {
+    const key = grant.toLowerCase().replace(/\s+/g, ' ');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 export interface DetectedEquippedPoe2TimelessJewel extends ParsedPoe2TimelessJewelPaste {
@@ -579,7 +588,7 @@ export function equipPoe2TimelessFinderItem(
       currentParsed.conqueror.toLowerCase() === incomingParsed.conqueror.toLowerCase() &&
       currentParsed.seed === incomingParsed.seed &&
       sameModifierList(extractPoe2DesecratedOverrideNames(current), extractPoe2DesecratedOverrideNames(item)) &&
-      sameModifierList(extractPoe2TimelessDesecratedPassiveGrants(current).sort(), extractPoe2TimelessDesecratedPassiveGrants(item).sort());
+      sameModifierList(extractPoe2TimelessDesecratedPassiveGrantsRaw(current).sort(), extractPoe2TimelessDesecratedPassiveGrantsRaw(item).sort());
     if (unchanged) {
       const id = resolveReusableSocketJewelId(build, socketNodeId, 'poe2-timeless');
       replacement = { ...current, id };

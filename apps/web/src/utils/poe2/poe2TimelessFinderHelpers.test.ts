@@ -9,9 +9,11 @@ import {
   listPoe2SearchableTimelessMods,
   listPoe2TimelessFinderJewels,
   parseTimelessJewel,
+  runCalcSetup,
 } from '@webpob/calc';
 import {
   createEmptyBuild,
+  findShortestPathToNode,
   hydrateCompactTree,
   registerTimelessJewelData,
   registerTreeData,
@@ -25,6 +27,7 @@ import {
   detectEquippedPoe2TimelessJewel,
   equipPoe2TimelessFinderItem,
   extractPoe2TimelessDesecratedPassiveGrants,
+  extractPoe2TimelessDesecratedPassiveGrantsRaw,
   evaluatePoe2TimelessSearchGuard,
   filterPoe2TimelessMods,
   getPoe2ActiveAllocatedNodeSet,
@@ -490,6 +493,46 @@ describe('PoE 2 Timeless Jewel Finder Helpers', () => {
     expect(detectEquippedPoe2TimelessJewel(trial, [{ nodeId: 344, allocated: true }], 344)).toMatchObject({
       seed, desecratedPassiveGrants: ['Conquered Small Passive Skills also grant 4% increased Armour'],
     });
+  });
+
+  it('equips the same deduplicated rolls and Tribute as Canvas while keeping the imported duplicates in the stash', () => {
+    const socketNodeId = 38615;
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Monk';
+    build.tree.treeVersion = '1_0';
+    const start = tree10.classStartNodeIds.Monk!;
+    build.tree.allocatedNodeIds = [start, ...findShortestPathToNode(tree10, new Set([start]), socketNodeId)];
+
+    const plusFive = 'Conquered Attribute Passive Skills also grant +5 to Tribute';
+    const plusFour = plusFive.replace('+5', '+4');
+    const raw = [
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Implicits: 0',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu', 'Passives in radius are Conquered by the Abyssals',
+      ...[plusFive, plusFive, plusFour].map(grant => '{desecrated}' + grant),
+    ].join('\n');
+    const imported = parseItemText(raw, 'imp_item_1', 'poe2')!;
+    build.items[imported.id] = imported;
+    build.tree.socketedJewels = { [socketNodeId]: imported.id };
+    const tribute = (candidate: typeof build) => runCalcSetup(candidate).db.getEvalContext().stats.Tribute;
+    expect(tribute(build)).toBe(32);
+    expect(extractPoe2TimelessDesecratedPassiveGrantsRaw(imported)).toEqual([plusFive, plusFive, plusFour]);
+
+    const desecratedPassiveGrants = extractPoe2TimelessDesecratedPassiveGrants(imported);
+    expect(desecratedPassiveGrants).toEqual([plusFive, plusFour]);
+    const preview = buildPoe2TimelessPreviewBuild(build, {
+      socketNodeId, jewelKey: 'undyingHate', targetNodeIds: [],
+      previewSeed: { seed: 100, conqueror: 'Amanamu', desecratedPassiveGrants },
+    }, tree10, dataset)!;
+    const equipped = equipPoe2TimelessFinderItem(build, socketNodeId, preview.previewItem, dataset, tree10);
+    const equippedId = equipped.tree.socketedJewels![socketNodeId]!;
+    expect(equippedId).not.toBe(imported.id);
+    expect(equipped.items.imp_item_1).toEqual(imported);
+    expect(extractPoe2TimelessDesecratedPassiveGrantsRaw(equipped.items.imp_item_1!)).toEqual([plusFive, plusFive, plusFour]);
+    expect(extractPoe2TimelessDesecratedPassiveGrantsRaw(equipped.items[equippedId]!)).toEqual([plusFive, plusFour]);
+    expect(tribute(preview.previewBuild)).toBe(27);
+    expect(tribute(equipped)).toBe(27);
+    expect(equipPoe2TimelessFinderItem(equipped, socketNodeId, preview.previewItem, dataset, tree10).tree.socketedJewels![socketNodeId])
+      .toBe(equippedId);
   });
 
   it('emits each desecrated passive grant once in item text and preserves them in live canvas preview', () => {

@@ -2,10 +2,13 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   calculateBuild,
+  estimatePoe2SocketTribute,
   listPoe2TimelessModRawStats,
+  runCalcSetup,
   searchPoe2TimelessJewelSeeds,
 } from '@webpob/calc';
-import type { TimelessJewelDataset } from '@webpob/core';
+import { parseItemText } from '@webpob/codec';
+import type { Build, TimelessJewelDataset } from '@webpob/core';
 import {
   createEmptyBuild,
   findShortestPathToNode,
@@ -20,6 +23,7 @@ import {
   getPoe2ActiveAllocatedNodeSet,
 } from './poe2TimelessFinderHelpers';
 import {
+  replacePoe2TimelessPassiveGrants,
   runPoe2TimelessLiveSearch,
   scorePoe2TimelessModImpacts,
   type Poe2TimelessModImpact,
@@ -29,6 +33,16 @@ import {
 const readData = <T,>(file: string): T => JSON.parse(readFileSync(new URL(`../../../public/data/${file}`, import.meta.url), 'utf8'));
 const tree = hydrateCompactTree(readData<CompactTreePayload>('poe2-tree-1_0.json'));
 const dataset = readData<TimelessJewelDataset>('poe2-timeless-jewels.json');
+const timelessSolver = dataset.poe2SolverByTree![tree.version]!;
+const ancientBastionDataset: TimelessJewelDataset = {
+  ...dataset,
+  poe2SolverByTree: {
+    [tree.version]: {
+      ...timelessSolver,
+      pools: { ...timelessSolver.pools, '7': timelessSolver.pools['7'].filter(({ id }) => id === 'abyss_notable_25') },
+    },
+  },
+};
 const options: Poe2TimelessSearchOptions = {
   jewelKey: 'heroicTragedy', socketNodeId: 344, scope: 'all_in_radius', desiredMods: [],
 };
@@ -246,5 +260,106 @@ describe('PoE 2 Timeless Jewel live scoring', () => {
       config: { ...equipped.config, customMods: [equipped.config.customMods, ...rawStatsEn].filter(Boolean).join('\n') },
     });
     expect(impacts.abyss_notable_25!.ehpDelta).toBeCloseTo(after.defence.effectiveHitPool - before.defence.effectiveHitPool, 5);
+  });
+
+  it('matches Ancient Bastion sensitivity after lowering or clearing the equipped Tribute roll', () => {
+    const socketNodeId = 38615;
+    const build = makeBuild();
+    build.classId = 'Monk';
+    const start = tree.classStartNodeIds.Monk!;
+    build.tree.allocatedNodeIds = [start, ...findShortestPathToNode(tree, new Set([start]), socketNodeId)];
+    build.config.customMods += '\n+7 to Tribute';
+    const plusFive = 'Conquered Attribute Passive Skills also grant +5 to Tribute';
+    const plusFour = plusFive.replace('+5', '+4');
+    const params = { jewelKey: 'undyingHate', socketNodeId, tree, dataset } as const;
+    const equip = (desecratedPassiveGrants: string[]) => equipPoe2TimelessFinderItem(build, socketNodeId,
+      createPoe2TimelessJewelItem({ ...params, seed: 100, conqueror: 'Amanamu', desecratedPassiveGrants }), dataset, tree);
+    const sensitivity = (equipped: Build, desecratedPassiveGrants?: string[]) =>
+      scorePoe2TimelessModImpacts({ ...params, build: equipped, dataset: ancientBastionDataset,
+        desecratedPassiveGrants }).abyss_notable_25!.ehpDelta;
+    const tribute = (equipped: Build) => runCalcSetup(equipped).db.getEvalContext().stats.Tribute;
+    const original = equip([plusFive]);
+    const lowered = equip([plusFour]);
+    const cleared = equip([]);
+    expect([tribute(original), tribute(lowered), tribute(cleared)]).toEqual([30, 29, 25]);
+    const originalDelta = sensitivity(original);
+    const loweredDelta = sensitivity(original, [plusFour]);
+    const clearedDelta = sensitivity(original, []);
+    expect(originalDelta).toBe(11);
+    expect(loweredDelta).toBe(7);
+    expect(loweredDelta).toBe(sensitivity(lowered));
+    expect(loweredDelta).toBeLessThan(originalDelta);
+    expect(clearedDelta).toBe(sensitivity(cleared));
+    expect(clearedDelta).toBeLessThan(originalDelta);
+    expect(tribute(original)).toBe(30);
+  });
+
+  it('replaces every physical grant in the active jewel and its raw text while preserving the other mods', () => {
+    const socketNodeId = 38615;
+    const build = makeBuild();
+    build.classId = 'Monk';
+    const start = tree.classStartNodeIds.Monk!;
+    build.tree.allocatedNodeIds = [start, ...findShortestPathToNode(tree, new Set([start]), socketNodeId)];
+    build.config.customMods += '\n+7 to Tribute';
+    const plusFive = 'Conquered Attribute Passive Skills also grant +5 to Tribute';
+    const plusFour = plusFive.replace('+5', '+4');
+    const otherMods = [
+      '{crafted}+10 to maximum Energy Shield', 'Glorifying the defilement of 100 souls in tribute to Amanamu',
+      'Passives in radius are Conquered by the Abyssals', '{desecrated}One Conquered Notable Passive Skill becomes Kingslayer',
+    ];
+    const inactiveMod = '+15 to maximum Energy Shield';
+    const original = parseItemText([
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Selected Variant Group: 1=1', 'Implicits: 2',
+      `{desecrated}${plusFive}`, ...otherMods, `{group:1}{variant:1}{desecrated}${plusFive}`,
+      `{group:1}{variant:2}{desecrated}${plusFour}`, `{group:1}{variant:2}${inactiveMod}`,
+    ].join('\n'), 'imported', 'poe2')!;
+    build.tree.socketedJewels = { [socketNodeId]: original.id };
+    build.items[original.id] = original;
+    const tribute = (candidate: Build) => runCalcSetup(candidate).db.getEvalContext().stats.Tribute;
+    expect(tribute(build)).toBe(35);
+
+    for (const [grants, expected] of [[[plusFive], 30], [[plusFour], 29], [[], 25]] as const) {
+      const updated = replacePoe2TimelessPassiveGrants(original, grants);
+      expect(updated.rawText).toContain('Implicits: 1\n{crafted}+10 to maximum Energy Shield');
+      for (const mod of otherMods) expect(updated.rawText).toContain(mod);
+      expect(updated.implicits).toEqual(['+10 to maximum Energy Shield']);
+      expect(updated.modLines!.filter(mod => mod.line.includes('also grant')))
+        .toEqual(grants.map(line => expect.objectContaining({ line, desecrated: true })));
+      expect(updated.rawText!.split('\n').filter(line => line.includes('also grant')))
+        .toEqual(grants.map(line => '{desecrated}' + line));
+
+      for (const item of [updated, parseItemText(updated.rawText!, original.id, 'poe2')!]) {
+        expect(item.explicits).not.toContain(inactiveMod);
+        expect(tribute({ ...build, items: { [item.id]: item } })).toBe(expected);
+      }
+      const alternate = parseItemText(updated.rawText!.replace('Selected Variant Group: 1=1', 'Selected Variant Group: 1=2'), 'alt', 'poe2')!;
+      expect(alternate.explicits).toContain(inactiveMod);
+    }
+    expect(tribute(build)).toBe(35);
+  });
+
+  it.each([false, true])('accounts for the previous socket when moving the jewel (ignoreLimits=%s)', ignoreJewelLimits => {
+    const build = makeBuild();
+    build.classId = 'Monk';
+    const start = tree.classStartNodeIds.Monk!;
+    const oldSocket = 38615;
+    build.tree.allocatedNodeIds = [start, ...findShortestPathToNode(tree, new Set([start]), oldSocket)];
+    build.config.rawInputs = { ...build.config.rawInputs, ignoreJewelLimits };
+    const params = { jewelKey: 'undyingHate', socketNodeId: 344, tree, dataset } as const;
+    const item = createPoe2TimelessJewelItem({
+      ...params, seed: 100, conqueror: 'Amanamu',
+      desecratedPassiveGrants: ['Conquered Attribute Passive Skills also grant +100 to Tribute'],
+    });
+    const equipped = equipPoe2TimelessFinderItem(build, oldSocket, item, dataset, tree);
+    const targetTribute = estimatePoe2SocketTribute(tree, params.socketNodeId, getPoe2ActiveAllocatedNodeSet(equipped));
+    expect(runCalcSetup(equipped).db.getEvalContext().stats.Tribute).toBeGreaterThan(targetTribute);
+    const expectedBuild = ignoreJewelLimits ? equipped : build;
+    const baseline = { ...expectedBuild, config: { ...expectedBuild.config,
+      customMods: `${expectedBuild.config.customMods}\n+${targetTribute} to Tribute` } };
+    const { rawStatsEn } = listPoe2TimelessModRawStats('undyingHate', tree.version, dataset)
+      .find(entry => entry.id === 'abyss_notable_25')!;
+    const probe = { ...baseline, config: { ...baseline.config, customMods: [baseline.config.customMods, ...rawStatsEn].join('\n') } };
+    expect(scorePoe2TimelessModImpacts({ ...params, build: equipped, dataset: ancientBastionDataset }).abyss_notable_25!.ehpDelta)
+      .toBe(calculateBuild(probe).defence.effectiveHitPool - calculateBuild(baseline).defence.effectiveHitPool);
   });
 });
