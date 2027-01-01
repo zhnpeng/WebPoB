@@ -1,5 +1,23 @@
 import type { CompiledGemMod, GemDefinition } from '@webpob/core';
 
+// 1c42e596 act_str.lua, levels 1–40. The compact catalog converted these
+// to rounded mc values, losing the fraction needed before support scaling.
+const resonatingShieldManaPerMinute = [
+  417, 482, 552, 627, 708, 794, 886, 984, 1090, 1202,
+  1321, 1449, 1585, 1730, 1885, 2049, 2223, 2409, 2607, 2816,
+  3039, 3276, 3527, 3793, 4076, 4375, 4693, 5029, 5386, 5763,
+  6163, 6586, 7034, 7508, 8009, 8539, 9100, 9692, 10318, 10980,
+];
+
+export function poe2ManaPerMinute(gem: GemDefinition, level: number, data?: Record<string, number>) {
+  const raw = data?.ManaPerMinute ?? data?.manaPerMinute ?? gem.skillData?.ManaPerMinute ?? gem.skillData?.manaPerMinute;
+  if (raw !== undefined) return raw;
+  if (gem.altIds?.includes('ResonatingShieldPlayer')) {
+    return resonatingShieldManaPerMinute[Math.min(level, resonatingShieldManaPerMinute.length) - 1];
+  }
+  return undefined;
+}
+
 const doubleHitSkills = new Set([
   'earthshatter', 'volcanicfissure', 'eviscerate', 'cyclone', 'arcticcyclone', 'bladeconduit',
   'gladiatorsprowess', 'guillotine', 'sandblast', 'swordslash',

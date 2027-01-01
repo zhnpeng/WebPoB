@@ -3275,6 +3275,10 @@ const rules: readonly Poe2ParserRule[] = [
 
   // Block, Deflection, Armour-to-Elemental
   {
+    pattern: /^You take (\d+)% of damage from Blocked Hits$/i,
+    build: (m, src) => [mkMod('BlockEffect', 'BASE', Number(m[1]), src)],
+  },
+  {
     pattern: /^(\d+)% (increased|reduced) Block [Cc]hance$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);

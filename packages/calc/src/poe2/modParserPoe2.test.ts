@@ -24,6 +24,12 @@ interface CompactTreeNode {
 }
 
 describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
+  it.each([15, 30])('keeps %i%% of a blocked hit as damage taken exactly once', value => {
+    const source = 'Tree: Turtle Charm';
+    expect(parseModLine(`You take ${value}% of damage from Blocked Hits`, source, { game: 'poe2' }))
+      .toEqual([expect.objectContaining({ name: 'BlockEffect', type: 'BASE', value, source })]);
+  });
+
   it('exports at least 150 PoE 2 modifier rules', () => {
     expect(POE2_EXTRA_MOD_RULES.length).toBeGreaterThanOrEqual(150);
   });

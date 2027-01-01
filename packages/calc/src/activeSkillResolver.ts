@@ -1976,8 +1976,8 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       const sourceId = grantSourceId(chosen.inst, chosen.grant?.slot);
       const dedupedActiveCmods = subtractInjectedEnemyMods(activeCmods, sourceId,
         groupEnemyDb.entriesByPrefix('').flatMap(([, mods]) => mods)).map((cm) => {
-        // Upstream PoB 2 act_int.lua:7090: Falling Thunder quality adds +1% per quality to
-        // `lightning_strike_damage_+%_final_per_power_charge` (additive with base 50% per RemovablePowerCharge).
+        // The compact gem lacks this quality stat. PoB2 act_int.lua (1c42e596)
+        // adds 1.5 per quality to the projectile's per-charge modifier in 1.0.
         if (
           build.game === 'poe2' &&
           chosen.def.id === 'poe2_fallingthunder' &&
@@ -1988,7 +1988,8 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         ) {
           const consumedEffect = Math.max(0, 1 + (skillDb.sum('INC', 'ConsumedPowerChargeEffect') +
             skillDb.sum('BASE', 'Multiplier:ConsumedPowerChargeEffect')) / 100);
-          return { ...cm, value: (cm.value + Math.max(0, activeQuality)) * consumedEffect };
+          const perQuality = /^0[._]/.test(build.tree.treeVersion) ? 1 : 1.5;
+          return { ...cm, value: (cm.value + Math.max(0, activeQuality) * perQuality) * consumedEffect };
         }
         return cm;
       });

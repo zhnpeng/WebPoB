@@ -16,7 +16,7 @@ import { LOCALIZED_ORACLE_BENCHMARKS } from './localizedBenchmarks.js';
 
 // PoB2 f32fc1ec models campaign rewards as disconnected quest passives.
 // Include them explicitly to match the WebPoB default character.
-const campaignNodes = '9654,14354,17386,34570,46213,48343,49123,49308,55625';
+import { campaignNodes, migrateBenchmarkXml } from './poe2/legacyMigration.js';
 
 // Replay with f32fc1ec and read build.calcsTab.mainOutput after OnFrame.
 // Gas clouds (including Acidic Concoction) use TotalPoisonDPS or PoisonDPS,
@@ -13887,3 +13887,9 @@ Implicits: 0
 </PathOfBuilding2>`,
   },
 );
+
+for (const [index, bench] of ORACLE_BENCHMARKS.entries()) {
+  if (bench.game === 'poe2') {
+    ORACLE_BENCHMARKS[index] = { ...bench, xml: migrateBenchmarkXml(bench.id, bench.xml) };
+  }
+}
