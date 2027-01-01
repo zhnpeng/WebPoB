@@ -149,7 +149,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
   const neverCrit = skillDb.flag('NeverCrit', flags, kwFlags);
   const isPoe1PerfectAgony = build.game === 'poe1' && skillDb.flag('PerfectAgony', flags, kwFlags);
   const noCritExtra =
-    skillDb.flag('NoCritExtraDamage', flags, kwFlags) ||
+    skillDb.flag(['NoCritExtraDamage', 'NoCritMultiplier'], flags, kwFlags) ||
     skillDb.flag('ElementalOverload', flags, kwFlags) ||
     isPoe1PerfectAgony;
   const hasDiamondShrine = !cannotHitPoe2 && skillDb.flag('DiamondShrineCrit');
@@ -208,7 +208,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       ? weaponBaseCrit
       : (sdataBaseCrit ?? hydratedSpellCrit ?? defaultSpellBaseCrit);
   const baseCrit =
-    (build.game === 'poe2' && (cannotHitPoe2 || (!isAttack && !isSpell))) ||
+    (build.game === 'poe2' && (cannotHitPoe2 || (!isAttack && !isSpell && !(effectiveCanHit && resolvedSkillBaseCrit > 0)))) ||
     isPoe1NonHitDot
       ? 0
       : resolvedSkillBaseCrit + (build.game === 'poe1' ? enemyCritBonus : 0) + flatBaseCrit;
@@ -386,7 +386,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     const confirmedCrit = handHitChances && handCritChances && postBifurcateCrit === preLuckyCrit
       ? (handCritChances[0] * handHitChances[0] + handCritChances[1] * handHitChances[1]) / 200
       : postBifurcateCrit * (isAttack ? hitChance / 100 : 1);
-    critChance = Math.round(confirmedCrit * 100) / 100;
+    critChance = hasBifurcatedCrit ? confirmedCrit : Math.round(confirmedCrit * 100) / 100;
     const overridePoe1Multi = skillDb.override('CritMultiplierOverride', flags, kwFlags);
     const enemyCritMultiInc = 1 + groupEnemyDb.sum('INC', 'SelfCritMultiplier', flags, kwFlags) / 100;
     const hasSkillQualityCritMulti = skillDb.flag('IceSpearSecondFormQualityApplied') || skillDb
@@ -407,9 +407,11 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     let effPoe1CritMulti = rawPoe1CritMulti;
     if (hasBifurcatedCrit && !neverCrit && !noCritExtra && !hasDiamondShrine && postBifurcateCrit > 0) {
       // PoB1 CalcOffence.lua:3265-3302 (Assassin Spell Critical Strike Chance Bifurcates)
-      const bifurcateMultiChance = (preBifurcateCrit * preBifurcateCrit) / 100;
+      const rolledUseChance = [3, 5, 6].reduce((chance, n) =>
+        skillDb.flag(`Every${n}UseCrit`, flags, kwFlags) ? chance * (n - 1) / n : chance, 1);
+      const bifurcateMultiChance = (preBifurcateCrit * preBifurcateCrit) / 100 * rolledUseChance;
       const conditionalBifurcateChance = Math.min(1, bifurcateMultiChance / postBifurcateCrit);
-      effPoe1CritMulti = Math.round(100 + baseExtraCritPct * (1 + conditionalBifurcateChance));
+      effPoe1CritMulti = 100 + baseExtraCritPct * (1 + conditionalBifurcateChance);
     }
     critMultiplier = neverCrit
       ? 0

@@ -17,7 +17,7 @@ import { isVirtualTreeGroup } from './grantedSkills.js';
 import { isAllySummonGem, isSkillGroupValidForActiveWeaponSet, isTreeSkillGroup, manualTreeGem } from './skillGroupEligibility.js';
 import { computeAllActiveGemQualityBonuses } from './activeSkillResolver.js';
 import { round2 } from './actorRuntimeTypes.js';
-import { mergeModDbInto } from './calcSharedHelpers.js';
+import { mergeModDbInto, strongestShockOverride } from './calcSharedHelpers.js';
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { isMartialArtistSkill, martialArtistOption, type HollowBellInput } from './poe2/martialArtistRuntime.js';
 import { ModDB } from './modDb.js';
@@ -38,7 +38,7 @@ export function buildOffenceBaseBuses(
   if (build.game === 'poe1') {
     reconcilePoe1StrongestScorch(build, globalDb, baseBuses.enemyDb);
   }
-  const shockOverrideVal = Math.max(0, globalDb.sum('BASE', 'ShockOverride'));
+  const shockOverrideVal = strongestShockOverride(globalDb, baseBuses.enemyDb);
   const shockMinBase = Math.max(0, globalDb.sum('BASE', 'ShockMinimum'));
   if (build.config.enemyShocked || shockOverrideVal > 0 || shockMinBase > 0) {
     if (build.config.enemyShocked) {
@@ -81,7 +81,7 @@ export function buildOffenceBaseBuses(
     const maxShock =
       build.game === 'poe2' || shockStacks > 1
         ? 100
-        : Math.min(100, 50 + Math.max(0, globalDb.sum('BASE', ['ShockMax', 'MaximumShock', 'ShockMaxEffect'])));
+        : Math.min(100, globalDb.override('ShockMax') ?? 50 + Math.max(0, globalDb.sum('BASE', ['ShockMax', 'MaximumShock', 'ShockMaxEffect'])));
     if (rawShockVal > 0) {
       const effShockPct = Math.max(0, Math.min(maxShock, rawShockVal * shockStacks));
       const applyShock = build.game === 'poe2' || build.config.enemyShocked || shockOverrideVal > 0;

@@ -221,7 +221,11 @@ export function computeProxySequence(input: ProxySequenceInput): ProxySequenceRe
   ) {
     dynamicPreDamageDpsMult *= 8;
   } else if (build.game === 'poe2' && activeNameLower === 'bonestorm') {
-    const bsStages = Math.max(1, skillDb.getEvalContext().multipliers.BonestormStage ?? 20);
+    const bsStages = Math.max(1, skillDb.getEvalContext().multipliers.BonestormStage ?? 1);
+    if (activeSkillData) {
+      activeSkillData.channelTimeMultiplier = Math.ceil(bsStages / Math.max(1, projCount));
+      activeSkillData.hitTimeMultiplier = activeSkillData.channelTimeMultiplier;
+    }
     dynamicPreDamageDpsMult *= bsStages;
   }
 
@@ -369,9 +373,6 @@ export function computeProxySequence(input: ProxySequenceInput): ProxySequenceRe
       Number(skillDb.getEvalContext().multipliers[`${noSpaceSkill}Stage`] ?? 1),
     );
     hitRateForDps = 1 / Math.max(activeSkillData.minChannelTime, chStages / speedExact);
-  } else if (build.game === 'poe2' && activeNameLower === 'bonestorm') {
-    const bsStages = Math.max(1, skillDb.getEvalContext().multipliers.BonestormStage ?? 20);
-    hitRateForDps = speedExact / Math.max(1, Math.ceil(bsStages / Math.max(1, projCount)));
   } else if (typeof activeSkillData?.hitFrequency === 'number' && activeSkillData.hitFrequency > 0) {
     const perBlade =
       (typeof activeSkillData.hitFrequencyPerBlade === 'number' ? activeSkillData.hitFrequencyPerBlade : 0) +

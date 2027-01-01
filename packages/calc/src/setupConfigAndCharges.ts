@@ -1154,7 +1154,14 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       }
     }
   }
-  if (cfg.enemyIntimidated) {
+  if (build.game === 'poe2' && db.flag('EnemyIntimidated')) {
+    // Presence supplies the same debuff as the configuration switch. The
+    // item flag reaches the hit damage bus through normalizeEnemyStat.
+    db.setCondition('EnemyIntimidated', true);
+    auraEnemyDb.setCondition('Intimidated', true);
+    auraEnemyDb.addMod({ name: 'Damage', type: 'INC', value: -10,
+      flags: 0, keywordFlags: 0, source: 'Intimidated' });
+  } else if (cfg.enemyIntimidated) {
     db.setCondition('EnemyIntimidated', true);
     auraEnemyDb.setCondition('Intimidated', true);
     db.addMod({ name: 'EnemyDamageTaken', type: 'INC', value: 10, flags: ModFlag.Attack, keywordFlags: 0, source: 'Intimidated' });
@@ -1947,7 +1954,6 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     db.setCondition('UsingCharm', usingCharm);
     db.setCondition('ActiveCharm', usingCharm);
   }
-  db.setMultiplier('CorruptedItem', corruptedEquippedCount);
   const distinctMasteryTypes = new Set<string>();
   let allocatedLifeMasteryCount = 0;
   const activeMasteryEntries = Object.entries(build.tree.masteryEffects ?? {}).filter(([id]) =>

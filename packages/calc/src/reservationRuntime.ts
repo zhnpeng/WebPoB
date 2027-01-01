@@ -231,7 +231,9 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       cand.enduringLegacyAuraMore, build.config.rawInputs?.bannerPlanted, playerDb.getEvalContext().conditions.BannerPlanted,
     );
     const isStormblastMine = build.game === 'poe1' && lowerAuraName === 'stormblast mine';
-    const mineCount = isStormblastMine ? Math.max(0, gemInst.mineCount ?? 0) : 1;
+    const critMine = build.game === 'poe1' && def.skillTypes?.includes('RemoteMined') &&
+      def.compiledMods?.some(mod => mod.name === 'SelfCritChance');
+    const mineCount = isStormblastMine || critMine ? Math.max(0, gemInst.mineCount ?? 0) : 1;
 
     // Sublime Vision: Aura Skills other than <X> are Disabled (applies strictly to gems with the `aura` tag,
     // never disabling Arctic Armour / Tempest Shield / Petrified Blood / Heralds / Aspects / Stances,
@@ -1000,7 +1002,10 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
             : build.game === 'poe1' && isEnemyOnlyAura
               ? auraDebuffMult
               : (1 + auraEffectPctForPlayer / 100) * supremeEgoMoreMult;
-        const stackedEnemyCmods = isStormblastMine
+        const stackedEnemyCmods = critMine
+          ? enemyCmods.map(mod => mod.name === 'SelfCritChance' && typeof mod.value === 'number'
+            ? { ...mod, value: Math.trunc(mod.value * mineCount * enemyMult) } : mod)
+          : isStormblastMine
           ? enemyCmods.map(mod => {
               if (typeof mod.value !== 'number' || mod.name !== 'DamageTaken') return mod;
               const value = Math.min(remainingStormblastEffect, Math.trunc(mod.value * mineCount * enemyMult));
@@ -1014,7 +1019,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
           : enemyCmods;
         injectCompiledGemMods(playerDb, enemyDb, minionDb, stackedEnemyCmods, sourceLabel, {
           game: build.game, sourceId: cand.sourceId,
-          effectMultiplier: isStormblastMine || standardQuality ? 1 : enemyMult,
+          effectMultiplier: isStormblastMine || critMine || standardQuality ? 1 : enemyMult,
           scaleMore: build.game === 'poe1' || !isCurseOrMark,
         });
       }

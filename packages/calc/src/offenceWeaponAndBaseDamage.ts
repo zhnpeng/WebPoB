@@ -1550,6 +1550,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
   ) =>
     convertDamage({
       game: build.game,
+      physMode: String(build.config.rawInputs?.physMode ?? build.config.rawInputs?.randomElement ?? 'AVERAGE'),
       baseMin: curBaseMin,
       baseMax: curBaseMax,
       sum: names => skillDb.sum('BASE', names, flags, kwFlags),
@@ -1559,7 +1560,8 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
 
   let handPackets: [DamagePackets, DamagePackets] | undefined;
   const { packets, poe2GainPackets } = (() => {
-    if (build.game !== 'poe2' || !isAttack || isNonWeaponAttack || isUnarmedConcoction) {
+    const randomPhysical = build.game === 'poe1' && skillDb.rawMods('PhysicalDamageConvertToRandom').length > 0;
+    if ((!randomPhysical && build.game !== 'poe2') || !isAttack || isNonWeaponAttack || isUnarmedConcoction) {
       return runConversion(baseMin, baseMax);
     }
     const prevConds = skillDb.getEvalContext().conditions;

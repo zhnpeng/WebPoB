@@ -32,6 +32,15 @@ import { ModDB } from './modDb.js';
 import { parseModLine } from './modParser.js';
 import { resolveActiveSocketedJewels } from './jewelAndTreeSetup.js';
 
+export function strongestShockOverride(db: ModDB, enemy: ModDB): number {
+  if (enemy.flag(['ShockImmune', 'ElementalAilmentImmune']) ||
+      enemy.sum('BASE', ['AvoidShock', 'AvoidAilments', 'AvoidElementalAilments']) >= 100) return 0;
+  // Flask magnitude is already baked into the parsed mod. Only target-side effect applies here.
+  const best = db.calcStat('ShockOverride').sources.reduce((max, mod) =>
+    mod.type === 'BASE' && typeof mod.value === 'number' ? Math.max(max, mod.value) : max, 0);
+  return best * Math.max(0, 1 + enemy.sum('INC', 'SelfShockEffect') / 100) * enemy.more('SelfShockEffect');
+}
+
 export function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlotId; item: Item }> {
   const result: Array<{ slot: EquipmentSlotId; item: Item }> = [];
   const ruleset = getRuleset(build.game);

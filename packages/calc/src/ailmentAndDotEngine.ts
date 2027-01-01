@@ -1362,6 +1362,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
       'EnemyIgniteDuration',
       'EnemyAilmentDuration',
       'EnemyElementalAilmentDuration',
+      'ElementalAilmentDuration',
       'DamagingAilmentDuration',
       'DurationofDamagingAilmentsDuration',
     ];

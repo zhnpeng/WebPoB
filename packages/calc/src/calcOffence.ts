@@ -14,7 +14,7 @@ import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 import { computePoe2EvisceratePreDamage, computePoe2SacrificialFlameHit } from './poe2/poe2Sync2822Skills.js';
 import { isPoe2EnergyMetaDefinition, isPoe2MetaGemDefinition, type Poe2MetaGemResolution } from './multiPartAndMetaRuntime.js';
 import { calcSocketedSkillEnergy, estimatePoe2EnergySource, poe2EnergyRefundOutcomes, roundPoe2Cooldown, type Poe2EnergySource, type Poe2TriggerSourceRates } from './poe2/poe2MetaTriggers.js';
-import { calcActionSpeedMod } from './calcSharedHelpers.js';
+import { calcActionSpeedMod, strongestShockOverride } from './calcSharedHelpers.js';
 export { resolveDynamicSupportModFlags } from './activeSkillResolver.js';
 import { resolveActiveSkill, resolveGroupActiveCandidates } from './activeSkillResolver.js';
 import { computeReservationAmounts } from './auraAndBuffRuntime.js';
@@ -93,7 +93,7 @@ import {
 import { getPoe2MonsterLife } from './offenceUpgrade.js';
 import { baseFlammabilityDuration } from './poe2/flammability.js';
 import { resolvePoe1SelectedMinion } from './poe1/poe1MinionRuntime.js';
-import { combineWeaponIgnites } from './ailmentAndDotEngine.js';
+import { combineWeaponIgnites, withTemporaryCondition } from './ailmentAndDotEngine.js';
 import { WEAPON_MOD_FLAGS } from './actorBusRuntime.js';
 import { computePoe2MinionRevivalTime, resolveActiveMinionCount, resolvePoe1GuardianOffence, type MinionGroupOffenceResult } from './minionOffenceEngine.js';
 import { findGrantedMetaGem, isSkillGroupValidForActiveWeaponSet } from './skillGroupEligibility.js';
@@ -972,7 +972,7 @@ export function computeGroupOffence(
     activeSkillData.showAverage = false;
   }
   if (build.game === 'poe2' && (activeDef.id === 'poe2_pinnacleofpower' ||
-    (activeDef.id === 'poe2_winddancer' && (chosenActiveInst?.statSetIndex ?? mainGroup.statSetIndex ?? 1) === 1))) {
+    (activeDef.id === 'poe2_winddancer' && (resolvedPartStats?.partIndex ?? 1) === 1))) {
     const disabled = computeGroupOffence(build, baseBuses, _defence, undefined);
     disabled.offence.skillType = 'Spell';
     disabled.offence.mainSkillName = activeDef.name;
@@ -1024,6 +1024,8 @@ export function computeGroupOffence(
   // Hybrid Attack+Minion skills (e.g. Dominating Blow / of Inspiring) default to Player Melee Attack in PoB1 (`CalcOffence.lua`)
   const selectedMinion = build.game === 'poe1'
     ? resolvePoe1SelectedMinion(chosenActiveInst, activeLevel, activeSkillData, groupMinionDb, build.level) : undefined;
+  const minionShowAverage = selectedMinion?.showAverage ??
+    (activeDef.id === 'poe2_ascendancysummonfiredjinn' && !chosenActiveInst?.skillMinionSkill);
   let resolvedMinionBase: MinionBaseProfile | undefined =
     selectedMinion?.profile ??
     (build.game === 'poe2' ? resolvePoe2MinionProfile(chosenActiveInst, activeDef.minionBase, activeLevel) : activeDef.minionBase) ??
@@ -1062,7 +1064,9 @@ export function computeGroupOffence(
   }
   const directDamage = resolvedPartStats?.baseDamage ?? activeLevelEntry?.baseDamage ?? activeDef.baseDamage;
   const hasDirectDamage = !activeSkillData?.noDirectHit && DAMAGE_TYPES.some(type => (directDamage?.[type]?.[1] ?? 0) > 0);
-  const hybrid = activeDef.id === 'poe2_skyfall' && Boolean(resolvedMinionBase) && hasDirectDamage;
+  const hybrid = (activeDef.id === 'poe2_skyfall' ||
+    (activeDef.id === 'poe2_unearth' && !chosenActiveInst?.skillMinionSkill)) &&
+    Boolean(resolvedMinionBase) && hasDirectDamage;
   const isMinion = Boolean(resolvedMinionBase) && (hybrid
     ? options?.preferMinionActor === true
     : (activeDef.modFlags & ModFlag.Attack) === 0);
@@ -1241,8 +1245,9 @@ export function computeGroupOffence(
       skillData: selectedMinion ? { ...activeSkillData,
         minionCooldown: selectedMinion.cooldown ?? 0,
         minionDpsMultiplier: selectedMinion.dpsMultiplier ?? 1,
-        minionShowAverage: selectedMinion.showAverage ?? false,
-      } : hybrid ? undefined : activeSkillData,
+        minionShowAverage,
+      } : minionShowAverage ? { ...activeSkillData, minionShowAverage,
+            baseFlammabilityDuration: baseFlammabilityDuration(build.tree.treeVersion) } : hybrid ? undefined : activeSkillData,
       enemyConfig: {
         enemyLevel: build.config.enemyLevel,
         enemyFireResist: build.config.enemyFireResist,
@@ -1328,6 +1333,7 @@ export function computeGroupOffence(
       bleedDps: pm.bleedDps,
       poisonDps: pm.poisonDps,
       totalDps: pm.totalDps,
+      ...(minionShowAverage ? { showAverage: true } : {}),
       ...(!options?.preferMinionActor && isPoe2EnergyMeta(poe2MetaResolution) ?
         { triggerRate: poe2MetaResolution.estimatedTriggerRate } : {}),
       manaCost,
@@ -1441,8 +1447,7 @@ export function computeGroupOffence(
     !usePartOverride && !activeSkillData?.fakeHit && !activeSkillData?.usesDefaultSkillFlags;
   const castingBuffPart = build.game === 'poe2' && activeDef.skillTypes?.includes('Buff') &&
     activeDef.parts?.[0]?.name === 'Buff' &&
-    activeDef.parts[0].hit === false && (chosenActiveInst?.skillPart ?? chosenActiveInst?.statSetIndex ??
-      mainGroup.skillPart ?? mainGroup.statSetIndex ?? 1) === 1;
+    activeDef.parts[0].hit === false && (resolvedPartStats?.partIndex ?? 1) === 1;
   if ((castingBuff || nativeAction?.castOnly) && activeDef.castTime === undefined) {
     const types = activeDef.skillTypes ?? [];
     const castTime = types.includes('Warcry') ? 0.8 : types.includes('Channel') ? 1.125 :
@@ -1560,7 +1565,22 @@ export function computeGroupOffence(
           ? ModFlag.Weapon1H | ModFlag.Sword | ModFlag.Axe | ModFlag.Mace | ModFlag.Dagger | ModFlag.Claw
           : 0)
       : 0;
+  // Supports are scoped to this skill and are added after global Strength conversion.
+  if (build.game === 'poe1') {
+    const bonus = skillDb.getEvalContext().stats.StrengthDamageBonus ?? 0;
+    for (const [flag, name, scope] of [
+      ['IronWill', 'Damage', ModFlag.Spell],
+      ['IronGrip', 'PhysicalDamage', ModFlag.Attack | ModFlag.Projectile],
+    ] as const) {
+      if (bonus && skillDb.flag(flag) && !baseBuses.playerDb.flag(flag)) {
+        skillDb.addMod({ name, type: 'INC', value: bonus, flags: scope, keywordFlags: 0,
+          source: flag === 'IronWill' ? 'Support: Iron Will (Strength)' : 'Support: Iron Grip (Strength)' });
+      }
+    }
+  }
   let partModFlags = activeDef.modFlags;
+  // Lightning Arrow's area describes its secondary targeting radius, not the arrow hit.
+  if (activeDef.id === 'poe1_lightning_arrow') partModFlags &= ~ModFlag.Area;
   if (usePartOverride && resolvedPartStats) {
     if (resolvedPartStats.melee) partModFlags |= ModFlag.Melee;
     else partModFlags &= ~ModFlag.Melee;
@@ -2270,11 +2290,11 @@ export function computeGroupOffence(
       skillDb.addMod({ name: 'EnemyShockEffect', type: 'INC', value: convertedInc, flags: 0, keywordFlags: 0,
         source: 'Lightning Mastery: Maximum Mana applies to Shock Effect' });
     }
-    const shockCap = 50 + Math.max(0, skillDb.sum('BASE', ['ShockMax', 'MaximumShock', 'ShockMaxEffect']));
+    const shockCap = skillDb.override('ShockMax') ?? 50 + Math.max(0, skillDb.sum('BASE', ['ShockMax', 'MaximumShock', 'ShockMaxEffect']));
     const currentShock = skillDb.getEvalContext().multipliers.EnemyShockEffect ?? 0;
     const configuredShock = build.config.enemyShocked ? build.config.shockValue : 0;
     const minimumShock = skillDb.sum('BASE', 'ShockMinimum');
-    const shockOverride = skillDb.sum('BASE', 'ShockOverride');
+    const shockOverride = strongestShockOverride(skillDb, groupEnemyDb);
     const shockStacks = Math.max(1, Number(build.config.rawInputs?.ShockStacks ?? 1));
     const recalculatesMinimum = manaToShockPct > 0 && minimumShock > 0;
     let skillShock = build.config.enemyShocked ? Math.min(shockCap, Math.max(currentShock, configuredShock)) : currentShock;
@@ -2356,7 +2376,7 @@ export function computeGroupOffence(
       xmlExplicitStages !== undefined
         ? Math.max(1, Math.min(effMaxCap, xmlExplicitStages))
         : build.game === 'poe2' &&
-            (activeNameLower === 'supercharged slam' ||
+            (activeNameLower === 'supercharged slam' || activeNameLower === 'bonestorm' ||
               activeNameLower === 'flameblast' ||
               activeNameLower === 'crushing earth' ||
               activeNameLower === 'worldcutter')
@@ -3662,24 +3682,18 @@ export function computeGroupOffence(
   // Impale DPS (PoB 1 CalcOffence.lua:5648-5680: 10% stored PRE-MITIGATION phys hit * (1 + impaleEffect) * impaleStacks,
   // mitigated by enemy armour against the combined impale hit + EnemyImpalePhysicalDamageReduction, capped at 75% PDR)
   const spellCritImpales = build.game === 'poe1' && !isAttack && skillDb.flag('SpellCritInflictsImpale', flags, kwFlags);
-  const canImpale = effectiveCanHit && !isFakeHitPoe2 && (isAttack || spellCritImpales);
-  const impaleChanceNonCrit = isAttack
-    ? Math.min(100, Math.max(0, skillDb.sum('BASE', 'ImpaleChance', flags, kwFlags)))
-    : 0;
-  const impaleChanceOnCrit = spellCritImpales ? 100 : isAttack
-    ? Math.min(
-        100,
-        Math.max(
-          0,
-          impaleChanceNonCrit + skillDb.sum('BASE', 'ImpaleChanceOnCrit', flags, kwFlags),
-        ),
-      )
-    : 0;
+  // PoB 2 CalcOffence zeros both chances before computing even a single-hit preview.
+  const canImpale = build.game === 'poe1' && effectiveCanHit && (isAttack || isSpell);
+  const impaleChanceFor = (crit: boolean) => withTemporaryCondition(skillDb, 'CriticalStrike', crit, () =>
+    Math.min(100, Math.max(0, skillDb.sum('BASE', crit ? ['ImpaleChance', 'ImpaleChanceOnCrit'] : 'ImpaleChance', flags, kwFlags))));
+  const impaleChanceNonCrit = canImpale ? impaleChanceFor(false) : 0;
+  const impaleChanceOnCrit = spellCritImpales ? 100 : canImpale ? impaleChanceFor(true) : 0;
   const impaleCritFrac = Math.min(1, Math.max(0, critChance / 100));
   const impaleChance = canImpale
     ? impaleChanceNonCrit * (1 - impaleCritFrac) + impaleChanceOnCrit * impaleCritFrac
     : 0;
   let impaleDps = 0;
+  let impalePerHit = 0;
   if (canImpale && impaleChance > 0 && preMitigationHitByType.Physical > 0) {
     const bleedChanceForImpale = Math.min(
       1,
@@ -3735,14 +3749,8 @@ export function computeGroupOffence(
     const impaleEnemyFactor =
       (1 - impaleResist) * Math.max(0, 1 + impalePhysTakenInc / 100) * impalePhysTakenMore;
     const impaleDmgMod = impaleHitDamageMod * impaleEnemyFactor * (impaleChance / 100);
-    impaleDps =
-      Math.round(storedHitAvg * impaleDmgMod * hitRateForDps * dpsMult * (hitChance / 100) * 100) / 100;
-  }
-
-  if (build.game === 'poe2') {
-    // PoB 2 CalcOffence explicitly zeros the legacy Impale chance. Its new
-    // extraction mechanic does not automatically repeat stored damage on hits.
-    impaleDps = 0;
+    impalePerHit = storedHitAvg * impaleDmgMod * dpsMult * (hitChance / 100);
+    impaleDps = Math.round(impalePerHit * hitRateForDps * 100) / 100;
   }
 
   // Authentic Ailments (Poison stacks, Mamba single-poison, Crimson Dance/Aggravated Bleed, Ignite) & skillData DoTs
@@ -3948,8 +3956,11 @@ export function computeGroupOffence(
     isFakeHitPoe2;
   const hasHitTimeOverride =
     typeof activeSkillData?.hitTimeOverride === 'number' && activeSkillData.hitTimeOverride > 0;
+  const previewTrigger = effectiveSkillTypeSet.has('triggered') && triggerRate === undefined &&
+    (build.game === 'poe1' || activeDef.id === 'poe2_smashtosmithereens' ||
+      activeDef.id === 'poe2_thestarsanswercometplayer');
   const selfCastCooldownDisablesAvg =
-    Boolean(baseSkillCooldown > 0) &&
+    Boolean(baseSkillCooldown > 0) && !previewTrigger &&
     !isTrapSkill &&
     !isMineSkill &&
     !(build.game === 'poe2' && Boolean(activeSkillData?.channelRelease));
@@ -3968,8 +3979,8 @@ export function computeGroupOffence(
     !hollowFormChannel && !sustainedFocus && !sustainedResonance &&
     (Boolean(activeSkillData?.showAverage) || warcryMaxHitShowAvg) &&
     triggerRate === undefined &&
-    !isPoe2CrossbowNonGrenade &&
-    (!hasHitTimeOverride || (build.game === 'poe1' && Boolean(activeSkillData?.requiresManaReservation))) &&
+    (!isPoe2CrossbowNonGrenade || effectiveSkillTypeSet.has('activeblock')) &&
+    (!hasHitTimeOverride || previewTrigger || (build.game === 'poe1' && Boolean(activeSkillData?.requiresManaReservation))) &&
     (!selfCastCooldownDisablesAvg || (build.game === 'poe1' && Boolean(activeSkillData?.requiresManaReservation)));
   const heraldStormInterval = activeSkillData?.repeatFrequency;
   const heraldStormSpeed = activeDef.id === 'poe1_heraldofthunder' && hitRateForDps > 0 &&
@@ -4141,13 +4152,14 @@ export function computeGroupOffence(
   const poisonWithoutHitPoe2 = isFakeHitPoe2 && isAttack && poisonDps > 0 &&
     (effectiveSkillTypeSet.has('createsgascloud') || activeSkillData?.poisonsWithoutHit ||
       activeSkillData?.poisonDurationIsSkillDuration);
-  const showAverage = presentation.showAverage && (externalPreview || (!pureNonHitDotPoe2 && !poisonWithoutHitPoe2));
+  const showAverage = presentation.showAverage && (externalPreview ||
+    ((!pureNonHitDotPoe2 || effectiveSkillTypeSet.has('channel')) && !poisonWithoutHitPoe2));
   // Upstream PoB 2 CalcOffence.lua:4819: fakeHit damage feeds ailments only; AverageHit and HitDPS are 0.
   const effectiveAvgHit = isFakeHitPoe2 || cannotUseSkill ? 0 : avgHitWithCrit;
   const effectiveHitDps = isFakeHitPoe2 || cannotUseSkill ? 0 : hitDps;
   const avgDamagePerHit = effectiveAvgHit ? Math.round(averageDamage * 100) / 100 : 0;
-  const showAvgImpalePerHit =
-    showAverage && impaleDps > 0 && speedExact > 0 ? impaleDps / (speedExact * whirlingStrikes) : 0;
+  const showAvgImpalePerHit = showAverage && !cannotUseSkill ? impalePerHit / whirlingStrikes : 0;
+  if (showAverage) impaleDps = Math.round(showAvgImpalePerHit * 100) / 100;
   const totalDps = showAverage
     ? Math.round((avgDamagePerHit + showAvgImpalePerHit) * cullMult * reservationDpsMult * whirlingStrikes * 100) / 100
     : roundDps(

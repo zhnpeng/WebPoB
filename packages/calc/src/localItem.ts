@@ -1,6 +1,6 @@
 import { isShieldItemType } from '@webpob/core';
 import type { ArmourBaseStats, GameId, Item, ItemModLine, WeaponBaseStats } from '@webpob/core';
-import { getBaseItemStats, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
+import { getBaseItemStats, getPoe2RunesData, resolvePoe2BaseEvasion, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { normalizeNumericRangeSeparators, normalizeStatLineToEn, normalizeStatLineToPoe2En, stripRolledValueRanges } from '@webpob/i18n';
 import { genericShieldRuneKey, resolveShieldRuneKey } from './poe2/poe2RuneSlots.js';
 import { normalizeWeaponType } from './offenceUpgrade.js';
@@ -108,7 +108,7 @@ function tryConsumeLocalArmourMod(
   globalMaximumEs = false,
 ): boolean {
   let line = cleanLocalItemModLine(rawLine, game);
-  if (!line) return false;
+  if (!line || /\bGlobal\b/i.test(line)) return false;
   if (/^Bonded\s*:/i.test(line)) {
     if (!allowBonded) return false;
     line = line.replace(/^Bonded\s*:\s*/i, '').trim();
@@ -1617,7 +1617,11 @@ export function resolveItemEffectiveStats(
   };
 
   if (isArmour) {
-    const baseArmourFromDb = getBaseItemStats(item.baseName, 0, game, item)?.armour;
+    let baseArmourFromDb = getBaseItemStats(item.baseName, 0, game, item)?.armour;
+    if (game === 'poe2' && !treatAsPrecomputed) {
+      const evasion = resolvePoe2BaseEvasion(item);
+      if (evasion !== undefined) baseArmourFromDb = { ...baseArmourFromDb, evasion };
+    }
     const baseBlockFromDb = baseArmourFromDb?.blockChance;
     const isShield =
       /\b(?:shield|buckler|targe)\b/i.test(item.baseName) ||

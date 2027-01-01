@@ -211,7 +211,8 @@ export function resolveGroupActiveCandidates(
     // The former Artillery effect's second stat set predates the current
     // Ripwire metadata alias. PoB migrates those instances to Siege Ballista.
     if (build.game === 'poe2' && def?.id === 'poe2_artilleryballista' &&
-        gemInst.skillIdAttr === 'ArtilleryBallistaPlayer' && gemInst.statSetIndex === 2) {
+        gemInst.skillIdAttr === 'ArtilleryBallistaPlayer' &&
+        (gemInst.statSetIndex ?? gemInst.statSetByEffect?.ArtilleryBallistaPlayer) === 2) {
       def = getGemById('poe2', 'poe2_siegeballista') ?? def;
     }
     if (!def) continue;
@@ -392,7 +393,8 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         flags: 0, keywordFlags: 0, sourceId: 'mech:poe2.intimidated_scope', source: 'PoE 2 Intimidated scope' });
       groupEnemyDb.addMod({ name: 'DamageTaken', type: 'INC', value: -intimidation,
         flags: ModFlag.Attack, keywordFlags: 0, sourceId: 'mech:poe2.intimidated_scope', source: 'PoE 2 Intimidated scope' });
-    } else if (build.config.rawInputs?.conditionEnemyIntimidated && !build.config.enemyIntimidated) {
+    } else if (build.config.rawInputs?.conditionEnemyIntimidated && !build.config.enemyIntimidated &&
+        !groupEnemyDb.getEvalContext().conditions.Intimidated) {
       groupEnemyDb.addMod({ name: 'DamageTaken', type: 'INC', value: 10,
         flags: 0, keywordFlags: 0, sourceId: 'mech:poe2.intimidated_scope', source: 'PoE 2 Intimidated scope' });
     }
@@ -1244,7 +1246,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       ...existingCtx,
       skillName: activeDef.name.en,
       skillId: activeDef.id,
-      skillPart: resolveActiveSkillPartAndStats(activeDef, chosen.inst, mainGroup, activeLevel).partIndex,
+      skillPart: resolveActiveSkillPartAndStats(activeDef, chosen.inst, mainGroup, activeLevel, { activeEffectId: chosen.grant?.effectId }).partIndex,
       skillNameAliases: activeDef.name.en.includes(' of ') ? [activeDef.name.en.split(' of ')[0]!] : [],
       skillTypes: build.game === 'poe2' ? skillTypeMap : { ...(existingCtx.skillTypes ?? {}), ...skillTypeMap },
       ...(mainGroup.slot ? { socketedIn: mainGroup.slot } : {}),
@@ -1883,6 +1885,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     const prePartIsTotem =
       effectiveSkillTypeSet.has('totem') || effectiveSkillTypeSet.has('summonsattacktotem');
     resolvedPartStats = resolveActiveSkillPartAndStats(activeDef, chosen.inst, mainGroup, activeLevel, {
+      activeEffectId: chosen.grant?.effectId,
       enemyLevel: build.config.enemyLevel,
       ...(Number.isFinite(Number(build.config.rawInputs?.detonateDeadCorpseLife ?? build.config.rawInputs?.corpseLife)) &&
         Number(build.config.rawInputs?.detonateDeadCorpseLife ?? build.config.rawInputs?.corpseLife) > 0
