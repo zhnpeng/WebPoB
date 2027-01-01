@@ -4992,6 +4992,14 @@ export function PassiveTreeCanvas() {
           type="button"
           data-testid="tree-hud-jewel-sockets-btn"
           aria-expanded={jumpDrawerOpen && jumpFilter === 'jewel'}
+          title={uiText(locale,
+            `珠宝孔（已镶 ${jewelCounts.occupied} / 已点 ${jewelCounts.allocated}）`,
+            `Jewel sockets (${jewelCounts.occupied} filled / ${jewelCounts.allocated} allocated)`,
+            `珠寶孔（已鑲 ${jewelCounts.occupied} / 已點 ${jewelCounts.allocated}）`)}
+          aria-label={uiText(locale,
+            `珠宝孔（已镶 ${jewelCounts.occupied} / 已点 ${jewelCounts.allocated}）`,
+            `Jewel sockets (${jewelCounts.occupied} filled / ${jewelCounts.allocated} allocated)`,
+            `珠寶孔（已鑲 ${jewelCounts.occupied} / 已點 ${jewelCounts.allocated}）`)}
           onClick={() => {
             closeTreeTools();
             setHoveredNodeId(null);
@@ -5003,14 +5011,14 @@ export function PassiveTreeCanvas() {
             setJumpFilter('jewel');
             setJumpDrawerOpen(true);
           }}
-          className="flex min-w-0 items-center gap-1.5 px-3 py-2 text-amber-200 hover:bg-amber-900/80 cursor-pointer transition"
+          className="flex min-w-0 items-center gap-1.5 px-2.5 py-1.5 text-amber-200 hover:bg-amber-900/80 cursor-pointer transition"
         >
-          <Gem className="h-4 w-4 shrink-0" />
-          <span className="truncate">
+          <Gem className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate tabular-nums">
             {uiText(locale,
-              `珠宝孔 (已镶 ${jewelCounts.occupied} / 已点 ${jewelCounts.allocated})`,
-              `Jewel sockets (${jewelCounts.occupied} filled / ${jewelCounts.allocated} allocated)`,
-              `珠寶孔 (已鑲 ${jewelCounts.occupied} / 已點 ${jewelCounts.allocated})`)}
+              `珠宝孔 ${jewelCounts.occupied}/${jewelCounts.allocated}`,
+              `Jewels ${jewelCounts.occupied}/${jewelCounts.allocated}`,
+              `珠寶孔 ${jewelCounts.occupied}/${jewelCounts.allocated}`)}
           </span>
         </button>
         <span aria-hidden="true" className="my-1.5 w-px shrink-0 bg-amber-400/35" />
@@ -5029,7 +5037,7 @@ export function PassiveTreeCanvas() {
             if (build.game === 'poe2') setPoe2FinderTarget({ socketNodeId: firstTimelessContext?.socketNodeId ?? 0 });
             else setFinderSocket(0);
           }}
-          className="flex shrink-0 items-center gap-1.5 bg-amber-400/12 px-3 py-2 text-[var(--lit)] hover:bg-amber-400/22 cursor-pointer transition"
+          className="flex shrink-0 items-center gap-1.5 bg-amber-400/12 px-2.5 py-1.5 text-[var(--lit)] hover:bg-amber-400/22 cursor-pointer transition"
         >
           <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
           <span>{uiText(locale, '查珠宝', 'Find Jewel', '查珠寶')}</span>
