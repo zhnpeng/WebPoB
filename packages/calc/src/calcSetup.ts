@@ -4,7 +4,7 @@ import { activeGrants, grantDefinition, hasEnabledEffect } from './grantedEffect
 import { collectSetupEquipment } from './setupCollectionRuntime.js';
 import { primePreCurseCharges, primeCombatStancesAndResources, primeSetupConfig } from './setupConfigAndCharges.js';
 import { evaluateModTags } from './modTagEval.js';
-import { spiderWebStacks, primePoe1GemTags, publishCrabBarriers, waveExposure } from './poe1/gemTagProducersPoe1.js';
+import { primePoe1GemTags, publishCrabBarriers, waveExposure } from './poe1/gemTagProducersPoe1.js';
 import { confluxOption, primePoe2GemTags } from './poe2/gemTagProducersPoe2.js';
 import { normalizeEnemyStat } from './actorBusRuntime.js';
 import { parseModLines } from './modParser.js';
@@ -281,6 +281,9 @@ function collectSetupSeed(build: Build) {
   if (build.game === 'poe2') {
     auraEnemyDb.addMod({ name: 'SelfIgniteChance', type: 'INC', value: 100, flags: 0, keywordFlags: 0,
       source: 'Covered in Ash', sourceId: MECHANIC_SOURCE.coveredInAsh, tags: [{ type: 'Condition', var: 'CoveredInAsh' }] });
+  }
+  if (build.game === 'poe2' && typeof cfg.rawInputs?.multiplierSecondsShapeshifted === 'number') {
+    db.setMultiplier('SecondsShapeshifted', cfg.rawInputs.multiplierSecondsShapeshifted);
   }
   const mainActiveDefs = initialMainGroup?.gems.filter((gem) => gem.enabled)
     .map((gem) => getGemById(build.game, gem.gemId))
@@ -1332,6 +1335,18 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
       return nextGm;
     }),
   }));
+  // Player movement is evaluated before the individual totem's offence.
+  if (build.game === 'poe1' && initialMainGroup?.enabled && mainHitDef &&
+      isSkillGroupValidForActiveWeaponSet(build, initialMainGroup) &&
+      (mainHitDef.tags.includes('totem') || initialMainGroup.gems.some(gem => {
+        const def = gem.enabled && getGemById('poe1', gem.gemId);
+        return def && def.category === 'support' && def.tags.includes('totem') &&
+          (def.name.en === 'Spell Totem' ? mainHitDef.tags.includes('spell') : mainHitDef.tags.includes('attack'));
+      }))) {
+    const configured = cfg.rawInputs?.TotemsSummoned ?? cfg.rawInputs?.totemsSummoned ?? cfg.rawInputs?.multiplierSummonedTotem;
+    const limit = db.override('ActiveTotemLimit') ?? Math.max(1, db.sum('BASE', 'ActiveTotemLimit'));
+    db.setMultiplier('SummonedTotem', typeof configured === 'number' ? Math.max(0, configured) : limit);
+  }
   const attackAuraMain = build.game === 'poe1' && Boolean(initialMainGroup?.gems.some((gem) =>
     gem.enabled && ((getGemById('poe1', gem.gemId)?.modFlags ?? 0) & ModFlag.Attack)));
   const attackAuraSkills = attackAuraMain ? normalizedSkillsForAuras.map((group) => {
@@ -1803,18 +1818,8 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
         source: 'Debuff: Bear Trap',
       });
     }
-    // Imported builds can specify existing webs without granting the local Aspect.
-    // The aura pass owns both the stack count and damage when the skill is present.
-    if (auraEnemyDb.getEvalContext().multipliers.SpiderWeb === undefined &&
-        CONFIG_FIELDS.poe1.aspectOfTheSpiderWebStacks.storedValue(cfg) !== undefined) {
-      const stacks = spiderWebStacks(db, cfg);
-      auraEnemyDb.setMultiplier('SpiderWeb', stacks);
-      auraEnemyDb.setCondition('EnemySpiderWeb', stacks > 0);
-      if (stacks > 0) auraEnemyDb.addMod({
-        name: 'DamageTaken', type: 'INC', value: stacks * 5, flags: 0, keywordFlags: 0,
-        source: `Debuff: Aspect of the Spider (${stacks} Webs)`,
-      });
-    }
+    // The stack input is an ExtraSkillMod. Only the active Aspect in the
+    // aura pass may apply it. Other enemy web sources are independent.
     // PoE 1 Summon Skitterbots: 10% more Trap and Mine Damage (at Lv20: 10%, scales +0.5%/lv above 20)
     let bestSkitterLv = 0;
     for (const grp of build.skills) {

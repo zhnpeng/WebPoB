@@ -5281,6 +5281,30 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
       },
     ],
   },
+  // CalcSetup turns these local modifiers into ordinary hidden supports.
+  ...([
+    [/^(?:Trigger|Cast) a Socketed Lightning Spell on Hit(?:, with a [\d.]+ second Cooldown)?$/i, 'poe1_supportuniquemjolnerlightningspellscastonhit'],
+    [/^Trigger Level \d+ Temporal Mirage on using a Movement Attack$/i, 'poe1_supportuniquesuspendintimecanuse'],
+    [/^Trigger Socketed Spells when you Focus(?:, with a [\d.]+ second Cooldown)?$/i, 'poe1_supporttriggerspellfromhelmet'],
+    [/^Trigger a Socketed Elemental Spell on Block, with a [\d.]+ second Cooldown$/i, 'poe1_supporttriggerelementalspellonblock'],
+    [/^Trigger a Socketed Spell when you Block, with a [\d.]+ second Cooldown$/i, 'poe1_supportuniquevirulencespellscastonblock'],
+  ] as const).map(([pattern, id]): ModRule => ({
+    pattern,
+    build: (_, src) => [mkMod('SocketedTriggerSupport', 'LIST', id, src)],
+  })),
+  {
+    pattern: /^Skills gain a Base Life Cost equal to (\d+)% of Base Mana Cost$/i,
+    // Only the equipped item grants this independently of the grouped passive.
+    build: (m, src) => src.startsWith('Item (')
+      ? [mkMod('BaseManaCostAsLifeCost', 'BASE', Number(m[1]), src)] : [],
+  },
+  {
+    pattern: /^(?:Regenerate (\d+) Life per second|(\d+)% increased Maximum Life) if no Equipped Items are Corrupted$/i,
+    build: (m, src) => [{
+      ...mkMod(m[1] ? 'LifeRegen' : 'Life', m[1] ? 'BASE' : 'INC', Number(m[1] ?? m[2]), src),
+      tags: [{ type: 'MultiplierThreshold', var: 'CorruptedItem', threshold: 0, upper: true }],
+    }],
+  },
 ];
 
 /**

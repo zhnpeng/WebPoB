@@ -2046,13 +2046,15 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         } else if (rawDef.category === 'active') {
           // The compact PoE 2 aura table is on the socketable gem, even
           // when an additional effect owns its buff (Savage Fury, banners).
-          const pounceDefault = rawDef.id === 'poe2_wolfpounce' && !gemInst.enableGlobalSlots &&
-            gemInst.enableGlobal2 === undefined;
-          const enabled = activeGrants(rawDef, pounceDefault ? { ...gemInst, enableGlobal2: true } : gemInst);
+          const enabled = activeGrants(rawDef, gemInst);
           const grant = grantsForInstance(rawDef, gemInst).some(g => !g.support && g.global)
             ? enabled.find(g => g.global) : enabled.find(g => g.origin === 'primary');
-          if (grant && (pounceDefault || grant.origin === 'primary' || meetsPoe2SkillWeaponRequirement(build, group,
-            { ...gemInst, skillIdAttr: grant.effectId }, rawDef, build.activeWeaponSet, playerDb))) {
+          // A triggered mark has its own weapon restrictions independent of
+          // the shapeshifting attack. The historical tree used the parent.
+          const weaponDef = !/^0[._]/.test(build.tree.treeVersion) && grant?.effect?.skillTypes?.includes('Mark')
+            ? grant.effect : rawDef;
+          if (grant && (grant.origin === 'primary' || meetsPoe2SkillWeaponRequirement(build, group,
+            { ...gemInst, skillIdAttr: grant.effectId }, weaponDef, build.activeWeaponSet, playerDb))) {
             subGems.push({ def: rawDef, grant, fromVaalGem: false });
           }
         }

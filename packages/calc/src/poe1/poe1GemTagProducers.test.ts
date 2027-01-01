@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { KeywordFlag, type Build, type BuildConfig, type EquipmentSlotId, type Item } from '@webpob/core';
 import { createEmptyBuild, getGemById, getGemsForGame, registerGemsData, setRegisteredGems } from '@webpob/data';
+import { buildToPobXml, xmlToBuild } from '@webpob/codec';
 import { injectCompiledGemMods } from '../actorBusRuntime.js';
 import { runCalcDefence } from '../calcDefence.js';
 import { runCalcSetup } from '../calcSetup.js';
@@ -186,6 +187,38 @@ describe('PoE 1 skill multipliers', () => {
     expect(run(2)).toEqual([9, 170]);
     expect(run(20)).toEqual([15, 230]);
     expect(run(20, false)).toEqual(run(0));
+  });
+
+  it.each([3, 12])('preserves %i configured webs without applying them after the source is disabled', count => {
+    let build = make(['fireball', 'aspectofthespider'], { aspectOfTheSpiderWebStacks: count });
+    const cap = "Aspect of the Spider can inflict Spider's Web on Enemies an additional time";
+    equip(build, 'Gloves', 'Iron Gauntlets', cap);
+    equip(build, 'Boots', 'Iron Greaves', cap);
+    expect(runCalcSetup(build).auraEnemyDb.sum('INC', 'DamageTaken')).toBe(5 * Math.min(count, 5));
+    build.skills[1]!.enabled = false;
+    for (let i = 0; i < 2; i++) {
+      build = xmlToBuild(buildToPobXml(build));
+      const { auraEnemyDb, db, auraMinionDb } = runCalcSetup(build);
+      expect(build.config.rawInputs?.aspectOfTheSpiderWebStacks).toBe(count);
+      expect(auraEnemyDb.sum('INC', 'DamageTaken')).toBe(0);
+      for (const actor of [db, auraMinionDb, auraEnemyDb]) {
+        expect(actor.getEvalContext().conditions.EnemySpiderWeb).toBeFalsy();
+        expect(actor.getEvalContext().multipliers.SpiderWeb).toBeUndefined();
+      }
+    }
+    build.skills[1]!.enabled = true;
+    expect(runCalcSetup(build).auraEnemyDb.sum('INC', 'DamageTaken')).toBe(5 * Math.min(count, 5));
+    build.skills.pop();
+    expect(runCalcSetup(build).auraEnemyDb.sum('INC', 'DamageTaken')).toBe(0);
+  });
+
+  it('preserves an explicit external web condition without synthesizing local stacks', () => {
+    const b = make(['fireball'], { aspectOfTheSpiderWebStacks: 12, conditionEnemySpiderWeb: true });
+    b.config.customMods = "Enemies affected by your Spider's Webs deal 10% reduced Damage";
+    const { db, auraEnemyDb } = runCalcSetup(b);
+    expect(db.sum('INC', 'EnemyDamageDealt')).toBe(-10);
+    expect(auraEnemyDb.sum('INC', 'DamageTaken')).toBe(0);
+    expect(auraEnemyDb.getEvalContext().multipliers.SpiderWeb).toBeUndefined();
   });
 
   it.each([0, 2, 7])('applies %i webs once, capped by the local Aspect and equipment', count => {

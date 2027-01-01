@@ -1699,6 +1699,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       : 0;
   let armour = Math.round(clampedArmourEvalTotal + extraSlotArmour + extraArmourFromEvasion + poe2ArmourTotalExtra);
   let evasion = Math.round(clampedEvasionEvalTotal + extraSlotEvasion + poe2EvasionTotalExtra);
+  if (build.game === 'poe2' && !ironReflexes && db.flag('ConvertAllArmourToEvasion')) {
+    evasion += armour;
+    armour = 0;
+  }
   if (ironReflexes) {
     armour = Math.round(finalPoolConvRes.resolvedPools.armour + extraSlotArmour + extraSlotEvasion + poe2ArmourTotalExtra);
     evasion = 0;

@@ -769,6 +769,15 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     build.game === 'poe1' && slotItem && mainGroup.slot
       ? parseItemGrantedSupports(slotItem, mainGroup.slot)
       : [];
+  if (build.game === 'poe1' && slotItem && mainGroup.slot) {
+    for (const mod of skillDb.rawMods('SocketedTriggerSupport')) {
+      if (mod.sourceSlot !== mainGroup.slot || typeof mod.value !== 'string') continue;
+      const gem = getGemById('poe1', mod.value);
+      if (gem?.category !== 'support') continue;
+      parsedItemSupports.push({ slot: mainGroup.slot, itemName: slotItem.name, gem, level: 1,
+        rawLine: slotItem.explicits[mod.sourceLine ?? -1] ?? mod.source });
+    }
+  }
   const itemSupportMetaByInstanceId = new Map<
     string,
     { slot: NonNullable<SkillGroup['slot']>; itemName: string; requiredScope?: string }
@@ -1402,6 +1411,11 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         (!activeIsAttackForSup && chosen.def.tags.some(t => t.toLowerCase() === 'spell'));
       supportEffectiveLevels.set(def.id, effSupLevel);
       if (build.game === 'poe1') {
+        // These supports waive costs only for the winning, compatible link.
+        if (def.skillData?.triggeredByTemporalMirage || def.compiledMods?.some(mod => mod.name === 'triggeredByMjolner')) {
+          skillDb.addMod({ name: 'HasNoCost', type: 'FLAG', value: true, flags: 0, keywordFlags: 0,
+            source: def.name.en, sourceId: supportSourceId });
+        }
         // Eclipse has a negative mana multiplier that the compact gem data can omit.
         const eclipseCostMultiplier = def.id === 'poe1_supporteclipse'
           ? 1 - Math.min(19, effSupLevel + Math.min(effSupLevel, 4)) / 100

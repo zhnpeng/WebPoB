@@ -327,7 +327,9 @@ export function resolveActiveSkillPartAndStats(
 
     // Auto-advance past PoE 2 0-damage statSet[1] wrapper (e.g. Twister) when unset or requesting part 1
     const isDefaultOrFirst = requestedIdx === 1;
-    if (isDefaultOrFirst && gemDef.id !== 'poe2_winddancer' && gemDef.id !== 'poe2_corpsecloud' && gemDef.id !== 'poe2_rollingslam' &&
+    const nativeActivation = Boolean(gemInst.skillIdAttr) && (parts[0]?.name === 'Bells' || parts[0]?.name === 'Crystal' ||
+      gemDef.skillTypes?.includes('NoAttackOrCastTime') || gemDef.altIds?.includes('ElementalStormPlayer'));
+    if (isDefaultOrFirst && !nativeActivation && gemDef.id !== 'poe2_winddancer' && gemDef.id !== 'poe2_corpsecloud' && gemDef.id !== 'poe2_rollingslam' &&
       selectedPart && parts.length > 1 && selectedPart === parts[0]) {
       const firstLevel = resolveLevelFromMap(selectedPart.levels, clampedLevel);
       if (!partHasDamagingStats(selectedPart, firstLevel)) {

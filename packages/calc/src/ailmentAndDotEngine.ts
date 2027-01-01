@@ -114,6 +114,23 @@ export interface SkillSpellDotBreakdown {
   totalDps: number;
 }
 
+/** PoB2 CHANCE_AILMENT weights the stronger hand by the global stack
+ * count (default one). Each hand has already applied its own hit chance,
+ * ailment chance and duration to its DPS. */
+export function combineWeaponIgnites(
+  a: IgniteDotBreakdown, b: IgniteDotBreakdown, stacks: number, maxStacks: number,
+): IgniteDotBreakdown {
+  const [high, low] = a.totalDps >= b.totalDps ? [a, b] : [b, a];
+  const weight = clamp(stacks / Math.max(1, maxStacks), 0, 1);
+  const mix = (key: keyof IgniteDotBreakdown) => high[key] * weight + low[key] * (1 - weight);
+  return {
+    effectiveChancePct: (a.effectiveChancePct + b.effectiveChancePct) / 2,
+    singleStackDps: mix('singleStackDps'), effectiveStacks: mix('effectiveStacks'),
+    effectiveDurationSec: mix('effectiveDurationSec'), fasterMult: mix('fasterMult'),
+    totalDps: mix('totalDps'),
+  };
+}
+
 export interface AuthenticDotResult {
   poison: PoisonDotBreakdown;
   bleed: BleedDotBreakdown;

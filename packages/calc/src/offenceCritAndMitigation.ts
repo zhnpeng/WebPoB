@@ -59,6 +59,7 @@ export interface OffenceCriticalHitInput {
   activeSkillData: Record<string, string | number | boolean> | undefined;
   offHandSetMin: number | undefined;
   isNonWeaponAttack: boolean;
+  physicalOnly?: boolean;
   activeDef: GemDefinition;
   isUnarmedConcoction: boolean;
   isDualWield: boolean;
@@ -163,11 +164,9 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
   if (
     build.game === 'poe1' &&
     !isAttack &&
-    skillDb.flag('SpellCritChanceFromMainHandWeapon', flags, kwFlags) &&
-    mainWeaponStats &&
-    mainWeaponStats.critChance > 0
+    isSpell && skillDb.flag('SpellCritChanceFromMainHandWeapon', flags, kwFlags)
   ) {
-    spellCritOverride = mainWeaponStats.critChance;
+    spellCritOverride = mainWeaponStats?.critChance ?? 0;
   }
   // PoE 1 Seething Fury: +OffHandBaseCritPer10ShieldEs & +OffHandCritMultiPer10ShieldEs on off-hand shield attacks
   let seethingFuryCritMulti = 0;
@@ -182,7 +181,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     }
   }
   const sdataBaseCrit =
-    typeof activeSkillData?.CritChance === 'number' && activeSkillData.CritChance > 0
+    typeof activeSkillData?.CritChance === 'number' && (build.game === 'poe1' || activeSkillData.CritChance > 0)
       ? activeSkillData.CritChance
       : undefined;
   const rawWeaponBaseCrit =
@@ -192,17 +191,22 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         ? (sdataBaseCrit ?? activeDef.baseCritChance ?? 0)
         : isDualWield && mainWeaponStats && offWeaponStats
           ? (mainWeaponStats.critChance + offWeaponStats.critChance) / 2
-          : (weaponStats?.critChance ?? sdataBaseCrit ?? activeDef.baseCritChance ?? 5);
+          : (weaponStats?.critChance ?? sdataBaseCrit ?? activeDef.baseCritChance ?? (build.game === 'poe1' && !build.equipped['Weapon 1'] ? 0 : 5));
   const weaponBaseCrit = weaponCritOverride !== null ? weaponCritOverride : rawWeaponBaseCrit;
   // Real PoE 1 spells from poe1-gems.json (with populated skillTypes) that omit critChance
   // (e.g. Herald of Thunder, Herald of Ice, Death Walk, Shield Shatter) have 0% base crit, not 6%.
   const defaultSpellBaseCrit =
     build.game === 'poe2' || (activeDef.skillTypes?.length ?? 0) > 0 ? 0 : 6;
+  // The compact PoE 1 loader supplies a synthetic 6% for spells without
+  // a native crit stat. Only use that fallback for unstructured gems.
+  const hydratedSpellCrit = build.game === 'poe1' && activeDef.skillTypes?.length &&
+    activeDef.baseCritChance === 6 && activeDef.skillData?.CritChance === undefined
+    ? 0 : activeDef.baseCritChance;
   const resolvedSkillBaseCrit = !isAttack && spellCritOverride !== null
     ? spellCritOverride
     : isAttack
       ? weaponBaseCrit
-      : (sdataBaseCrit ?? activeDef.baseCritChance ?? defaultSpellBaseCrit);
+      : (sdataBaseCrit ?? hydratedSpellCrit ?? defaultSpellBaseCrit);
   const baseCrit =
     (build.game === 'poe2' && (cannotHitPoe2 || (!isAttack && !isSpell))) ||
     isPoe1NonHitDot
@@ -625,6 +629,16 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
   const poe2ArmourBreakAllHits =
     poe2ArmourFullyBroken && skillDb.flag('FullyBrokenArmourIncreasesAllDamageFromHits', flags, kwFlags);
 
+  // Native weapon stat sets have an independent roll per converted type.
+  // Preserve fractional packet scaling for separate gain-as-extra effects
+  // and legacy, non-weapon, or single-set estimates.
+  const weaponStatSet = isAttack && !isNonWeaponAttack && !isUnarmedConcoction &&
+    !/^0[._]/.test(build.tree.treeVersion) && chosenActiveInst?.skillIdAttr?.endsWith('Player') &&
+    (activeDef.parts?.length || chosenActiveInst.statSetIndex);
+  const roundHit = build.game === 'poe2' && !activeSkillData?.unscalableDamage &&
+    (weaponStatSet || (isSpell && activeDef.skillTypes?.includes('InbuiltTrigger') &&
+      (chosenActiveInst?.fromItem || activeSkillData?.fromItem)));
+  let physicalMinScale = 1, physicalMaxScale = 1;
   for (const dt of DAMAGE_TYPES) {
     const isEle = dt === 'Fire' || dt === 'Cold' || dt === 'Lightning';
     if (
@@ -679,12 +693,20 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       rawMin += pktMin;
       rawMax += pktMax;
     }
-    // Item-triggered spell hits use PoB2 calcDamage's integer range after
-    // conversion and extra damage, before luck, mitigation and crit.
-    if (build.game === 'poe2' && isSpell && activeDef.skillTypes?.includes('InbuiltTrigger') &&
-        (chosenActiveInst?.fromItem || activeSkillData?.fromItem) && !activeSkillData?.unscalableDamage) {
-      rawMin = Math.round(rawMin);
-      rawMax = Math.round(rawMax);
+    if (roundHit) {
+      // A gain-only packet uses the same physical roll, with no second
+      // independent roll. Converted types have their own rounded ranges.
+      if (weaponStatSet && input.physicalOnly && dt !== 'Physical') {
+        rawMin *= physicalMinScale;
+        rawMax *= physicalMaxScale;
+      } else {
+        if (dt === 'Physical' && input.physicalOnly) {
+          physicalMinScale = rawMin > 0 ? Math.round(rawMin) / rawMin : 1;
+          physicalMaxScale = rawMax > 0 ? Math.round(rawMax) / rawMax : 1;
+        }
+        rawMin = Math.round(rawMin);
+        rawMax = Math.round(rawMax);
+      }
     }
     const typeLuckyChance = isUnexcitingDmg
       ? 0
@@ -885,6 +907,12 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
             ? postUniqueRes.enemyLightningResistOverride
             : build.config.enemyLightningResist + curseLightRes,
       };
+      if (build.game === 'poe2' && skillDb.getEvalContext().conditions.EnemyInPresence) {
+        for (const element of ['Fire', 'Cold', 'Lightning'] as const) {
+          allEnemyEle[element] = groupEnemyDb.override(`${element}Resist`, flags, kwFlags) ??
+            skillDb.override(`Enemy${element}Resist`, flags, kwFlags) ?? allEnemyEle[element];
+        }
+      }
       const baseEnemyRes = allEnemyEle[dt];
       const cannotElePenIgnore = build.game === 'poe2' && skillDb.flag('CannotElePenIgnore', flags, kwFlags);
       const pen = cannotElePenIgnore ? 0 :

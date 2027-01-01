@@ -35,6 +35,14 @@ export function applyPoe2PartTiming(
     data.infoMessage = 'DPS of a single disk';
   }
   const id = gem.id.replace(/^poe2_/, '');
+  // Compact gem stats may describe the follow-up hit instead of activation.
+  if ((id === 'frozenlocus' && partName === 'Crystal') ||
+      (id === 'hollowfocus' && partName === 'Bells') ||
+      (id === 'ascendancyelementalstorm' && partName === 'Elemental Storm') ||
+      (gem.skillTypes?.includes('NoAttackOrCastTime') && gem.skillTypes.includes('Persistent') &&
+        partName === gem.name.en)) {
+    data.activationOnly = true;
+  }
   // The display stat belongs to a stat set. Older files also have stale true
   // values on the alternating strikes of Haemorrhage and Perforate.
   if (doubleHitSkills.has(id) || alternatingSkills.has(id)) {
