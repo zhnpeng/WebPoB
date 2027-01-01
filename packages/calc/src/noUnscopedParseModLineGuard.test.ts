@@ -44,31 +44,6 @@ function validateSignatures(file: ts.SourceFile) {
   expect(found).toEqual(new Set([...entries, 'game', 'build']));
 }
 
-// These existing negative controls deliberately call the other game. Keep the
-// exact calls pinned so new production or test calls cannot inherit an exemption.
-const crossGameControls = new Set<string>([
-  "packages/calc/src/poe1/poe1Round3CraftCalc.test.ts parseModLineWithProvenance(line, 'Item', { game: 'poe2' })",
-  "packages/calc/src/poe1/poe1Round3CraftCalc.test.ts parseModLineWithProvenance('Permanently Intimidate Enemies on Block', 'Item', { game: 'poe2', })",
-  "packages/calc/src/poe1/poe1Round3CraftCalc.test.ts parseModLineWithProvenance('Gain Arcane Surge on Hit with Spells', 'Item', { game: 'poe2', })",
-  "packages/calc/src/poe1/poe1WilmaBurningAndTotemMechanics.test.ts parseModLines(['20% increased Attack and Cast Speed'], 'Synthetic', { game: 'poe2' })",
-  "packages/calc/src/poe1/poe1WilmaBurningAndTotemMechanics.test.ts parseModLines(['23% increased Burning Damage'], 'Synthetic', { game: 'poe2' })",
-  "packages/calc/src/poe2/poe2BoostedEmpowered.test.ts parseModLine('Exerted Attacks have 25% increased Area of Effect', 'Synthetic', { game: 'poe1' })",
-  "packages/calc/src/poe2/poe2FullyBrokenArmour.test.ts parseModLine(line!, 'Synthetic', { game: 'poe1' })",
-  "packages/calc/src/poe2/poe2GuardParryAndSoulCore.test.ts parseModLines([line], 'Stone Charm', { game: 'poe1' })",
-  "packages/calc/src/poe2/poe2Patch101Mechanics.test.ts parseModLines(['Hulking Form', 'all_damage_can_shock', 'all_damage_can_chill'], 'Test', { game: 'poe1' })",
-  "packages/calc/src/poe2/poe2R2ModParserFixes.test.ts parseModLines(node.st ?? [], 'PoE 1 baseline', { game: 'poe1' })",
-  "packages/calc/src/poe2/poe2R2ModParserFixes.test.ts parseModLine(line, 'PoE 1 baseline', { game: 'poe1' })",
-  "packages/calc/src/poe2/poe2R2ModParserFixes.test.ts parseModLine(line, 'Legacy', { game: 'poe1' })",
-  "packages/calc/src/poe2/poe2ShieldsAndTraps.test.ts parseModLine('Cannot use Shield Skills', 'item', { game: 'poe1' })",
-  "packages/calc/src/poe2/poe2Sync2854And2873.test.ts parseModLine('Critical Strikes have Culling Strike', 'Item', { game: 'poe1' })",
-  "packages/calc/src/poe2/poe2Sync2876UniquesAndStun.test.ts parseModLine('Chaos Incarnate', 'Test', { game: 'poe1' })",
-  "packages/calc/src/poe2/poe2UpstreamSync1c42e59.test.ts parseModLine('Iron Will', 'test', { game: 'poe1' })",
-  "packages/calc/src/poe2/poe2UpstreamSync1c42e59.test.ts parseModLine('Iron Grip', 'test', { game: 'poe1' })",
-  "packages/calc/src/poe2/poe2V026AccuracyRegression.test.ts parseModLine(line, 'Temporalis', { game: 'poe1' })",
-  "packages/calc/src/poe2/poe2V1Batch3ModParser.test.ts parseModLineWithProvenance(line, source, { game: 'poe1' })",
-  "packages/calc/src/poe2/poe2WeaponSet3.test.ts parseModLine(line, 'Synthetic', { game: 'poe1' })",
-]);
-
 function inspect(program: ts.Program, files: readonly string[]) {
   const checker = program.getTypeChecker();
   const source = program.getSourceFile(parser)!;
@@ -78,7 +53,6 @@ function inspect(program: ts.Program, files: readonly string[]) {
   const gameType = checker.getTypeOfSymbolAtLocation(
     checker.getTypeAtLocation(declarations[0]!.parameters[2]!).getProperty('game')!, source);
   const errors: string[] = [];
-  const controls = new Set(crossGameControls);
   const isTarget = (symbol?: ts.Symbol) => !!symbol &&
     targets.has(symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol);
   const isParser = (node: ts.Expression) => {
@@ -141,8 +115,7 @@ function inspect(program: ts.Program, files: readonly string[]) {
       }
       const game = checker.getTypeOfSymbolAtLocation(prop, arg);
       if (unsafe(game) || !checker.isTypeAssignableTo(game, gameType)) return report(call, 'invalid game');
-      if (domain && game.isStringLiteral() && game.value !== domain &&
-          !controls.delete(name + ' ' + call.getText().replace(/\s+/g, ' '))) report(call, 'opposite game');
+      if (domain && game.isStringLiteral() && game.value !== domain) report(call, 'opposite game');
     }
     // Avoid forcing type inference for every identifier in a complete workspace.
     const candidates = new Set(entries);

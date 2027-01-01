@@ -41,7 +41,7 @@ import {
   configOptionKeywords,
   isPoe2EnemyArmourBrokenChecked,
   matchesConfigSearchQuery,
-  additionalNumericControls,
+  additionalNumericControls, poe1SkillToggles,
 } from '../utils/configRelevance';
 import {
   getEffectivePoe1AnimateGuardianState,
@@ -1966,13 +1966,20 @@ export function ConfigTab() {
                 {uiText(locale, '使用赤炼球', 'Use blood charges', '使用血腥球')}
               </label>
             )}
+            {build.game === 'poe1' && poe1SkillToggles.map(([id]) => isVisible(id) && (
+              <label key={id} className="flex min-w-0 items-center gap-2">
+                <input type="checkbox" data-testid={`config-${id}`} checked={raw[id] === true}
+                  onChange={e => setRawBool(id, e.target.checked)} />
+                <span className="min-w-0 break-words">{controlLabel(id)}</span>
+              </label>
+            ))}
             {additionalNumericControls(build.game).map(([spec]) => isVisible(spec.canonicalRawKey) && (
               <label key={spec.id} className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{controlLabel(spec.canonicalRawKey)}</span>
                 <input type="number" min={spec.min} max={spec.inputMax}
                   step={1} data-testid={`config-${spec.canonicalRawKey}`}
                   disabled={spec.enabledKey !== undefined && raw[spec.enabledKey] === false}
-                  placeholder={spec.defaultToActorMaximum ? uiText(locale, '自动', 'Auto', '自動') : String(spec.defaultValue)}
+                  placeholder={spec.defaultToActorMaximum || spec.inherited ? uiText(locale, '自动', 'Auto', '自動') : String(spec.defaultValue)}
                   value={spec.storedValue(cfg) ?? ''}
                   onChange={e => editCount(spec, e.target.value)}
                   className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />

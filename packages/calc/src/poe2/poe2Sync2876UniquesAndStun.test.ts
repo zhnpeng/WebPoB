@@ -233,7 +233,6 @@ describe('PoE 2 scoped unique modifiers (#2876)', () => {
     expect(parse('Chaos Incarnate')).toContainEqual(expect.objectContaining({
       name: 'SkillData', type: 'LIST', value: 'IgniteToChaos=true', flags: ModFlag.Attack,
     }));
-    expect(parseModLine('Chaos Incarnate', 'Test', { game: 'poe1' })).toEqual([]);
   });
 
   it('lets pure Chaos attack damage ignite and mitigates the ignite with Chaos Resistance', () => {

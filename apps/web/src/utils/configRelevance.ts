@@ -91,6 +91,13 @@ export const poe2ConfigCounts = {
   multiplierEnemyFrozenPast8s: countControl(poe2.enemyFrozenPast8s),
 } as const;
 
+export const poe1SkillToggles = [
+  ['bloodSacramentReservationEHP', /blood sacrament|赤色誓言/i],
+  ['Disgorged', /gluttony|暴食/i],
+  ['conditionEnemyInFrostGlobe', /frost shield|冰霜护盾|寒霜護盾/i],
+  ['enemyHitMistyReflection', /misty reflection|迷雾倒影|迷霧倒影/i],
+] as const;
+
 export function additionalNumericControls(game: GameId): readonly (readonly [ConfigNumericFieldSpec, RegExp])[] {
   const shared = CONFIG_FIELDS[game];
   const first = CONFIG_FIELDS.poe1;
@@ -101,6 +108,13 @@ export function additionalNumericControls(game: GameId): readonly (readonly [Con
     [shared.skillForkCount, /fork|分裂/],
     [shared.enemyPresenceSeconds, /in your presence|presence seconds|在[场場]|存在[范範][围圍]/],
     ...game === 'poe1' ? [
+      [first.inventionMineTrapPlacedDuration, /invention|[发發]明/i],
+      [first.MomentumSwiftnessStacks, /momentum|动量|氣勢/i],
+      [first.steelWards, /shattering steel of ammunition|steel ward|备弹之破碎铁刃|鋼之碎擊．彈藥/i],
+      [first.multiplierCritRecently, /exemplar|英勇典范|典範輔助/i],
+      [first.aspectOfTheSpiderWebStacks, /aspect of the spider|蛛之势|蜘蛛祝福/i],
+      [first.sacrificedRageCount, /rage vortex|怒火漩涡|盛怒漩渦/i],
+      [first.voltaxicBurstSpellsQueued, /voltaxic burst|雷电魔爆|魔痕爆發/i],
       [first.trinityResonance, /trinity|三位一[体體]/],
       [first.unholyResonance, /unholy trinity|邪[恶惡]共[鸣鳴]/],
       [first.steelShardConsumed, /steel shard|[钢鋼][铁鐵]碎片/],
@@ -701,6 +715,17 @@ export function analyzeConfigRelevance(
       visible,
     });
   };
+
+  if (build.game === 'poe1') {
+    for (const [id, signal] of poe1SkillToggles) {
+      const key = `config.${id}` as const;
+      pushControl({
+        id, section: 'buffsAndAilments', game: 'poe1',
+        labelEn: t('en', key), labelZhCn: t('zh-CN', key), labelZhTw: t('zh-TW', key),
+        keywords: [id], mechanicallyRelevant: signal.test(sig.corpus), isCustomized: raw[id] === true,
+      });
+    }
+  }
 
   for (const [spec, signal] of additionalNumericControls(build.game)) {
     const { zhCn, en, zhTw } = spec.labels;

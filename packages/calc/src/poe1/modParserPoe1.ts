@@ -1797,8 +1797,36 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (m, src) => [mkMod('ExtraPoints', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^\+(\d+(?:\.\d+)?) metres to Melee Strike Range$/i,
+    // Historical passive tree contract stores fractional metres in MeleeWeaponRange.
+    pattern: /^\+(0\.\d+) metres to Melee Strike Range$/i,
     build: (m, src) => [mkMod('MeleeWeaponRange', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?) (metres? )?to Melee Strike Range$/i,
+    build: (m, src) => ['MeleeWeaponRange', 'UnarmedRange'].map(name =>
+      mkMod(name + (m[2] ? 'Metre' : ''), 'BASE', Number(m[1]), src)),
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?) (metres? )?to Weapon Range$/i,
+    build: (m, src) => [mkMod(m[2] ? 'WeaponRangeMetre' : 'WeaponRange', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?) (?:(metres? )to )?Weapon Range per 10% Quality$/i,
+    build: (m, src) => [mkMod('AlternateQualityLocalWeaponRangePer10Quality', 'BASE', Number(m[1]) * (m[2] ? 10 : 1), src)],
+  },
+  {
+    pattern: /^Rejuvenation Totem also grants Mana Regeneration equal to 15% of its Life Regeneration$/i,
+    build: (_, src) => [mkMod('Condition:RejuvenationTotemManaRegen', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Aspect of the Spider can inflict Spider's Web on Enemies an additional time$/i,
+    build: (_, src) => [{ ...mkMod('Multiplier:SpiderWebApplyStackMax', 'BASE', 1, src),
+      tags: [{ type: 'SkillName', skillName: 'Aspect of the Spider' }] }],
+  },
+  {
+    pattern: /^With a Searching Eye Jewel socketed, Maim Enemies for \d+ seconds on Hit with Attacks$/i,
+    build: (_, src) => [{ ...mkMod('Condition:Maimed', 'FLAG', true, src, ModFlag.Attack), target: 'enemy',
+      tags: [{ type: 'Condition', var: 'HaveSearchingEyeJewelIn{SlotName}' }] }],
   },
   {
     pattern: /^(\d+)% increased Projectile Speed$/i,

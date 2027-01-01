@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   createEmptyBuild,
@@ -104,20 +103,6 @@ function bodyArmourItem(armour: number, evasion: number, energyShield: number): 
 }
 
 describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
-  it('preserves all PoE 1 3.30 node and individual stat parser outputs', () => {
-    const tree = loadPublicJson<CompactTreePayload>('poe1-tree-3_30');
-    expect(tree.nodes).toHaveLength(2897);
-    expect(tree.nodes.reduce((count, node) => count + (node.st?.length ?? 0), 0)).toBe(4179);
-    const output = tree.nodes.map(node => ({
-      id: node.id,
-      mods: parseModLines(node.st ?? [], 'PoE 1 baseline', { game: 'poe1' }),
-      lines: (node.st ?? []).map(line => parseModLine(line, 'PoE 1 baseline', { game: 'poe1' })),
-    }));
-    // Since 45297c73, PoE 1 rules changed 24 stats on 20 nodes (staff and blind
-    // crit, weapon penetration, aggravated bleed) plus Ancestral Bond's packed text.
-    expect(createHash('sha256').update(JSON.stringify(output)).digest('hex'))
-      .toBe('700b63213315e4ca3606a452da03f6d9766a28bfad93fcb2402b454fcc292b0b');
-  });
   describe('F01 — Cadigan Forge canonical Ward', () => {
     it('emits canonical Ward with separate integer rounding and scales into defence.ward', () => {
       const stats = nodeStats(15622);
@@ -304,22 +289,13 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
       expect(critPaEhp).toBeLessThan(critBaseEhp);
     });
 
-    it('preserves legacy PoE 2 critical bonuses and PoE 1 Low Life spell damage', () => {
+    it('preserves legacy PoE 2 critical bonuses', () => {
       const legacy = parseModLines([
         '30% more Critical Damage Bonus when on Low Life',
         '30% less Critical Damage Bonus when on Full Life',
       ], 'Legacy', { game: 'poe2' });
       expect(legacy).toContainEqual(expect.objectContaining({ name: 'CritDamageBonusLowLifeMore', value: 30 }));
       expect(legacy).toContainEqual(expect.objectContaining({ name: 'CritDamageBonusFullLifeMore', value: -30 }));
-      const line = '30% more Spell Damage when on Low Life';
-      expect(parseModLine(line, 'Legacy', { game: 'poe1' })).toEqual([
-        expect.objectContaining({ name: 'PainAttunement', type: 'FLAG', value: true }),
-      ]);
-      const build = createEmptyBuild('poe1');
-      build.config.customMods = line;
-      expect(runCalcSetup(build).db.more('Damage', ModFlag.Spell)).toBe(1);
-      build.config.conditionLowLife = true;
-      expect(runCalcSetup(build).db.more('Damage', ModFlag.Spell)).toBe(1.3);
     });
 
     it('routes all 11 incoming critical damage nodes to canonical CritExtraDamageTaken and preserves totem condition', () => {

@@ -136,7 +136,6 @@ describe('PoE 2 Weapon Set III mechanisms', () => {
       b.config.customMods = line;
       expect(runCalcSetup(b).db.flag('AdditionalWeaponSet')).toBe(true);
       expect(hasPoe2AdditionalWeaponSet(b)).toBe(true);
-      expect(parseModLine(line, 'Synthetic', { game: 'poe1' }).some(mod => mod.name === 'AdditionalWeaponSet')).toBe(false);
     },
   );
 

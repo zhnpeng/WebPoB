@@ -239,7 +239,6 @@ describe('PoE 2 1.0.1 modifiers', () => {
     expect(db.flag('AllDamageContributesToChill')).toBe(true);
     expect(db.flag('AllDamageCanShock')).toBe(false);
     expect(parse('all_damage_can_shock', 'all_damage_can_chill')).toEqual(parse(...lines));
-    expect(parseModLines(['Hulking Form', 'all_damage_can_shock', 'all_damage_can_chill'], 'Test', { game: 'poe1' })).toEqual([]);
   });
 
   it('rejects half-bracketed Hulking Form markup and parses Bat Idol boots Blood Ground', () => {

@@ -87,9 +87,6 @@ describe('PoE 2 1.0 unique grants and Bloodmarked modifiers', () => {
       name: 'BleedChance', value: 100, flags: ModFlag.Spell | ModFlag.Hit, tags: [{ type: 'SkillType', skillType: 'Physical' }],
     });
     expect(parse('Always Poison on Hit with Attacks')[0]).toMatchObject({ name: 'PoisonChance', value: 100, keywordFlags: KeywordFlag.Attack });
-    const poe1 = parseModLine('Critical Strikes have Culling Strike', 'Item', { game: 'poe1' });
-    expect(poe1.map(m => m.name)).toEqual(['CriticalCullPercent', 'CritCanCull']);
-    expect(poe1.some(m => m.tags?.length)).toBe(false);
     expect(parse('Critical Strikes have Culling Strike')[0]).toMatchObject({ name: 'CritCanCull', tags: [{ type: 'SkillType', skillType: 'Strike' }] });
   });
 

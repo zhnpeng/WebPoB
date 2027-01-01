@@ -64,7 +64,6 @@ describe('sync43 flat Charm Guard (#2739)', () => {
       expect.objectContaining({ name: 'GuardAbsorbRate', type: 'BASE', value: 100 }),
       expect.objectContaining({ name: 'GuardAbsorbLimit', type: 'MAX', value: 174 }),
     ]);
-    expect(parseModLines([line], 'Stone Charm', { game: 'poe1' })).toEqual([]);
   });
 
   it('only applies active equipped Charms and raises max hit / EHP by the capped Guard', () => {

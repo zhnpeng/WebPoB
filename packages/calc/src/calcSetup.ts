@@ -3,7 +3,8 @@ import { isSkillGroupValidForActiveWeaponSet } from './skillGroupEligibility.js'
 import { activeGrants, grantDefinition, hasEnabledEffect } from './grantedEffects.js';
 import { collectSetupEquipment } from './setupCollectionRuntime.js';
 import { primePreCurseCharges, primeCombatStancesAndResources, primeSetupConfig } from './setupConfigAndCharges.js';
-import { primePoe1GemTags, publishCrabBarriers, waveExposure } from './poe1/gemTagProducersPoe1.js';
+import { evaluateModTags } from './modTagEval.js';
+import { spiderWebStacks, primePoe1GemTags, publishCrabBarriers, waveExposure } from './poe1/gemTagProducersPoe1.js';
 import { confluxOption, primePoe2GemTags } from './poe2/gemTagProducersPoe2.js';
 import { normalizeEnemyStat } from './actorBusRuntime.js';
 import { parseModLines } from './modParser.js';
@@ -47,7 +48,7 @@ import {
   resolvePoe2SkillGroupSourceWeaponSet,
 } from './auraAndBuffRuntime.js';
 import { applyPoolZeroingAndKeystoneRules, evaluateAurasAndWatchersEye } from './clusterAndReservation.js';
-import { collectEquippedPoe2Charms, type SpecialUniqueGearResult } from './equipmentAndFlasks.js';
+import { collectExtraSocketedEquipment, collectEquippedPoe2Charms, type SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { countPoe2EquipmentAugments } from './localItem.js';
 import { MECHANIC_SOURCE, ModDB, evaluateAttributesTwoPass } from './modDb.js';
@@ -611,6 +612,7 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
     const wounds = FESTERING_WOUNDS_CONFIG_SPEC.resolve(cfg, { game: build.game, treeVersion: build.tree?.treeVersion });
     if (wounds.state === 'valid' || wounds.state === 'explicit_zero') db.setMultiplier('FesteringWounds', wounds.value);
     for (const [rawKey, rawVal] of Object.entries(rawInputs)) {
+      if (build.game === 'poe1' && (rawKey === 'conditionEnemyInFrostGlobe' || rawKey === 'conditionEnemyMaimed')) continue;
       if (numericAliases.has(rawKey) || rawKey === 'multiplierComboConsumed' || rawKey === 'multiplierComboStacks') continue;
       if (typeof rawVal === 'boolean') {
         if (rawKey.startsWith('conditionEnemy') && rawKey.length > 'conditionEnemy'.length) {
@@ -882,8 +884,6 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
           if (secs > 0) db.setCondition('Stationary', true);
         } else if (rawKey === 'conditionEnemyChilledEffect') {
           db.setMultiplier('EnemyChillEffect', rawVal);
-        } else if (rawKey === 'aspectOfTheSpiderWebStacks') {
-          auraEnemyDb.setMultiplier('SpiderWeb', rawVal);
         } else if (rawKey === 'frostShieldStages') {
           db.setMultiplier('FrostShieldStage', rawVal);
         } else if (rawKey === 'sigilOfPowerStages') {
@@ -940,6 +940,24 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
     db.setCondition('TargetingBrandedEnemy', true);
   }
   if (build.game === 'poe1') {
+    // Evaluate the attacker's grant before publishing the debuff on the enemy.
+    for (const [name, mods] of auraEnemyDb.entriesByPrefix('Condition:Maimed')) {
+      if (name !== 'Condition:Maimed') continue;
+      for (const { parentSlot, item } of collectExtraSocketedEquipment(build)) {
+        if (parentSlot && item.baseName === 'Searching Eye Jewel') {
+          db.setCondition('HaveSearchingEyeJewelIn' + getBaseWeaponSlotName(parentSlot), true);
+        }
+      }
+      for (let i = mods.length - 1; i >= 0; i--) {
+        const mod = mods[i]!;
+        const attack = ((mainHitDef?.modFlags ?? 0) & ModFlag.Attack) !== 0;
+        if ((mod.flags & ModFlag.Attack && !attack) || !evaluateModTags(mod, db.getEvalContext()).active) {
+          mods.splice(i, 1);
+        } else {
+          mods[i] = { ...mod, flags: 0, tags: [{ type: 'Condition', var: 'Effective' }] };
+        }
+      }
+    }
     primePoe1GemTags(db, auraMinionDb, cfg.rawInputs, auraEnemyDb);
     db.setMultiplier('AllocatedKeystone', [...activeTreeNodes].filter(id => tree.nodes[id]?.kind === 'keystone').length);
     const limit = db.getEvalContext().multipliers.IntensityLimit;
@@ -1785,29 +1803,15 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
         source: 'Debuff: Bear Trap',
       });
     }
-    // PoE 1 Aspect of the Spider: 5% increased Damage Taken per Spider's Web stack (default 3, cap 4 with Fenumus' Weave)
-    const hasAspectSpider = build.skills.some(
-      (grp) =>
-        grp.enabled &&
-        grp.gems.some((gm) => gm.enabled && getGemById('poe1', gm.gemId)?.name.en.trim().toLowerCase() === 'aspect of the spider'),
-    );
-    const rawSpiderWebs = Number(cfg.rawInputs?.aspectOfTheSpiderWebStacks ?? 0);
-    const enemyHasSpiderWebs = rawSpiderWebs > 0 ||
-      (hasAspectSpider && cfg.rawInputs?.aspectOfTheSpiderWebStacks === undefined);
-    if (enemyHasSpiderWebs) {
-      auraEnemyDb.setCondition('EnemySpiderWeb', true);
-    }
-    if (
-      enemyHasSpiderWebs &&
-      !auraEnemyDb.calcStat('DamageTaken').sources.some((s) => /spider/i.test(s.source))
-    ) {
-      const stacks = Math.min(4, Math.max(1, Number.isFinite(rawSpiderWebs) && rawSpiderWebs > 0 ? Math.floor(rawSpiderWebs) : 3));
-      auraEnemyDb.addMod({
-        name: 'DamageTaken',
-        type: 'INC',
-        value: stacks * 5,
-        flags: 0,
-        keywordFlags: 0,
+    // Imported builds can specify existing webs without granting the local Aspect.
+    // The aura pass owns both the stack count and damage when the skill is present.
+    if (auraEnemyDb.getEvalContext().multipliers.SpiderWeb === undefined &&
+        CONFIG_FIELDS.poe1.aspectOfTheSpiderWebStacks.storedValue(cfg) !== undefined) {
+      const stacks = spiderWebStacks(db, cfg);
+      auraEnemyDb.setMultiplier('SpiderWeb', stacks);
+      auraEnemyDb.setCondition('EnemySpiderWeb', stacks > 0);
+      if (stacks > 0) auraEnemyDb.addMod({
+        name: 'DamageTaken', type: 'INC', value: stacks * 5, flags: 0, keywordFlags: 0,
         source: `Debuff: Aspect of the Spider (${stacks} Webs)`,
       });
     }

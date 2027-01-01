@@ -80,3 +80,19 @@ it('promotes typed and raw values together without clipping imported counts to U
   expect(cfg.rawInputs).not.toHaveProperty('multiplierRage');
   expect(cfg.rawInputs).not.toHaveProperty('multiplierWitheredStackCount');
 });
+
+it.each([0, 3, 12])('round-trips case-sensitive PoE 1 skill inputs with count %i', count => {
+  const numbers = ['inventionMineTrapPlacedDuration', 'MomentumSwiftnessStacks', 'steelWards', 'multiplierCritRecently', 'aspectOfTheSpiderWebStacks', 'sacrificedRageCount', 'voltaxicBurstSpellsQueued'];
+  const flags = ['bloodSacramentReservationEHP', 'Disgorged', 'conditionEnemyInFrostGlobe', 'enemyHitMistyReflection', 'conditionEnemyMaimed'];
+  const inputs = Object.fromEntries([
+    ...numbers.map(key => [key, count]),
+    ...flags.map(key => [key, count > 0]),
+  ]);
+  const xml = Object.entries(inputs).map(([key, value]) =>
+    `<Input name="${key}" ${typeof value}="${value}"/>`).join('');
+  const build = structuredClone(parse(xml, 'poe1', '3_30'));
+  expect(build.config.rawInputs).toMatchObject(inputs);
+  const saved = buildToPobXml(build);
+  for (const key of Object.keys(inputs)) expect(saved.split(`name="${key}"`)).toHaveLength(2);
+  expect(xmlToBuild(saved).config.rawInputs).toMatchObject(inputs);
+});

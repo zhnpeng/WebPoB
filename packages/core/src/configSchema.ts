@@ -228,6 +228,34 @@ function commonFields(game: GameId) {
 export const CONFIG_FIELDS = {
   poe1: {
     ...commonFields('poe1'),
+    inventionMineTrapPlacedDuration: numericField({
+      ...poe1, id: 'poe1.inventionMineTrapPlacedDuration', rawAliases: ['inventionMineTrapPlacedDuration'], max: 5, storageMax: Infinity, unit: 'seconds',
+      labels: { zhCn: '发明辅助的陷阱或地雷放置时间（秒）', en: 'Invention trap or mine placement time (seconds)', zhTw: '發明輔助的陷阱或地雷放置時間（秒）' },
+    }),
+    MomentumSwiftnessStacks: numericField({
+      ...poe1, id: 'poe1.MomentumSwiftnessStacks', rawAliases: ['MomentumSwiftnessStacks'], max: 5, storageMax: Infinity,
+      labels: { zhCn: '迅捷消耗的动量层数', en: 'Momentum removed for Swiftness', zhTw: '迅捷移除的氣勢層數' },
+    }),
+    steelWards: numericField({
+      ...poe1, id: 'poe1.steelWards', rawAliases: ['steelWards'], max: 6, storageMax: Infinity,
+      labels: { zhCn: '钢铁守护层数', en: 'Steel Wards', zhTw: '鋼鐵守護層數' },
+    }),
+    multiplierCritRecently: numericField({
+      ...poe1, id: 'poe1.multiplierCritRecently', rawAliases: ['multiplierCritRecently'], max: 5, storageMax: Infinity,
+      labels: { zhCn: '近期攻击暴击次数', en: 'Recent attack critical strikes', zhTw: '近期攻擊暴擊次數' },
+    }),
+    aspectOfTheSpiderWebStacks: numericField({
+      ...poe1, id: 'poe1.aspectOfTheSpiderWebStacks', rawAliases: ['aspectOfTheSpiderWebStacks'], max: 4, storageMax: Infinity, inherited: true,
+      labels: { zhCn: '蛛网层数', en: 'Spider’s Web stacks', zhTw: '蜘蛛網層數' },
+    }),
+    sacrificedRageCount: numericField({
+      ...poe1, id: 'poe1.sacrificedRageCount', rawAliases: ['sacrificedRageCount'], max: 30, storageMax: Infinity,
+      labels: { zhCn: '怒火漩涡牺牲的怒火（0 为最大值）', en: 'Rage sacrificed for Ragestorm (0 for maximum)', zhTw: '盛怒漩渦獻祭的盛怒（0 為最大值）' },
+    }),
+    voltaxicBurstSpellsQueued: numericField({
+      ...poe1, id: 'poe1.voltaxicBurstSpellsQueued', rawAliases: ['voltaxicBurstSpellsQueued'], max: 20, storageMax: Infinity,
+      labels: { zhCn: '等待爆发的雷电魔爆次数', en: 'Queued Voltaxic Burst casts', zhTw: '等待爆發的魔痕爆發次數' },
+    }),
     nearbyNonGolemMinion: numericField({
       ...poe1, id: 'poe1.nearbyNonGolemMinion', rawAliases: ['carrionGolemNearbyMinion'], max: 10, inherited: true,
       labels: { zhCn: '附近非魔像召唤生物数量', en: 'Nearby non-golem minions', zhTw: '附近非魔像召喚物數量' },

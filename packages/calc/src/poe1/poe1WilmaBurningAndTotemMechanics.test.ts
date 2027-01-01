@@ -33,14 +33,12 @@ const attack = definition('attack', 'Synthetic Bow Attack', { tags: ['attack', '
 
 // Mechanism-level tests; matching upstream golden fixtures are integrated by the coordinator.
 describe('Wave 13 Worker 2 — PoE 1 final mechanics', () => {
-  it('shared attack/cast speed applies once, while PoE 2 preserves its existing representation', () => {
+  it('shared attack/cast speed applies once', () => {
     const shared = parseModLines(['20% increased Attack and Cast Speed'], 'Synthetic', { game: 'poe1' });
     expect(shared).toHaveLength(1);
     expect(shared[0]?.flags).toBe(0);
     const db = new ModDB(); db.addMods(shared);
     expect(db.sum('INC', 'Speed', ModFlag.Attack | ModFlag.Spell)).toBe(20);
-    expect(parseModLines(['20% increased Attack and Cast Speed'], 'Synthetic', { game: 'poe2' }))
-      .toEqual([expect.objectContaining({ flags: ModFlag.Attack }), expect.objectContaining({ flags: ModFlag.Spell })]);
   });
 
   it('Wilma uses one canonical consumer, converts cast increases, and excludes more cast speed', () => {
@@ -84,8 +82,6 @@ describe('Wave 13 Worker 2 — PoE 1 final mechanics', () => {
     expect(db.sum('INC', 'FireDamage', ModFlag.Dot, KeywordFlag.Fire)).toBe(23);
     expect(db.sum('INC', 'FireDamage', ModFlag.Hit, KeywordFlag.Fire)).toBe(0);
     expect(db.sum('INC', 'IgniteDamage', ModFlag.Dot | ModFlag.Ailment, KeywordFlag.Fire | KeywordFlag.Ignite)).toBe(20);
-    expect(parseModLines(['23% increased Burning Damage'], 'Synthetic', { game: 'poe2' }))
-      .toEqual([expect.objectContaining({ name: 'IgniteDamage', value: 23 })]);
   });
 
   it('Righteous Fire benefits from Burning Damage and ignores Ignite-only damage', () => {

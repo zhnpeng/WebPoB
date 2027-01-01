@@ -3,6 +3,7 @@ import { advanceTo, applyHit, hitTypes, initialHitState, lifeHitPool, recoupTota
 import { compilePoe1HitRules } from './poe1/resourceHitPoe1.js';
 import { compilePoe2HitRules } from './poe2/resourceHitPoe2.js';
 import { companionPool } from './poe2/poe2Sync2779Mechanics.js';
+import { evaluateModTags } from './modTagEval.js';
 import { evaluateAttributesTwoPass } from './modDb.js';
 import { normalizeEnemyStat } from './actorBusRuntime.js';
 import { evaluateSpiritReservations } from './poe2/spiritReservation.js';
@@ -978,7 +979,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         );
         totalLifeReservedPct += effectivePct;
         if (build.game === 'poe1' && db.flag('DamageInsteadReservesLife') &&
-            getGemById('poe1', res.gemId)?.compiledMods?.some(mod => mod.name === 'HasUncancellableReservation' && mod.value)) {
+            getGemById('poe1', res.gemId)?.compiledMods?.some(mod => mod.name === 'HasUncancellableReservation' &&
+              mod.type === 'FLAG' && mod.value === true && evaluateModTags({
+                ...mod, flags: mod.flags ?? 0, keywordFlags: mod.keywordFlags ?? 0, source: res.gemName,
+              }, db.getEvalContext()).active)) {
           uncancellableLifePct += effectivePct;
         }
       }
@@ -2608,7 +2612,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const mods = skillMods(frostShield);
     const maxStages = Number(mods.find(mod => mod.name === 'Multiplier:FrostShieldMaxStages')?.value ?? 0);
     const stages = clamp(db.getEvalContext().multipliers.FrostShieldStage ?? inputNumber('frostShieldStages', 0), 0, maxStages);
-    const enemyInside = db.getEvalContext().conditions.EnemyInFrostGlobe || auraEnemyDb.getEvalContext().conditions.InFrostGlobe;
+    const enemyInside = auraEnemyDb.getEvalContext().conditions.EnemyInFrostGlobe;
     frostShieldPool += Number(mods.find(mod => mod.name === 'FrostGlobeHealth')?.value ?? 0) * stages;
     frostShieldRate += Number(mods.find(mod => mod.name === 'FrostGlobeDamageMitigation' && mod.tags?.some(tag =>
       tag.type === 'Condition' && tag.var === 'EnemyInFrostGlobe' && Boolean(tag.neg) !== Boolean(enemyInside)))?.value ?? 0) / 100;

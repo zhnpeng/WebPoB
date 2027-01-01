@@ -828,6 +828,12 @@ export function injectCompiledGemMods(
   let minionCount = 0;
 
   for (const cm of compiledMods) {
+    // Momentum's global movement buff may already have been published during
+    // reservation. Its attack-speed modifier still belongs to the linked skill.
+    if (opts.game === 'poe1' && opts.sourceId && cm.target === 'player' &&
+        cm.tags?.some(tag => tag.type === 'Multiplier' && tag.var === 'MomentumStacksRemoved') &&
+        skillDb.entriesByPrefix(cm.name).some(([key, mods]) =>
+          key === cm.name && mods.some(mod => mod.sourceId === opts.sourceId))) continue;
     // Reservation already combines Conflux level and quality and divides the average by three.
     // The compact gem omits the inverted multiplier flag, so replaying it would multiply twice.
     if (opts.game === 'poe2' && opts.effectMultiplier !== undefined && cm.target === 'player' && cm.type === 'MORE' &&
@@ -864,11 +870,25 @@ export function injectCompiledGemMods(
       }
     }
 
-    const tags = isReaperMinionPenalty(cm)
+    let tags = isReaperMinionPenalty(cm)
       ? cm.tags?.map(tag => tag.type === 'Condition' && tag.var === 'SkillName:Summon Reaper'
         ? { type: 'SkillName' as const, skillName: 'Summon Reaper', includeTransfigured: true, neg: true }
         : tag)
       : cm.tags;
+    // Restore actor and scaling metadata omitted by legacy compact PoE 1 gems.
+    if (opts.game === 'poe1' && tags?.some(tag =>
+      (tag.type === 'Condition' && tag.var === 'EnemyInFrostGlobe') ||
+      (tag.type === 'Multiplier' && tag.var === 'CritRecently' && cm.target === 'minion'))) {
+      tags = tags.map(tag => {
+        if (tag.type === 'Condition' && tag.var === 'EnemyInFrostGlobe') {
+          return { ...tag, type: 'ActorCondition' as const, actor: 'enemy' };
+        }
+        if (tag.type === 'Multiplier' && tag.var === 'CritRecently' && cm.target === 'minion') {
+          return { ...tag, limitTotal: true };
+        }
+        return tag;
+      });
+    }
     // Reservation owns the fully scaled Black Cane buff, including the
     // combined limit from support and triggered phantasms.
     if (opts.game === 'poe1' && cm.tags?.some(t => t.type === 'Condition' && t.var === 'PhantasmalMight') &&

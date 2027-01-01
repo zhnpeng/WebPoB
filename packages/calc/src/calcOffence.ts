@@ -41,6 +41,7 @@ import { computeSkillCadence, isPoe2EnergyMeta } from './trapMineTotemOffence.js
  *   hits, crit, damage conversion, ailments/DoT, totems, traps/mines, meta triggers, and minions.
  */
 import {
+  CONFIG_FIELDS,
   isSlotActiveForWeaponSet,
   getWeaponSlotsForSet,
   DAMAGE_TYPES,
@@ -1594,6 +1595,53 @@ export function computeGroupOffence(
     (build.game === 'poe2' && effectiveSkillTypeSet.has('sustained') &&
       effectiveSkillTypeSet.has('createsgroundeffect') && effectiveSkillTypeSet.has('damageovertime')
       ? ~KeywordFlag.Hit : ~0);
+  if (build.game === 'poe1') {
+    // initialFunc in act_dex.lua. The compact weapon record omits rangeBonus,
+    // so read local range from each hand separately before averaging.
+    if (/^poe1_(?:vaal)?cyclone(?:altx)?$/.test(activeDef.id)) {
+      // Legacy passive records store sub-metre strike bonuses as fractional
+      // MeleeWeaponRange. Convert each source before summing across a hand.
+      const strikeRange = (handFlags: number, unarmed = false) => {
+        let units = 0;
+        let metres = 0;
+        for (const source of skillDb.calcStat('MeleeWeaponRange', handFlags, kwFlags).sources) {
+          if (source.type !== 'BASE' || typeof source.value !== 'number') continue;
+          if (Math.abs(source.value) < 1) metres += source.value;
+          else units += source.value;
+        }
+        return unarmed
+          ? skillDb.sum('BASE', 'UnarmedRange', handFlags, kwFlags) +
+            10 * (metres + skillDb.sum('BASE', 'UnarmedRangeMetre', handFlags, kwFlags))
+          : units + 10 * (metres + skillDb.sum('BASE', 'MeleeWeaponRangeMetre', handFlags, kwFlags));
+      };
+      const handRange = (weapon: NonNullable<typeof weaponStats>, item?: Item) => {
+        const handFlags = (flags & ~weaponModFlags) |
+          weaponTypeToModFlags(weapon.weaponType, weapon.twoHanded, 'poe1');
+        const local = new ModDB();
+        if (item) {
+          const lines = [...item.implicits, ...item.explicits].filter(line => /weapon range/i.test(line));
+          local.addMods(parseModLines(lines, 'Weapon', { game: 'poe1' }));
+        }
+        const rangeBonus = local.sum('BASE', 'WeaponRange') + 10 * local.sum('BASE', 'WeaponRangeMetre') +
+          Math.floor((item?.quality ?? 0) / 10 * local.sum('BASE', 'AlternateQualityLocalWeaponRangePer10Quality'));
+        return strikeRange(handFlags) + rangeBonus;
+      };
+      let range = weaponStats ? handRange(weaponStats, activeWeapons.main) : strikeRange(flags, true);
+      if (weaponStats && offWeaponStats) range = (range + handRange(offWeaponStats, activeWeapons.off)) / 2;
+      skillDb.setMultiplier('AdditionalMeleeRange', range);
+    }
+    if (activeDef.id === 'poe1_ragevortex' && Number(skillDb.getEvalContext().skillPart) === 2) {
+      const { RageMax, RageSacrificedStacks = 0 } = skillDb.getEvalContext().multipliers;
+      const max = Math.floor((RageMax ?? _defence.maxRage ?? 0) *
+        Number(activeSkillData?.MaxRageVortexSacrificePercentage ?? 0) / 100);
+      skillDb.setMultiplier('RageSacrificed', RageSacrificedStacks > 0 ? Math.min(max, RageSacrificedStacks) : max);
+    }
+    if (activeDef.id === 'poe1_voltaxicburst') {
+      const queued = CONFIG_FIELDS.poe1.voltaxicBurstSpellsQueued.resolve(build.config).value;
+      skillDb.setMultiplier('VoltaxicWaitingStages', queued);
+      skillDb.setMultiplier('BuffOnSelf', (skillDb.getEvalContext().multipliers.BuffOnSelf ?? 0) + queued);
+    }
+  }
   if (martialArtistOption(build, 'haveMountainsTeachings') && skillDb.flag('HasWayOfTheMountain') &&
       isAttack && !activeDef.minionBase && proxyKwFlags === 0 &&
       (!effectiveSkillTypeSet.has('usedbyproxy') || effectiveSkillTypeSet.has('supportedbyhollowform') ||

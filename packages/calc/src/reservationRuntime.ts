@@ -1,4 +1,6 @@
-import { activeGrants, identifyGrantLine } from './grantedEffects.js';
+import { spiderWebStacks as resolveSpiderWebStacks } from './poe1/gemTagProducersPoe1.js';
+import { canSupportActiveSkill } from './supportCompatibility.js';
+import { activeGrants, grantSourceId, identifyGrantLine } from './grantedEffects.js';
 import { applyItemCurse } from './poe2/itemCurses.js';
 /** Ordered aura, curse and Watcher's Eye application and reservation accounting. */
 import {
@@ -941,15 +943,12 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
           skillSpecificCurseEffectPct;
         const spiderWebStacks =
           build.game === 'poe1' && lowerAuraName === 'aspect of the spider'
-            ? Math.max(
-                0,
-                Number(
-                  build.config.rawInputs?.aspectOfTheSpiderWebStacks ??
-                    enemyDb.getEvalContext().multipliers.SpiderWeb ??
-                    0,
-                ),
-              )
+            ? resolveSpiderWebStacks(playerDb, build.config, enemyDb.getEvalContext().multipliers.SpiderWeb)
             : 1;
+        if (build.game === 'poe1' && lowerAuraName === 'aspect of the spider') {
+          enemyDb.setMultiplier('SpiderWeb', spiderWebStacks);
+          enemyDb.setCondition('EnemySpiderWeb', spiderWebStacks > 0);
+        }
         const baneHexMoreMult = isCurseOrMark && !isMark ? cand.groupCurseEffectMoreMult : 1;
         const auraDebuffDb = playerDb.clone();
         auraDebuffDb.setEvalContext({
@@ -2239,6 +2238,48 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
 
   // POST-PASS PoE 1 Global Utility Skills, Exposure, Combustion, Bonechill, Maim, Feeding Frenzy, and Pacts
   if (build.game === 'poe1') {
+    // Non-aura GlobalEffects still apply when a different skill is selected.
+    const published = new Set<string>();
+    for (const group of build.skills) {
+      if (!group.enabled || !isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game)) continue;
+      for (const gem of group.gems) {
+        if (!gem.enabled || gem.enableGlobal1 === false || published.has(gem.gemId)) continue;
+        if (!['poe1_mistyreflection', 'poe1_shatteringsteelaltx', 'poe1_supportmomentum',
+          'poe1_bloodsacramentunique'].includes(gem.gemId)) continue;
+        const def = lookupGem('poe1', gem.gemId);
+        if (!def) continue;
+        if (def.category === 'support' && !group.gems.some(other => {
+          const active = other.enabled && lookupGem('poe1', other.gemId);
+          return active && canSupportActiveSkill(def, active);
+        })) continue;
+        published.add(def.id);
+        const mods = resolveGemLevelEntry(def, gem.level)?.compiledMods ?? def.compiledMods ?? [];
+        if (def.id === 'poe1_bloodsacramentunique') {
+          if (lifeReservations.some(entry => entry.gemId === def.id)) continue;
+          // other.lua:716 reserves 2% per stage, missing from compact item skills.
+          const maxStages = Number(mods.find(mod => mod.name === 'Multiplier:BloodSacramentMaxStages')?.value ?? 1);
+          const stages = Math.max(1, gem.stageCount ?? group.stageCount ?? maxStages);
+          const multiplier = group.gems.reduce((product, other) => {
+            const support = other.enabled && lookupGem('poe1', other.gemId);
+            if (!support || !canSupportActiveSkill(support, def)) return product;
+            return product * Number(resolveGemLevelEntry(support, other.level)?.skillData?.supportCostMultiplier ??
+              support.skillData?.supportCostMultiplier ?? 1);
+          }, 1);
+          const reservationIncPct = globalReservationInc(true);
+          const basePct = 2 * stages;
+          const amounts = computeReservationAmounts(basePct, 0, multiplier, globalLifeResEff, maxLife, reservationIncPct);
+          lifeReservations.push({ gemId: def.id, gemName: def.name.en, pool: 'Life', basePct, baseFlat: 0,
+            multiplier, localEfficiencyPct: 0, reservationIncPct, ...amounts, zeroedByBlessing: false });
+          totalLifeReservedPct += amounts.effectivePct;
+          totalLifeReservedFlat += amounts.effectiveFlat;
+          continue;
+        }
+        const globals = mods.map(identifyGrantLine).filter(mod => mod.target === 'enemy' || mod.target === 'player');
+        injectCompiledGemMods(playerDb, enemyDb, minionDb, globals, `Aura/Buff: ${def.name.en}`, {
+          game: 'poe1', sourceId: grantSourceId(gem),
+        });
+      }
+    }
     // 1. PoE 1 Exposure (strongest base per element across items, skills, and Heraldry; deduplicated with cfg.enemy*Exposure)
     const extraExposure = playerDb.sum('BASE', 'ExtraExposure');
     const exposureEffMult = Math.max(0, 1 + playerDb.sum('INC', 'ExposureEffect') / 100);

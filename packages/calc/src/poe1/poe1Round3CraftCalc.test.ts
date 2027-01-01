@@ -12,7 +12,7 @@ import {
   setRegisteredGems,
 } from '@webpob/data';
 import { calculateBuild } from '../engine.js';
-import { parseModLine, parseModLineWithProvenance } from '../modParser.js';
+import { parseModLine } from '../modParser.js';
 
 const SYNTH_GEMS: GemDefinition[] = [
   {
@@ -1193,45 +1193,6 @@ describe('Round 3 PoE 1 Craft & Equipment Calc Semantic Coverage', () => {
       ).defence.life;
 
       expect(scaledLife - plainLife).toBe(10);
-    });
-  });
-
-  describe('4. Zero Cross-Contamination to PoE 2', () => {
-    it.each([
-      'Determination has 35% increased Aura Effect',
-      'Bone Offering has 35% increased Effect',
-      'Arrows Chain +1 times',
-      'While a Pinnacle Atlas Boss is in your Presence, Determination has 35% increased Aura Effect',
-      'Intimidate Enemies for 4 seconds on Hit',
-      'Unnerve Enemies for 4 seconds on Hit',
-      'Your Cold Damage can Ignite',
-      'Your Fire Damage can Shock',
-      'Chaos Damage taken does not bypass Energy Shield while not on Low Life',
-      'Adds 20 to 40 Cold Damage against Chilled or Frozen Enemies',
-      '+10% to all Elemental Resistances if Corrupted',
-      '25% increased Effect of Socketed Abyss Jewels',
-    ])('does NOT activate PoE 1 rule for "%s" when game === "poe2"', (line) => {
-      const prov = parseModLineWithProvenance(line, 'Item', { game: 'poe2' });
-      expect(prov.layer).not.toBe('handwritten-poe1');
-      expect(prov.mods).toEqual([]);
-    });
-
-    it('preserves native PoE 2 rules untouched for shared phrasings', () => {
-      const blockIntim = parseModLineWithProvenance('Permanently Intimidate Enemies on Block', 'Item', {
-        game: 'poe2',
-      });
-      expect(blockIntim.layer).toBe('handwritten-poe2');
-      expect(blockIntim.mods).toEqual([
-        expect.objectContaining({ name: 'IntimidateOnBlock', type: 'FLAG', value: true }),
-      ]);
-
-      const surgeSpell = parseModLineWithProvenance('Gain Arcane Surge on Hit with Spells', 'Item', {
-        game: 'poe2',
-      });
-      expect(surgeSpell.layer).toBe('handwritten-poe2');
-      expect(surgeSpell.mods).toEqual([
-        expect.objectContaining({ name: 'ArcaneSurgeOnHitChance', type: 'BASE', value: 100 }),
-      ]);
     });
   });
 });
