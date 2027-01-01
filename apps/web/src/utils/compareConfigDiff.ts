@@ -190,7 +190,7 @@ const tagRequirements: Record<ModTag["type"], string[]> = {
   Condition: ["var"], Multiplier: ["var"], PerStat: ["stat", "div"], SkillType: ["skillType"],
   SocketedIn: [], DistanceRamp: ["ramp"], MultiplierThreshold: ["var", "threshold"],
   StatThreshold: ["stat", "threshold"], Limit: [], PercentStat: ["stat"], SkillName: [],
-  SkillId: ["skillId"], SkillPart: [], SlotName: [], SlotNumber: ["num"], InSlot: [],
+  SkillId: ["skillId"], SkillPart: [], SlotName: [], SlotNumber: ["num"], DisablesItem: ["slotName"], InSlot: [],
   ActorCondition: [], ItemCondition: ["itemSlot"], ModFlagOr: ["modFlags"],
   KeywordFlagAnd: ["keywordFlags"], BaseFlag: ["baseFlag"], MonsterTag: [],
 };
