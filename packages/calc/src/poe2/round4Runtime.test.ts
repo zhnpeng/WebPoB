@@ -103,8 +103,21 @@ describe('PoE 2 equipment effects', () => {
   it('applies Intimidate once to spell hits even when configured explicitly', () => {
     const b = build('perfidy');
     expect(calculateBuild(b).offence.totalDps).toBe(97.2);
+    b.config.rawInputs = { ...b.config.rawInputs, conditionEnemyIntimidated: true };
+    expect(calculateBuild(b).offence.totalDps).toBe(97.2);
+    b.config.rawInputs = undefined;
     b.config.enemyIntimidated = true;
     expect(calculateBuild(b).offence.totalDps).toBe(97.2);
+    b.config.rawInputs = { conditionEnemyIntimidated: true };
+    expect(calculateBuild(b).offence.totalDps).toBe(97.2);
+
+    const plain = build('perfidy');
+    plain.equipped = {};
+    const baseDps = calculateBuild(plain).offence.totalDps;
+    plain.config.rawInputs = { conditionEnemyIntimidated: true };
+    expect(calculateBuild(plain).offence.totalDps).toBeGreaterThan(baseDps);
+    plain.config.enemyIntimidated = false;
+    expect(calculateBuild(plain).offence.totalDps).toBe(baseDps);
   });
 
   it('gains armour before mana increases and reverses the blind penalty', () => {

@@ -393,8 +393,9 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         flags: 0, keywordFlags: 0, sourceId: 'mech:poe2.intimidated_scope', source: 'PoE 2 Intimidated scope' });
       groupEnemyDb.addMod({ name: 'DamageTaken', type: 'INC', value: -intimidation,
         flags: ModFlag.Attack, keywordFlags: 0, sourceId: 'mech:poe2.intimidated_scope', source: 'PoE 2 Intimidated scope' });
-    } else if (build.config.rawInputs?.conditionEnemyIntimidated && !build.config.enemyIntimidated &&
-        !baseBuses.playerDb.flag('EnemyIntimidated')) {
+    } else if (build.config.rawInputs?.conditionEnemyIntimidated &&
+        build.config.enemyIntimidated === undefined &&
+        !groupEnemyDb.flag('EnemyIntimidated')) {
       groupEnemyDb.addMod({ name: 'DamageTaken', type: 'INC', value: 10,
         flags: 0, keywordFlags: 0, sourceId: 'mech:poe2.intimidated_scope', source: 'PoE 2 Intimidated scope' });
     }

@@ -98,7 +98,11 @@ export function normalizeEnemyStat(mod: Mod, game: GameId = 'poe1'): Mod[] {
   // High-level enemy debuff shorthands
   if ((name === 'Intimidated' || (game === 'poe2' && name === 'EnemyIntimidated')) && (mod.value === true || (typeof mod.value === 'number' && mod.value > 0))) {
     const val = typeof mod.value === 'number' ? mod.value : 10;
-    return [{ ...mod, name: 'DamageTaken', type: 'INC', value: val, flags: mod.flags | (game === 'poe2' ? ModFlag.Hit : ModFlag.Attack) }];
+    const normalized: Mod[] = [{ ...mod, name: 'DamageTaken', type: 'INC', value: val, flags: mod.flags | (game === 'poe2' ? ModFlag.Hit : ModFlag.Attack) }];
+    if (game === 'poe2' && name === 'EnemyIntimidated') {
+      normalized.push({ ...mod, name: 'EnemyIntimidated', type: 'FLAG', value: true });
+    }
+    return normalized;
   }
   if (name === 'Unnerved' && (mod.value === true || (typeof mod.value === 'number' && mod.value > 0))) {
     const val = typeof mod.value === 'number' ? mod.value : 10;

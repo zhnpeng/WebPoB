@@ -3038,8 +3038,7 @@ export function computeGroupOffence(
   }
   if (build.game === 'poe2') {
     const enemyIntimidated = Boolean(
-      build.config.enemyIntimidated ||
-      build.config.rawInputs?.conditionEnemyIntimidated ||
+      (build.config.enemyIntimidated ?? build.config.rawInputs?.conditionEnemyIntimidated) ||
       groupEnemyDb.getEvalContext().conditions.Intimidated,
     );
     if (enemyIntimidated) {
