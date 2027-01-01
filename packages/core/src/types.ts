@@ -170,6 +170,7 @@ export type ModTag =
   | { type: 'SkillPart'; skillPart?: number | string; skillPartList?: Array<number | string>; neg?: boolean }
   | { type: 'SlotName'; slotName?: string; slotNameList?: string[]; neg?: boolean }
   | { type: 'SlotNumber'; num: number; neg?: boolean }
+  | { type: 'DisablesItem'; slotName: string; excludeItemType?: string; neg?: boolean }
   | { type: 'InSlot'; slotName?: string; neg?: boolean }
   | { type: 'ActorCondition'; actor?: string; var?: string; varList?: string[]; neg?: boolean }
   | { type: 'ItemCondition'; itemSlot: string; bothSlots?: boolean; allSlots?: boolean; excludeSelf?: boolean; searchCond?: string; rarityCond?: string; corruptedCond?: boolean; shaperCond?: boolean; elderCond?: boolean; nameCond?: string; neg?: boolean }
