@@ -1,3 +1,4 @@
+import { demonFormSpell, withoutTarget } from '../../../packages/calc/src/poe2/legacyOracleContracts.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,6 +26,13 @@ const FIXTURES_DIR = path.join(ROOT_DIR, 'fixtures/oracle');
 export interface OracleNumericOutput {
   ManaPerSecondCost?: number;
   BlockEffect?: number;
+  ProjectileCount?: number;
+  AreaOfEffectMod?: number;
+  DamageTaken?: number;
+  Tribute?: number;
+  ControlValue?: number;
+  DemonFormSpark?: number;
+  HumanFormSpark?: number;
   EvadeChance?: number;
   DeflectionRating?: number;
   DeflectChance?: number;
@@ -188,7 +196,7 @@ export async function runUpstreamOracle(bench: OracleBenchmarkCase, targeted = f
     };
     const args = targeted
       ? ['-e', 'arg = {[1] = os.getenv("ORACLE_XML")}\n' + await fs.readFile(LUA_RUNNER, 'utf8') + probe]
-      : [LUA_RUNNER, tmpXml];
+      : [LUA_RUNNER, tmpXml, ...(/^poe[12]_loc_/.test(bench.id) ? ['--localized'] : [])];
     let stdout: string;
     let stderr: string;
     try {
@@ -247,6 +255,23 @@ async function regenerateTargets(selection: string) {
     while (cursor < targets.length) {
       const bench = targets[cursor++]!;
       const oracle = await runUpstreamOracle(bench, true);
+      const recipe = promotions.get(bench.id)!.reconnect;
+      if (recipe) {
+        const xml = withoutTarget(bench.xml, recipe);
+        const control = await runUpstreamOracle({ ...bench, xml });
+        const field = recipe.metric as keyof OracleNumericOutput;
+        const value = control[field] ?? (field === 'KernelPhysicalToLightning' ? 0 : undefined);
+        if (!Number.isFinite(value) || !Number.isFinite(oracle[field]) || value === oracle[field]) {
+          throw new Error(`Missing ${field} contrast for ${bench.id}: ${value} -> ${oracle[field]}`);
+        }
+        oracle.ControlValue = value;
+        if (promotions.get(bench.id)!.effect === 'DemonFormPlayer') {
+          const cast = (enabled: boolean) => runUpstreamOracle({ ...bench, xml: demonFormSpell(bench.xml, enabled) });
+          oracle.DemonFormSpark = (await cast(true)).CombinedDPS;
+          oracle.HumanFormSpark = (await cast(false)).CombinedDPS;
+          if (!(oracle.DemonFormSpark > oracle.HumanFormSpark)) throw new Error('Inactive Demon Form');
+        }
+      }
       updates.set(bench.id, { ...bench, pobCommit: revision, oracleVersion: '1_0',
         generatedAt: new Date().toISOString(), oracle });
       console.log(`[${updates.size}/${targets.length}] ${bench.id}`);

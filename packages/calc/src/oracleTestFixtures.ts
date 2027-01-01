@@ -85,6 +85,12 @@ export function registerOracleData() {
   }
   for (const game of ['poe1', 'poe2'] as const) {
     registerOracleWorkerData(game);
+  }
+  registerOracleTimelessData();
+}
+
+export function registerOracleTimelessData() {
+  for (const game of ['poe1', 'poe2'] as const) {
     const file = path.join(dataDir, `${game}-timeless-jewels.json`);
     if (fs.existsSync(file)) registerTimelessJewelData(game, JSON.parse(fs.readFileSync(file, 'utf8')));
   }

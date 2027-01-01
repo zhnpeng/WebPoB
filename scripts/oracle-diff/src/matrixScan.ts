@@ -7,8 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { isShieldItemType, type CalcOutput, type GameId, type PassiveTreeData } from '../../../packages/core/src/index.js';
 import { xmlToBuild } from '../../../packages/codec/src/index.js';
-import { registerOracleWorkerData } from '../../../packages/calc/src/oracleTestFixtures.js';
+import { registerOracleTimelessData, registerOracleWorkerData } from '../../../packages/calc/src/oracleTestFixtures.js';
 import { calculateBuild } from '../../../packages/calc/src/index.js';
+import { getMainSkillMinionBreakdownMeta } from '../../../packages/calc/src/calcOffence.js';
 import { doesTypeExpressionMatch } from '../../../packages/calc/src/supportCompatibility.js';
 import {
   hydrateCompactTree, instantiateUniqueItem, registerBaseItems, registerGemsData, registerPoe2RunesData,
@@ -91,13 +92,15 @@ export interface Probe {
   supportIds?: string[];
   baseline?: { id: string; xml: string };
   reservation?: boolean;
-  /** Additional carrier for a hidden effect. Keep the standalone catalog row independently replayable. */
+  /** Paired white base or empty socket, evaluated independently of the equipped item. */
   carrier?: { id: string; xml: string };
   carrierIds?: string[];
   observeMana?: boolean;
   placement?: boolean;
   /** A primary buff with an attack follow-up or a separate damaging stat set. */
   buffCast?: boolean;
+  triggerSource?: boolean;
+  minionAction?: string;
 }
 
 type Metrics = Partial<Record<Metric, number>>;
@@ -110,6 +113,9 @@ interface OracleRecord extends Metrics {
   skillName?: string;
   part?: string;
   minion?: boolean;
+  action?: string;
+  triggerChance?: number;
+  remote?: number;
   supports?: string[];
   links?: Array<{ skill: string; support: string }>;
 }
@@ -250,6 +256,7 @@ export interface ProbeGroup {
   includeInFullDPS?: boolean;
   firingCrossbow?: boolean;
   slot?: string;
+  source?: string;
 }
 
 // PoB 2 1.0 grants campaign bonuses through disconnected passives. Allocate
@@ -266,6 +273,7 @@ export function buildProbeXml(
     items?: Array<{ slot: string; text: string }>;
     config?: Record<string, number | boolean | string>;
     jewelPath?: number[];
+    remote?: number[];
   } = {},
 ) {
   const poe2 = game === 'poe2';
@@ -285,11 +293,12 @@ export function buildProbeXml(
   const skillXml = groups.map(group => {
     const gems = group.gems.map(({ effect, name, statSet, skillMinion }) => `<Gem ${xmlAttributes({
       gemId: effect.gemId, variantId: effect.variantId, skillId: effect.skillId,
-      nameSpec: name, skillMinion, level: effect.level ?? 20, quality: 0, enabled: 'true',
+      nameSpec: name, skillMinion, skillMinionSkill: skillMinion && !poe2 ? (skillMinion === 'SummonedReaper' ? 2 : 1) : undefined,
+      level: effect.level ?? 20, quality: 0, enabled: 'true',
       enableGlobal2: group.firingCrossbow ? 'true' : undefined,
     })}${statSet ? `><StatSetIndex grantedEffect="${xmlEscape(effect.skillId)}" index="${statSet}"/></Gem>` : '/>'}`).join('\n');
     return `<Skill ${xmlAttributes({
-      enabled: 'true', slot: group.slot ?? 'Body Armour', mainActiveSkill: group.active ?? 1,
+      enabled: 'true', source: group.source, slot: group.slot ?? 'Body Armour', mainActiveSkill: group.active ?? 1,
       mainActiveSkillCalcs: group.active ?? 1, set1: 'true', set2: 'true',
       includeInFullDPS: group.includeInFullDPS ? 'true' : undefined,
     })}>
@@ -302,7 +311,7 @@ export function buildProbeXml(
   return `<?xml version="1.0" encoding="UTF-8"?>
 <${root}>
   <Build level="90" targetVersion="${poe2 ? '0_1' : '3_0'}" className="${poe2 ? 'Sorceress' : 'Witch'}" ascendClassName="None" bandit="None" mainSocketGroup="${options.mainGroup ?? 1}"${spectres.length ? '>' + spectres.join('') + '</Build>' : '/>'}
-  <Tree activeSpec="1"><Spec treeVersion="${VERSIONS[game]}" classId="${poe2 ? 7 : 3}" ${poe2 ? 'classInternalId="7"' : ''} ascendClassId="0" nodes="${matrixNodes(game, options.jewelPath?.join(',') ?? '54447')}">${sockets}</Spec></Tree>
+  <Tree activeSpec="1"><Spec treeVersion="${VERSIONS[game]}" classId="${poe2 ? 7 : 3}" ${poe2 ? 'classInternalId="7"' : ''} ascendClassId="0" nodes="${matrixNodes(game, options.jewelPath?.concat(options.remote ?? []).join(',') ?? '54447')}">${sockets}</Spec></Tree>
   <Skills activeSkillSet="1" defaultGemQuality="0"><SkillSet id="1">
     ${skillXml}
   </SkillSet></Skills>
@@ -356,6 +365,24 @@ function skillProbes(
     if (!equipment) return { ...probe, skip: 'No compatible weapon loadout' };
     const reservation = game === 'poe2' && Boolean(entry.sr);
     const group = linked([gem]);
+    if (gem.effect.skillId === 'BloodShrineUniqueTriggeredExplodingToad') {
+      const fireball = gems.get('poe1_fireball')!;
+      group.gems[0]!.effect = { ...gem.effect, level: 1 };
+      const source = 'Item:2:Matrix Attributes,Paua Amulet';
+      return { ...probe, expectedSkills: gem.skillIds, expectedWebSkill: entry.en, triggerSource: true,
+        xml: buildProbeXml(game, [linked([fireball]), { ...group, slot: 'Amulet', source }],
+          selectWeapon(fireball.effect, fireball.entry.tags, catalog.weapons)!, { mainGroup: 2, items: [
+            { slot: 'Amulet', text: 'Rarity: RARE\nMatrix Attributes\nPaua Amulet\nImplicits: 0\n+400 to all Attributes\n25% chance to Trigger Explosive Toad when you kill an Enemy' },
+          ] }) };
+    }
+    if (entry.id.startsWith('poe1_raisespectre')) {
+      group.gems[0]!.skillMinion = 'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/OakHigh';
+      probe.minionAction = 'MeleeAtAnimationSpeed';
+    }
+    if (entry.id.startsWith('poe1_summonreaper')) {
+      group.gems[0]!.skillMinion = 'SummonedReaper';
+      probe.minionAction = 'SummonedReaperMelee';
+    }
     if (entry.id === 'poe1_frozensweep') {
       const parent = gems.get('poe1_frozenlegion');
       if (parent) Object.assign(group, linked([parent], 2));
@@ -452,6 +479,8 @@ function supportProbes(
     .map(entry => ({ name: entry.en, id: `catalog-${entry.id}`, support: gems.get(entry.id) }));
   return [...fixed, ...discovered].flatMap(({ name, id, support }) => {
     const probe: Probe = { id: `support-${game}-${id}`, name, game, mode: 'supports', pattern: 'Linked support effects' };
+    if (game === 'poe2' && name === "Brutus' Brain") probe.minionAction = 'MinionMeleeStep';
+    if (game === 'poe2' && name === 'Commandment') probe.minionAction = 'MeleeAtAnimationSpeedWolfPackleader';
     const slinger = name === 'Spellslinger' && game === 'poe1';
     const trigger = slinger || (game === 'poe1' && name.startsWith('Cast '));
     if (!include({ ...probe, pattern: trigger ? 'Trigger supports' : probe.pattern })) return [];
@@ -460,8 +489,9 @@ function supportProbes(
     }
     // Arrogance converts the reservation of a persistent skill to life.
     // Use a damaging herald instead of a mine with temporary reservation.
-    const payload = trigger ? get('Fireball') :
-      game === 'poe1' && support.effect.skillId === 'SupportArrogance' ? get('Herald of Agony') : undefined;
+    const minion = probe.minionAction && get(name === 'Commandment' ? 'Azmerian Wolf' : 'Skeletal Warrior');
+    const payload = minion || (trigger ? get('Fireball') :
+      game === 'poe1' && support.effect.skillId === 'SupportArrogance' ? get('Herald of Agony') : undefined);
     const source = trigger ? get(slinger ? 'Frenzy' : 'Cyclone') : undefined;
     const pact = name === 'Minion Pact I';
     const preferred = support.entry.tags.includes('minion') && !pact ? minionsFirst : candidates;
@@ -491,22 +521,17 @@ function supportProbes(
     if (game === 'poe1' && support.effect.skillId === 'GeneralsCrySupport') {
       linkedGroups[0] = linked([active, get("General's Cry")!]);
     }
-    // Replay the real source alongside the historical unsupported link. A failure in
-    // either case stays visible, with a separate comparison for the supported action.
+    // These supports come from the parent gem and quiver respectively. Assert
+    // their actual link in effectList, never socket a second hidden support.
+    let primary: string | undefined;
     if (game === 'poe1' && support.effect.skillId === 'SupportBrandSupport') {
-      const parent = get('Arcanist Brand');
-      if (parent) probe.carrier = { id: probe.id + '-parent',
-        xml: buildProbeXml(game, [linked([active, parent])], equipment) };
+      linkedGroups[0] = linked([active, get('Arcanist Brand')!]);
     }
     if (game === 'poe1' && support.effect.skillId === 'SupportTriggerBowSkillOnBowAttack') {
-      const attack = get('Ice Shot');
-      if (attack) {
-        const quiver = "Rarity: UNIQUE\nMaloney's Mechanism\nOrnate Quiver\nImplicits: 1\nHas 1 Socket\nHas 2 Sockets\n" +
-          "Trigger a Socketed Bow Skill when you Attack with a Bow, with a 1 second Cooldown";
-        probe.carrier = { id: probe.id + '-quiver', xml: buildProbeXml(game,
-          [{ ...linked([active]), slot: 'Weapon 2' }, linked([attack])], { main: equipment.main },
-          { items: [{ slot: 'Weapon 2', text: quiver }] }) };
-      }
+      const quiver = "Rarity: UNIQUE\nMaloney's Mechanism\nOrnate Quiver\nImplicits: 1\nHas 1 Socket\nHas 2 Sockets\n" +
+        "Trigger a Socketed Bow Skill when you Attack with a Bow, with a 1 second Cooldown";
+      primary = buildProbeXml(game, [{ ...linked([active]), slot: 'Weapon 2' }, linked([get('Ice Shot')!])],
+        { main: equipment.main }, { items: [{ slot: 'Weapon 2', text: quiver }] });
     }
     if (observer) {
       base.unshift(linked([observer]));
@@ -535,7 +560,7 @@ function supportProbes(
       ? { [name === 'Ambush' ? 'conditionEnemyFullLife' : 'conditionEnemyLowLife']: true } : undefined };
     return {
       ...probe, pattern: trigger ? 'Trigger supports' : probe.pattern,
-      xml: buildProbeXml(game, linkedGroups, equipment, options),
+      xml: primary ?? buildProbeXml(game, linkedGroups, equipment, options),
       baseline: { id: `${probe.id}-baseline`, xml: buildProbeXml(game, base, equipment, options) },
       expectedSkills: observer?.skillIds ?? (ballista ? ['ArtilleryBallistaProjectilePlayer'] : active.skillIds),
       expectedWebSkill: observer?.entry.en ?? (ballista ? 'Ballista Bolt' : active.entry.en),
@@ -589,15 +614,34 @@ function uniqueProbes(
         entry.s !== 'Weapon 2' || quiver || weapon.oneHand),
     );
     if (!equipment) return { ...probe, skip: 'No compatible reference loadout' };
+    const fromNothing = game === 'poe2' && entry.en === 'From Nothing';
+    if (game === 'poe2' && entry.en === 'Stone of Lazhwar') {
+      equipment.off = catalog.weapons.find(w => w.name === 'Aged Tower Shield');
+    }
     const cluster = game === 'poe1' && entry.b.endsWith('Cluster Jewel');
     if (entry.s === 'Jewel' && !paths.has(cluster)) paths.set(cluster, jewelPath(data.tree, cluster));
-    return {
-      ...probe, expectedSkills: active.skillIds, expectedWebSkill: active.entry.en,
-      xml: buildProbeXml(game, [linked([active])], equipment, {
-        items: [{ slot: entry.s, text: uniqueText(game, entry) }],
-        jewelPath: entry.s === 'Jewel' ? paths.get(cluster) : undefined,
-      }),
-    };
+    const historic = game === 'poe2' && entry.b === 'Timeless Jewel';
+    // Use the same connected route as the targeted 1.0 jewel controls.
+    const fixture = fromNothing ? 'poe2_jewel_from_nothing_ci_radius' : historic
+      ? 'poe2_timeless_tecrod_partial_life_cost_conv' : undefined;
+    const route = fixture && ORACLE_BENCHMARKS.find(b => b.id === fixture)!.xml.match(/ nodes="([^"]+)"/)![1]!.split(',').map(Number);
+    const socket = historic ? 47055 : 26196;
+    const text = historic
+      ? uniqueText(game, entry).replace('Timeless Jewel\n', 'Timeless Jewel\nRadius: Very Large\n')
+      : uniqueText(game, entry);
+    const xml = buildProbeXml(game, [linked([active])], equipment, {
+      items: [{ slot: entry.s, text: fromNothing ? text.replace('Diamond\n', 'Diamond\nRadius: Small\n') : text }],
+      jewelPath: route ? route.slice(0, route.indexOf(socket) + 1) : entry.s === 'Jewel' ? paths.get(cluster) : undefined,
+      remote: fromNothing ? [19003, 12166] : historic ? [56349] : undefined,
+    });
+    if (fromNothing) probe.carrier = { id: probe.id + '-empty', xml: xml.replace(/<Sockets>.*?<\/Sockets>/, '') };
+    if ((game === 'poe1' && ['Maelström Staff', 'Ancient Spirit Shield'].includes(entry.b)) ||
+        (game === 'poe2' && entry.en === 'Stone of Lazhwar')) {
+      probe.carrier = { id: probe.id + '-white', xml: buildProbeXml(game, [linked([active])], equipment, {
+        items: [{ slot: entry.s, text: 'Rarity: NORMAL\n' + entry.b + '\nImplicits: 0' }],
+      }) };
+    }
+    return { ...probe, expectedSkills: active.skillIds, expectedWebSkill: active.entry.en, xml };
   });
 }
 
@@ -1009,6 +1053,23 @@ export function compareBaseline(current: MatrixReport, baseline: MatrixReport, o
   return failures;
 }
 
+export function validateCarrier(id: string, xml: string) {
+  const requirements: Record<string, string[]> = {
+    'skill-poe1_bloodshrineuniquetriggeredexplodingtoad': [
+      'mainSocketGroup="2"', 'nameSpec="Fireball"', 'source="Item:2:Matrix Attributes,Paua Amulet"',
+      '25% chance to Trigger Explosive Toad when you kill an Enemy', 'nameSpec="Explosive Toad" level="1"',
+    ],
+    'support-poe1-catalog-poe1_supportbrandsupport': ['nameSpec="Fireball"', 'nameSpec="Arcanist Brand"'],
+    'support-poe1-catalog-poe1_supporttriggerbowskillonbowattack': [
+      'Ornate Quiver', 'slot="Weapon 2"', 'nameSpec="Lightning Arrow"', 'nameSpec="Ice Shot"',
+    ],
+    'unique-poe2-From%20Nothing-Diamond': ['Diamond\nRadius: Small', '19003,12166'],
+  };
+  for (const required of requirements[id] ?? []) {
+    if (!xml.includes(required)) throw new Error(`Malformed probe ${id}: missing ${required}`);
+  }
+}
+
 export function evaluate(probe: Probe, records: Map<string, OracleRecord>): Result {
   const { id, game, mode, name, pattern, xml } = probe;
   const row = { id, game, mode, name, pattern };
@@ -1052,8 +1113,15 @@ export function evaluate(probe: Probe, records: Map<string, OracleRecord>): Resu
     }
     // Retain all offence metrics when a cast can be verified by its nonzero cadence.
     // Missing or mismatched effects and an idle pair of zeros are never positive evidence.
+    if (probe.triggerSource && (differentSkill || !(oracle.triggerChance! > 0) || !(upstream.SkillTriggerRate! > 0))) {
+      return { ...pairedRow, status: 'ERROR', reason: 'Missing item source or active trigger' };
+    }
+    if (probe.minionAction && (!oracle.minion || oracle.action !== probe.minionAction || differentSkill ||
+        !getMainSkillMinionBreakdownMeta(output.offence))) {
+      return { ...pairedRow, status: 'ERROR', reason: 'Missing minion action' };
+    }
     const measuredCast = probe.buffCast && !differentSkill && (upstream.Speed ?? 0) > 0;
-    if (mode === 'skills' && !oracleDamage && (!webDamage || differentSkill) && !probe.placement && !measuredCast) {
+    if (mode === 'skills' && !oracleDamage && (!webDamage || differentSkill) && !probe.placement && !measuredCast && !probe.triggerSource && !probe.minionAction) {
       return { ...pairedRow, status: 'ORACLE_SKIPPED', reason: 'Upstream selected a non-damaging skill' };
     }
     if (differentSkill && !spiritOnly) {
@@ -1067,7 +1135,13 @@ export function evaluate(probe: Probe, records: Map<string, OracleRecord>): Resu
       if (probe.expectedSkills && !probe.expectedSkills.includes(rawBase.skillId ?? '')) {
         return { ...pairedRow, status: 'ORACLE_SKIPPED', reason: `Unexpected upstream baseline effect ${rawBase.skillId ?? '(none)'}` };
       }
+      if (probe.minionAction && (rawBase.action !== probe.minionAction || !rawBase.minion || !(rawBase.TotalDPS! > 0))) {
+        return { ...pairedRow, status: 'ERROR', reason: 'Missing unlinked minion damage control' };
+      }
       const baselineOutput = calculateBuild(xmlToBuild(probe.baseline.xml));
+      if (probe.minionAction && (!getMainSkillMinionBreakdownMeta(baselineOutput.offence) || baselineOutput.offence.hitDps <= 0)) {
+        return { ...pairedRow, status: 'ERROR', reason: 'Missing Web minion damage control' };
+      }
       const baseWebSkill = baselineOutput.offence.mainSkillName.en;
       if (spiritOnly ? baseWebSkill !== webSkill :
           probe.expectedWebSkill && normalize(probe.expectedWebSkill) !== normalize(baseWebSkill)) {
@@ -1391,6 +1465,7 @@ async function main() {
 }
 
 export async function runMatrix(options: Options) {
+  registerOracleTimelessData();
   const games: GameId[] = options.game === 'both' ? ['poe1', 'poe2'] : [options.game];
   const modes: readonly Mode[] = options.mode === 'all' ? MODES : [options.mode];
   const scratch = await mkdtemp(path.join(tmpdir(), 'webpob-oracle-matrix-'));
@@ -1417,6 +1492,7 @@ export async function runMatrix(options: Options) {
       const sharedBaselines = new Map<string, NonNullable<Probe['baseline']>>();
       for (const probe of probes) {
         if (!probe.xml) continue;
+        validateCarrier(probe.id, probe.xml);
         runnable.push({ id: probe.id, xml: probe.xml });
         if (probe.carrier) runnable.push(probe.carrier);
         if (!probe.baseline) continue;
@@ -1447,6 +1523,10 @@ export async function runMatrix(options: Options) {
     const results = plans.flatMap(({ probes }) => probes.map(probe => {
       const row = evaluate(probe, records);
       if (probe.carrier) row.carrier = evaluate({ ...probe, ...probe.carrier, carrier: undefined }, records);
+      if (probe.id === 'unique-poe2-From%20Nothing-Diamond' &&
+          (row.oracle?.remote !== 2 || row.carrier?.oracle?.remote !== 0)) {
+        throw new Error('From Nothing must enable both remote nodes only while socketed');
+      }
       return row;
     }));
     const probes = results.map(baselineProbe);

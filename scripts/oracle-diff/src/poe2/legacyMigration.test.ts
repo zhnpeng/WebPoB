@@ -42,6 +42,18 @@ describe('targeted PoE 2 migration', () => {
     expect(() => verifyTarget(id, xml, probe, { ...out, CombinedDPS: 0 })).toThrow();
   });
 
+  it('requires the reviewed effect, exact retained allocations and the minion action', () => {
+    const id = 'poe2_kernel_minion_global_conversion_single_pass';
+    const snap = snapshots.find(s => s.id === id)!;
+    const nodes = snap.xml.match(/ nodes="([^"]+)"/)![1]!;
+    const line = ['__POE2_TARGET__', '1_0', 'SummonSkeletalWarriorsPlayer', 1, 'minion',
+      nodes, 0, 100, 'MinionMeleeStep', 0].join('\t');
+    const out = { Life: 1187, CombinedDPS: 56.30625, ManaCost: 0, Speed: 1 };
+    expect(verifyTarget(id, snap.xml, line, out)).toEqual({});
+    for (const invalid of [line.replace(nodes, nodes + ',999'), line.replace('MinionMeleeStep', 'MeleeUnarmedPlayer'),
+      line.replace('minion', 'player')]) expect(() => verifyTarget(id, snap.xml, invalid, out)).toThrow();
+  });
+
   it('changes only the requested bytes and rejects missing and duplicate IDs', () => {
     const id = 'poe2_naked_sorc_spark';
     const row = snapshots.find(s => s.id === id)!;

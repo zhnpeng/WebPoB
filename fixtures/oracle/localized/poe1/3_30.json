@@ -203,5 +203,510 @@
         }
       }
     ]
+  },
+  {
+    "caseId": "poe1_loc_weapon_trigger_rotation",
+    "title": "Mjölner and Cyclone",
+    "locales": {
+      "en": {
+        "clipboard": [
+          "Item Class: One Hand Maces\nRarity: Unique\nMjölner\nGavel\n--------\nTrigger a Socketed Lightning Spell on Hit, with a 0.25 second Cooldown\nSocketed Lightning Spells have no Cost if Triggered"
+        ],
+        "customMods": "+400 to all Attributes"
+      },
+      "zh-CN": {
+        "clipboard": [
+          "物品种类：单手锤\n稀有度：传奇\n沉默之雷\n坚锤\n--------\n击中时触发一个插入的闪电法术，它有 0.25 秒冷却时间\n插入的闪电法术触发时无花费"
+        ],
+        "customMods": "+400 全属性"
+      },
+      "zh-TW": {
+        "clipboard": [
+          "物品種類：單手錘\n稀有度：傳奇\n沉默之雷\n堅錘\n--------\n擊中時觸發一個插入的閃電法術，它有 0.25 秒冷卻時間\n插入的閃電法術觸發時無花費"
+        ],
+        "customMods": "+400點全部能力值"
+      }
+    },
+    "xml": "<PathOfBuilding>\n<Build level=\"90\" targetVersion=\"3_0\" className=\"Witch\" ascendClassName=\"None\" bandit=\"None\" mainSocketGroup=\"1\"/>\n<Tree activeSpec=\"1\"><Spec treeVersion=\"3_30\" classId=\"3\" ascendClassId=\"0\" nodes=\"54447\"/></Tree>\n<Skills activeSkillSet=\"1\"><SkillSet id=\"1\"><Skill enabled=\"true\" mainActiveSkill=\"1\" set1=\"true\" set2=\"true\" slot=\"Weapon 1\"><Gem nameSpec=\"Spark\" skillId=\"Spark\" gemId=\"Metadata/Items/Gems/SkillGemSpark\" level=\"20\" quality=\"0\" enabled=\"true\" /></Skill><Skill enabled=\"true\" mainActiveSkill=\"1\" set1=\"true\" set2=\"true\" slot=\"Body Armour\"><Gem nameSpec=\"Cyclone\" skillId=\"Cyclone\" gemId=\"Metadata/Items/Gems/SkillGemCyclone\" level=\"20\" quality=\"0\" enabled=\"true\" /></Skill></SkillSet></Skills>\n<Items activeItemSet=\"1\"><Item id=\"1\">\nRarity: UNIQUE\nMjölner\nGavel\nImplicits: 0\nTrigger a Socketed Lightning Spell on Hit, with a 0.25 second Cooldown\nSocketed Lightning Spells have no Cost if Triggered\n</Item><ItemSet id=\"1\"><Slot name=\"Weapon 1\" itemId=\"1\"/></ItemSet></Items>\n<Config activeConfigSet=\"1\"><ConfigSet id=\"1\"><Input name=\"customMods\" string=\"+400 to all Attributes\"/><!-- rotation --></ConfigSet></Config>\n</PathOfBuilding>",
+    "steps": [
+      {
+        "oracleId": "poe1_loc_weapon_trigger_rotation",
+        "configXml": "",
+        "expected": {
+          "DamageTaken": 0,
+          "Life": 1325,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 1186.58472,
+          "TotalDPS": 1186.58472,
+          "FullDPS": 0,
+          "AverageDamage": 537.4025,
+          "Speed": 2.208,
+          "ManaCost": 0,
+          "LifeCost": 0,
+          "SkillTriggerRate": 2.208,
+          "ManaRegen": 13.8,
+          "LifeRegen": 0
+        }
+      },
+      {
+        "oracleId": "poe1_loc_weapon_trigger_rotation_wrong_slot",
+        "configXml": "",
+        "expected": {
+          "DamageTaken": 0,
+          "Life": 1325,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 895.670833,
+          "TotalDPS": 895.670833,
+          "FullDPS": 0,
+          "AverageDamage": 537.4025,
+          "Speed": 1.666667,
+          "ManaCost": 26,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 13.8,
+          "LifeRegen": 0
+        },
+        "slot": "Helmet"
+      },
+      {
+        "oracleId": "poe1_loc_weapon_trigger_rotation_attack_off",
+        "configXml": "",
+        "expected": {
+          "DamageTaken": 0,
+          "Life": 1325,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 895.670833,
+          "TotalDPS": 895.670833,
+          "FullDPS": 0,
+          "AverageDamage": 537.4025,
+          "Speed": 1.666667,
+          "ManaCost": 0,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 13.8,
+          "LifeRegen": 0
+        },
+        "disableGroup": 2
+      },
+      {
+        "oracleId": "poe1_loc_weapon_trigger_rotation_swap",
+        "configXml": "",
+        "expected": {
+          "DamageTaken": 0,
+          "Life": 1325,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 895.670833,
+          "TotalDPS": 895.670833,
+          "FullDPS": 0,
+          "AverageDamage": 537.4025,
+          "Speed": 1.666667,
+          "ManaCost": 26,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 13.8,
+          "LifeRegen": 0
+        },
+        "swap": true
+      }
+    ]
+  },
+  {
+    "caseId": "poe1_loc_automation_disgorged",
+    "title": "Gluttony with Automation",
+    "locales": {
+      "en": {
+        "clipboard": [
+          "Item Class: Amulets\nRarity: Rare\nStar Knot\nPaua Amulet\n--------\n+50 to maximum Life"
+        ],
+        "customMods": "+400 to all Attributes"
+      },
+      "zh-CN": {
+        "clipboard": [
+          "物品种类：项链\n稀有度：稀有\n星结\n海灵护身符\n--------\n+50 最大生命"
+        ],
+        "customMods": "+400 全属性"
+      },
+      "zh-TW": {
+        "clipboard": [
+          "物品種類：項鍊\n稀有度：稀有\n星結\n海靈護身符\n--------\n+50 最大生命"
+        ],
+        "customMods": "+400點全部能力值"
+      }
+    },
+    "xml": "<PathOfBuilding>\n<Build level=\"90\" targetVersion=\"3_0\" className=\"Witch\" ascendClassName=\"None\" bandit=\"None\" mainSocketGroup=\"2\"/>\n<Tree activeSpec=\"1\"><Spec treeVersion=\"3_30\" classId=\"3\" ascendClassId=\"0\" nodes=\"54447\"/></Tree>\n<Skills activeSkillSet=\"1\"><SkillSet id=\"1\"><Skill enabled=\"true\" mainActiveSkill=\"1\" set1=\"true\" set2=\"true\" slot=\"Body Armour\"><Gem nameSpec=\"Bladefall of Trarthus\" skillId=\"BladefallAltZ\" gemId=\"Metadata/Items/Gems/SkillGemBladefall\" level=\"20\" quality=\"0\" enabled=\"true\" variantId=\"BladefallAltZ\"/><Gem nameSpec=\"Automation\" skillId=\"SupportAutomation\" level=\"20\" quality=\"0\" enabled=\"true\" /></Skill><Skill enabled=\"true\" mainActiveSkill=\"1\" set1=\"true\" set2=\"true\" slot=\"Body Armour\"><Gem nameSpec=\"Fireball\" skillId=\"Fireball\" gemId=\"Metadata/Items/Gems/SkillGemFireball\" level=\"20\" quality=\"0\" enabled=\"true\" /><Gem nameSpec=\"Gluttony\" skillId=\"SupportGluttony\" gemId=\"Metadata/Items/Gems/SupportGemGluttony\" level=\"3\" quality=\"0\" enabled=\"true\" /></Skill></SkillSet></Skills>\n<Items activeItemSet=\"1\"><Item id=\"1\">\nRarity: RARE\nStar Knot\nPaua Amulet\nImplicits: 0\n+50 to maximum Life\n</Item><ItemSet id=\"1\"><Slot name=\"Amulet\" itemId=\"1\"/></ItemSet></Items>\n<Config activeConfigSet=\"1\"><ConfigSet id=\"1\"><Input name=\"customMods\" string=\"+400 to all Attributes\"/><!-- rotation --></ConfigSet></Config>\n</PathOfBuilding>",
+    "steps": [
+      {
+        "oracleId": "poe1_loc_automation_disgorged",
+        "configXml": "<Input name=\"Disgorged\" boolean=\"false\"/>",
+        "expected": {
+          "ProjectileCount": 1,
+          "DamageTaken": 0,
+          "Life": 1375,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 2848.596511,
+          "TotalDPS": 1608.566667,
+          "FullDPS": 0,
+          "AverageDamage": 1206.425,
+          "Speed": 1.333333,
+          "ManaCost": 28,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 13.8,
+          "LifeRegen": 0
+        }
+      },
+      {
+        "oracleId": "poe1_loc_automation_disgorged_active",
+        "configXml": "<Input name=\"Disgorged\" boolean=\"true\"/>",
+        "expected": {
+          "ProjectileCount": 8,
+          "DamageTaken": 0,
+          "Life": 1375,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 2848.596511,
+          "TotalDPS": 1608.566667,
+          "FullDPS": 0,
+          "AverageDamage": 1206.425,
+          "Speed": 1.333333,
+          "ManaCost": 28,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 13.8,
+          "LifeRegen": 0
+        }
+      },
+      {
+        "oracleId": "poe1_loc_automation_disgorged_case",
+        "configXml": "<Input name=\"disgorged\" boolean=\"true\"/>",
+        "expected": {
+          "ProjectileCount": 1,
+          "DamageTaken": 0,
+          "Life": 1375,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 2848.596511,
+          "TotalDPS": 1608.566667,
+          "FullDPS": 0,
+          "AverageDamage": 1206.425,
+          "Speed": 1.333333,
+          "ManaCost": 28,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 13.8,
+          "LifeRegen": 0
+        }
+      },
+      {
+        "oracleId": "poe1_loc_automation_disgorged_automation",
+        "configXml": "",
+        "expected": {
+          "DamageTaken": 0,
+          "Life": 1375,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 338.79375,
+          "TotalDPS": 338.79375,
+          "FullDPS": 0,
+          "AverageDamage": 208.03125,
+          "Speed": 3.030303,
+          "ManaCost": 0,
+          "LifeCost": 0,
+          "SkillTriggerRate": 3.030303,
+          "ManaRegen": 13.8,
+          "LifeRegen": 0
+        },
+        "main": 1
+      },
+      {
+        "oracleId": "poe1_loc_automation_disgorged_manual",
+        "configXml": "",
+        "expected": {
+          "DamageTaken": 0,
+          "Life": 1375,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 338.79375,
+          "TotalDPS": 338.79375,
+          "FullDPS": 0,
+          "AverageDamage": 208.03125,
+          "Speed": 0,
+          "ManaCost": 0,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 13.8,
+          "LifeRegen": 0
+        },
+        "main": 1,
+        "disableGem": "Automation"
+      }
+    ]
+  },
+  {
+    "caseId": "poe1_loc_invention_web",
+    "title": "Invention and Aspect of the Spider",
+    "locales": {
+      "en": {
+        "clipboard": [
+          "Item Class: Gloves\nRarity: Rare\nStar Knot\nIron Gauntlets\n--------\n+50 to maximum Life"
+        ],
+        "customMods": "+400 to all Attributes"
+      },
+      "zh-CN": {
+        "clipboard": [
+          "物品种类：手套\n稀有度：稀有\n星结\n铁锻护手\n--------\n+50 最大生命"
+        ],
+        "customMods": "+400 全属性"
+      },
+      "zh-TW": {
+        "clipboard": [
+          "物品種類：手套\n稀有度：稀有\n星結\n鐵鍛護手\n--------\n+50 最大生命"
+        ],
+        "customMods": "+400點全部能力值"
+      }
+    },
+    "xml": "<PathOfBuilding>\n<Build level=\"90\" targetVersion=\"3_0\" className=\"Witch\" ascendClassName=\"None\" bandit=\"None\" mainSocketGroup=\"1\"/>\n<Tree activeSpec=\"1\"><Spec treeVersion=\"3_30\" classId=\"3\" ascendClassId=\"0\" nodes=\"54447\"/></Tree>\n<Skills activeSkillSet=\"1\"><SkillSet id=\"1\"><Skill enabled=\"true\" mainActiveSkill=\"1\" set1=\"true\" set2=\"true\" slot=\"Body Armour\"><Gem nameSpec=\"Fire Trap\" skillId=\"FireTrap\" gemId=\"Metadata/Items/Gems/SkillGemFireTrap\" level=\"20\" quality=\"0\" enabled=\"true\" /><Gem nameSpec=\"Invention\" skillId=\"SupportInvention\" gemId=\"Metadata/Items/Gems/SupportGemInvention\" level=\"3\" quality=\"0\" enabled=\"true\" /></Skill><Skill enabled=\"true\" mainActiveSkill=\"1\" set1=\"true\" set2=\"true\" slot=\"Body Armour\"><Gem nameSpec=\"Aspect of the Spider\" skillId=\"AspectOfTheSpider\" level=\"20\" quality=\"0\" enabled=\"true\" /></Skill></SkillSet></Skills>\n<Items activeItemSet=\"1\"><Item id=\"1\">\nRarity: RARE\nStar Knot\nIron Gauntlets\nImplicits: 0\n+50 to maximum Life\nAspect of the Spider can inflict Spider's Web on Enemies an additional time\n</Item><ItemSet id=\"1\"><Slot name=\"Gloves\" itemId=\"1\"/></ItemSet></Items>\n<Config activeConfigSet=\"1\"><ConfigSet id=\"1\"><Input name=\"customMods\" string=\"+400 to all Attributes\"/><!-- rotation --></ConfigSet></Config>\n</PathOfBuilding>",
+    "steps": [
+      {
+        "oracleId": "poe1_loc_invention_web",
+        "configXml": "<Input name=\"inventionMineTrapPlacedDuration\" number=\"0\"/><Input name=\"aspectOfTheSpiderWebStacks\" number=\"0\"/>",
+        "expected": {
+          "AreaOfEffectMod": 1,
+          "DamageTaken": 0,
+          "Life": 1375,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 2573.805,
+          "TotalDPS": 981.933333,
+          "FullDPS": 0,
+          "AverageDamage": 589.16,
+          "Speed": 1.666667,
+          "ManaCost": 26,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 13.8,
+          "LifeRegen": 0
+        }
+      },
+      {
+        "oracleId": "poe1_loc_invention_web_2s",
+        "configXml": "<Input name=\"inventionMineTrapPlacedDuration\" number=\"2\"/><Input name=\"aspectOfTheSpiderWebStacks\" number=\"0\"/>",
+        "expected": {
+          "AreaOfEffectMod": 1.4,
+          "DamageTaken": 0,
+          "Life": 1375,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 3603.214167,
+          "TotalDPS": 1374.620833,
+          "FullDPS": 0,
+          "AverageDamage": 824.7725,
+          "Speed": 1.666667,
+          "ManaCost": 26,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 13.8,
+          "LifeRegen": 0
+        }
+      },
+      {
+        "oracleId": "poe1_loc_invention_web_5s",
+        "configXml": "<Input name=\"inventionMineTrapPlacedDuration\" number=\"5\"/><Input name=\"aspectOfTheSpiderWebStacks\" number=\"0\"/>",
+        "expected": {
+          "AreaOfEffectMod": 2,
+          "DamageTaken": 0,
+          "Life": 1375,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 5147.61,
+          "TotalDPS": 1963.866667,
+          "FullDPS": 0,
+          "AverageDamage": 1178.32,
+          "Speed": 1.666667,
+          "ManaCost": 26,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 13.8,
+          "LifeRegen": 0
+        }
+      },
+      {
+        "oracleId": "poe1_loc_invention_web_10s",
+        "configXml": "<Input name=\"inventionMineTrapPlacedDuration\" number=\"10\"/><Input name=\"aspectOfTheSpiderWebStacks\" number=\"0\"/>",
+        "expected": {
+          "AreaOfEffectMod": 2,
+          "DamageTaken": 0,
+          "Life": 1375,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 5147.61,
+          "TotalDPS": 1963.866667,
+          "FullDPS": 0,
+          "AverageDamage": 1178.32,
+          "Speed": 1.666667,
+          "ManaCost": 26,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 13.8,
+          "LifeRegen": 0
+        }
+      },
+      {
+        "oracleId": "poe1_loc_invention_web_web3",
+        "configXml": "<Input name=\"inventionMineTrapPlacedDuration\" number=\"0\"/><Input name=\"aspectOfTheSpiderWebStacks\" number=\"3\"/>",
+        "expected": {
+          "AreaOfEffectMod": 1,
+          "DamageTaken": 15,
+          "Life": 1375,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 2959.87575,
+          "TotalDPS": 1129.223333,
+          "FullDPS": 0,
+          "AverageDamage": 677.534,
+          "Speed": 1.666667,
+          "ManaCost": 26,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 13.8,
+          "LifeRegen": 0
+        }
+      },
+      {
+        "oracleId": "poe1_loc_invention_web_web12",
+        "configXml": "<Input name=\"inventionMineTrapPlacedDuration\" number=\"0\"/><Input name=\"aspectOfTheSpiderWebStacks\" number=\"12\"/>",
+        "expected": {
+          "AreaOfEffectMod": 1,
+          "DamageTaken": 20,
+          "Life": 1375,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 3088.566,
+          "TotalDPS": 1178.32,
+          "FullDPS": 0,
+          "AverageDamage": 706.992,
+          "Speed": 1.666667,
+          "ManaCost": 26,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 13.8,
+          "LifeRegen": 0
+        }
+      }
+    ],
+    "fixedMod": "Aspect of the Spider can inflict Spider's Web on Enemies an additional time"
+  },
+  {
+    "caseId": "poe1_loc_rejuvenation_totem",
+    "title": "Rejuvenation Totem regeneration",
+    "locales": {
+      "en": {
+        "clipboard": [
+          "Item Class: Helmets\nRarity: Rare\nStar Knot\nIron Hat\n--------\n+50 to maximum Life"
+        ],
+        "customMods": "+400 to all Attributes"
+      },
+      "zh-CN": {
+        "clipboard": [
+          "物品种类：头盔\n稀有度：稀有\n星结\n粗铁盔\n--------\n+50 最大生命"
+        ],
+        "customMods": "+400 全属性"
+      },
+      "zh-TW": {
+        "clipboard": [
+          "物品種類：頭盔\n稀有度：稀有\n星結\n粗鐵盔\n--------\n+50 最大生命"
+        ],
+        "customMods": "+400點全部能力值"
+      }
+    },
+    "xml": "<PathOfBuilding>\n<Build level=\"90\" targetVersion=\"3_0\" className=\"Witch\" ascendClassName=\"None\" bandit=\"None\" mainSocketGroup=\"1\"/>\n<Tree activeSpec=\"1\"><Spec treeVersion=\"3_30\" classId=\"3\" ascendClassId=\"0\" nodes=\"54447\"/></Tree>\n<Skills activeSkillSet=\"1\"><SkillSet id=\"1\"><Skill enabled=\"true\" mainActiveSkill=\"1\" set1=\"true\" set2=\"true\" slot=\"Body Armour\"><Gem nameSpec=\"Fireball\" skillId=\"Fireball\" gemId=\"Metadata/Items/Gems/SkillGemFireball\" level=\"20\" quality=\"0\" enabled=\"true\" /></Skill><Skill enabled=\"true\" mainActiveSkill=\"1\" set1=\"true\" set2=\"true\" slot=\"Body Armour\"><Gem nameSpec=\"Rejuvenation Totem\" skillId=\"RejuvenationTotem\" gemId=\"Metadata/Items/Gems/SkillGemRejuvenationTotem\" level=\"20\" quality=\"0\" enabled=\"true\" /></Skill></SkillSet></Skills>\n<Items activeItemSet=\"1\"><Item id=\"1\">\nRarity: RARE\nStar Knot\nIron Hat\nImplicits: 0\n+50 to maximum Life\nRejuvenation Totem also grants Mana Regeneration equal to 15% of its Life Regeneration\n</Item><ItemSet id=\"1\"><Slot name=\"Helmet\" itemId=\"1\"/></ItemSet></Items>\n<Config activeConfigSet=\"1\"><ConfigSet id=\"1\"><Input name=\"customMods\" string=\"+400 to all Attributes\"/><!-- rotation --></ConfigSet></Config>\n</PathOfBuilding>",
+    "steps": [
+      {
+        "oracleId": "poe1_loc_rejuvenation_totem",
+        "configXml": "",
+        "expected": {
+          "DamageTaken": 0,
+          "Life": 1375,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 2848.596511,
+          "TotalDPS": 1608.566667,
+          "FullDPS": 0,
+          "AverageDamage": 1206.425,
+          "Speed": 1.333333,
+          "ManaCost": 20,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 61.5,
+          "LifeRegen": 317.5
+        }
+      },
+      {
+        "oracleId": "poe1_loc_rejuvenation_totem_bare",
+        "configXml": "",
+        "expected": {
+          "DamageTaken": 0,
+          "Life": 1325,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 2848.596511,
+          "TotalDPS": 1608.566667,
+          "FullDPS": 0,
+          "AverageDamage": 1206.425,
+          "Speed": 1.333333,
+          "ManaCost": 20,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 13.8,
+          "LifeRegen": 317.5
+        },
+        "unequip": "Helmet"
+      },
+      {
+        "oracleId": "poe1_loc_rejuvenation_totem_disabled",
+        "configXml": "",
+        "expected": {
+          "DamageTaken": 0,
+          "Life": 1375,
+          "Mana": 790,
+          "EnergyShield": 0,
+          "Ward": 0,
+          "CombinedDPS": 2848.596511,
+          "TotalDPS": 1608.566667,
+          "FullDPS": 0,
+          "AverageDamage": 1206.425,
+          "Speed": 1.333333,
+          "ManaCost": 20,
+          "LifeCost": 0,
+          "SkillTriggerRate": 0,
+          "ManaRegen": 13.8,
+          "LifeRegen": 0
+        },
+        "disableGroup": 2
+      }
+    ],
+    "fixedMod": "Rejuvenation Totem also grants Mana Regeneration equal to 15% of its Life Regeneration"
   }
 ]

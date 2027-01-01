@@ -85,6 +85,9 @@ function withRequirements(nodes: Map<number, CompactTreeNode>, routes: Map<numbe
   return [...allocated];
 }
 
+// Explicit choices with an observable effect on the short-range Spark carrier.
+const sparkChoices = new Map([[18158, 60556], [42416, 41875], [60287, 37397]]);
+
 export function plan(game: GameId) {
   const raw: CompactTreePayload = read(treeFile(game));
   const nodes = new Map(raw.nodes.map(node => [node.id, node]));
@@ -126,12 +129,13 @@ export function plan(game: GameId) {
     const kind = anoint ? 'anoint' : game === 'poe2' && node.id === 46742 ? 'event_cycle'
       : asc?.startsWith('bloodline_') ? 'bloodline' : asc ? 'ascendancy' : route ? 'connected' : 'disconnected';
     const control = route ? (anoint ? route : route.slice(0, -1)) : [];
+    const choice = game === 'poe2' && node.ve?.find(v => v.id === sparkChoices.get(node.id));
     const branch = (route ?? []).map(id => nodes.get(id)!).find(n => n.vr);
     return {
       id: node.id, type: node.k, name: node.en, kind, carrier: game === 'poe2' && node.id === 4086 ? 'embankment' : carrier(node),
       className: owner || nodes.get(control[0]!)?.cs, asc,
       control: game === 'poe2' && route ? [...control, ...campaign] : control,
-      variant: branch?.vr, weaponSet: node.ows ? 1 : undefined,
+      variant: choice ? { n: node.id, e: choice.id } : branch?.vr, weaponSet: node.ows ? 1 : undefined,
     };
   });
 }
@@ -176,7 +180,7 @@ function template(game: GameId, target: Target) {
   const groups = [{ gems }];
   if (c === 'embankment') groups.push({ gems: [gem('Artillery Ballista', 'ArtilleryBallistaPlayer')] });
   if (c === 'reservation') groups.push({ gems: [second ? gem('Herald of Thunder', 'HeraldOfThunderPlayer') : gem('Wrath', 'Wrath')] });
-  const config = c === 'lowLife' ? { conditionLowLife: true, conditionEnemyLowLife: true }
+  const config: Record<string, boolean | number> | undefined = c === 'lowLife' ? { conditionLowLife: true, conditionEnemyLowLife: true }
     : c === 'embankment' ? { totemsSummoned: 1 } : undefined;
   return buildProbeXml(game, groups, {}, { items, config });
 }
@@ -192,19 +196,33 @@ export function pair(game: GameId, target: Target) {
   build.treeSpecs = [build.tree];
   build.tree.allocatedNodeIds = target.control;
   if (target.variant) build.tree.masteryEffects = { [target.variant.n]: String(target.variant.e) };
-  const spec = buildToPobXml(build).match(/<Spec\b[^>]*(?:\/>|>[\s\S]*?<\/Spec>)/)![0];
+  const serialize = () => buildToPobXml(build).match(/<Spec\b[^>]*(?:\/>|>[\s\S]*?<\/Spec>)/)![0];
+  const spec = serialize();
   const control = xml.replace(/<Spec\b[\s\S]*?<\/Spec>/, spec)
     .replace(/className="[^"]*" ascendClassName="None"/,
       `className="${target.className}" ascendClassName="${build.ascendancyId || 'None'}"`);
+  if (target.weaponSet) {
+    // PoB reads the WeaponSet1 child, Web also accepts the compact attribute.
+    // The Spec node list is the union of shared and weapon-specific allocations.
+    build.tree.weaponSet1NodeIds = [target.id];
+    return [control, control.replace(spec, serialize())] as const;
+  }
   const experiment = target.kind === 'anoint'
     ? control.replace('+400 to all Attributes', '+400 to all Attributes\nAllocates ' + target.name)
-    : control.replace(/\bnodes="([^"]*)"/, `nodes="$1,${target.id}"`)
-      .replace('weaponSet1Nodes=""', target.weaponSet ? `weaponSet1Nodes="${target.id}"` : 'weaponSet1Nodes=""');
+    : control.replace(/\bnodes="([^"]*)"/, `nodes="$1,${target.id}"`);
   return [control, experiment] as const;
 }
 
 type Metrics = Record<string, number | undefined>;
-type Sample = { allocated: number[]; values: Metrics; skill?: string; supports?: string[]; minion?: boolean };
+type Sample = {
+  variants?: Record<number, number>;
+  sets?: Record<number, number>;
+  allocated: number[];
+  values: Metrics;
+  skill?: string;
+  supports?: string[];
+  minion?: boolean;
+};
 
 function web(xml: string, tree: PassiveTreeData): Sample {
   const build = xmlToBuild(xml);
@@ -217,7 +235,7 @@ function web(xml: string, tree: PassiveTreeData): Sample {
   return { allocated: [...active, ...grants.map(n => n.id)], skill: o.mainSkillName.en, values: {
     Life: d.life, Mana: d.mana, EnergyShield: d.energyShield, LifeRegen: d.lifeRegen,
     Str: d.str, Dex: d.dex, Int: d.int, Armour: d.armour, Evasion: d.evasion,
-    FireResist: d.fireResist, ChaosResist: d.displayedChaosResist ?? d.chaosResist, BlockChance: d.blockChance,
+    FireResist: d.fireResist, ChaosResist: d.displayedChaosResist ?? d.chaosResist, BlockChance: d.blockChance, BlockEffect: d.blockEffectPct,
     ColdResist: d.coldResist, LightningResist: d.lightningResist, SpellBlockChance: d.spellBlockChance,
     ManaRegen: d.manaRegen, EnergyShieldRegen: d.esRegen, EffectiveMovementSpeedMod: d.movementSpeedPct / 100,
     ManaUnreserved: d.manaUnreserved, Spirit: d.spirit, SpiritReserved: d.spiritReserved,
@@ -276,7 +294,7 @@ async function batch(game: GameId, files: Map<string, string>, dir: string) {
   for (const line of stdout.split('__ORACLE_BATCH_START__\n')[1]!.split('__ORACLE_BATCH_END__')[0]!.trim().split('\n')) {
     const row = JSON.parse(line);
     if (!row.ok || row.disabled) throw new Error(`Invalid Lua carrier ${row.id}: ${row.error ?? row.disabled}`);
-    results.set(row.id, { allocated: row.allocated, values: row, skill: row.skillId, supports: row.supports, minion: row.minion });
+    results.set(row.id, { sets: row.sets, variants: row.variants, allocated: row.allocated, values: row, skill: row.skillId, supports: row.supports, minion: row.minion });
   }
   if (files.size !== results.size) throw new Error('Incomplete Lua batch');
   return results;
@@ -334,7 +352,9 @@ export async function runGame(game: GameId, targets: Target[], concurrency: numb
         return samples.get(id)!;
       }) as [Sample, Sample];
       const identity = { skill: a.skill, supports: a.supports, actor: a.minion ? 'minion' : 'player', webSkill: x.skill };
-      const upstreamOk = isolated(target, a.allocated, b.allocated);
+      const upstreamOk = isolated(target, a.allocated, b.allocated) &&
+        (!target.weaponSet || b.sets?.[target.id] === target.weaponSet) &&
+        (target.variant?.n !== target.id || b.variants?.[target.id] === target.variant.e);
       const webOk = isolated(target, x.allocated, y.allocated);
       if (target.kind === 'bloodline' && webOk && !b.allocated.includes(target.id) &&
           !a.allocated.includes(target.control[1]!) && !b.allocated.includes(target.control[1]!)) {

@@ -51,6 +51,9 @@ local emit = print
 print = function() end
 dofile("HeadlessWrapper.lua")
 assert(loadBuildFromXML, __mainObject__.promptMsg or "PoB startup failed")
+-- Also used from run_passive_probe.lua. Resolve relative to this chunk.
+local dir = assert(debug.getinfo(1, "S").source:match("^@(.*/)"))
+assert(loadfile(dir .. "run_oracle.lua"))("--install-inflate")
 local json = require("dkjson")
 
 local function keys(flags)
@@ -125,15 +128,26 @@ local function scan(id, path)
   local output = assert(tab.mainOutput, "No calculation output")
   local skill = tab.mainEnv and tab.mainEnv.player.mainSkill
   local off = output
-  if (output.TotalDPS or 0) == 0 and output.Minion and
-      math.max(output.Minion.TotalDPS or 0, output.Minion.CombinedDPS or 0) > 0 then
+  -- An idle minion still owns its offence. Never substitute the player.
+  if (output.TotalDPS or 0) == 0 and output.Minion then
     off = output.Minion
   end
   local result = { id = id, ok = true, supports = {}, minion = off ~= output }
+  if off == output.Minion and tab.mainEnv.minion then
+    local action = tab.mainEnv.minion.mainSkill
+    result.action = action and action.activeEffect.grantedEffect.id
+  end
+  if id:find("From%%20Nothing") then
+    result.remote = 0
+    for _, node in ipairs({19003, 12166}) do
+      if build.spec.allocNodes[node] then result.remote = result.remote + 1 end
+    end
+  end
   if skill then
     local effect = skill.activeEffect.grantedEffect
     result.skillId = effect.id
     result.skillName = effect.name
+    result.triggerChance = skill.activeEffect.srcInstance and skill.activeEffect.srcInstance.triggerChance
     result.part = skill.skillPartName
     result.disabled = skill.disableReason
     for _, applied in ipairs(skill.effectList or {}) do

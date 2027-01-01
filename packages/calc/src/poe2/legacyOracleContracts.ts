@@ -17,7 +17,8 @@ interface LegacySource {
 
 export interface Promotion extends LegacySource, Selection {
   effect: string;
-  archive: { title: string; xml: string; generatedAt: string; oracle: Record<string, number> };
+  reconnect?: { pathTo: number[]; removeNode?: number; remote?: number[]; metric: string; rationale?: string };
+  archive: { title: string; xml: string; generatedAt?: string; oracle: Record<string, number> };
 }
 
 export interface Contract extends LegacySource, Selection {
@@ -80,4 +81,34 @@ export function verifyLockedMetrics(id: string, expected: Record<string, number>
       throw new Error(`${id}.${key}: expected ${expected[key]}, received ${actual[key]}. Review and retire resolved debt.`);
     }
   }
+}
+
+// Hash the archived values themselves, independent of indentation and key order.
+export function canonicalDigest(value: unknown) {
+  return sha256(JSON.stringify(value, (_, entry) => entry && typeof entry === 'object' && !Array.isArray(entry)
+    ? Object.fromEntries(Object.keys(entry).sort().map(key => [key, entry[key]])) : entry));
+}
+
+export function verifyUseRate(actual: number, lua: number, displayed: number) {
+  if (![actual, lua, displayed].every(Number.isFinite) || Math.abs(actual - lua) > Math.abs(lua) * 0.005 ||
+      Math.round(actual * 100) / 100 !== displayed) {
+    throw new Error(`Use rate ${actual} (displayed ${displayed}) differs from Lua ${lua}`);
+  }
+}
+
+export function withoutTarget(xml: string, recipe: Pick<NonNullable<Promotion['reconnect']>, 'removeNode'>) {
+  if (recipe.removeNode) return xml.replace(/ nodes="([^"]+)"/, (_, list: string) =>
+    ` nodes="${list.split(',').filter(n => Number(n) !== recipe.removeNode)}"`);
+  if (xml.includes('variantId="SkeletalWarrior"')) return xml.replace('Minions have 50% of Physical Damage Converted to Lightning Damage', '');
+  if (xml.includes('variantId="DemonForm"')) return xml.replace('level="20"', 'level="1"');
+  return xml.replace(/<Sockets>[\s\S]*?<\/Sockets>/, '');
+}
+
+// Keep Demon Form as the primary cast in its own snapshot. A separate Spark
+// selection observes the offensive effect of entering and leaving the form.
+export function demonFormSpell(xml: string, enabled: boolean) {
+  return xml.replace('mainSocketGroup="1"', 'mainSocketGroup="2"')
+    .replace('</SkillSet>', '<Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">' +
+      '<Gem nameSpec="Spark" skillId="SparkPlayer" gemId="Metadata/Items/Gems/SkillGemSpark" level="20" quality="0" enabled="true"/></Skill></SkillSet>')
+    .replace('</ConfigSet>', `<Input name="inDemonForm" boolean="${enabled}"/></ConfigSet>`);
 }

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -23,6 +24,12 @@ const skillAndCarrierFixes = [
 describe('versioned Oracle matrix', () => {
   it('keeps the full catalog and the corrected skill and parent probes passing', () => {
     expect(baseline.probes).toHaveLength(4347);
+    const digest = (rows: Probe[]) => createHash('sha256').update(rows.map(r => r.id).sort().join('\n')).digest('hex');
+    expect(digest(baseline.probes)).toBe('2981537e2b15390034f8c71f7ec6de39e4d258c8f005ae8642610956b4818843');
+    expect(baseline.probes.filter(r => r.status === 'ERROR')).toEqual([]);
+    const skipped = baseline.probes.filter(r => r.status === 'SKIP');
+    expect(skipped.length).toBeLessThanOrEqual(410);
+    expect(digest(skipped)).toBe('dfc7e549298b5689c5e451ad540eeeaf919b3ac6d160437abc1878c8783d34ce');
     for (const id of skillAndCarrierFixes) {
       expect(baseline.probes.find(p => p.id === id)?.status, id).toBe('PASS');
     }
@@ -88,13 +95,13 @@ describe('versioned Oracle matrix', () => {
     }));
     // PASS, GAP, MINOR_GAP, ZERO_MISMATCH, SKIP, ERROR
     expect(counts).toEqual([
-      ['poe1', 'skills', 530, 83, 1, 33, 178, 1],
-      ['poe1', 'supports', 267, 28, 0, 8, 1, 2],
-      ['poe1', 'uniques', 1195, 80, 0, 24, 0, 5],
+      ['poe1', 'skills', 532, 86, 1, 29, 178, 0],
+      ['poe1', 'supports', 267, 28, 0, 10, 1, 0],
+      ['poe1', 'uniques', 1196, 82, 0, 26, 0, 0],
       ['poe1', 'mechanics', 14, 0, 0, 0, 0, 0],
-      ['poe2', 'skills', 363, 16, 0, 59, 180, 0],
-      ['poe2', 'supports', 690, 12, 4, 2, 51, 0],
-      ['poe2', 'uniques', 478, 16, 1, 13, 0, 1],
+      ['poe2', 'skills', 364, 16, 0, 58, 180, 0],
+      ['poe2', 'supports', 692, 12, 4, 0, 51, 0],
+      ['poe2', 'uniques', 479, 16, 1, 13, 0, 0],
       ['poe2', 'mechanics', 11, 0, 0, 0, 0, 0],
     ]);
   });
@@ -159,6 +166,9 @@ const hasOracle = games.every(game => {
 
 it.runIf(hasOracle)('ratchets both live LuaJIT catalogs against the pinned baseline', async () => {
   const ids = [
+    'skill-poe1_bloodshrineuniquetriggeredexplodingtoad', 'unique-poe2-From%20Nothing-Diamond',
+    'skill-poe1_raisespectre', 'skill-poe1_summonreaper', 'support-poe2-catalog-poe2_commandmentsupport',
+    'support-poe2-catalog-poe2_brutusbrainsupport', 'unique-poe1-Festering%20Vengeance-Murderous%20Eye%20Jewel',
     ...skillAndCarrierFixes, 'skill-poe2_blinkreservation',
     'support-poe1-catalog-poe1_supportbrandsupport', 'support-poe1-catalog-poe1_supporttriggerbowskillonbowattack',
     'skill-poe1_fireball', 'support-poe1-fasterattacks', 'unique-poe1-Astramentis-Onyx%20Amulet',
@@ -187,8 +197,22 @@ it.runIf(hasOracle)('ratchets both live LuaJIT catalogs against the pinned basel
   expect(lookup('skill-poe2_blackpowderblitzreservation').web?.IgniteDPS).toBeCloseTo(56.6, 0);
   expect(lookup('skill-poe2_blinkreservation').activation?.differences).toContainEqual(
     expect.objectContaining({ metric: 'Speed' }));
+  expect(lookup('skill-poe1_bloodshrineuniquetriggeredexplodingtoad').oracle).toMatchObject({
+    triggerChance: 25, SkillTriggerRate: expect.closeTo(4 / 3, 6), TotalDPS: 0,
+  });
+  const remote = lookup('unique-poe2-From%20Nothing-Diamond');
+  expect(remote.oracle?.remote).toBe(2);
+  expect(remote.carrier?.oracle?.remote).toBe(0);
+  for (const suffix of ['commandmentsupport', 'brutusbrainsupport']) {
+    const row = lookup('support-poe2-catalog-poe2_' + suffix);
+    expect(row.oracle).toMatchObject({ minion: true, TotalDPS: 0 });
+    expect(row.baseline?.oracle.TotalDPS).toBeGreaterThan(0);
+    expect(row.baseline?.web.TotalDPS).toBeGreaterThan(0);
+  }
   for (const suffix of ['supportbrandsupport', 'supporttriggerbowskillonbowattack']) {
-    const parent = lookup('support-poe1-catalog-poe1_' + suffix).carrier!;
+    const parent = lookup('support-poe1-catalog-poe1_' + suffix);
+    expect(parent.oracle?.SkillTriggerRate).toBeGreaterThan(0);
+    expect(parent.oracle?.supports?.map(id => id.toLowerCase())).toContain(suffix);
     expect(parent.oracle?.ok, parent.reason).toBe(true);
     expect(parent.webSkill).toBeTruthy();
   }

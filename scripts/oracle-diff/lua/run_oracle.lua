@@ -2,6 +2,40 @@
 -- Executes inside `.cache/upstream-pob/src` (or `.cache/upstream-pob2/src`) via LuaJIT.
 -- Usage: luajit /path/to/run_oracle.lua /path/to/input.xml
 
+-- HeadlessWrapper stubs `Inflate` to return "", which breaks compressed Timeless Jewel `.zip` LUTs.
+-- Provide real zlib decompression via LuaJIT FFI (`libz`) so upstream Timeless LUTs evaluate faithfully.
+local function installInflate()
+  local okFfi, ffi = pcall(require, "ffi")
+  if okFfi then
+    pcall(ffi.cdef, [[
+      int uncompress(uint8_t *dest, unsigned long *destLen, const uint8_t *source, unsigned long sourceLen);
+    ]])
+    local okZ, zlib = pcall(ffi.load, "z")
+    if okZ then
+      function Inflate(compressed)
+        if type(compressed) ~= "string" or #compressed == 0 then return "" end
+        local srcLen = #compressed
+        local cap = math.max(srcLen * 8, 4 * 1024 * 1024)
+        while cap <= 256 * 1024 * 1024 do
+          local dest = ffi.new("uint8_t[?]", cap)
+          local destLen = ffi.new("unsigned long[1]", cap)
+          local rc = zlib.uncompress(dest, destLen, ffi.cast("const uint8_t *", compressed), srcLen)
+          if rc == 0 then
+            return ffi.string(dest, destLen[0])
+          elseif rc == -5 then
+            cap = cap * 2
+          else
+            break
+          end
+        end
+        error("Invalid or oversized compressed jewel table")
+      end
+    end
+  end
+end
+
+if ... == "--install-inflate" then return installInflate() end
+
 local xmlPath = arg[1]
 if not xmlPath then
   io.stderr:write("Usage: luajit run_oracle.lua <xmlPath>\n")
@@ -37,37 +71,7 @@ end
 
 dofile("HeadlessWrapper.lua")
 
--- HeadlessWrapper stubs `Inflate` to return "", which breaks compressed Timeless Jewel `.zip` LUTs.
--- Provide real zlib decompression via LuaJIT FFI (`libz`) so upstream Timeless LUTs evaluate faithfully.
-do
-  local okFfi, ffi = pcall(require, "ffi")
-  if okFfi then
-    pcall(ffi.cdef, [[
-      int uncompress(uint8_t *dest, unsigned long *destLen, const uint8_t *source, unsigned long sourceLen);
-    ]])
-    local okZ, zlib = pcall(ffi.load, "z")
-    if okZ then
-      function Inflate(compressed)
-        if type(compressed) ~= "string" or #compressed == 0 then return "" end
-        local srcLen = #compressed
-        local cap = math.max(srcLen * 8, 4 * 1024 * 1024)
-        for _ = 1, 7 do
-          local dest = ffi.new("uint8_t[?]", cap)
-          local destLen = ffi.new("unsigned long[1]", cap)
-          local rc = zlib.uncompress(dest, destLen, ffi.cast("const uint8_t *", compressed), srcLen)
-          if rc == 0 then
-            return ffi.string(dest, destLen[0])
-          elseif rc == -5 then
-            cap = cap * 2
-          else
-            break
-          end
-        end
-        return ""
-      end
-    end
-  end
-end
+installInflate()
 
 local f, err = io.open(xmlPath, "r")
 if not f then
@@ -196,7 +200,7 @@ for _, key in ipairs(fields) do
 end
 
 -- Optional defence and attack probes are absent in older PoB versions.
-for _, key in ipairs({ "EvadeChance", "DeflectionRating", "DeflectChance", "Accuracy", "EnergyShieldRegen", "EnergyShieldRecharge", "EnergyShieldRechargeDelay", "LifeRecharge", "LifeCost", "LifeRegenRecovery", "ManaRegenRecovery", "EnergyShieldRegenRecovery" }) do
+for _, key in ipairs({ "Tribute", "EvadeChance", "DeflectionRating", "DeflectChance", "Accuracy", "EnergyShieldRegen", "EnergyShieldRecharge", "EnergyShieldRechargeDelay", "LifeRecharge", "LifeCost", "LifeRegenRecovery", "ManaRegenRecovery", "EnergyShieldRegenRecovery" }) do
   if out[key] ~= nil then
     pairsOut[#pairsOut + 1] = string.format('"%s": %.6f', key, num(out[key]))
   end
@@ -209,6 +213,14 @@ end
 -- Expose conversion fractions independently of hit mitigation and crit scaling.
 -- PoB 1 keeps conversion/gain tables separate; PoB 2 stores the composed row.
 local env = build.calcsTab.mainEnv
+if arg[2] == "--localized" then
+  for _, field in ipairs({"ProjectileCount", "AreaOfEffectMod"}) do
+    if out[field] ~= nil then
+      pairsOut[#pairsOut + 1] = string.format('"%s": %.6f', field, num(out[field]))
+    end
+  end
+  pairsOut[#pairsOut + 1] = string.format('"DamageTaken": %.6f', num(env.enemy.modDB:Sum("INC", nil, "DamageTaken")))
+end
 local skill = env and env.player and env.player.mainSkill
 if offOut == out.Minion and env.minion then skill = env.minion.mainSkill end
 local row = skill and skill.conversionTable and skill.conversionTable.Physical

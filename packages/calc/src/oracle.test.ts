@@ -9,7 +9,9 @@ import { buildPoe2ConversionMatrix } from './damageConversion.js';
 import { ModDB } from './modDb.js';
 import { injectCompiledGemMods } from './actorBusRuntime.js';
 import { registerOracleData, rootDir, snapshots as historicalSnapshots } from './oracleTestFixtures.js';
-import { lockedMetrics, selection, sha256, verifyLockedMetrics, type Ledger } from './poe2/legacyOracleContracts.js';
+import { cooldownTicks } from './triggerCadenceEngine.js';
+import { POB_SERVER_TICK_SEC } from './actorRuntimeTypes.js';
+import { demonFormSpell, withoutTarget, canonicalDigest, verifyUseRate, lockedMetrics, selection, sha256, verifyLockedMetrics, type Ledger } from './poe2/legacyOracleContracts.js';
 
 type OracleSnapshot = (typeof historicalSnapshots)[number] & { oracleVersion?: string };
 const snapshots: readonly OracleSnapshot[] = historicalSnapshots;
@@ -26,19 +28,69 @@ function checkPromotion(build: Build, out: CalcOutput, snap: OracleSnapshot) {
   const o = out.offence;
   const lua = snap.oracle;
   let speed = o.speed;
-  // At a rounding boundary, the displayed rate (0.44) differs from Lua (0.435).
-  // Compare the underlying use rate, undoing the channel hit interval where applicable.
-  if (Math.abs(speed - lua.Speed!) >= 0.005) {
+  if (target.actor === 'minion') {
+    speed = o.hitDps / (o.averageHit * o.hitChance / 100);
+  } else if (lua.Speed !== 0) {
     const setup = runCalcSetup(build);
     const def = runCalcDefence(build, setup);
-    const group = build.skills.find(g => g.id === build.mainSkillGroupId)!;
+    const group = build.skills.find(g => g.gems.some(i => i.instanceId === o.mainSkillGemInstanceId))!;
     const result = computeGroupOffence(build, {
       playerDb: setup.db, minionDb: setup.auraMinionDb, enemyDb: setup.auraEnemyDb,
     }, def.defence, group, setup.uniqueGearResult, setup.activePower, [], setup.preUniqueRes,
     def.postUniqueRes, setup.expandPoe2LocalRunes);
-    const gem = getGemById('poe2', group.gems[0]!.gemId);
-    speed = result.triggerSourceRates!.useRate * (gem?.skillData?.channelPercentOfAttackTime ?? 1);
-    expect(o.speed).toBe(Math.round(speed * 100) / 100);
+    const instance = group.gems.find(i => i.instanceId === o.mainSkillGemInstanceId)!;
+    const gem = getGemById('poe2', instance.gemId)!;
+    const part = gem.parts?.find(part => part.index === target.statSet);
+    speed = result.triggerSourceRates!.useRate *
+      Number(part?.skillData?.channelPercentOfAttackTime ?? gem.skillData?.channelPercentOfAttackTime ?? 1);
+    // Non-damaging, single-use cooldowns resume on the next server tick.
+    if (!o.totalDps && gem.cooldown && gem.skillData?.storedUses === 1 && speed === 1 / gem.cooldown) {
+      speed = 1 / (cooldownTicks(1 / speed) * POB_SERVER_TICK_SEC);
+    }
+  }
+  verifyUseRate(speed, lua.Speed!, o.speed);
+  if (target.reconnect) {
+    const recipe = target.reconnect;
+    const control = xmlToBuild(withoutTarget(snap.xml, recipe));
+    const before = calculateBuild(control);
+    const metric = (b: Build, { defence: d, offence: o }: CalcOutput) => {
+      const values: Record<string, number> = {
+        Str: d.str, Life: d.life, Mana: d.mana, ManaRegen: d.manaRegen, Evasion: d.evasion,
+        Armour: d.armour, EnergyShield: d.energyShield, FireResist: d.fireResist, Spirit: d.spirit,
+        ManaCost: o.manaCost, LifeCost: o.lifeCost ?? 0, CombinedDPS: o.totalDps, CritChance: o.critChance,
+      };
+      return recipe.metric === 'Tribute' ? runCalcSetup(b).db.sum('BASE', 'Tribute') : values[recipe.metric]!;
+    };
+    expect(lua.ControlValue).not.toBe(lua[recipe.metric]);
+    if (recipe.metric === 'KernelPhysicalToLightning') {
+      expect(lua.ControlValue).toBe(0);
+      expect(before.offence.damageByType.Lightning.average).toBe(0);
+    } else {
+      expectWithinPct(metric(control, before), lua.ControlValue!, 0.5, 0);
+      expectWithinPct(metric(build, out), lua[recipe.metric]!, 0.5, 0);
+    }
+    if (recipe.pathTo.includes(47055)) {
+      expect(build.tree.socketedJewels?.[47055]).toBeTruthy();
+      expect(build.tree.allocatedNodeIds).toContain(56349);
+      expect(runCalcSetup(build).db.sum('BASE', 'Tribute')).toBe(lua.Tribute);
+      expect(o.manaCost).toBe(lua.ManaCost);
+      expect(o.lifeCost ?? 0).toBe(lua.LifeCost);
+      expect(d.lifeRegen).toBe(lua.LifeRegen);
+    }
+    if (recipe.removeNode === 64601) {
+      expect(build.activeWeaponSet).toBe(2);
+      expect(d.blockChance).toBe(0);
+      expect(o.mainSkillName.en).toBe('Ice Strike');
+    }
+    if (target.effect === 'DemonFormPlayer') {
+      expect(o.manaCost).toBe(65);
+      for (const active of [true, false]) {
+        const spell = calculateBuild(xmlToBuild(demonFormSpell(snap.xml, active))).offence;
+        expect(spell.mainSkillName.en).toBe('Spark');
+        expectWithinPct(spell.totalDps, lua[active ? 'DemonFormSpark' : 'HumanFormSpark']!, 0.5, 0);
+      }
+      expect(o.totalDps).toBe(0);
+    }
   }
   const comparisons = {
     Life: d.life, EnergyShield: d.energyShield, Mana: d.mana, Armour: d.armour,
@@ -112,6 +164,11 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
   it('accounts for all 191 historical IDs exactly once and rejects orphan contracts', () => {
     const ids = new Set([...contracts.keys(), ...promotions.keys()]);
     expect(ids.size).toBe(191);
+    expect(canonicalDigest([...ids].sort())).toBe('d1e733a559bbc6e592d7d974c322e6fa5f7ce3033d23a301c50b25cf3363c04f');
+    expect(canonicalDigest(ledger.promotions.map(r => [r.id, r.archive])))
+      .toBe('311bb972105a8b78ddcb958f7faa468cb53f9d68768f747b9e3f0c85d3492de7');
+    expect(canonicalDigest(ledger.contracts.map(r => [r.id, r.current?.xml])))
+      .toBe('8bbb542eaee83795575cc3fdd86f409677f4aa445e8fc33a5195bd879b23f455');
     expect(ledger.contracts.length + ledger.promotions.length).toBe(ids.size);
     for (const row of [...ledger.contracts, ...ledger.promotions]) {
       expect(row.treeVersion).toBe('0_5');
