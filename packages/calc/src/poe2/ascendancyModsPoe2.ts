@@ -399,7 +399,9 @@ export function applyPoe2PreStatAscendancies(
   }
 
   // --- PoE 2 Amazon ---
-  if (nodes.has('critical strike')) {
+  // Legacy trees and name-only nodes use the precomputed accuracy estimate.
+  if (nodes.has('critical strike') && (/^0[._]/.test(treeVersion ?? '') ||
+      !owns('critical strike', 'CritChance', 'BASE'))) {
     addMod(db, 'ExcessAccuracyToCrit', 'FLAG', true, 'Ascendancy: Critical Strike', ModFlag.Attack);
   }
 
@@ -627,9 +629,12 @@ export function applyPoe2PostLifeAscendancies(
     applyFireResistHalfConversion(db, 'Ascendancy: Coal Stoker');
   }
 
-  // --- Amazon: Critical Strike (Excess Attack Hit Chance -> Base Crit Chance at 25%) ---
-  // Matches upstream PoB 2 CalcDefence.lua:37-38 (`round(rawChance)`) + Blinded 20% less Enemy Evasion.
-  if (nodes.has('critical strike')) {
+  // Real tree grants consume ExcessHitChance on each attack, after enemy
+  // evasion and distance penalties. Keep the standalone estimate for callers
+  // supplying only a node name without any parsed stat lines.
+  if (nodes.has('critical strike') && (db.flag('ExcessAccuracyToCrit', ModFlag.Attack) ||
+      !db.rawMods('CritChance').some(mod =>
+        mod.tags?.some(tag => tag.type === 'Multiplier' && tag.var === 'ExcessHitChance')))) {
     const acc = Math.max(0, input.accuracy ?? db.calcStat('Accuracy').total);
     let enemyEva = Math.max(1, input.config?.enemyEvasion ?? 500);
     if (

@@ -91,6 +91,7 @@ import {
 import { getPoe2MonsterLife } from './offenceUpgrade.js';
 import { baseFlammabilityDuration } from './poe2/flammability.js';
 import { resolvePoe1SelectedMinion } from './poe1/poe1MinionRuntime.js';
+import { combineWeaponIgnites } from './ailmentAndDotEngine.js';
 import { WEAPON_MOD_FLAGS } from './actorBusRuntime.js';
 import { computePoe2MinionRevivalTime, resolveActiveMinionCount, resolvePoe1GuardianOffence, type MinionGroupOffenceResult } from './minionOffenceEngine.js';
 import { findGrantedMetaGem, isSkillGroupValidForActiveWeaponSet } from './skillGroupEligibility.js';
@@ -1028,6 +1029,11 @@ export function computeGroupOffence(
           };
         })()
       : undefined);
+  // Hostile phantasms use their own projectile spell with no base crit.
+  if (build.game === 'poe1' && resolvedMinionBase && activeSkillData?.minionLevelIsEnemyLevel &&
+      activeDef.skillTypes?.includes('Mark')) {
+    resolvedMinionBase = { ...resolvedMinionBase, critChance: 0 };
+  }
   const directDamage = resolvedPartStats?.baseDamage ?? activeLevelEntry?.baseDamage ?? activeDef.baseDamage;
   const hasDirectDamage = !activeSkillData?.noDirectHit && DAMAGE_TYPES.some(type => (directDamage?.[type]?.[1] ?? 0) > 0);
   const hybrid = activeDef.id === 'poe2_skyfall' && Boolean(resolvedMinionBase) && hasDirectDamage;
@@ -1471,7 +1477,11 @@ export function computeGroupOffence(
     const isRequiresBothHands = effectiveSkillTypeSet.has('requiresbothhands');
     if (
       (isDualWieldOnly && !isDualWield) ||
-      (isRequiresBothHands && !isDualWield && !mainWeaponStats?.twoHanded)
+      (isRequiresBothHands && !isDualWield && !mainWeaponStats?.twoHanded &&
+        activeWeapons.off && !matchesPoe2WeaponType('Buckler', {
+          usingShield: Boolean(skillDb.getEvalContext().conditions.UsingShield),
+          offHandBase: getBaseItemStats(activeWeapons.off.baseName, 0, 'poe2'),
+        }))
     ) {
       const disabled = computeGroupOffence(build, baseBuses, _defence, undefined);
       disabled.offence.skillType = 'Attack';
@@ -1534,6 +1544,9 @@ export function computeGroupOffence(
     else partModFlags &= ~ModFlag.Area;
   }
   const activeNameLower = activeDef.name.en.trim().toLowerCase();
+  if (build.game === 'poe1' && (partModFlags & ModFlag.Projectile)) {
+    skillDb.setStat('SkillDistance', Number(build.config.rawInputs?.projectileDistance ?? 40));
+  }
   if (build.game === 'poe1' && isAttack && activeNameLower === 'shield charge') {
     skillDb.setStat('SkillDistance', Number(build.config.rawInputs?.enemyDistance ??
       build.config.rawInputs?.meleeDistance ?? build.config.rawInputs?.projectileDistance ?? 15));
@@ -2866,12 +2879,21 @@ export function computeGroupOffence(
     Object.values(resolvedPartOrBaseDmg ?? {}).some((range) => range[1] > 0) ||
     Object.values(computeOffenceBaseDamageResult.preFlatBaseDamageByType).some((range) => range.max > 0) ||
     Object.values(specialSkillDmg.flatAddedDamage).some((range) => range.max > 0);
-  const effectiveCanCrit = !castingBuff && !castingBuffPart && !placingTotem && specialSkillDmg.canHit && !isPoe2DegenOnly && !activeSkillData?.noDirectHit &&
+  // Socketed utility spells can add damage to another actor or skill.
+  // Without a hit of their own they must never consume that flat damage.
+  const utilitySpell = build.game === 'poe1' && !isAttack && isSpell &&
+    !effectiveSkillTypeSet.has('damage') && !effectiveSkillTypeSet.has('hit') && !hasDirectDamage &&
+    (effectiveSkillTypeSet.has('buff') || effectiveSkillTypeSet.has('appliescurse') ||
+      activeSkillData?.buffAllies || effectiveSkillTypeSet.has('hasreservation'));
+  const effectiveCanCrit = !utilitySpell && !castingBuff && !castingBuffPart && !placingTotem && specialSkillDmg.canHit && !isPoe2DegenOnly && !activeSkillData?.noDirectHit &&
     (build.game !== 'poe2' || hasPoe2HitSource);
   // RedbladeForgePlayer has base_deal_no_damage. Its thrown weapon's
   // damage is for the separately triggered flare.
   const placingForge = activeDef.id === 'poe2_forgeofthemoltenone' && chosenActiveInst?.skillIdAttr === 'RedbladeForgePlayer';
-  const effectiveCanHit = effectiveCanCrit && !placingForge && !isPoe2PureDotPart && !explicitHitFalsePoe2;
+  const activationOnly = build.game === 'poe2' && (activeSkillData?.activationOnly ||
+    (effectiveSkillTypeSet.has('meta') && effectiveSkillTypeSet.has('channel') &&
+      !effectiveSkillTypeSet.has('hit') && !effectiveSkillTypeSet.has('damage')));
+  const effectiveCanHit = effectiveCanCrit && !activationOnly && !placingForge && !isPoe2PureDotPart && !explicitHitFalsePoe2;
   if (build.game === 'poe2' && effectiveCanHit && !isFakeHitPoe2) {
     applyPoe2HitConditions(skillDb, groupEnemyDb, flags, kwFlags);
   }
@@ -3070,6 +3092,7 @@ export function computeGroupOffence(
 
   // Step D: Accuracy / Hit Chance (exact PoE 1 & PoE 2 PoB formulas incl. Enemy Blind & AccuracyVsEnemy)
   let hitChance = 100;
+  const handExcess: number[] = [];
   let handHitChances: [number, number] | undefined;
   let accuracyRating: number | undefined;
   let effectiveEnemyEvasion: number | undefined;
@@ -3143,8 +3166,8 @@ export function computeGroupOffence(
       build.game === 'poe2'
         ? ((accuracy * 1.25) / (accuracy + enemyEva * 0.3)) * 100
         : (accuracy / (accuracy + Math.pow(enemyEva / 5, 0.9))) * 125;
-    if (!cannotBeEvaded) {
-      hitChance = Math.min(100, Math.max(5, Math.round(rawHitChance) * hitChanceMod));
+    if (!cannotBeEvaded || canExceedHitChance) {
+      if (!cannotBeEvaded) hitChance = Math.min(100, Math.max(5, Math.round(rawHitChance) * hitChanceMod));
       if (isDualWield && mainWeaponStats && offWeaponStats && (build.game === 'poe1' || handPackets)) {
         const hitForHand = (main: boolean, weapon: typeof mainWeaponStats): number => {
           const handFlags = (flags & ~weaponModFlags) | weaponTypeToModFlags(weapon!.weaponType, weapon!.twoHanded, build.game);
@@ -3159,7 +3182,9 @@ export function computeGroupOffence(
           if (distanceFactor < 1) handAccuracy = Math.max(1, Math.floor(handAccuracy * distanceFactor));
           if (main) accuracyRating = Math.floor(handAccuracy);
           if (build.game === 'poe2') {
-            return Math.min(100, Math.max(5, Math.round(handAccuracy * 125 / (handAccuracy + enemyEva * 0.3)) * handHitMod));
+            const uncapped = Math.round(handAccuracy * 125 / (handAccuracy + enemyEva * 0.3)) * handHitMod;
+            if (canExceedHitChance) handExcess[main ? 0 : 1] = Math.max(0, Math.round((uncapped - 100) * 100) / 100);
+            return cannotBeEvaded ? 100 : Math.min(100, Math.max(5, uncapped));
           }
           return Math.min(100, Math.max(5, Math.round(handAccuracy /
             (handAccuracy + Math.pow(enemyEva / 5, 0.9)) * 125) * handHitMod));
@@ -3170,16 +3195,8 @@ export function computeGroupOffence(
       }
     }
     if (canExceedHitChance) {
-      const hasAscCriticalStrike = skillDb
-        .calcStat('BaseCritChance', flags, kwFlags)
-        .sources.some((s) => s.type === 'BASE' && hasOffenceSource(s, 'mech:poe2.critical_strike', 'Ascendancy: Critical Strike'));
-      const uncappedHitChance = Math.max(
-        hitChance,
-        Math.max(5, Math.round(rawHitChance)) * hitChanceMod,
-      );
-      if (!hasAscCriticalStrike && uncappedHitChance > 100) {
-        skillDb.setMultiplier('ExcessHitChance', Math.round((uncappedHitChance - 100) * 100) / 100);
-      }
+      skillDb.setMultiplier('ExcessHitChance', handExcess[0] ??
+        Math.max(0, Math.round((Math.round(rawHitChance) * hitChanceMod - 100) * 100) / 100));
     }
   }
 
@@ -3296,7 +3313,7 @@ export function computeGroupOffence(
   const curseTrigger = build.game === 'poe2' &&
     (activeSkillData?.doomBlastOnCurseRemoved || activeSkillData?.frogOnCursedGround);
   const resolveCadence = (weaponBaseCrit = 0, enemyCritBonus = 0, hasDiamondShrine = false) => computeSkillCadence({
-    effectiveSkillTypeSet, activeDef, isNonWeaponAttack, build,
+    effectiveSkillTypeSet, activeDef, isNonWeaponAttack, build, supportEffectiveLevels,
     isUnarmedConcoction, forceMainHand, mainWeaponStats, isDualWield,
     offWeaponStats, skillDb, flags, kwFlags,
     weaponStats, activeSkillData, offHandAttackTimeMs, isShieldOffHandAttack,
@@ -3409,6 +3426,7 @@ export function computeGroupOffence(
     weaponModFlags, activeNameLower, resolvedPartStats, chosenActiveInst,
     activeQuality, specialSkillDmg,
     baseDoubleDamagePct, baseTripleDamagePct, emptyRanges, packets,
+    physicalOnly: computeOffenceBaseDamageResult.physicalOnly,
     enemyGlobalDmgTakenInc, enemyGlobalDmgTakenMore, poe1FistOfWarHitEffect, curseFireRes,
     curseColdRes, postUniqueRes, curseLightRes, uniqueGearResult,
     preUniqueRes, curseChaosRes,
@@ -3420,6 +3438,7 @@ export function computeGroupOffence(
     // before averaging. Leech must still see the individual hits and tags.
     hands = [mainWeaponStats, offWeaponStats].map((weapon, index) => {
       const db = skillDb.clone();
+      if (canExceedHitChance) db.setMultiplier('ExcessHitChance', handExcess[index] ?? 0);
       db.setCondition('MainHandAttack', index === 0);
       db.setCondition('OffHandAttack', index === 1);
       const handWeaponFlags = weaponTypeToModFlags(weapon.weaponType, weapon.twoHanded, build.game);
@@ -3449,9 +3468,15 @@ export function computeGroupOffence(
     crossbowCadence ?? resolveCadence(weaponBaseCrit, enemyCritBonus, hasDiamondShrine);
   // An inbuilt trigger without its parent has a hit but no event rate.
   const standaloneStorm = hailstorm && activeDef.id === 'poe2_apocalypsecoldplayer';
-  if (standaloneStorm) {
+  const standaloneTrigger = build.game === 'poe2' && triggerRate === undefined &&
+    effectiveSkillTypeSet.has('inbuilttrigger') && !chosenActiveInst?.fromItem &&
+    activeDef.altIds?.some(id => /^(?:Apocalypse(?:Fire|Lightning|Cold)|ElementalStorm|TheStarsAnswerComet)Player$/.test(id));
+  const instantSpell = build.game === 'poe1' && Boolean(chosenActiveInst?.skillIdAttr) && !isAttack && triggerRate === undefined &&
+    effectiveSkillTypeSet.has('instant') && !isTrapSkill && !isMineSkill &&
+    (effectiveSkillTypeSet.has('blink') || activeSkillData?.hitFrequency || effectiveSkillTypeSet.has('herald'));
+  if (standaloneStorm || standaloneTrigger || instantSpell) {
     speedExact = 0;
-    speedBreakdownMeta.zeroSpeedReason = 'no_source';
+    if (!instantSpell) speedBreakdownMeta.zeroSpeedReason = 'no_source';
   }
   const release = activeDef.id === novaId ? plagueBearerRelease(skillDb, activeQuality, speedExact,
     build.config.enemyArmour, ruleset.armourFormulaFactor, (1 + enemyGlobalDmgTakenInc / 100) * enemyGlobalDmgTakenMore,
@@ -3490,7 +3515,8 @@ export function computeGroupOffence(
   const selfDamageBlocked = build.game === 'poe1' && skillDb.flag('DealNoDamageYourself') &&
     !isTrapSkill && !isMineSkill && !effectiveSkillTypeSet.has('totem') && !(kwFlags & KeywordFlag.Totem);
   const cannotUseSkill = zeroUsePoe2Trap || unsatisfiedEnergyMeta || selfDamageBlocked;
-  const speed = speedExact > 0 && speedExact < 0.01 ? speedExact : Math.round(speedExact * 100) / 100;
+  const preciseEvent = speedBreakdownMeta.triggerKind === 'global_trigger' || speedBreakdownMeta.triggerKind === 'hollow_resonance';
+  const speed = speedExact > 0 && speedExact < (preciseEvent ? 0.1 : 0.01) ? speedExact : Math.round(speedExact * 100) / 100;
 
   // Fist of War cooldown-uptime average multiplier (CalcOffence.lua:2812)
   const fowDmgMult = isAttack ? skillDb.sum('BASE', 'FistOfWarDamageMultiplier', flags, kwFlags) : 0;
@@ -3566,6 +3592,7 @@ export function computeGroupOffence(
   if (eaBarrageProjToCancel > 1) dpsMult /= eaBarrageProjToCancel;
   // Keep cycle frequency exact. MORE buckets would round 1/3 to 0.33.
   hitRateForDps *= strikesPerUse * repeatRate;
+  if (instantSpell && !activeSkillData?.hitFrequency && !activeSkillData?.repeatFrequency) hitRateForDps = 0;
   if (cannotUseSkill || externalPreview) {
     hitRateForDps = 0;
     dpsMult = 0;
@@ -3858,8 +3885,8 @@ export function computeGroupOffence(
   }
   // A non-hitting damage skill may still carry an intrinsic ailment, such as a poison cloud or fakeHit ground.
   const hasAilmentDamageSource =
-    build.game !== 'poe2' ||
-    (!castingBuff && !castingBuffPart && !placingForge && !placingTotem && !explicitHitFalsePoe2 &&
+    (build.game === 'poe1' && !utilitySpell) ||
+    (build.game === 'poe2' && !activationOnly && !castingBuff && !castingBuffPart && !placingForge && !placingTotem && !explicitHitFalsePoe2 &&
       (effectiveCanHit || effectiveSkillTypeSet.has('damage') || effectiveSkillTypeSet.has('hit'))) ||
     isFakeHitPoe2;
   const hasHitTimeOverride =
@@ -3877,7 +3904,7 @@ export function computeGroupOffence(
     );
   const continuousThrow = build.game === 'poe1' && (isTrapSkill || isMineSkill) &&
     baseSkillCooldown <= 0 && !activeSkillData?.trapCooldown;
-  const defaultShowAverage = (externalPreview && (Boolean(activeSkillData?.showAverage) ||
+  const defaultShowAverage = (instantSpell && Boolean(activeSkillData?.showAverage)) || (externalPreview && (Boolean(activeSkillData?.showAverage) ||
     activeDef.id === 'poe2_triggeredexplosivetransmutationexplosionplayer' ||
     activeDef.id === 'poe2_triggeredelementaldischargeplayer')) || !continuousThrow &&
     activeDef.id !== 'poe2_infernalstep' &&
@@ -3909,7 +3936,7 @@ export function computeGroupOffence(
     defaultDisplaySpeed: storm ? 0 : defaultDisplaySpeed,
   });
   const { displaySpeed } = presentation;
-  const dotResult = computeAuthenticAilmentAndSkillDots({
+  const dotInput = {
     game: build.game,
     skillDb,
     enemyDb: groupEnemyDb,
@@ -3951,7 +3978,21 @@ export function computeGroupOffence(
       enemyEvasion: build.config.enemyEvasion,
       enemyAggravatedBleed: build.game === 'poe2' && Boolean(build.config.rawInputs?.conditionBleedAggravated),
     },
-  } as Parameters<typeof computeAuthenticAilmentAndSkillDots>[0]);
+  } as Parameters<typeof computeAuthenticAilmentAndSkillDots>[0];
+  const dotResult = computeAuthenticAilmentAndSkillDots(dotInput);
+  if (build.game === 'poe2' && hands && handPackets && hasAilmentDamageSource && !/^0[._]/.test(build.tree.treeVersion)) {
+    const ignites = hands.map(({ db, flags: handFlags, hit }, index) =>
+      computeAuthenticAilmentAndSkillDots({
+        ...dotInput, skillDb: db, flags: handFlags, baseDamagePacketsByType: handPackets[index],
+        preMitigationHitByType: hit.preMitigationHitByType, hitDamageRangeByType: hit.damageByType,
+        hitChancePct: handHitChances?.[index] ?? hitChance, critChancePct: hit.critChance,
+        critMultiplierPct: hit.critMultiplier,
+      }).ignite);
+    const maxStacks = skillDb.override('IgniteStacksMax', flags, kwFlags) ??
+      1 + skillDb.sum('BASE', 'AdditionalIgniteStack', flags, kwFlags);
+    dotResult.ignite = combineWeaponIgnites(ignites[0]!, ignites[1]!,
+      skillDb.getEvalContext().multipliers.IgniteStacks ?? 1, maxStacks);
+  }
 
   const DOT_DPS_CAP = 35_791_394; // floor((2^31 - 1) / 60), shared by both games
   const dealNoDot = (build.game === 'poe2' && skillDb.flag('DealNoDoT', flags, kwFlags)) || cannotUseSkill;

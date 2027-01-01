@@ -76,7 +76,8 @@ function weaponToFlag(weapon: string): number {
   if (w.includes('quartersta')) return ModFlag.Quarterstaff;
   if (w.includes('crossbow')) return ModFlag.Crossbow;
   if (w.includes('bow')) return ModFlag.Bow;
-  if (w.includes('mace') || w.includes('flail')) return ModFlag.Mace;
+  if (w.includes('flail')) return ModFlag.Flail;
+  if (w.includes('mace')) return ModFlag.Mace;
   if (w.includes('sta')) return ModFlag.Staff;
   if (w.includes('wand')) return ModFlag.Wand;
   if (w.includes('sword')) return ModFlag.Sword;
@@ -84,7 +85,7 @@ function weaponToFlag(weapon: string): number {
   if (w.includes('dagger')) return ModFlag.Dagger;
   if (w.includes('claw')) return ModFlag.Claw;
   if (w.includes('melee weapon')) return ModFlag.WeaponMelee;
-  if (w.includes('spear')) return ModFlag.Attack;
+  if (w.includes('spear')) return ModFlag.Spear;
   return ModFlag.Attack;
 }
 
@@ -312,6 +313,30 @@ function exposureMods(src: string, element?: string, tags: ModTag[] = [], value 
 const firstPoison = { type: 'ActorCondition', actor: 'enemy', var: 'Poisoned', neg: true } as const;
 
 const rules: readonly Poe2ParserRule[] = [
+  {
+    pattern: /^Your maximum Energy Shield is equal to (\d+)% of your (Strength|Dexterity|Intelligence)$/i,
+    build: (m, src) => [{
+      ...mkMod('EnergyShield', 'OVERRIDE', 1, src),
+      tags: [{ type: 'PercentStat', stat: /^str/i.test(m[2]!) ? 'Str' : /^dex/i.test(m[2]!) ? 'Dex' : 'Int',
+        percent: Number(m[1]) }],
+    }],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced) (Accuracy Rating|Attack Speed) with (Spears|Flails)$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      const speed = /speed/i.test(m[3]!);
+      return [mkMod(speed ? 'Speed' : 'Accuracy', type, value, src,
+        weaponToFlag(m[4]!) | (speed ? ModFlag.Attack : 0))];
+    },
+  },
+  {
+    pattern: /^Gain Arcane Surge when you Shapeshift to Human form after being Shapeshifted for at least (\d+) seconds$/i,
+    build: (m, src) => [{ ...mkMod('Condition:ArcaneSurge', 'FLAG', true, src), tags: [
+      { type: 'Condition', var: 'ShapeshiftToHuman' },
+      { type: 'MultiplierThreshold', var: 'SecondsShapeshifted', threshold: Number(m[1]) },
+    ] }],
+  },
   {
     pattern: /^\+(\d+) to (?:Limit of Storm Skills|Storm Limit)$/i,
     build: (m, src) => [mkMod('ActiveStormLimit', 'BASE', Number(m[1]), src)],
@@ -4418,7 +4443,7 @@ const rules: readonly Poe2ParserRule[] = [
     ],
   },
   {
-    pattern: /^(?:Gain Arcane Surge (?:on Critical Hit|when you (?:deal a Critical Hit|spend .+|Shapeshift .+))|You have Arcane Surge)$/i,
+    pattern: /^(?:Gain Arcane Surge (?:on Critical Hit|when you (?:deal a Critical Hit|spend .+))|You have Arcane Surge)$/i,
     build: (_, src) => [mkMod('Condition:ArcaneSurge', 'FLAG', true, src)],
   },
   {

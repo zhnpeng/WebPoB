@@ -82,6 +82,7 @@ export interface OffenceBaseDamageResult {
   linkedSupportNames: Set<string>;
   specialSkillDmg: SkillSpecialDamageResult;
   packets: DamagePackets;
+  physicalOnly: boolean;
   handPackets?: [DamagePackets, DamagePackets];
   forceMainHand: boolean;
   offHandAttackTimeMs: number | undefined;
@@ -1660,6 +1661,8 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     }
   }
 
+  const physicalOnly = build.game === 'poe2' && packets.Physical.size > 0 &&
+    DAMAGE_TYPES.every(dt => dt === 'Physical' || packets[dt].size === 0);
   if (build.game === 'poe2') {
     for (const dt of DAMAGE_TYPES) {
       for (const [mask, [mn, mx]] of poe2GainPackets[dt].entries()) {
@@ -1681,6 +1684,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
   return {
     isShieldOffHandAttack, offHandSetMin, isUnarmedConcoction, linkedSupportNames,
     specialSkillDmg, packets, handPackets, forceMainHand, offHandAttackTimeMs,
+    physicalOnly,
     finalBaseMin, finalBaseMax, doubleHitsDualWield, finalBaseAvg,
     effectiveness, preFlatBaseDamageByType, flatScaleByType,
   };

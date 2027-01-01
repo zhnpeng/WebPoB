@@ -71,6 +71,7 @@ export interface SkillCadenceInput {
   expandPoe2LocalRunes: ((slot: string, item: Item) => Item) | undefined;
   mainSlotLabel: EquipmentSlotId;
   compatibleSupportNames: Set<string>;
+  supportEffectiveLevels?: ReadonlyMap<string, number>;
   postUniqueRes: PostPoolUniqueResult | undefined;
   specialSkillDmg: SkillSpecialDamageResult;
   activeNameLower: string;
@@ -200,6 +201,7 @@ export interface SpeedBreakdownMeta {
   /** Replacement trigger rate mode when trigger cadence replaces ordinary self-cast/attack rate. */
   triggerKind?:
     | 'snipe'
+    | 'global_trigger'
     | 'cws'
     | 'coc'
     | 'cwc'
@@ -533,7 +535,11 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     compatibleSupportNames.has('multistrike') ||
     compatibleSupportNames.has('awakened multistrike') ||
     compatibleSupportNames.has('greater multistrike');
-  const baseSpeedQueryFlags =
+  // Placement is a player cast. Attack and totem-specific speed only
+  // affect the separate UsedByTotem grant.
+  const placingTotem = build.game === 'poe2' && effectiveSkillTypeSet.has('summonstotem') &&
+    !isAttack && !effectiveSkillTypeSet.has('hit') && !effectiveSkillTypeSet.has('meta');
+  const baseSpeedQueryFlags = placingTotem ? ModFlag.Cast :
     isAttack && hasMultistrikeSup && (activeDef.modFlags & ModFlag.Melee) !== 0
       ? flags | ModFlag.Melee
       : flags;
@@ -715,7 +721,8 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     : calcActionSpeedMod(skillDb, build.game, flags, kwFlags);
   let speedExact = totalUseTimeSec > 0 ? (1 / totalUseTimeSec) * actionSpeedMult : 0;
   let zeroSpeedReason: SpeedBreakdownMeta['zeroSpeedReason'];
-  if (build.game === 'poe2' && activeDef.castTime === 0 && effectiveSkillTypeSet.has('noattackorcasttime')) {
+  if (build.game === 'poe2' && effectiveSkillTypeSet.has('noattackorcasttime') &&
+      (activeDef.castTime === 0 || effectiveSkillTypeSet.has('persistent'))) {
     speedExact = 0;
     zeroSpeedReason = 'no_use_time';
   } else if (baseTimeSec > 0 && combinedSpeedMult <= 0) {
@@ -804,7 +811,9 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     if (build.game === 'poe2' && baseSkillCooldown > 0 && temporalisCooldown !== 0) {
       rawCooldownTime = Math.max(0.1, rawCooldownTime);
     }
-    const cooldownTime = build.game === 'poe1' && Number(activeSkillData?.storedUses ?? 1) <= 1
+    const cooldownTime = (build.game === 'poe1' || (build.game === 'poe2' &&
+      !/^0[._]/.test(build.tree.treeVersion) && (effectiveSkillTypeSet.has('createsfissure') || effectiveSkillTypeSet.has('warcry')))) &&
+      Number(activeSkillData?.storedUses ?? 1) <= 1
       ? Math.ceil(rawCooldownTime / 0.033 - 1e-9) * 0.033 : rawCooldownTime;
     const cdRate = cdRepeats / cooldownTime;
     const isPoe2InbuiltCritTrigger =
@@ -835,6 +844,12 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
 
   const solved = groupActivation(baseBuses.activation, mainGroup.id, mainGroup.mainActiveSkillIndex);
   const clock = solved?.cadence.kind === 'trigger' ? solved.cadence.clock : undefined;
+  const globalTrigger = build.game === 'poe1' && !isAttack && !isMineSkill && !isTrapSkill &&
+    !effectiveSkillTypeSet.has('totem') && [
+      'poe1_supportautomation', 'poe1_supportcastwhendamagetaken', 'poe1_supportcastonwardbreak',
+      'poe1_supporttriggerspellfromhelmet', 'poe1_supporttriggerelementalspellonblock',
+      'poe1_supportuniquevirulencespellscastonblock',
+    ].find(id => input.supportEffectiveLevels?.has(id));
   if (clock && solved?.cadence.kind === 'trigger') {
     speedExact = solved.cadence.triggerHz;
     triggerRate = Math.round(speedExact * 100) / 100;
@@ -925,6 +940,35 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     triggerLabel = 'Snipe';
     triggerLabelZh = '狙击';
     triggerLabelZhTw = '狙擊';
+    zeroSpeedReason = undefined;
+  } else if (globalTrigger) {
+    const support = getGemById('poe1', globalTrigger)!;
+    const data = resolveGemLevelEntry(support, input.supportEffectiveLevels!.get(globalTrigger)!)?.skillData;
+    const cooldown = Math.max(effCooldown ?? 0, Number(data?.cooldown ?? support.skillData?.cooldown ?? 0));
+    const timing = {
+      cooldown,
+      icdrPct: skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags),
+      moreCdrMult: skillDb.more('CooldownRecovery', flags, kwFlags),
+    };
+    triggerRateCap = computeTriggeredSkillRate(timing).triggerCap;
+    if (globalTrigger === 'poe1_supporttriggerspellfromhelmet') {
+      // Focus only fires on activation. Its cooldown starts after its duration.
+      const recovery = (1 + skillDb.sum('INC', 'FocusCooldownRecovery') / 100) * skillDb.more('FocusCooldownRecovery');
+      speedExact = 1 / (4 + 8 / Math.max(0.01, recovery));
+    } else if (globalTrigger.endsWith('onblock')) {
+      const elemental = globalTrigger === 'poe1_supporttriggerelementalspellonblock';
+      const spells = activeCandidates.filter(({ def }) => def.skillTypes?.includes('Triggerable') &&
+        def.skillTypes.includes('Spell') && (!elemental || def.skillTypes.some(type => /^(Fire|Cold|Lightning)$/.test(type))));
+      speedExact = computeTriggeredSkillRate({ ...timing, attackAps: triggerRateCap,
+        simulateServerTicks: true, linkedTriggeredSkills: spells.length }).syncedTriggerRate!;
+    } else {
+      speedExact = triggerRateCap;
+    }
+    triggerRate = speedExact;
+    triggerKind = 'global_trigger';
+    triggerLabel = support.name.en;
+    triggerLabelZh = support.name.zh;
+    triggerLabelZhTw = support.name.zhTw;
     zeroSpeedReason = undefined;
   } else if (build.game === 'poe1' && !isAttack && compatibleSupportNames.has('cast when stunned')) {
     const cdr = skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags);
@@ -1157,7 +1201,8 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     const sockItem = sockItemId ? build.items[sockItemId] : undefined;
     const sockNameL = (sockItem?.name ?? '').trim().toLowerCase();
     const isMjolner =
-      (sockNameL === 'mjolner' || sockNameL === 'mjölner') &&
+      (input.supportEffectiveLevels?.has('poe1_supportuniquemjolnerlightningspellscastonhit') ||
+        sockNameL === 'mjolner' || sockNameL === 'mjölner') &&
       ((kwFlags & KeywordFlag.Lightning) !== 0 || activeDef.tags.some((t) => t.toLowerCase() === 'lightning'));
     const isCospris =
       sockNameL === "cospri's malice" &&
@@ -1166,7 +1211,8 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       // Find best enabled melee attack trigger skill in another skill group (e.g. Cyclone)
       let trigAtkDef: GemDefinition | undefined;
       for (const grp of build.skills) {
-        if (!grp.enabled || grp.slot === mainGroup.slot) continue;
+        if (!grp.enabled || grp.slot === mainGroup.slot ||
+            (grp.slot && !isSlotActiveForWeaponSet(grp.slot, build.activeWeaponSet, build.game))) continue;
         for (const gm of grp.gems) {
           if (!gm.enabled) continue;
           const gd = getGemById('poe1', gm.gemId);
@@ -1432,6 +1478,23 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     isMartialArtistSkill(activeDef, 'poe2_hollowfocus', 'HollowFocusPlayer');
   const sustainedResonance = martialArtistOption(build, 'hollowBellsTriggerDps') &&
     isMartialArtistSkill(activeDef, 'poe2_hollowresonance', 'HollowResonancePlayer');
+  // Without the sustained option the first stat set only creates a bell.
+  // Its repeat interval is subject to the server tick.
+  if (!sustainedFocus && build.game === 'poe2' && activeSkillData?.activationOnly &&
+      isMartialArtistSkill(activeDef, 'poe2_hollowfocus', 'HollowFocusPlayer')) {
+    const spawnRate = hollowFocusTriggerRate(activeLevel, skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags), 0);
+    speedExact = 1 / roundPoe2Cooldown(1 / spawnRate);
+  }
+  if (!sustainedResonance && build.game === 'poe2' && triggerRate === undefined &&
+      isMartialArtistSkill(activeDef, 'poe2_hollowresonance', 'HollowResonancePlayer')) {
+    const critRate = speedExact * Math.max(0, weaponBaseCrit + enemyCritBonus) / 100;
+    speedExact = critRate > 0 ? hollowResonanceTriggerRate(skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags), critRate) : 0;
+    triggerRate = speedExact;
+    triggerKind = 'hollow_resonance';
+    triggerLabel = activeDef.name.en;
+    triggerLabelZh = activeDef.name.zh;
+    triggerLabelZhTw = activeDef.name.zhTw;
+  }
   if (sustainedFocus) {
     speedExact = hollowFocusTriggerRate(activeLevel,
       skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags), hollowBellInput?.hitRate ?? 0);

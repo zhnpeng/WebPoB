@@ -282,6 +282,24 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
           rawMinions = build.config.rawInputs.multiplierSummonedMinion;
         } else {
           const limitByKind = new Map<string, number>();
+          // Shared companion groups can include the same grant as a local
+          // group. Give a limit-bearing grant one owner in both passes.
+          const seen = new Set<string>();
+          const recordHyenas = (groupId: string, gm: typeof gemInst, gd: typeof def) => {
+            if (!gd.compiledMods?.some(mod => mod.name === 'HyenaLimit')) return false;
+            const primary = activeGrants(gd, gm).find(grant => grant.origin === 'primary');
+            if (!primary) return true;
+            const key = JSON.stringify([groupId, primary.effectId, grantSourceId(gm, primary.slot)]);
+            if (seen.has(key)) return true;
+            seen.add(key);
+            const level = gm.level + (gm.fromItem && isSingleLevelSkill(gd) ? 0 : resolveGemBonuses(gd, playerDb, []).levelBonus);
+            const mods = resolveGemLevelEntry(gd, level)?.compiledMods ?? gd.compiledMods;
+            const limit = mods.find(mod => mod.name === 'HyenaLimit');
+            if (typeof limit?.value === 'number') {
+              limitByKind.set('hyena', Math.max(limitByKind.get('hyena') ?? 0, limit.value));
+            }
+            return true;
+          };
           for (const grp of build.skills) {
             if (!grp.enabled) continue;
             if (grp.weaponSets && grp.weaponSets.length > 0 && !grp.weaponSets.includes(build.activeWeaponSet)) {
@@ -292,6 +310,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
               const gd = lookupGem('poe2', gm.gemId);
               if (!gd) continue;
               const gn = gd.name.en.trim().toLowerCase();
+              if (recordHyenas(grp.id, gm, gd)) continue;
               if (gn === 'pounce' || gn === 'summon wolf') continue;
               if (gn.includes('living lightning')) {
                 limitByKind.set('living_lightning', Math.max(limitByKind.get('living_lightning') ?? 0, gn.endsWith(' ii') ? 8 : 5));
@@ -330,18 +349,12 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
             }
           }
           // A shared companion can supply presence across the selected weapon set.
-          for (const grp of ctx.companionPresenceGroups ?? build.skills) {
+          for (const grp of ctx.companionPresenceGroups ?? []) {
             if (!grp.enabled || (grp.weaponSets?.length && !grp.weaponSets.includes(build.activeWeaponSet))) continue;
             for (const gm of grp.gems) {
               if (!gm.enabled) continue;
               const gd = lookupGem('poe2', gm.gemId);
-              if (!gd?.compiledMods?.some((mod) => mod.name === 'HyenaLimit')) continue;
-              const level = gm.level + (gm.fromItem && isSingleLevelSkill(gd) ? 0 : resolveGemBonuses(gd, playerDb, []).levelBonus);
-              const mods = resolveGemLevelEntry(gd, level)?.compiledMods ?? gd.compiledMods;
-              const limit = mods.find((mod) => mod.name === 'HyenaLimit');
-              if (typeof limit?.value === 'number') {
-                limitByKind.set('hyena', Math.max(limitByKind.get('hyena') ?? 0, limit.value));
-              }
+              if (gd) recordHyenas(grp.id, gm, gd);
             }
           }
           rawMinions = 0;
@@ -947,7 +960,8 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
             : 1;
         if (build.game === 'poe1' && lowerAuraName === 'aspect of the spider') {
           enemyDb.setMultiplier('SpiderWeb', spiderWebStacks);
-          enemyDb.setCondition('EnemySpiderWeb', spiderWebStacks > 0);
+          enemyDb.setCondition('EnemySpiderWeb', spiderWebStacks > 0 ||
+            Boolean(enemyDb.getEvalContext().conditions.EnemySpiderWeb));
         }
         const baneHexMoreMult = isCurseOrMark && !isMark ? cand.groupCurseEffectMoreMult : 1;
         const auraDebuffDb = playerDb.clone();

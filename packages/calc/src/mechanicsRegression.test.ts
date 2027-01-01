@@ -1722,7 +1722,7 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
         }
         for (const [suffix, flags] of [
           ['with Bows', ModFlag.Attack | ModFlag.Bow],
-          ['with Quarterstaves', 0], ['with Melee Weapons', 0], ['with Spears', 0],
+          ['with Quarterstaves', 0], ['with Melee Weapons', 0], ['with Spears', ModFlag.Spear], ['with Flails', ModFlag.Flail],
           ['with One Handed Melee Weapons', ModFlag.Attack | ModFlag.WeaponMelee | ModFlag.Weapon1H],
           ['with Two Handed Melee Weapons', ModFlag.Attack | ModFlag.WeaponMelee | ModFlag.Weapon2H],
           ['while Dual Wielding', ModFlag.Attack], ['while holding a Shield', ModFlag.Attack],
@@ -2619,6 +2619,39 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       expect(outLuckyLit.offence.damageByType.Lightning.average).toBeGreaterThan(
         outNormalLit.offence.damageByType.Lightning.average * 1.18,
       );
+    });
+
+    it('keeps stale Aspect web counts inert across disable, removal and XML reload', () => {
+      const build = xmlToBuild(`<PathOfBuilding>
+        <Build level="90" className="Witch" ascendClassName="None" mainSocketGroup="1" targetVersion="3_0"/>
+        <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+        <Skills><Skill enabled="true" mainActiveSkill="1"><Gem skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/></Skill></Skills>
+        <Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Kinetic Wand
+Implicits: 0</Item><Item id="2">Rarity: RARE
+Attributes
+Paua Amulet
+Implicits: 0
++400 to all Attributes</Item>
+          <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/><Slot name="Amulet" itemId="2"/></ItemSet></Items>
+        <Config/>
+      </PathOfBuilding>`);
+      const dps = () => calculateBuild(build).offence.hitDps;
+      for (const count of [3, 12]) {
+        build.config.rawInputs = { aspectOfTheSpiderWebStacks: count };
+        expect(dps()).toBe(1608.57);
+      }
+      build.skills.push({ id: 'aspect', enabled: true, label: '', gems: [
+        { instanceId: 'web', gemId: 'poe1_aspectofthespider', level: 20, quality: 0, enabled: true },
+      ] });
+      expect(dps()).toBe(1849.85);
+      build.config.customMods = "Aspect of the Spider can inflict Spider's Web on Enemies an additional time";
+      expect(dps()).toBe(1930.28);
+      build.skills[1]!.gems[0]!.enabled = false;
+      expect(dps()).toBe(1608.57);
+      expect(calculateBuild(xmlToBuild(buildToPobXml(build))).offence.hitDps).toBe(1608.57);
+      build.skills.pop();
+      expect(dps()).toBe(1608.57);
     });
 
     it('PoE 1 Aspect of the Spider web stacks, Bonechill Chilled/ChillingArea gate, and multi-tag {tags:...}{crafted} Socketed Skills MORE damage', () => {

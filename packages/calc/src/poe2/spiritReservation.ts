@@ -267,7 +267,24 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
   let totalFlat = 0;
   let totalPercent = 0;
   let lifePercent = 0;
-  for (const group of build.skills) {
+  // PoB generates a socket group for each unmounted reservation grant.
+  // An existing group (even a disabled one) owns its switches and costs.
+  const groups = [...build.skills];
+  if (equippedSkillGrants.size && !/^0[._]/.test(build.tree.treeVersion)) {
+    for (const grant of discoverGrantedSkills(build)) {
+      const { gem, slot, level, sourceTag } = grant;
+      // Sceptre implicit auras are free item skills.
+      if (!slot || !gem?.spiritReservation || grant.alreadyLinkedGroupId ||
+          /\bsceptre$/i.test(build.items[build.equipped[slot] ?? '']?.baseName ?? '') ||
+          !equippedSkillGrants.has(gem.name.en.toLowerCase()) ||
+          groups.some(g => g.gems.some(instance => instance.gemId === gem.id && instance.level === level))) continue;
+      const id = JSON.stringify([sourceTag, gem.id]);
+      groups.push({ id, label: grant.skillNameRaw, enabled: true, source: sourceTag, slot, weaponSets: grant.weaponSets,
+        gems: [{ instanceId: id, gemId: gem.id, level, quality: 0, enabled: true, fromItem: true,
+          noReservation: false, skillIdAttr: grant.skillIdAttr }] });
+    }
+  }
+  for (const group of groups) {
     if (!group.enabled) continue;
     const item = group.slot ? build.items[build.equipped[group.slot] ?? ''] : undefined;
     const rules = item ? parseSocketedGemBonuses([...item.implicits, ...item.explicits]) : [];
