@@ -7,15 +7,15 @@
       "poe1-classes.json": "62a49eff1a4688452e2710073540e1c41bebc29675ca4b58f3bacb42c5e32a96",
       "poe1-stat-matcher.json": "a7817b78053741209bc42c98bda0c86931d7a08522102c03acaeb1f160541c69",
       "poe1-passive-mods.json": "8893032edc6de7d424022b073910f51fb85fbe93534136f01ac4aeda022b9b18",
-      "i18n-item-templates.json": "ae89fe2efeb7d9972e431bea2c0b36eade5319ddf43ef07d071569db3ed85d1c",
+      "i18n-item-templates.json": "defb6b289a0aae9ded0db689360e96e29533476fa7555c9c5bf810972151f246",
       "poe1-tree-3_30.json": "018e58599e38a7b560f6cff0fc019cac31e15467149e185b3cc582b7e8312be8",
       "poe1-gems.json": "53f92733e25e68135a0bdf0764bd4f66e3dd80267e8a825abaf0d5879d60f8f5",
       "poe1-bases.json": "ba4783e4ab6fdb88ea023a0f657e5be48d037bcfab0389ee43a343532b5fc419"
     },
     "counts": {
-      "PASS": 253,
+      "PASS": 257,
       "NO_SIGNAL": 424,
-      "DELTA_GAP": 22,
+      "DELTA_GAP": 18,
       "UPSTREAM_UNSUPPORTED": 16
     },
     "fieldSets": [
@@ -946,25 +946,25 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Fireball",
-        "status": "DELTA_GAP",
+        "status": "PASS",
         "compared": 26,
         "controlGaps": 0,
         "changes": {
           "TotalDPS": [
             22.442333,
-            22.16
+            22.44
           ],
           "CritChance": [
             2.392975,
-            2.39
+            2.392975
           ],
           "CritMultiplier": [
             1.163981,
-            1
+            1.163981
           ],
           "IgniteDPS": [
             59.018486,
-            58.95
+            59.02
           ]
         },
         "fieldSet": 1,
@@ -973,25 +973,25 @@
             1782.4391666667,
             1804.8815,
             1782.37,
-            1804.53
+            1804.81
           ],
           "CritChance": [
             6.5,
             8.892975,
             6.5,
-            8.89
+            8.892974999999993
           ],
           "CritMultiplier": [
             1.5,
             1.5116398055769,
             150,
-            151
+            151.1639805576874
           ],
           "IgniteDPS": [
             1280.2488315105,
             1339.2673172628,
             1280.25,
-            1339.2
+            1339.27
           ]
         }
       },
@@ -18460,7 +18460,7 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Fireball",
-        "status": "DELTA_GAP",
+        "status": "PASS",
         "compared": 26,
         "controlGaps": 0,
         "changes": {
@@ -18470,7 +18470,7 @@
           ],
           "IgniteDPS": [
             324.940725,
-            253.42
+            325.06
           ]
         },
         "fieldSet": 1,
@@ -18485,7 +18485,7 @@
             1824.7449980654,
             2149.6857233569,
             1824.65,
-            2078.07
+            2149.71
           ]
         }
       },
@@ -20817,17 +20817,17 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Fireball",
-        "status": "DELTA_GAP",
+        "status": "PASS",
         "compared": 26,
         "controlGaps": 0,
         "changes": {
           "ColdResist": [
             8,
-            7
+            8
           ],
           "LightningResist": [
             8,
-            7
+            8
           ]
         },
         "fieldSet": 1,
@@ -20836,13 +20836,13 @@
             -60,
             -52,
             -60,
-            -53
+            -52
           ],
           "LightningResist": [
             -60,
             -52,
             -60,
-            -53
+            -52
           ]
         }
       },
@@ -24789,7 +24789,7 @@
         "webSkill": "Fireball",
         "status": "NO_SIGNAL",
         "compared": 26,
-        "controlGaps": 1,
+        "controlGaps": 0,
         "changes": {},
         "fieldSet": 1
       },
@@ -28256,13 +28256,13 @@
         "supports": [],
         "actor": "player",
         "webSkill": "Fireball",
-        "status": "DELTA_GAP",
+        "status": "PASS",
         "compared": 26,
         "controlGaps": 0,
         "changes": {
           "IgniteDPS": [
             -908.998594,
-            -310.01
+            -909
           ]
         },
         "fieldSet": 1,
@@ -28271,7 +28271,7 @@
             1240.0298441306,
             331.03125,
             1240.03,
-            930.02
+            331.03
           ]
         }
       },
@@ -30832,7 +30832,7 @@
       "poe2-stat-matcher.json": "4a82179a30aab814df9891d77b492fd43a2b324178aa7d8e094a0ace96908aca",
       "poe2-passive-mods.json": "9e87048f6b9319fae68e1b45858d6b3de9b59b868b565357415a5461475390c1",
       "poe2-passive-mods-1_0.json": "09293de390d3e309036ad50277e2eb6df98d0e1f6e5cf063edaa615b8a1c7ef1",
-      "i18n-item-templates.json": "ae89fe2efeb7d9972e431bea2c0b36eade5319ddf43ef07d071569db3ed85d1c",
+      "i18n-item-templates.json": "defb6b289a0aae9ded0db689360e96e29533476fa7555c9c5bf810972151f246",
       "poe2-tree-1_0.json": "e5f35c7b50cacfd5a5020f19095a841eadc74ea2b2b2161b854145f2d3f999fa",
       "poe2-gems.json": "1927f12c6f4560d71d9f2b5fcce1fb40989dd3c1da680ec00954f68e4a3c2e16",
       "poe2-bases.json": "b8e1ec436c9fba83c9bb3aad4a2a9676604f9ab1f9b66c2b58b325b4cd1cc02a"

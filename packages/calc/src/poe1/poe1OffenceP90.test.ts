@@ -465,6 +465,9 @@ describe('PoE 1 offence P90 mechanism regressions', () => {
 
   it('lets an item-granted skill inherit socketed supports in its item', () => {
     const build = buildFor('p90_physical');
+    build.items.weapon = { id: 'weapon', name: 'Synthetic Wand', baseName: 'Driftwood Wand', rarity: 'RARE',
+      slotType: 'Weapon 1', quality: 0, implicits: [], explicits: [] };
+    build.equipped['Weapon 1'] = 'weapon';
     const baseline = calculateBuild(build).offence.averageHit;
     build.skills[0]!.source = 'Item:synthetic';
     build.skills[0]!.slot = 'Weapon 1';
@@ -682,6 +685,9 @@ describe('PoE 1 offence P90 mechanism regressions', () => {
       tags: ['support'], reqTypes: ['Spell'], cmods: [{ n: 'Damage', t: 'MORE', v: 100 }],
     }] });
     const build = buildFor('p90_physical');
+    build.items.amulet = { id: 'amulet', name: "Uul-Netol's Vow", baseName: 'Unset Amulet', rarity: 'UNIQUE',
+      slotType: 'Amulet', quality: 0, implicits: [], explicits: [] };
+    build.equipped.Amulet = 'amulet';
     build.skills[0]!.slot = 'Body Armour';
     build.skills.push({ id: 'amulet', label: 'Amulet supports', slot: 'Amulet', enabled: true,
       gems: [{ instanceId: 'bridge', gemId: 'p90_bridge_support', level: 20, quality: 0, enabled: true }] });
@@ -699,13 +705,18 @@ describe('PoE 1 offence P90 mechanism regressions', () => {
         tags: ['support'], reqTypes: ['Spell'], qmods: [{ n: 'Speed', t: 'INC', v: 1, f: ModFlag.Cast }] },
     ] });
     const build = buildFor('p90_physical');
-    build.skills[0]!.slot = 'Weapon 1';
-    build.skills[0]!.source = 'Item: Synthetic Staff';
-    build.skills[0]!.gems[0]!.fromItem = true;
+    const granted = build.skills[0]!;
+    granted.slot = 'Weapon 1';
+    granted.source = 'Item: Synthetic Staff';
+    granted.gems[0]!.fromItem = true;
+    build.skills = [];
     for (const [index, gemId] of ['p90_socket_support', 'p90_speed_support'].entries()) {
       build.skills.push({ id: `support-${index}`, label: 'Socketed support', slot: 'Weapon 1', enabled: true,
         gems: [{ instanceId: `support-${index}`, gemId, level: 20, quality: 0, enabled: true }] });
     }
+    // Upstream CalcSetup.lua appends auto-created item-granted groups after socketed groups.
+    build.skills.push(granted);
+    build.mainSkillGroupId = granted.id;
     build.items.staff = { id: 'staff', name: 'Synthetic Staff', baseName: 'Long Staff', rarity: 'RARE',
       slotType: 'Weapon 1', quality: 0, implicits: [], explicits: [], sockets: 'W W' };
     build.equipped['Weapon 1'] = 'staff';

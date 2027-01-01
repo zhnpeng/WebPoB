@@ -14,6 +14,8 @@ import { acidicConcoctionBenchmarks } from './poe2/acidicConcoctionBenchmarks.js
 import { toxicQuiverBenchmarks } from './poe2/toxicQuiverBenchmarks.js';
 import { v1ParityBenchmarks } from './poe2/v1ParityBenchmarks.js';
 import { LOCALIZED_ORACLE_BENCHMARKS } from './localizedBenchmarks.js';
+import { POE1_ROUND4_BENCHMARKS } from './poe1Round4Benchmarks.js';
+import { POE2_ROUND4_BENCHMARKS } from './poe2/round4Benchmarks.js';
 
 // PoB2 f32fc1ec models campaign rewards as disconnected quest passives.
 // Include them explicitly to match the WebPoB default character.
@@ -13889,6 +13891,8 @@ Implicits: 0
   <Config activeConfigSet="1"><ConfigSet id="1"><Input name="useFrenzyCharges" boolean="true"/><Input name="overrideFrenzyCharges" number="3"/></ConfigSet></Config>
 </PathOfBuilding2>`,
   },
+  ...POE1_ROUND4_BENCHMARKS,
+  ...POE2_ROUND4_BENCHMARKS,
 );
 
 for (const [index, bench] of ORACLE_BENCHMARKS.entries()) {

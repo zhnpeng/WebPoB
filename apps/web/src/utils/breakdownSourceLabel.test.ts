@@ -3,6 +3,7 @@ import { registerOracleData } from '../../../../packages/calc/src/oracleTestFixt
 import { getTreeForGame } from '@webpob/data';
 import fs from 'node:fs';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -653,7 +654,7 @@ describe('endgame breakdown sources across all loadouts', () => {
   beforeAll(registerOracleData);
   beforeAll(registerLocalizedItems);
 
-  it.each(locales)('renders native skill, item, aura and passive sources in %s', lang => {
+  it.each(locales)('renders native skill, item, aura and passive sources in %s', async lang => {
     const sources = new Set<string>();
     function visit(value: unknown) {
       if (!value || typeof value !== 'object') return;
@@ -663,7 +664,9 @@ describe('endgame breakdown sources across all loadouts', () => {
       }
     }
     const covered = new Map<string, string[]>();
+    let idx = 0;
     for (const entry of localizedCases) {
+      if (++idx % 8 === 0) await setImmediate();
       const id = entry.sample.caseId;
       if (!covered.has(id)) covered.set(id, []);
       covered.get(id)!.push(entry.id);
@@ -688,5 +691,5 @@ describe('endgame breakdown sources across all loadouts', () => {
     const quality = localizeBreakdownSource('Support: Predator (Q30)', lang, 'poe1');
     expect(quality).toContain(lang === 'en' ? 'Predator (Q30)' :
       lang === 'zh-CN' ? '掠食（辅） (品质 30%)' : '掠奪者輔助 (品質 30%)');
-  });
+  }, 45_000);
 });

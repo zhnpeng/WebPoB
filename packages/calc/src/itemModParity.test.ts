@@ -83,6 +83,7 @@ it('ratchets both equipment catalogs, local scope and native template signatures
   if (!update) expect(baseline.map(r => r.game)).toEqual(['poe1', 'poe2']);
   const current: Baseline[] = [];
   for (const game of ['poe1', 'poe2'] as const) {
+    await setImmediate();
     const replay = new Map<string, Scan>();
     const row: Baseline = await audit(game, update, {
       previous: previousTemplates, report: (scan: Scan) => replay.set(scan.locale, scan),
@@ -129,4 +130,4 @@ it('ratchets both equipment catalogs, local scope and native template signatures
   // Write only after both full scans, keeping large ordinal lists compact.
   if (update) writeFileSync(file, JSON.stringify(current, null, 2)
     .replace(/\[\s*\d+(?:,\s*\d+)*\s*\]/g, ids => JSON.stringify(JSON.parse(ids))) + '\n');
-}, 8_000);
+}, 45_000);

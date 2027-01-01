@@ -42,7 +42,7 @@ describe('primary passive differential probes', () => {
     }
     const row = (game: number, id: number) => reports[game]!.rows.find(n => n.id === id)!;
     for (const id of [570, 22702, 39761, 56094, 40510, 15616]) expect(row(0, id).status).toBe('NO_SIGNAL');
-    for (const id of [39728, 11455]) expect(row(0, id).status).toBe('PASS');
+    for (const id of [39728, 11455, 1945, 42686, 48480, 63903]) expect(row(0, id).status, String(id)).toBe('PASS');
     for (const id of [4086, 2745, 3921, 41753, 14793, 15044, 41861, 52971, 61942,
       49340, 60913, 8525, 61039, 22908, 33570, 55375]) expect(row(1, id).status, String(id)).toBe('PASS');
     for (const [id, effect, delta] of [[18158, 60556, 13.235714], [42416, 41875, 17.517857], [60287, 37397, 22.578571]] as const) {

@@ -205,7 +205,7 @@ export async function runUpstreamOracle(bench: OracleBenchmarkCase, targeted = f
         cwd: srcDir,
         env: { ...env, ORACLE_XML: tmpXml },
         maxBuffer: 10 * 1024 * 1024,
-        timeout: 30_000,
+        timeout: 60_000,
       }));
     } catch (error) {
       const captured = error as { stdout?: string; stderr?: string };
@@ -241,21 +241,31 @@ async function loadExistingSnapshots(outPath: string): Promise<Map<string, Oracl
 async function regenerateTargets(selection: string) {
   const ids = selection === 'all-promotions' ? [...promotions.keys()] : selection.split(',');
   const targets = ORACLE_BENCHMARKS.filter(b => ids.includes(b.id));
-  if (targets.length !== ids.length || targets.some(b => b.game !== 'poe2' || (!promotions.has(b.id) && b.id !== beastId && !b.xml.includes('treeVersion="1_0"')))) {
-    throw new Error('Expected unique, reviewed PoE 2 target IDs');
+  const validTarget = (b: OracleBenchmarkCase) =>
+    b.game === 'poe1'
+      ? b.xml.includes('treeVersion="3_30"')
+      : promotions.has(b.id) || b.id === beastId || b.xml.includes('treeVersion="1_0"');
+  if (targets.length !== ids.length || targets.some(b => !validTarget(b))) {
+    throw new Error('Expected unique, reviewed PoE 1 3_30 or PoE 2 1_0 target IDs');
   }
-  const repo = path.join(CACHE_DIR, 'upstream-pob2');
-  const revision = (await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repo })).stdout.trim();
+  const poe1Repo = path.join(CACHE_DIR, 'upstream-pob');
+  const poe2Repo = path.join(CACHE_DIR, 'upstream-pob2');
+  const poe1Revision = (await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: poe1Repo })).stdout.trim();
+  const revision = (await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: poe2Repo })).stdout.trim();
   if (revision !== pinnedPoe2Commit) throw new Error(`Expected PoB2 ${pinnedPoe2Commit}, got ${revision}`);
-  await execFileAsync('git', ['diff', '--quiet', 'HEAD'], { cwd: repo });
+  await execFileAsync('git', ['diff', '--quiet', 'HEAD'], { cwd: poe2Repo });
+  if (targets.some(b => b.game === 'poe1')) {
+    await execFileAsync('git', ['diff', '--quiet', 'HEAD'], { cwd: poe1Repo });
+  }
   const file = path.join(FIXTURES_DIR, 'snapshots.json');
   const raw = await fs.readFile(file, 'utf8');
+  const existingIds = new Set((JSON.parse(raw).snapshots as OracleGoldenSnapshot[]).map(s => s.id));
   const updates = new Map<string, OracleGoldenSnapshot>();
   let cursor = 0;
   async function worker() {
     while (cursor < targets.length) {
       const bench = targets[cursor++]!;
-      const oracle = await runUpstreamOracle(bench, promotions.has(bench.id));
+      const oracle = await runUpstreamOracle(bench, bench.game === 'poe2' && promotions.has(bench.id));
       if (bench.id === beastId && (oracle.Spirit !== 1100 || oracle.SpiritReserved !== 579)) {
         throw new Error('Missing Diretusk Boar or Ancestral Bond reservation');
       }
@@ -276,24 +286,32 @@ async function regenerateTargets(selection: string) {
           if (!(oracle.DemonFormSpark > oracle.HumanFormSpark)) throw new Error('Inactive Demon Form');
         }
       }
-      updates.set(bench.id, { ...bench, pobCommit: revision, oracleVersion: '1_0',
-        generatedAt: new Date().toISOString(), oracle });
+      const commit = bench.game === 'poe2' ? revision : poe1Revision;
+      updates.set(bench.id, {
+        ...bench,
+        pobCommit: commit,
+        ...(bench.game === 'poe2' ? { oracleVersion: '1_0' } : {}),
+        generatedAt: new Date().toISOString(),
+        oracle,
+      });
       console.log(`[${updates.size}/${targets.length}] ${bench.id}`);
     }
   }
   await Promise.all([worker(), worker()]);
   if (await fs.readFile(file, 'utf8') !== raw) throw new Error('Snapshot file changed during replay');
-  // Only the new 1.0 control may be inserted. Missing historical rows remain fatal.
-  const beast = updates.get(beastId);
-  let output: string;
-  if (beast && !(JSON.parse(raw).snapshots as OracleGoldenSnapshot[]).some(s => s.id === beastId)) {
-    updates.delete(beastId);
-    const formatted = JSON.stringify(beast, null, 2).replace(/^/gm, '    ');
-    const existing = replaceTargetRows(raw, updates);
-    output = existing.replace(/(\r?\n  \]\r?\n}\s*)$/, (_, end) => ',\n' + formatted + end);
-    if (output === existing) throw new Error('Unexpected snapshot footer');
-  } else {
-    output = replaceTargetRows(raw, updates);
+  const inserts: OracleGoldenSnapshot[] = [];
+  for (const [id, row] of updates) {
+    if (!existingIds.has(id)) {
+      inserts.push(row);
+      updates.delete(id);
+    }
+  }
+  let output = updates.size ? replaceTargetRows(raw, updates) : raw;
+  if (inserts.length) {
+    const formatted = inserts.map(row => JSON.stringify(row, null, 2).replace(/^/gm, '    ')).join(',\n');
+    const appended = output.replace(/(\r?\n  \]\r?\n}\s*)$/, (_, end) => ',\n' + formatted + end);
+    if (appended === output) throw new Error('Unexpected snapshot footer');
+    output = appended;
   }
   await fs.writeFile(file, output);
 }
