@@ -148,6 +148,35 @@ describe('PoE 2 1.0 Timeless Jewel catalog', () => {
 });
 
 describe('PoE 2 1.0 Timeless Jewels at socket 38615 (#66)', () => {
+  it.each([
+    { jewelKey: 'heroicTragedy', conqueror: 'Medved', seed: 101, armour: 0, tribute: 0, int: 0, life: 0 },
+    { jewelKey: 'undyingHate', conqueror: 'Amanamu', seed: 100, armour: 12, tribute: 5, int: 13, life: 10 },
+  ] as const)('applies conquered passive grants based on the equipped jewel ($jewelKey)', ({
+    jewelKey, conqueror, seed, armour, tribute, int, life,
+  }) => {
+    const build = buildAtSocket('amanamu');
+    const id = build.tree.socketedJewels![38615]!;
+    const plainText = buildPoe2TimelessJewelItemText({ jewelKey, conqueror, seed });
+    const grants = [
+      '{desecrated}Conquered Small Passive Skills also grant 4% increased Armour',
+      '{desecrated}Conquered Attribute Passive Skills also grant +5 to Tribute',
+      '{desecrated}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      '{desecrated}Conquered Passive Skills also grant +2 to maximum Life',
+    ];
+    build.items[id] = parseItemText(plainText, id, 'poe2')!;
+    const base = runCalcSetup(build).db;
+    const baseDefence = calculateBuild(build).defence;
+    build.items[id] = parseItemText(plainText.replace('\nHistoric', `\n${grants.join('\n')}\nHistoric`), id, 'poe2')!;
+
+    const { db, timelessEval } = runCalcSetup(build);
+    const { defence } = calculateBuild(build);
+    expect(timelessEval.poe2ConquestOwners.get(28267)).toBe(38615);
+    expect(db.sum('INC', 'Armour') - base.sum('INC', 'Armour')).toBe(armour);
+    expect((db.getEvalContext().stats.Tribute ?? 0) - (base.getEvalContext().stats.Tribute ?? 0)).toBe(tribute);
+    expect(defence.int - baseDefence.int).toBe(int);
+    expect(db.sum('BASE', 'Life') - base.sum('BASE', 'Life')).toBe(life);
+  });
+
   it.each(POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS)('applies $id in English and both official Chinese locales', grant => {
     const value = grant.id === 'HistoricAbyssJewelSmallGrantMinionDamageIncrease' ? 4 : grant.max;
     const roll = (template: string) => template.replace('{0}', String(value));

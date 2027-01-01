@@ -384,8 +384,13 @@ describe('PoE 2 Timeless Jewel Finder Engine & Trade2 Contract', () => {
       jewelKey: 'heroicTragedy',
       seed: 2025,
       conqueror: 'Olroth',
+      desecratedOverrideNames: ['Kingslayer'],
+      desecratedPassiveGrants: ['{desecrated}Conquered Small Passive Skills also grant 4% increased Armour'],
       dataset,
     });
+    expect(htText).not.toContain('{desecrated}');
+    expect(htText).not.toContain('Kingslayer');
+    expect(htText).not.toContain('also grant');
     const htItem = parseItemText(htText, 'ht-1', 'poe2');
     expect(htItem).not.toBeNull();
     expect(isHistoricTimelessJewel(htItem!, 'poe2')).toBe(true);
@@ -430,6 +435,41 @@ describe('PoE 2 Timeless Jewel Finder Engine & Trade2 Contract', () => {
     expect(item.modLines?.filter(line => line.desecrated).map(line => line.line)).toEqual([
       'One Conquered Notable Passive Skill becomes Kingslayer', tribute, armour,
     ]);
+  });
+
+  it('deduplicates Undying Hate grants by body and provenance while preserving distinct rolls', () => {
+    const tribute = 'Conquered Attribute Passive Skills also grant +5 to Tribute';
+    const lowerTribute = tribute.replace('+5', '+4');
+    const strength = tribute.replace('+5 to Tribute', '+8 to Strength');
+    const intelligence = 'Conquered Notable Passive Skills also grant +13 to Intelligence';
+    const armour = 'Conquered Small Passive Skills also grant 4% increased Armour';
+    const text = buildPoe2TimelessJewelItemText({
+      jewelKey: 'undyingHate', seed: 12345, conqueror: 'Tecrod', dataset,
+      desecratedPassiveGrants: [
+        `{desecrated}${tribute}\r\n{desecrated}${tribute}`,
+        ` {variant:2}{group:1}${tribute.toLowerCase().replace('also grant', 'also   grant')} `,
+        lowerTribute,
+        strength,
+        `{version:1}{base:2}{disabled}${intelligence}{DESECRATED}{desecrated}`,
+        `{unscalable}{desecrated}${armour}`,
+        `{desecrated}${armour}{UNSCALABLE}{unscalable}`,
+        armour,
+        `{crafted}{range:0.5}{desecrated}${armour}{CRAFTED}`,
+        `{range:0.5}{crafted}${armour}`,
+      ],
+    });
+    expect(text.split('\n').filter(line => line.startsWith('{'))).toEqual([
+      `{desecrated}${tribute}`,
+      `{desecrated}${lowerTribute}`,
+      `{desecrated}${strength}`,
+      `{desecrated}${intelligence}`,
+      `{unscalable}{desecrated}${armour}`,
+      `{desecrated}${armour}`,
+      `{crafted}{range:0.5}{desecrated}${armour}`,
+    ]);
+    expect(text).not.toMatch(/\{(?:variant|group|version|base):|\{disabled\}/i);
+    const item = parseItemText(text, 'uh-tagged-grants', 'poe2')!;
+    expect(item.modLines).toContainEqual({ line: armour, bucket: 'explicit', desecrated: true, unscalable: true });
   });
 
   it('builds verified International & Tencent CN Trade2 URLs with exact stat IDs and 4,600-char URL safety cap', () => {

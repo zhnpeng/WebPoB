@@ -1659,10 +1659,22 @@ export function buildPoe2TimelessJewelItemText(params: Poe2TimelessJewelItemPara
 
   const grantLines: string[] = [];
   if (jewelKey === 'undyingHate') {
+    const seenGrants = new Set<string>();
     for (const grant of params.desecratedPassiveGrants ?? []) {
       for (const line of grant.split(/\r?\n/)) {
-        const clean = line.replace(/\{desecrated\}/gi, '').trim();
-        if (clean) grantLines.push(`{desecrated}${clean}`);
+        const tags = new Map<string, string>();
+        const body = line.replace(/\{([^{}]+)\}/g, (tag: string, name: string) => {
+          if (/^(?:(?:variant|group|version|base):|disabled$)/i.test(name)) return '';
+          const lowerTag = tag.toLowerCase();
+          if (!tags.has(lowerTag)) tags.set(lowerTag, tag);
+          return '';
+        }).trim();
+        if (!body) continue;
+        tags.set('{desecrated}', '{desecrated}');
+        const key = `${[...tags.keys()].sort().join('')}|${body.replace(/\s+/g, ' ').toLowerCase()}`;
+        if (seenGrants.has(key)) continue;
+        seenGrants.add(key);
+        grantLines.push(`${[...tags.values()].join('')}${body}`);
       }
     }
   }

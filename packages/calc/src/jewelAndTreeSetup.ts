@@ -2221,6 +2221,7 @@ export function evaluateRadiusAndDistanceJewels(
     const notableAlsoGrants: string[] = [];
     const smallAlsoGrants: string[] = [];
     const attrAlsoGrants: string[] = [];
+    const isPoe2UndyingHate = tree.game === 'poe2' && parseTimelessJewel(jewel, 'poe2')?.jewelType === 'Undying Hate';
     const conqueredGrants = { notables: [] as string[], smalls: [] as string[], attributes: [] as string[] };
     const allAlsoGrants: string[] = [];
     let nonKeystoneEffectPct = 0;
@@ -2247,6 +2248,7 @@ export function evaluateRadiusAndDistanceJewels(
         /^(Conquered\s+)?Notable Passive Skills(?:\s+in Radius)? also grant\s+(.+)$/i,
       );
       if (m) {
+        if (tree.game === 'poe2' && m[1] && !isPoe2UndyingHate) continue;
         const grants = tree.game === 'poe2' && m[1] ? conqueredGrants.notables : notableAlsoGrants;
         grants.push(normalizeStatLineToEn(m[2]!.trim()));
         continue;
@@ -2255,6 +2257,7 @@ export function evaluateRadiusAndDistanceJewels(
         /^(Conquered\s+)?Small Passive Skills(?:\s+in Radius)? also grant\s+(.+)$/i,
       );
       if (m) {
+        if (tree.game === 'poe2' && m[1] && !isPoe2UndyingHate) continue;
         const grants = tree.game === 'poe2' && m[1] ? conqueredGrants.smalls : smallAlsoGrants;
         grants.push(normalizeStatLineToEn(m[2]!.trim()));
         continue;
@@ -2263,12 +2266,14 @@ export function evaluateRadiusAndDistanceJewels(
         /^(Conquered\s+)?Attribute Passive Skills(?:\s+in Radius)? also grant\s+(.+)$/i,
       );
       if (m) {
+        if (tree.game === 'poe2' && m[1] && !isPoe2UndyingHate) continue;
         const grants = tree.game === 'poe2' && m[1] ? conqueredGrants.attributes : attrAlsoGrants;
         grants.push(normalizeStatLineToEn(m[2]!.trim()));
         continue;
       }
       m = line.match(/^Conquered Passive Skills also grant\s+(.+)$/i);
       if (tree.game === 'poe2' && m) {
+        if (!isPoe2UndyingHate) continue;
         // Reuse the scoped grants so each passive receives its own effect multiplier.
         const grant = normalizeStatLineToEn(m[1]!.trim(), 'poe2');
         conqueredGrants.notables.push(grant);
