@@ -8,23 +8,26 @@ import {
   listPoe2TimelessModRawStats,
   parseTimelessJewel,
   resolveActiveTreeReachability,
+  resolveRawItemVariantSelection,
   searchPoe2TimelessJewelSeeds,
+  stripItemSelectorTags,
   type Poe2TimelessDesiredMod,
   type Poe2TimelessFinderJewelId,
   type Poe2TimelessSeedMatch,
   type Poe2TimelessSeedSearchParams,
 } from '@webpob/calc';
-import type { Build, CalcOutput, Locale, PassiveTreeData, TimelessJewelDataset } from '@webpob/core';
+import { formatItemToPobText, parseItemText } from '@webpob/codec';
+import type { Build, CalcOutput, Item, Locale, PassiveTreeData, TimelessJewelDataset } from '@webpob/core';
 import { findShortestPathToNode } from '@webpob/data';
-import { localizeText } from '@webpob/i18n';
-import { allocateJewelSocketInBuild, normalizeActiveBuildSets } from '../itemBuildTransition';
+import { localizeText, matchClientKeyValueHeader } from '@webpob/i18n';
+import { allocateJewelSocketInBuild, normalizeActiveBuildSets, resolveReusableSocketJewelId } from '../itemBuildTransition';
 import {
   createPoe2TimelessJewelItem,
   equipPoe2TimelessFinderItem,
-  extractPoe2TimelessDesecratedPassiveGrants,
   getPoe2ActiveAllocatedNodeSet,
   normalizePoe2TimelessGrantLine,
   POE2_TIMELESS_CONQUERED_GRANT,
+  POE2_TIMELESS_SELECTOR_TAGS,
 } from './poe2TimelessFinderHelpers';
 
 export interface Poe2TimelessModImpact {
@@ -150,6 +153,63 @@ function estimateExtraTribute(
   return tribute;
 }
 
+function withoutConqueredPassiveGrants(entry: string): string[] {
+  return entry.split(/\r?\n/).flatMap(line => {
+    const normalized = normalizePoe2TimelessGrantLine(line).split(/\r?\n/);
+    if (!normalized.some(part => POE2_TIMELESS_CONQUERED_GRANT.test(part.trim()))) return [line];
+    const tags = line.match(/^\s*((?:\{[^}]+\})+)/)?.[1] ?? '';
+    return normalized.filter(part => part.trim() && !POE2_TIMELESS_CONQUERED_GRANT.test(part.trim()))
+      .map(part => tags + part);
+  });
+}
+
+export function replacePoe2TimelessPassiveGrants(item: Item, grants: readonly string[]): Item {
+  const grantLines = grants.flatMap(entry => entry.split(/\r?\n/)).map(stripItemSelectorTags).filter(Boolean)
+    .map(line => /\{desecrated\}/i.test(line) ? line : '{desecrated}' + line);
+  // Use the codec to resolve the replacement's rolls and provenance just as it would on paste.
+  const parsedGrants = parseItemText([
+    'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Implicits: 0', ...grantLines,
+  ].join('\n'), item.id, 'poe2')!;
+
+  const rawLines = item.rawText?.split(/\r?\n/) ?? [];
+  const keepRawRow = (line: string) => {
+    const kept = withoutConqueredPassiveGrants(line);
+    if (kept.length || !/\{group:[\d,\s]+\}/i.test(line)) return kept;
+    // A removed grant may have been the only declaration of a selected group option.
+    return [(line.match(POE2_TIMELESS_SELECTOR_TAGS) ?? []).filter(tag => tag.toLowerCase() !== '{disabled}').join('') + '{disabled}'];
+  };
+  const implicitIndex = rawLines.findIndex(line => matchClientKeyValueHeader(line)?.key === 'implicits');
+  const implicitCount = implicitIndex >= 0 ? Number(matchClientKeyValueHeader(rawLines[implicitIndex]!)?.value) || 0 : 0;
+  const bodyStart = implicitIndex + 1 + implicitCount;
+  const rawImplicits = rawLines.slice(implicitIndex + 1, bodyStart).flatMap(keepRawRow);
+  const rawText = [
+    ...rawLines.slice(0, Math.max(0, implicitIndex)).flatMap(keepRawRow),
+    ...(implicitIndex >= 0 ? [`Implicits: ${rawImplicits.length}`, ...rawImplicits] : []),
+    ...rawLines.slice(bodyStart).flatMap(keepRawRow),
+    ...grantLines,
+  ].join('\n');
+  let source = item;
+  if (item.rawText && !item.implicits.length && !item.explicits.length) {
+    const selection = resolveRawItemVariantSelection(item);
+    source = parseItemText(item.rawText, item.id, 'poe2', {
+      variant: selection.resolvedPrimary, variantAlts: selection.resolvedAlts,
+    }) ?? item;
+  }
+  const updated: Item = {
+    ...item,
+    implicits: source.implicits.flatMap(withoutConqueredPassiveGrants),
+    explicits: [...source.explicits.flatMap(withoutConqueredPassiveGrants), ...parsedGrants.explicits],
+    modLines: [
+      ...(item.modLines ?? source.modLines ?? []).flatMap(mod => withoutConqueredPassiveGrants(mod.line)
+        .map(line => line === mod.line ? mod : { ...mod, line })),
+      ...(parsedGrants.modLines ?? []),
+    ],
+    rawText: item.rawText ? rawText : undefined,
+  };
+  updated.rawText ??= formatItemToPobText(updated, 'poe2');
+  return updated;
+}
+
 export function scorePoe2TimelessModImpacts(params: {
   build: Build;
   jewelKey: Poe2TimelessFinderJewelId;
@@ -160,26 +220,32 @@ export function scorePoe2TimelessModImpacts(params: {
 }): Record<string, Poe2TimelessModImpact> {
   const { build, jewelKey, socketNodeId, tree, dataset } = params;
   const allocated = getPoe2ActiveAllocatedNodeSet(build);
-  let tributeToInject = 0;
+  let baseBuild = build;
   if (jewelKey === 'undyingHate') {
     const activeUndyingSockets = findActiveEquippedUndyingHateSockets(build, allocated);
-    if (!activeUndyingSockets.includes(socketNodeId)) {
-      const targetTribute = estimatePoe2SocketTribute(tree, socketNodeId, allocated);
-      const existingTribute = activeUndyingSockets.reduce(
-        (sum, id) => sum + countAllocatedPoe2SocketTribute(tree, id, allocated),
-        0,
-      );
-      tributeToInject = Math.max(0, targetTribute - existingTribute);
-    }
-    if (params.desecratedPassiveGrants?.length) {
-      const activeId = activeUndyingSockets.includes(socketNodeId) ? build.tree.socketedJewels?.[socketNodeId] : undefined;
-      const activeItem = activeId ? build.items[activeId] : undefined;
-      const existingGrants = activeItem ? extractPoe2TimelessDesecratedPassiveGrants(activeItem) : [];
-      tributeToInject += Math.max(0, estimateExtraTribute(params.desecratedPassiveGrants, tree, socketNodeId, allocated) -
-        estimateExtraTribute(existingGrants, tree, socketNodeId, allocated));
+    if (activeUndyingSockets.includes(socketNodeId)) {
+      const activeId = build.tree.socketedJewels![socketNodeId]!;
+      if (params.desecratedPassiveGrants !== undefined) {
+        const item = replacePoe2TimelessPassiveGrants(build.items[activeId]!, params.desecratedPassiveGrants);
+        const id = resolveReusableSocketJewelId(build, socketNodeId, 'poe2-timeless');
+        baseBuild = {
+          ...build,
+          items: { ...build.items, [id]: { ...item, id } },
+          tree: { ...build.tree, socketedJewels: { ...build.tree.socketedJewels, [socketNodeId]: id } },
+        };
+      }
+    } else {
+      const ignoreLimits = Boolean(build.config?.rawInputs?.ignoreJewelLimits);
+      if (!ignoreLimits && activeUndyingSockets.length > 0) {
+        const socketedJewels = { ...build.tree.socketedJewels };
+        for (const socket of activeUndyingSockets) delete socketedJewels[socket];
+        baseBuild = { ...build, tree: { ...build.tree, socketedJewels } };
+      }
+      const targetTribute = estimatePoe2SocketTribute(tree, socketNodeId, allocated) +
+        estimateExtraTribute(params.desecratedPassiveGrants ?? [], tree, socketNodeId, allocated);
+      if (targetTribute > 0) baseBuild = withCustomMods(baseBuild, `+${targetTribute} to Tribute`);
     }
   }
-  const baseBuild = tributeToInject > 0 ? withCustomMods(build, `+${tributeToInject} to Tribute`) : build;
   const baseline = calculateBuild(baseBuild);
   return Object.fromEntries(listPoe2TimelessModRawStats(jewelKey, tree.version, dataset).map(entry => {
     const output = calculateBuild(withCustomMods(baseBuild, entry.rawStatsEn.join('\n')));

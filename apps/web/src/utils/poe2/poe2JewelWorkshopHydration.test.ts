@@ -185,6 +185,82 @@ describe('PoE 2 workshop item hydration', () => {
     expectVariants(cleared, 101, undefined, shared);
   });
 
+  it.each([false, true])('keeps the unselected group variant when editing or clearing Armour (clear=%s)', clear => {
+    const armour = 'Conquered Small Passive Skills also grant 4% increased Armour';
+    const source = parseItemText([
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Version: Current', 'Selected Version: 1',
+      'Variant: One', 'Variant: Two', 'Selected Variant Group: 1=1', 'Implicits: 0',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu', 'Passives in radius are Conquered by the Abyssals',
+      '{group:1}{variant:1,2}' + armour,
+    ].join('\n'), 'imported', 'poe2')!;
+    const hydrated = parse(source)!;
+    expect(hydrated.desecratedSmallGrantValue).toBe(4);
+    const built = craft({ ...hydrated, seed: 101, desecratedSmallGrantValue: 3,
+      desecratedSmallGrantId: clear ? '' : hydrated.desecratedSmallGrantId });
+    const merged = mergePoe2WorkshopItemWithSource(built, source, {
+      edited: true, tree, clearedDesecratedGrantScopes: clear ? ['small'] : [],
+    });
+    const variant1 = parseItemText(merged.rawText!, 'v1', 'poe2')!;
+    const variant2 = parseItemText(merged.rawText!.replace('Selected Variant Group: 1=1', 'Selected Variant Group: 1=2'), 'v2', 'poe2')!;
+    expect(parse(variant1)?.seed).toBe(101);
+    expect(variant1.explicits.filter(line => line.includes('increased Armour')).map(stripItemModTags))
+      .toEqual(clear ? [] : [armour.replace('4%', '3%')]);
+    expect(variant2.explicits.filter(line => line.includes('increased Armour')).map(stripItemModTags)).toEqual([armour]);
+  });
+
+  it.each([
+    { clear: false, inactive: '' },
+    { clear: true, inactive: '' },
+    { clear: false, inactive: '{variant:2}12% increased Damage' },
+    { clear: false, inactive: '{variant:1,2}12% increased Damage' },
+  ])('preserves the untouched repeated roll (clear=$clear, extra row="$inactive")', ({ clear, inactive }) => {
+    const armour = 'Conquered Small Passive Skills also grant 4% increased Armour';
+    const raw = [
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Selected Variant: 1',
+      'Has Alt Variant: true', 'Selected Alt Variant: 1', 'Allow Duplicate Variants: true', 'Implicits: 0',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu', 'Passives in radius are Conquered by the Abyssals',
+      '{variant:1}' + armour, ...(inactive ? [inactive] : []),
+    ].join('\n');
+    const source = parseItemText(raw, 'imported', 'poe2')!;
+    const hydrated = parse(source)!;
+    expect(hydrated.desecratedSmallGrantValue).toBe(4);
+    const built = craft({ ...hydrated, desecratedSmallGrantValue: 3,
+      desecratedSmallGrantId: clear ? '' : hydrated.desecratedSmallGrantId });
+    const merged = mergePoe2WorkshopItemWithSource(built, source, {
+      edited: true, tree, clearedDesecratedGrantScopes: clear ? ['small'] : [],
+    });
+    const armourRolls = (lines: string[]) => lines.filter(line => line.includes('increased Armour')).map(stripItemModTags);
+    expect(armourRolls(source.explicits)).toEqual([armour, armour]);
+    if (inactive) {
+      expect(merged).toBe(built);
+      expect(source.rawText).toBe(raw);
+      return;
+    }
+    const expected = clear ? [armour] : [armour.replace('4%', '3%'), armour];
+    expect(merged.id).toBe(source.id);
+    expect(armourRolls(merged.explicits)).toEqual(expected);
+    expect(armourRolls(merged.modLines!.map(mod => mod.line))).toEqual(expected);
+    expect(armourRolls(parseItemText(merged.rawText!, 'rt', 'poe2')!.explicits)).toEqual(expected);
+  });
+
+  it.each(['Implicit: 2', 'Implicit：2'])('keeps the correct implicit section when the import has %s', header => {
+    const raw = [
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Selected Variant: 1', header,
+      '{variant:1}{crafted}+5 to Dexterity', '{variant:2}{fractured}+6 to Dexterity',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu', 'Passives in radius are Conquered by the Abyssals',
+    ].join('\n');
+    const source = parseItemText(raw, 'imported', 'poe2')!;
+    const merged = mergePoe2WorkshopItemWithSource(craft({ ...parse(source)!, seed: 101 }), source, { edited: true, tree });
+    expect(merged.rawText).toContain('Implicits: 2\n{variant:1}{crafted}+5 to Dexterity\n{variant:2}{fractured}+6 to Dexterity');
+    for (const [variant, line, flag] of [[1, '+5 to Dexterity', 'crafted'], [2, '+6 to Dexterity', 'fractured']] as const) {
+      const reparsed = parseItemText(merged.rawText!, 'rt', 'poe2', { variant })!;
+      expect(reparsed.implicits.map(stripItemModTags)).toEqual([line]);
+      expect(reparsed.explicits.filter(explicit => explicit.includes('to Dexterity'))).toEqual([]);
+      expect(reparsed.modLines!.filter(mod => mod.line.includes('to Dexterity')))
+        .toEqual([expect.objectContaining({ line, bucket: 'implicit', [flag]: true })]);
+    }
+  });
+
   it('preserves the implicit count, scoped seed and faction, and trailing item states', () => {
     const raw = [
       'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Selected Variant: 1', 'Implicits: 2',
@@ -223,6 +299,22 @@ describe('PoE 2 workshop item hydration', () => {
         expect(lines).toContain(`Remembrancing ${seed} songworthy deeds by the line of Medved`);
         expect(lines).not.toMatch(/4% increased Armour|Conquered Small Passive Skills|護甲值/);
       }
+    }
+  });
+
+  it.each([false, true])('drops incompatible inactive Heroic Tragedy grants on save (edited=%s)', edited => {
+    const source = parseItemText([
+      'Rarity: UNIQUE', 'Heroic Tragedy', 'Timeless Jewel', 'Selected Variant: 1', 'Implicits: 0',
+      'Remembrancing 101 songworthy deeds by the line of Medved', 'Passives in radius are Conquered by the Kalguur',
+      '{variant:2}{desecrated}Conquered Small Passive Skills also grant 4% increased Armour',
+    ].join('\n'), 'imported', 'poe2')!;
+    const seed = edited ? 102 : 101;
+    const merged = mergePoe2WorkshopItemWithSource(craft({ ...parse(source)!, seed }), source, { edited, tree });
+    expect(merged.rawText).toContain(`Remembrancing ${seed} songworthy deeds by the line of Medved`);
+    const variant2 = parseItemText(merged.rawText!, 'v2', 'poe2', { variant: 2 })!;
+    for (const lines of [merged.explicits.join('\n'), merged.modLines!.map(mod => mod.line).join('\n'), merged.rawText!,
+      variant2.explicits.join('\n'), variant2.modLines!.map(mod => mod.line).join('\n')]) {
+      expect(lines).not.toMatch(/4% increased Armour|Conquered Small Passive Skills/);
     }
   });
 
