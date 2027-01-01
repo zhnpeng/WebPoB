@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.100",
+    "date": "2027-01-01",
+    "notes": {
+      "zh-CN": [
+        "全面升级 PoE 2「永恒珠宝种子查找」曜石黑金工作台与四模式实时收益测算：新增「最高秒伤」「最高生存」全自动全量种子扫描排序，并整合「按效果找种子」「查指定种子」、每秒伤害与有效生命池（DPS × EHP）双维收益散点图、当前构筑逐颗转化核心天赋真实收益排行、游戏内粘贴永恒珠宝自动识别及国服／国际服市集分页批量直查；同时补齐卡古兰与深渊永恒珠宝全部转化基石与征服核心天赋的官方图标。",
+        "打通 PoE 2 永恒珠宝查找工作台与「天赋树」大画布原生停靠及一键「定位」联动：桌面端支持将工作台非阻塞停靠于天赋树左侧并实时联动右侧大画布，支持半径大圈高亮、直接点击画布圈内节点增减筛选目标、无损实时预览任意候选种子的转化效果与官方图标（不污染当前构筑加点）、点击词条旁「定位」自动居中缩放至对应节点并展开完整提示框，以及从「装备」面板一键携带当前搜索结果跳转至天赋树大画布。",
+        "优化 PoE 2 天赋树永恒珠宝快捷入口与 60 孔珠宝插槽模糊检索：在天赋树顶部工具栏新增「永恒珠宝」快捷入口、左下角整合紧凑「珠宝孔／查珠宝」双段胶囊按钮、插槽跳转抽屉新增单孔「查种子」直达入口；同时将珠宝插槽选择器升级为支持「全部／已点亮／较近 ≤8点」快捷筛选，并可按插槽编号、附近地标或半径内任意核心天赋的中／英／繁名称实时模糊搜索。"
+      ],
+      "zh-TW": [
+        "全面升級 PoE 2「永恆珠寶種子搜尋」曜石黑金工作台與四模式即時收益測算：新增「最高秒傷」「最高生存」全自動全量種子掃描排序，並整合「依效果找種子」「查詢指定種子」、每秒傷害與有效生命池（DPS × EHP）雙維收益散點圖、目前流派逐顆轉化核心天賦真實收益排行、遊戲內貼上永恆珠寶自動辨識及簡中服／國際服市集分頁批次直查；同時補齊卡爾葛與深淵永恆珠寶全部轉化關鍵天賦與征服核心天賦的官方圖示。",
+        "打通 PoE 2 永恆珠寶搜尋工作台與「天賦樹」大畫布原生停靠及一鍵「定位」聯動：桌面版支援將工作台非阻塞停靠於天賦樹左側並即時聯動右側大畫布，支援半徑大圈高亮、直接點擊畫布圈內節點增減篩選目標、無損即時預覽任意候選種子的轉化效果與官方圖示（不污染目前流派配點）、點擊詞條旁「定位」自動置中縮放至對應節點並展開完整提示框，以及從「裝備」面板一鍵攜帶目前搜尋結果跳轉至天賦樹大畫布。",
+        "最佳化 PoE 2 天賦樹永恆珠寶快捷入口與 60 孔珠寶插槽模糊檢索：於天賦樹頂部工具列新增「永恆珠寶」快捷入口、左下角整合緊湊「珠寶孔／查珠寶」雙段膠囊按鈕、插槽跳轉抽屜新增單孔「查種子」直達入口；同時將珠寶插槽選擇器升級為支援「全部／已點亮／較近 ≤8點」快捷篩選，並可依插槽編號、附近地標或半徑內任意核心天賦的繁／簡／英文名稱即時模糊搜尋。"
+      ],
+      "en": [
+        "Upgraded the PoE 2 Timeless Jewel Finder into an Obsidian & Gold workbench with 4-mode live build scoring: added automatic full-seed “Best DPS” and “Best EHP” scans alongside “Pick Stats” and “Check Seed”, a live DPS × EHP impact scatter chart, per-notable build gain rankings, automatic in-game clipboard jewel detection, paginated International and CN Trade batch searches, and official icons for all Kalguur and Abyssal conquered notables and keystones.",
+        "Added live Passive Tree canvas docking and one-click node location for the PoE 2 Timeless Jewel Finder: on desktop, the workbench docks non-blockingly beside the live Passive Tree canvas with radius ring highlighting, direct canvas clicks to toggle target nodes, non-destructive live seed replacement previews on the tree without mutating your allocated build, one-click “Locate” camera centering with full node tooltips, and seamless state handoff from the Items tab to the Passive Tree.",
+        "Streamlined PoE 2 Timeless Jewel quick-entry controls and upgraded the 60-socket selector into a searchable combobox: added a top tree-toolbar “Timeless” button, a compact bottom-left segmented “Jewel Sockets / Find Jewel” pill, and per-socket “Timeless” quick actions in the socket drawer, while upgrading the socket picker with “All / Allocated / Nearby ≤8 pts” filters and instant fuzzy search by socket number, nearby landmarks, or any in-radius notable name across English, Simplified Chinese, and Traditional Chinese."
+      ]
+    }
+  },
+  {
     "version": "0.9.99",
     "date": "2027-01-01",
     "notes": {
