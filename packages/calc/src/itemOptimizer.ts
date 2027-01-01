@@ -1,7 +1,7 @@
 import { isOffHandWeaponSlot, isWeaponSlot, getBaseWeaponSlotName } from '@webpob/core';
 import type { Build, EquipmentSlotId, Item } from '@webpob/core';
 import { getBaseItemStats, getUniquesForGame, instantiateUniqueItem, type CompactUniqueEntry } from '@webpob/data';
-import { calculateBuild, canWieldTwoHandedMartialInOneHand, canWieldWeaponInOneHand } from './engine.js';
+import { AdvisorResultCache, calculateBuild, canWieldTwoHandedMartialInOneHand, canWieldWeaponInOneHand } from './engine.js';
 
 export interface RankedUniqueUpgrade {
   unique: CompactUniqueEntry;
@@ -35,6 +35,57 @@ function slotMatchesUnique(
   return false;
 }
 
+interface UniqueCandidate {
+  unique: CompactUniqueEntry;
+  name: string;
+  template?: Omit<Item, 'id'>;
+}
+
+const uniqueRankings = new AdvisorResultCache<RankedUniqueUpgrade>();
+const catalogIndexes = new WeakMap<CompactUniqueEntry[], Map<Build['game'], {
+  generation: object;
+  families: Map<string, UniqueCandidate[]>;
+}>>();
+
+function slotFamily(slot: string): string {
+  if (isWeaponSlot(slot)) return getBaseWeaponSlotName(slot);
+  return slot.replace(/^(Ring|Flask|Charm|Prospero's Coin) \d+$/, '$1');
+}
+
+function candidatesForSlot(build: Build, slot: EquipmentSlotId, generation: object): UniqueCandidate[] {
+  const catalog = getUniquesForGame(build.game);
+  let games = catalogIndexes.get(catalog);
+  if (!games) catalogIndexes.set(catalog, games = new Map());
+  let index = games.get(build.game);
+  if (!index || index.generation !== generation) {
+    const families = new Map<string, UniqueCandidate[]>();
+    const add = (family: string, candidate: UniqueCandidate) => {
+      let list = families.get(family);
+      if (!list) families.set(family, list = []);
+      list.push(candidate);
+    };
+    for (const unique of catalog) {
+      const candidate = { unique, name: unique.en.toLowerCase() };
+      add(slotFamily(unique.s), candidate);
+      // Interleave potential off-hands in catalog order. Eligibility depends on the build.
+      if (unique.s === 'Weapon 1') add('Weapon 2', candidate);
+    }
+    index = { generation, families };
+    games.set(build.game, index);
+  }
+  const family = index.families.get(slotFamily(slot));
+  if (!family) return [];
+  const currentId = build.equipped[slot];
+  const currentName = currentId ? build.items[currentId]?.name.toLowerCase() : '';
+  const wield = isOffHandWeaponSlot(slot) && canWieldTwoHandedMartialInOneHand(build);
+  const seen = new Set<string>();
+  return family.filter(({ unique, name }) => {
+    if (name === currentName || seen.has(name) || !slotMatchesUnique(slot, unique, build, wield)) return false;
+    seen.add(name);
+    return true;
+  });
+}
+
 /**
  * Ranks compatible official Unique items for a given equipment slot by live simulated
  * Total DPS (or EHP) upgrade delta, inspired by desktop PoB's Unique Upgrade Advisor.
@@ -45,29 +96,35 @@ export function rankUniqueUpgradesForSlot(
   sortBy: 'dps' | 'ehp' = 'dps',
   limit = 8,
 ): RankedUniqueUpgrade[] {
+  return uniqueRankings.rank(build, { slot, sortBy }, limit, generation => {
+    const candidates = candidatesForSlot(build, slot, generation);
+    return candidates.length ? evaluateUniques(build, slot, sortBy, candidates) : [];
+  });
+}
+
+function evaluateUniques(
+  build: Build,
+  slot: EquipmentSlotId,
+  sortBy: 'dps' | 'ehp',
+  candidates: UniqueCandidate[],
+): RankedUniqueUpgrade[] {
   const baseline = calculateBuild(build);
   const baseDps = baseline.offence.fullDps ?? baseline.offence.totalDps;
   const baseEhp = Math.max(1, baseline.defence.effectiveHitPool);
-  const currentItemId = build.equipped[slot];
-  const currentName = currentItemId ? build.items[currentItemId]?.name.toLowerCase() : '';
-  const canWield2HIn1H = canWieldTwoHandedMartialInOneHand(build);
-
-  const uniques = getUniquesForGame(build.game).filter(
-    (u) => slotMatchesUnique(slot, u, build, canWield2HIn1H) && u.en.toLowerCase() !== currentName,
-  );
-
-  // Deduplicate by unique name and simulate live
-  const seen = new Set<string>();
   const results: RankedUniqueUpgrade[] = [];
 
-  for (const u of uniques) {
-    const key = u.en.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-
-    const item = instantiateUniqueItem(build.game, u);
-    const simId = `__sim_uniq_${results.length}`;
-    item.id = simId;
+  for (const candidate of candidates) {
+    const u = candidate.unique;
+    if (!candidate.template) {
+      const { id: _id, ...template } = instantiateUniqueItem(build.game, u);
+      candidate.template = template;
+    }
+    const resultId = `__sim_uniq_${results.length}`;
+    // A user item may already own this ID. Keep its grants and slot references
+    // intact during evaluation while preserving the public sequential result ID.
+    let simId = resultId;
+    while (Object.hasOwn(build.items, simId)) simId += '_';
+    const item = { id: simId, ...candidate.template };
     const simBuild: Build = {
       ...build,
       items: { ...build.items, [simId]: item },
@@ -88,7 +145,7 @@ export function rankUniqueUpgradesForSlot(
 
     results.push({
       unique: u,
-      item,
+      item: { ...item, id: resultId },
       dpsDelta,
       dpsDeltaPct,
       ehpDelta,
@@ -103,5 +160,5 @@ export function rankUniqueUpgradesForSlot(
       ? b.dpsDelta - a.dpsDelta || b.ehpDelta - a.ehpDelta
       : b.ehpDelta - a.ehpDelta || b.dpsDelta - a.dpsDelta,
   );
-  return results.slice(0, limit);
+  return results;
 }

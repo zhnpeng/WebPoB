@@ -1,7 +1,7 @@
 import { type Build, type CalcOutput, type GameId, type GemDefinition, type GemInstance } from '@webpob/core';
 import { getGemById, getGemsForGame } from '@webpob/data';
 import { resolveGemLevelEntry } from './calcSharedHelpers.js';
-import { prepareBuildOffenceRunner } from './engine.js';
+import { AdvisorResultCache, prepareBuildOffenceRunner } from './engine.js';
 import { canSupportActiveSkill, resolveCompatibleSupports } from './supportCompatibility.js';
 
 export interface RankSupportGemsOptions {
@@ -139,6 +139,8 @@ function estimateLinkedManaCost(
   return Math.max(0, Math.round(scaledBase * mult * Math.max(0, 1 + incPct / 100)));
 }
 
+const supportRankings = new AdvisorResultCache<RankedSupportRecommendation>();
+
 /**
  * Ranks compatible support gems for a target skill group by live simulated Total DPS gain
  * (inspired by desktop Path of Building's "Sort gems by DPS" dropdown).
@@ -151,6 +153,10 @@ export function rankSupportGemsForGroup(
   limit = 10,
   options: RankSupportGemsOptions = {},
 ): RankedSupportRecommendation[] {
+  return supportRankings.rank(build, { groupId, options }, limit, () => evaluateSupports(build, groupId, options));
+}
+
+function evaluateSupports(build: Build, groupId: string, options: RankSupportGemsOptions): RankedSupportRecommendation[] {
   const group = build.skills.find((g) => g.id === groupId);
   if (!group) return [];
 
@@ -316,5 +322,5 @@ export function rankSupportGemsForGroup(
     if (b.dpsDelta !== a.dpsDelta) return b.dpsDelta - a.dpsDelta;
     return a.gem.name.en.localeCompare(b.gem.name.en);
   });
-  return results.slice(0, limit);
+  return results;
 }

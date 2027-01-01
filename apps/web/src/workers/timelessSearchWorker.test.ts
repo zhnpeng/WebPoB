@@ -1,7 +1,8 @@
+import { deepStrictEqual } from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
-import { calculateBuild } from '@webpob/calc';
-import { createEmptyBuild, getTreeForGame, registerTreeData } from '@webpob/data';
+import { calculateBuild, computeNodePower } from '@webpob/calc';
+import { createEmptyBuild, findShortestPathToNode, getTreeForGame, registerTreeData } from '@webpob/data';
 import { Poe2TimelessImpactCache } from '../utils/poe2/poe2TimelessLiveScoring';
 import type { CalcWorkerRequest, CalcWorkerResponse } from './calc.worker';
 
@@ -15,11 +16,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('shares all five impact fields across score, DPS and EHP requests until the tree reloads', async () => {
-  const worker = {
-    postMessage: vi.fn<(result: CalcWorkerResponse) => void>(),
-    onmessage: async (_event: { data: CalcWorkerRequest }) => {},
-  };
+const worker = {
+  postMessage: vi.fn<(result: CalcWorkerResponse) => void>(),
+  onmessage: async (_event: { data: CalcWorkerRequest }) => {},
+};
+
+async function loadWorker() {
+  worker.postMessage.mockClear();
+  vi.mocked(calculateBuild).mockClear();
   vi.stubGlobal('self', worker);
   vi.stubGlobal('fetch', async (url: string) => {
     const { pathname } = new URL(url, 'https://example.test');
@@ -28,6 +32,10 @@ it('shares all five impact fields across score, DPS and EHP requests until the t
     });
   });
   await import('./calc.worker');
+}
+
+it('shares all five impact fields across score, DPS and EHP requests until the tree reloads', async () => {
+  await loadWorker();
   const lookup = vi.spyOn(Poe2TimelessImpactCache.prototype, 'get');
   const build = createEmptyBuild('poe2');
   build.tree.treeVersion = '1_0';
@@ -66,4 +74,40 @@ it('shares all five impact fields across score, DPS and EHP requests until the t
   vi.mocked(calculateBuild).mockClear();
   await worker.onmessage({ data: { ...score, requestId: 4 } });
   expect(calculateBuild).toHaveBeenCalledTimes(38);
+});
+
+it.each(['poe1', 'poe2'] as const)('%s HEATMAP matches individual hover scores and display path costs', async game => {
+  await loadWorker();
+  const treeVersion = game === 'poe1' ? '3_30' : '1_0';
+  await worker.onmessage({ data: { type: 'WARM_TIMELESS', requestId: 5, game, treeVersion } });
+  const tree = getTreeForGame(game, treeVersion);
+  const build = createEmptyBuild(game);
+  build.level = 90;
+  const root = tree.classStartNodeIds[build.classId]!;
+  const nearby = tree.nodes[root]!.adjacent;
+  const ids = [...new Set([root, ...nearby, ...nearby.flatMap(id => tree.nodes[id]!.adjacent)])];
+  build.tree.treeVersion = treeVersion;
+  build.tree.allocatedNodeIds = [root];
+  for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+    const candidateNodeIds = [...ids, root, nearby[0]!];
+    vi.mocked(calculateBuild).mockClear();
+    await worker.onmessage({ data: { type: 'HEATMAP', requestId: 6, build, locale, candidateNodeIds } });
+    const reply = worker.postMessage.mock.calls.at(-1)![0];
+    if (reply.type !== 'HEATMAP_RESULT') throw new Error(JSON.stringify(reply));
+    expect(calculateBuild).not.toHaveBeenCalled(); // Worker uses the batch's baseline.
+    const baseline = calculateBuild(build);
+    const expected = ids.flatMap(nodeId => {
+      const delta = computeNodePower(build, nodeId, baseline);
+      const dpsDeltaPct = delta.dpsDeltaPct;
+      const ehpDeltaPct = Math.round(delta.ehpDelta / Math.max(1, baseline.defence.effectiveHitPool) * 1000) / 10;
+      if (delta.isAllocated || !(dpsDeltaPct > 0.3 || ehpDeltaPct > 0.3)) return [];
+      const pathCost = Math.max(1, findShortestPathToNode(tree, new Set([root]), nodeId).length);
+      return [{ nodeId, dpsDeltaPct, ehpDeltaPct, pathCost,
+        dpsPerPoint: Math.round(dpsDeltaPct / pathCost * 100) / 100,
+        ehpPerPoint: Math.round(ehpDeltaPct / pathCost * 100) / 100 }];
+    });
+    expect(expected.length).toBeGreaterThan(0);
+    deepStrictEqual(reply.items, expected);
+    ids.reverse();
+  }
 });

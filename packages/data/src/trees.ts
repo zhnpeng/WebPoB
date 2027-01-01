@@ -739,59 +739,59 @@ export function findShortestPathToNode(
   targetNodeId: number,
   opts?: FindShortestPathOptions,
 ): number[] {
-  allocatedSet = new Set(canonicalNodeIds(tree, allocatedSet));
-  targetNodeId = resolveCanonicalPassiveNodeId(tree, targetNodeId);
-  const targetNode = tree.nodes[targetNodeId];
-  const blockedInMode = (node: PassiveNode) =>
-    opts?.forbidUnallocatedGlobalNodes ? isWeaponSetDisallowedNode(node) : node.isOnlyWeaponSet;
-  if (
-    allocatedSet.has(targetNodeId) ||
-    !targetNode ||
-    isUnallocatablePlaceholderNode(targetNode) ||
-    blockedInMode(targetNode) ||
-    !areNodeUnlockConstraintsMet(targetNode, allocatedSet)
-  ) {
-    return [];
-  }
+  return createShortestPathFinder(tree, allocatedSet, opts)(targetNodeId);
+}
 
+/**
+ * One ordered multi-source BFS per root/unlock snapshot and allocation mode.
+ * Pause between vertices so subsequent targets see exactly the same first parent
+ * as a fresh traversal, even when several shortest routes tie.
+ */
+export function createShortestPathFinder(
+  tree: PassiveTreeData,
+  roots: ReadonlySet<number>,
+  opts?: FindShortestPathOptions,
+): (targetNodeId: number) => number[] {
+  const allocated = new Set(canonicalNodeIds(tree, roots));
+  const blocked = opts?.forbidUnallocatedGlobalNodes
+    ? isWeaponSetDisallowedNode
+    : (node: PassiveNode) => node.isOnlyWeaponSet;
   const queue: number[] = [];
   const parent = new Map<number, number | null>();
-
-  for (const id of allocatedSet) {
-    if (tree.nodes[id] && areNodeUnlockConstraintsMet(tree.nodes[id], allocatedSet)) {
+  let head = 0;
+  for (const id of allocated) {
+    const node = tree.nodes[id];
+    if (node && areNodeUnlockConstraintsMet(node, allocated)) {
       queue.push(id);
       parent.set(id, null);
     }
   }
 
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    const node = tree.nodes[current];
-    if (!node || !areNodeUnlockConstraintsMet(node, allocatedSet)) continue;
+  return rawId => {
+    const target = resolveCanonicalPassiveNodeId(tree, rawId);
+    const node = tree.nodes[target];
+    if (allocated.has(target) || !node || isUnallocatablePlaceholderNode(node) ||
+        blocked(node) || !areNodeUnlockConstraintsMet(node, allocated)) return [];
 
-    for (const neighbor of node.adjacent) {
-      const neighborNode = tree.nodes[neighbor];
-      if (!neighborNode || !areNodeUnlockConstraintsMet(neighborNode, allocatedSet)) continue;
-      if (parent.has(neighbor)) continue;
-      if (!allocatedSet.has(neighbor)) {
-        if (neighborNode.kind === 'start' || isUnallocatablePlaceholderNode(neighborNode)) continue;
-        if (blockedInMode(neighborNode)) continue;
+    while (!parent.has(target) && head < queue.length) {
+      const current = queue[head++]!;
+      for (const neighbor of tree.nodes[current]!.adjacent) {
+        if (parent.has(neighbor)) continue;
+        const next = tree.nodes[neighbor];
+        if (!next || !areNodeUnlockConstraintsMet(next, allocated)) continue;
+        if (!allocated.has(neighbor) &&
+            (next.kind === 'start' || isUnallocatablePlaceholderNode(next) || blocked(next))) continue;
+        parent.set(neighbor, current);
+        queue.push(neighbor);
       }
-      parent.set(neighbor, current);
-      if (neighbor === targetNodeId) {
-        const path: number[] = [];
-        let cursor: number | null = neighbor;
-        while (cursor !== null && !allocatedSet.has(cursor)) {
-          path.push(cursor);
-          cursor = parent.get(cursor) ?? null;
-        }
-        return path.reverse();
-      }
-      queue.push(neighbor);
     }
-  }
-
-  return [];
+    if (!parent.has(target)) return [];
+    const path: number[] = [];
+    for (let id: number | null = target; id !== null && !allocated.has(id); id = parent.get(id) ?? null) {
+      path.push(id);
+    }
+    return path.reverse();
+  };
 }
 
 /**

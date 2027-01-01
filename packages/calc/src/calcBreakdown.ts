@@ -24,7 +24,7 @@ import {
 } from '@webpob/core';
 import {
   findMutuallyExclusiveMultipleChoiceOptionIds,
-  findShortestPathToNode,
+  createShortestPathFinder,
   getAscendancyStartNodeId,
   getTreeForGame,
   isUnallocatablePlaceholderNode,
@@ -1411,6 +1411,34 @@ function createNodePowerContext(build: Build) {
   return { tree, rootIds, allAllocated, canonicalShared, canonicalSets };
 }
 
+type NodePowerContext = ReturnType<typeof createNodePowerContext>;
+
+function createNodePowerPaths(build: Build, { tree, canonicalShared, allAllocated }: NodePowerContext) {
+  const activeAlternateStarts = resolveActiveAlternateClassStartIds(build, tree);
+  const sharedSet = new Set(canonicalShared);
+  const unlock = (roots: ReadonlySet<number>, starts: ReadonlySet<number>) =>
+    resolvePassiveUnlockSet(tree, new Set([...roots, ...starts]), build.tree.masteryEffects, build.ascendancyId);
+  const active = unlock(allAllocated, activeAlternateStarts);
+  const activePath = createShortestPathFinder(tree, active);
+  let weapon: typeof activePath | undefined;
+  let shared: typeof activePath | undefined;
+  return {
+    activeAlternateStarts, activePath,
+    weaponPath(id: number) {
+      weapon ??= createShortestPathFinder(tree, active, { forbidUnallocatedGlobalNodes: true });
+      return weapon(id);
+    },
+    sharedPath(id: number) {
+      shared ??= createShortestPathFinder(tree, unlock(sharedSet, resolveActiveAlternateClassStartIds(build, tree, { mode: 0 })));
+      return shared(id);
+    },
+    attachesToShared(path: readonly number[]) {
+      return path.some(id => tree.nodes[id]?.adjacent.some(neighbor =>
+        sharedSet.has(neighbor) || activeAlternateStarts.has(neighbor)));
+    },
+  };
+}
+
 /**
  * Simulates toggling a passive skill node (allocating shortest path or removing+pruning)
  * to compute live `NodePowerDelta` (`ΔDPS`, `ΔLife`, `ΔES`, `ΔEHP`) for tree hover tooltips.
@@ -1422,7 +1450,18 @@ export function computeNodePowerWithRunner(
   baseline?: CalcOutput,
   context = createNodePowerContext(build),
 ): NodePowerDelta {
-  const baseOut = baseline ?? calculateFn(build);
+  return simulateNodePower(build, rawNodeId, calculateFn, baseline ?? calculateFn(build), context,
+    () => createNodePowerPaths(build, context));
+}
+
+function simulateNodePower(
+  build: Build,
+  rawNodeId: number,
+  calculateFn: (b: Build) => CalcOutput,
+  baseOut: CalcOutput,
+  context: NodePowerContext,
+  getPaths: () => ReturnType<typeof createNodePowerPaths>,
+): NodePowerDelta {
   const { tree, rootIds, allAllocated, canonicalShared, canonicalSets } = context;
   const targetNodeId = resolveCanonicalPassiveNodeId(tree, rawNodeId);
 
@@ -1473,55 +1512,25 @@ export function computeNodePowerWithRunner(
     if (isUnallocatablePlaceholderNode(tree.nodes[targetNodeId])) {
       return { nodeId: rawNodeId, isAllocated: false, dpsDelta: 0, dpsDeltaPct: 0, lifeDelta: 0, esDelta: 0, ehpDelta: 0 };
     }
-    const activeAlternateStarts = resolveActiveAlternateClassStartIds(build, tree);
-    const sharedSet = new Set(canonicalShared);
-    const activeWsNodes =
-      build.game === 'poe2'
-        ? canonicalSets[build.activeWeaponSet - 1]!
-        : [];
+    const paths = getPaths();
+    const { activeAlternateStarts } = paths;
+    const activeWsNodes = build.game === 'poe2' ? canonicalSets[build.activeWeaponSet - 1]! : [];
     const targetNode = tree.nodes[targetNodeId];
-    const activeUnlockSet = new Set(
-      resolvePassiveUnlockSet(
-        tree,
-        new Set([...allAllocated, ...activeAlternateStarts]),
-        build.tree.masteryEffects,
-        build.ascendancyId,
-      ),
-    );
-    let path = findShortestPathToNode(tree, activeUnlockSet, targetNodeId);
+    let path = paths.activePath(targetNodeId);
     if (path.length === 0) {
       return { nodeId: rawNodeId, isAllocated: false, dpsDelta: 0, dpsDeltaPct: 0, lifeDelta: 0, esDelta: 0, ehpDelta: 0 };
     }
-    const pathAttachesToShared = (candidatePath: readonly number[], altStarts: ReadonlySet<number>) =>
-      candidatePath.some((id) =>
-        (tree.nodes[id]?.adjacent ?? []).some((neighbor) => sharedSet.has(neighbor) || altStarts.has(neighbor)),
-      );
-    const attachesToShared = pathAttachesToShared(path, activeAlternateStarts);
     let allocateIntoActiveWeaponSet = false;
-    if (build.game === 'poe2' && activeWsNodes.length > 0 && !attachesToShared) {
+    if (build.game === 'poe2' && activeWsNodes.length > 0 && !paths.attachesToShared(path)) {
       const guardedWsPath = !isWeaponSetDisallowedNode(targetNode)
-        ? findShortestPathToNode(
-            tree,
-            activeUnlockSet,
-            targetNodeId,
-            { forbidUnallocatedGlobalNodes: true },
-          )
+        ? paths.weaponPath(targetNodeId)
         : [];
       if (guardedWsPath.length > 0) {
         path = guardedWsPath;
-        allocateIntoActiveWeaponSet = !pathAttachesToShared(path, activeAlternateStarts);
+        allocateIntoActiveWeaponSet = !paths.attachesToShared(path);
       } else {
         // Target or its only route requires a global node (Keystone/Jewel Socket): recompute a valid Shared path.
-        const sharedAltStarts = resolveActiveAlternateClassStartIds(build, tree, { mode: 0 });
-        const sharedUnlockSet = new Set(
-          resolvePassiveUnlockSet(
-            tree,
-            new Set([...sharedSet, ...sharedAltStarts]),
-            build.tree.masteryEffects,
-            build.ascendancyId,
-          ),
-        );
-        path = findShortestPathToNode(tree, sharedUnlockSet, targetNodeId);
+        path = paths.sharedPath(targetNodeId);
         if (path.length === 0) {
           return { nodeId: rawNodeId, isAllocated: false, dpsDelta: 0, dpsDeltaPct: 0, lifeDelta: 0, esDelta: 0, ehpDelta: 0 };
         }
@@ -1529,19 +1538,22 @@ export function computeNodePowerWithRunner(
     }
     const pathSet = new Set(path);
 
-    const nextSets = canonicalSets.map((ids, index) =>
-      allocateIntoActiveWeaponSet && index + 1 === build.activeWeaponSet
-        ? [...new Set([...ids, ...path])]
-        : ids.filter(id => !pathSet.has(id)),
-    );
+    // Preserve the runner's identity guards only for unchanged, already canonical sets.
+    const nextSet = (index: number, original?: number[]) => {
+      const ids = canonicalSets[index]!;
+      if (allocateIntoActiveWeaponSet && index + 1 === build.activeWeaponSet) return [...new Set([...ids, ...path])];
+      if (ids.some(id => pathSet.has(id))) return ids.filter(id => !pathSet.has(id));
+      return ids.length === (original?.length ?? 0) && ids.every((id, i) => Object.is(id, original?.[i]))
+        ? original : ids;
+    };
     let nextTreeSpec: Build['tree'] = {
       ...build.tree,
       allocatedNodeIds: allocateIntoActiveWeaponSet
         ? canonicalShared : [...new Set([...canonicalShared, ...path])],
       ...(build.game === 'poe2' ? {
-        weaponSet1NodeIds: nextSets[0]!,
-        weaponSet2NodeIds: nextSets[1]!,
-        weaponSet3NodeIds: nextSets[2]!,
+        weaponSet1NodeIds: nextSet(0, build.tree.weaponSet1NodeIds)!,
+        weaponSet2NodeIds: nextSet(1, build.tree.weaponSet2NodeIds)!,
+        weaponSet3NodeIds: nextSet(2, build.tree.weaponSet3NodeIds),
       } : {}),
     };
     const excludedOptions = allocateIntoActiveWeaponSet
@@ -1603,10 +1615,21 @@ export function computeNodePowerBatch(
   baseline?: CalcOutput,
 ): Map<number, NodePowerDelta> {
   if (candidateNodeIds.length === 0) return new Map();
+  return runNodePowerBatch(build, candidateNodeIds, false, baseline).deltas;
+}
+
+/** Heatmaps never display removal deltas. Keep this filter out of hover and general batches. */
+export function computeHeatmapBatch(build: Build, candidateNodeIds: readonly number[]) {
+  return runNodePowerBatch(build, candidateNodeIds, true);
+}
+
+function runNodePowerBatch(build: Build, candidateNodeIds: readonly number[], unallocatedOnly: boolean, baseline?: CalcOutput) {
   const runner = prepareBuildOffenceRunner(build, baseline);
-  const baseOut = baseline ?? runner.baseline;
-  const tree = getTreeForGame(build.game, build.tree.treeVersion);
+  const baseOut = runner.baseline;
   const context = createNodePowerContext(build);
+  const { tree } = context;
+  let paths: ReturnType<typeof createNodePowerPaths> | undefined;
+  const getPaths = () => paths ??= createNodePowerPaths(build, context);
   const allocated = context.allAllocated;
   const parsed = new Map<number, Mod[] | null>();
   const getPlainMods = (id: number): Mod[] | null => {
@@ -1639,7 +1662,8 @@ export function computeNodePowerBatch(
   };
   const results = new Map<number, NodePowerDelta>();
   for (const nodeId of candidateNodeIds) {
-    if (!results.has(nodeId)) results.set(nodeId, computeNodePowerWithRunner(build, nodeId, calculateCandidate, baseOut, context));
+    if (results.has(nodeId) || (unallocatedOnly && allocated.has(resolveCanonicalPassiveNodeId(tree, nodeId)))) continue;
+    results.set(nodeId, simulateNodePower(build, nodeId, calculateCandidate, baseOut, context, getPaths));
   }
-  return results;
+  return { baseline: baseOut, deltas: results };
 }

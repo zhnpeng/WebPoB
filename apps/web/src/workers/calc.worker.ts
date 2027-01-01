@@ -12,6 +12,7 @@ import {
   configureDataCdnBase,
   fetchVersionedDataJson,
   findShortestPathToNode,
+  createShortestPathFinder,
   getTreeForGame,
   hasRegisteredClasses,
   POE1_GEMS,
@@ -40,8 +41,9 @@ import {
 } from '@webpob/data';
 import {
   calculateBuild,
+  invalidateAdvisorAssets,
   computeNodePower,
-  computeNodePowerBatch,
+  computeHeatmapBatch,
   parseModLine,
   pickBestDpsSkillAndWeaponSet,
   rankSupportGemsForGroup,
@@ -257,6 +259,7 @@ async function ensureWorkerCoreMetadata(game: GameId, locale?: Locale): Promise<
           game === 'poe2' ? loadOfficialPoe2Spectres('/data').catch(() => 0) : Promise.resolve(0),
           loadOfficialGameConstants(game, '/data').catch(() => null),
         ]);
+        invalidateAdvisorAssets(game);
         const evidence: WorkerCoreEvidence = { manifest,
           templates: templates > 0, classes: classes.length > 0 && hasRegisteredClasses(game), bases: bases > 0,
           matcher: Boolean(matcher?.rules?.length), passives: Boolean(passives?.defs?.length && passives.nodes && Object.keys(passives.nodes).length),
@@ -389,6 +392,7 @@ async function timelessAsset(key: string, loader: () => Promise<unknown>): Promi
   if (!task) {
     task = loader().then(value => {
       if (!value) throw new Error(`Unable to load Timeless Jewel asset: ${key}`);
+      invalidateAdvisorAssets(key === 'poe2' ? 'poe2' : 'poe1');
       resolvedTimelessTasks.add(key);
     }).catch(error => { timelessTasks.delete(key); resolvedTimelessTasks.delete(key); throw error; });
     timelessTasks.set(key, task);
@@ -603,10 +607,9 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
 
     if (msg.type === 'HEATMAP') {
       const t0 = performance.now();
-      await ensureWorkerData(msg.build.game, msg.build.tree.treeVersion, msg.locale);
-      const baseline = calculateBuild(msg.build);
+      const { baseline, deltas } = computeHeatmapBatch(msg.build, msg.candidateNodeIds);
       const baseEhp = Math.max(1, baseline.defence.effectiveHitPool);
-      const tree = getTreeForGame(msg.build.game, msg.build.tree.treeVersion);
+      const tree = loadedBuild!.tree;
       const allAllocated = new Set<number>([
         ...msg.build.tree.allocatedNodeIds,
         ...(msg.build.game === 'poe2'
@@ -615,12 +618,12 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
       ]);
       const items: NodePowerHeatItem[] = [];
 
-      const deltas = computeNodePowerBatch(msg.build, msg.candidateNodeIds, baseline);
+      // UI cost uses the original display roots, independent of the scoring unlock sets.
+      const pathTo = createShortestPathFinder(tree, new Set([...allAllocated, ...resolveActiveAlternateClassStartIds(msg.build, tree)]));
       for (const [nodeId, delta] of deltas) {
-        if (delta.isAllocated) continue;
         const ehpDeltaPct = Math.round((delta.ehpDelta / baseEhp) * 1000) / 10;
         if (delta.dpsDeltaPct > 0.3 || ehpDeltaPct > 0.3) {
-          const pathLen = Math.max(1, findShortestPathToNode(tree, new Set([...allAllocated, ...resolveActiveAlternateClassStartIds(msg.build, tree)]), nodeId).length);
+          const pathLen = Math.max(1, pathTo(nodeId).length);
           items.push({
             nodeId,
             dpsDeltaPct: delta.dpsDeltaPct,
@@ -643,7 +646,6 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
     }
 
     if (msg.type === 'RANK_SUPPORTS') {
-      await ensureWorkerData(msg.build.game, msg.build.tree.treeVersion, msg.locale);
       const items = rankSupportGemsForGroup(msg.build, msg.groupId, msg.limit, msg.options);
       const res: CalcWorkerResponse = {
         type: 'RANK_SUPPORTS_RESULT',
@@ -655,10 +657,7 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
     }
 
     if (msg.type === 'RANK_UNIQUES') {
-      await Promise.all([
-        ensureWorkerData(msg.build.game, msg.build.tree.treeVersion, msg.locale),
-        ensureWorkerUniques(msg.build.game),
-      ]);
+      await ensureWorkerUniques(msg.build.game);
       const items = rankUniqueUpgradesForSlot(msg.build, msg.slot, msg.sortBy, msg.limit);
       const res: CalcWorkerResponse = {
         type: 'RANK_UNIQUES_RESULT',

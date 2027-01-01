@@ -137,6 +137,24 @@ describe('shared calculation worker lifecycle', () => {
     expect(current().terminate).toHaveBeenCalledOnce();
   });
 
+  it('coalesces only identical in-flight support requests and clones each result', async () => {
+    const client = await import('./calcWorkerClient');
+    const build = createEmptyBuild('poe1');
+    const rank = (input: typeof build) => client.rankSupportGemsInWorker(input, 'main');
+    const tasks = [rank(build), rank(structuredClone(build)), rank({ ...build, secondaryAscendancyId: undefined }),
+      rank({ ...build, level: -0 }), rank({ ...build, level: 0 })];
+    expect(current().requests).toHaveLength(4);
+    for (const { requestId } of current().requests) {
+      current().onmessage?.({ data: { type: 'RANK_SUPPORTS_RESULT', requestId, items: [] } });
+    }
+    const [a, b] = await Promise.all(tasks);
+    expect(a).not.toBe(b);
+    const retry = rank(build);
+    expect(current().requests).toHaveLength(5);
+    current().onmessage?.({ data: { type: 'RANK_SUPPORTS_RESULT', requestId: current().requests[4]!.requestId, items: [] } });
+    await retry;
+  });
+
   it('clears warm metadata and failed support caches when the shared worker dies', async () => {
     const client = await import('./calcWorkerClient');
     const build = createEmptyBuild('poe1');
@@ -336,6 +354,54 @@ describe('dedicated Timeless worker', () => {
     await expect(Promise.all([scores, shared])).resolves.toEqual([{}, {}]);
     expect(worker.requests).toHaveLength(3);
     expect(worker.terminate).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('checks individual deadlines before delayed timers run and isolates live score results', async () => {
+    const client = await import('./calcWorkerClient');
+    vi.setSystemTime(10_000);
+    const score = (ms: number) => client.scorePoe2TimelessModsInWorker(build, options, 'en', undefined, ms);
+    const short = score(20), long = score(200), boundary = score(50), other = score(200);
+    const worker = current();
+    expect(worker.requests).toHaveLength(1);
+    vi.setSystemTime(10_050);
+    const modImpacts = { mod: { dpsDeltaPct: 1, ehpDeltaPct: 2, dpsDelta: 3, ehpDelta: 4, lifeDelta: 5 } };
+    worker.onmessage?.({ data: {
+      type: 'SCORE_POE2_TIMELESS_MODS_RESULT', requestId: worker.requests[0]!.requestId, modImpacts,
+    } });
+    await expect(short).rejects.toMatchObject({ name: 'TimelessTimeoutError' });
+    await expect(boundary).rejects.toMatchObject({ name: 'TimelessTimeoutError' });
+    const [first, second] = await Promise.all([long, other]);
+    expect(first).toEqual(modImpacts);
+    first.mod!.lifeDelta = 123;
+    expect(second.mod!.lifeDelta).toBe(5);
+    expect(modImpacts.mod.lifeDelta).toBe(5);
+    expect(worker.terminate).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(['poe1', 'poe2'] as const)('preempts a stalled idle prewarm for a foreground %s search', async game => {
+    const client = await import('./calcWorkerClient');
+    client.prewarmTimelessSearchWorker(game);
+    vi.advanceTimersByTime(500);
+    const idle = current(), stale = idle.onmessage!;
+    expect(idle.requests[0]?.type).toBe('WARM_TIMELESS');
+    const search = game === 'poe1'
+      ? client.searchTimelessJewelsInWorker(createEmptyBuild(game), {
+          socketNodeId: 1, jewelKey: 'lethalPride', scope: 'allocated', desiredMods: [],
+        }, 'en', undefined, 20)
+      : client.searchPoe2TimelessJewelsInWorker(build, searchOptions, 'en', undefined, 20);
+    expect(idle.terminate).toHaveBeenCalledOnce();
+    const foreground = current();
+    const request = foreground.requests[0]!;
+    expect(request.type).toBe(game === 'poe1' ? 'SEARCH_TIMELESS_JEWEL' : 'SEARCH_POE2_TIMELESS_JEWEL');
+    stale({ data: { type: 'WARM_TIMELESS_RESULT', requestId: idle.requests[0]!.requestId } });
+    vi.advanceTimersByTime(19);
+    foreground.onmessage?.({ data: {
+      type: game === 'poe1' ? 'SEARCH_TIMELESS_JEWEL_RESULT' : 'SEARCH_POE2_TIMELESS_JEWEL_RESULT',
+      requestId: request.requestId, items: [],
+    } });
+    await expect(search).resolves.toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
   });
 

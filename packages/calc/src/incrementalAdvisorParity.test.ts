@@ -1,17 +1,20 @@
+import { deepStrictEqual } from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { ModFlag, type Build, type GameId, type Mod, type PassiveTreeData } from '@webpob/core';
+import { ModFlag, type Build, type EquipmentSlotId, type GameId, type Locale, type Mod, type PassiveTreeData } from '@webpob/core';
 import {
-  createEmptyBuild, getGemsForGame, getTreeForGame, hydrateCompactTree, registerBaseItems,
+  createEmptyBuild, createShortestPathFinder, getGemsForGame, getUniquesForGame, instantiateUniqueItem,
+  registerLocaleOverlay, registerUniques, setRegisteredGems, type CompactUniqueEntry, getTreeForGame, hydrateCompactTree, registerBaseItems,
   registerGemsData, registerTreeData, registerTimelessJewelData, registerTimelessLutBuffer,
 } from '@webpob/data';
 import { parseItemText } from '@webpob/codec';
 import { ModDB } from './modDb.js';
 import * as engine from './engine.js';
 import * as setupPipeline from './calcSetup.js';
-import { computeNodePowerBatch } from './calcBreakdown.js';
+import { computeHeatmapBatch, computeNodePowerBatch } from './calcBreakdown.js';
+import { rankUniqueUpgradesForSlot, type RankedUniqueUpgrade } from './itemOptimizer.js';
 import { rankSupportGemsForGroup } from './supportOptimizer.js';
 import { buildTimelessJewelItemText } from './poe1/timelessJewelFinder.js';
 
@@ -179,6 +182,15 @@ describe('ModDB zero-copy parent overlays', () => {
   });
 });
 
+function fullCalculationRunner(base: Build): engine.PreparedBuildOffenceRunner {
+  return {
+    baseline: engine.calculateBuild(base), canReuse: false, canReuseNodes: false,
+    diagnostics: { setupRuns: 1, reusedCandidates: 0, fullCandidates: 0 },
+    evaluateSkills: skills => engine.calculateBuild({ ...base, skills }),
+    evaluateNodeMods: candidate => engine.calculateBuild(candidate),
+  };
+}
+
 describe('Incremental advisors preserve full-calculation numerical identity', () => {
   it('fully evaluates class-switchable, contextual-header and structured-only passive nodes', () => {
     const build = buildFor('poe2');
@@ -198,7 +210,7 @@ describe('Incremental advisors preserve full-calculation numerical identity', ()
       actual = computeNodePowerBatch(build, [101, 102, 103], baseline);
       expect(spy).toHaveBeenCalledTimes(4); // One preparation plus one full calculation per unsafe node.
     } finally { spy.mockRestore(); }
-    for (const id of [101, 102, 103]) expect(actual!.get(id)).toEqual(engine.computeNodePower(build, id, baseline));
+    for (const id of [101, 102, 103]) deepStrictEqual(actual!.get(id), engine.computeNodePower(build, id, baseline));
     const runner = engine.prepareBuildOffenceRunner(build, baseline);
     const candidate = { ...build, tree: { ...build.tree, allocatedNodeIds: [100, 101] } };
     expect(runner.evaluateNodeMods(candidate, [mod('Damage', 'INC', 100)])).toEqual(engine.calculateBuild(candidate));
@@ -208,14 +220,11 @@ describe('Incremental advisors preserve full-calculation numerical identity', ()
     it(`${game}: support rankings equal naive per-candidate calculation exactly`, () => {
       const build = buildFor(game);
       const optimized = rankSupportGemsForGroup(build, 'main', 1000);
-      const spy = vi.spyOn(engine, 'prepareBuildOffenceRunner').mockImplementation(base => ({
-        baseline: engine.calculateBuild(base), canReuse: false, canReuseNodes: false,
-        diagnostics: { setupRuns: 1, reusedCandidates: 0, fullCandidates: 0 },
-        evaluateSkills: skills => engine.calculateBuild({ ...base, skills }),
-        evaluateNodeMods: candidate => engine.calculateBuild(candidate),
-      }));
+      const spy = vi.spyOn(engine, 'prepareBuildOffenceRunner').mockImplementation(fullCalculationRunner);
       try {
-        expect(optimized).toEqual(rankSupportGemsForGroup(build, 'main', 1000));
+        engine.invalidateAdvisorAssets(game);
+        deepStrictEqual(optimized, rankSupportGemsForGroup(build, 'main', 1000));
+        expect(spy).toHaveBeenCalledOnce();
         expect(optimized.length).toBeGreaterThan(0);
       } finally { spy.mockRestore(); }
     });
@@ -324,5 +333,318 @@ describe('Incremental advisors preserve full-calculation numerical identity', ()
     expect(computeNodePowerBatch(build, [...ids].reverse(), baseline)).toEqual(new Map([...expected].reverse()));
     expect(JSON.stringify(build)).toBe(snapshot);
     console.info(`Advisor benchmark: ${ids.length} nodes; naive=${naiveMs.toFixed(2)}ms batch=${batchMs.toFixed(2)}ms`);
+  });
+});
+
+function localizedBuild(game: GameId, locale: Locale) {
+  if (locale === 'zh-TW') registerLocaleOverlay(game, locale, read(`${game}-i18n-zh-TW.json`));
+  const build = buildFor(game);
+  const group = build.skills[0]!;
+  const active = getGemsForGame(game).find(gem => gem.id === group.gems[0]!.gemId)!;
+  group.label = locale === 'en' ? active.name.en : locale === 'zh-CN' ? active.name.zh : active.name.zhTw!;
+  expect(group.label).toBeTruthy();
+  build.name = group.label;
+  return build;
+}
+
+function registerCandidates(game: GameId) {
+  const entry = (en: string, b: string, s: string, damage: number, life: number): CompactUniqueEntry =>
+    ({ en, b, s, zh: '测试', zhTw: '測試', e: [`${damage}% increased Damage`, `+${life} to maximum Life`] });
+  const uniques = [
+    entry('Rejected', 'Gold Ring', 'Ring 1', 0, 0),
+    entry('First', 'Gold Ring', 'Ring 1', 20, 120),
+    entry('FIRST', 'Gold Ring', 'Ring 1', 80, 450),
+    entry('Second', 'Gold Ring', 'Ring 1', 40, 60),
+    entry('One Hand', game === 'poe1' ? 'Carved Wand' : 'Akoyan Club', 'Weapon 1', 15, 100),
+    entry('Shield', 'Buckler', 'Weapon 2', 35, 120),
+    entry('Two Hands', game === 'poe1' ? 'Brass Maul' : 'Anvil Maul', 'Weapon 1', 45, 150),
+    entry('Sceptre', game === 'poe1' ? 'Bronze Sceptre' : 'Aromatic Sceptre', 'Weapon 1', 25, 110),
+    entry('Flask', 'Life Flask', 'Flask 1', 65, 130),
+    entry('Charm', 'Ruby Charm', 'Charm 1', 50, 90),
+    entry('Coin', 'Coin', "Prospero's Coin 1", 50, 90),
+  ];
+  registerUniques({ game, count: uniques.length, uniques });
+  return uniques;
+}
+
+// Explicit eligibility and catalog order for the fixture, independent of the index and caches.
+function replayUniques(build: Build, slot: EquipmentSlotId, objective: 'dps' | 'ehp', entries: CompactUniqueEntry[]) {
+  const baseline = engine.calculateBuild(build);
+  const dps = baseline.offence.fullDps ?? baseline.offence.totalDps;
+  const ehp = baseline.defence.effectiveHitPool;
+  const results: RankedUniqueUpgrade[] = [];
+  for (const unique of entries) {
+    const item = instantiateUniqueItem(build.game, unique);
+    item.id = `__sim_uniq_${results.length}`;
+    const next = engine.calculateBuild({
+      ...build, items: { ...build.items, [item.id]: item }, equipped: { ...build.equipped, [slot]: item.id },
+      ...(slot.startsWith('Flask ') ? { activeFlaskSlots: { ...build.activeFlaskSlots, [slot]: true } } : {}),
+    });
+    const dpsDelta = Math.round(((next.offence.fullDps ?? next.offence.totalDps) - dps) * 100) / 100;
+    const ehpDelta = Math.round((next.defence.effectiveHitPool - ehp) * 100) / 100;
+    if (objective === 'dps' ? dpsDelta <= 0.5 : ehpDelta <= 5) continue;
+    results.push({
+      unique, item, dpsDelta, ehpDelta,
+      dpsDeltaPct: dps > 0 ? Math.round(dpsDelta / dps * 1000) / 10 : 100,
+      ehpDeltaPct: Math.round(ehpDelta / Math.max(1, ehp) * 1000) / 10,
+      lifeDelta: next.defence.life - baseline.defence.life,
+      esDelta: next.defence.energyShield - baseline.defence.energyShield,
+    });
+  }
+  return results.sort((a, b) => objective === 'dps'
+    ? b.dpsDelta - a.dpsDelta || b.ehpDelta - a.ehpDelta
+    : b.ehpDelta - a.ehpDelta || b.dpsDelta - a.dpsDelta);
+}
+
+describe('Exact batch and uncached advisor parity', () => {
+  for (const game of ['poe1', 'poe2'] as const) {
+    it.each(['en', 'zh-CN', 'zh-TW'] as const)(`${game} %s heatmap and hover keep distinct allocation semantics`, locale => {
+      const build = localizedBuild(game, locale);
+      build.tree.allocatedNodeIds.push(104);
+      const ids = [160, 104, 105, 100, 101, 105, 103];
+      const baseline = engine.calculateBuild(build);
+      const expected = new Map(ids.map(id => [id, engine.computeNodePower(build, id, baseline)]));
+      deepStrictEqual([...computeNodePowerBatch(build, ids)], [...expected]);
+      const spy = vi.spyOn(setupPipeline, 'prepareCalcSetup');
+      try {
+        const heat = computeHeatmapBatch(build, ids.reverse());
+        expect(spy).toHaveBeenCalledTimes(2); // Baseline and keystone only, even with PoE 2's empty sets.
+        deepStrictEqual(heat.baseline, baseline);
+        deepStrictEqual([...heat.deltas], [...new Set(ids)].filter(id => !expected.get(id)!.isAllocated)
+          .map(id => [id, expected.get(id)]));
+      } finally { spy.mockRestore(); }
+    });
+
+    it.each(['en', 'zh-CN', 'zh-TW'] as const)(`${game} %s compares both unique objectives with full item replay`, locale => {
+      const build = localizedBuild(game, locale);
+      const entries = registerCandidates(game);
+      const cases: [EquipmentSlotId, number[]][] = [
+        ['Ring 1', [0, 1, 3]], ['Weapon 2', [4, 5, 7]], ['Weapon 1', [4, 6, 7]],
+        ['Ring 3', [0, 1, 3]], ['Weapon 2 Swap', [4, 5, 7]], ['Flask 2', [8]],
+        ['Charm 2', [9]], ["Prospero's Coin 2", [10]],
+      ];
+      if (locale === 'zh-CN') cases.reverse();
+      for (const [slot, indexes] of cases) {
+        for (const sort of ['ehp', 'dps'] as const) {
+          const expected = replayUniques(build, slot, sort, indexes.map(i => entries[i]!));
+          const limited = rankUniqueUpgradesForSlot(build, slot, sort, 1);
+          deepStrictEqual(limited, expected.slice(0, 1));
+          if (limited[0]) {
+            limited[0].item.explicits[0] = 'mutated';
+            limited[0].unique.en = 'mutated';
+          }
+          const spy = vi.spyOn(engine, 'calculateBuild');
+          try {
+            deepStrictEqual(rankUniqueUpgradesForSlot(structuredClone(build), slot, sort, 20), expected);
+            expect(spy).not.toHaveBeenCalled();
+          } finally { spy.mockRestore(); }
+        }
+      }
+    });
+
+    it.each(['en', 'zh-CN', 'zh-TW'] as const)(`${game} %s supports match full add and replacement runs`, locale => {
+      const build = localizedBuild(game, locale);
+      const gems = getGemsForGame(game);
+      const supports = gems.filter(engine.isOffenceOnlySupport);
+      const group = build.skills[0]!;
+      group.includeInFullDps = true;
+      group.gems.push({ instanceId: 'old', gemId: supports[0]!.id, enabled: true, level: 1, quality: 0 });
+      setRegisteredGems(game, [...gems.filter(g => g.id === group.gems[0]!.gemId), ...supports]);
+      try {
+        for (const replaceInstanceId of [undefined, 'old']) {
+          const options = { replaceInstanceId, includeNonPositive: true };
+          const ref = vi.spyOn(engine, 'prepareBuildOffenceRunner').mockImplementation(fullCalculationRunner);
+          const rank = (limit: number) => rankSupportGemsForGroup(structuredClone(build), 'main', limit, options);
+          let expected;
+          try {
+            expected = rank(100);
+            expect(ref).toHaveBeenCalledOnce();
+          } finally { ref.mockRestore(); }
+          expect(expected.length).toBeGreaterThan(0);
+          engine.invalidateAdvisorAssets(game);
+          const spy = vi.spyOn(engine, 'prepareBuildOffenceRunner');
+          try {
+            const first = rank(1);
+            deepStrictEqual(first, expected.slice(0, 1));
+            first[0]!.gem.name.en = 'mutated';
+            deepStrictEqual(rank(100), expected);
+            expect(spy).toHaveBeenCalledOnce();
+          } finally { spy.mockRestore(); }
+        }
+      } finally { setRegisteredGems(game, gems); }
+    });
+  }
+});
+
+describe('Advisor isolation and invalidation', () => {
+  it.each(['poe1', 'poe2'] as const)('%s protects occupied simulation IDs without changing accepted-result numbering', game => {
+    const build = buildFor(game);
+    const entries = registerCandidates(game);
+    const equipped = (id: string): Build => ({
+      ...build, equipped: { Helmet: id },
+      items: { [id]: { id, name: 'Rare Helm', baseName: 'Iron Hat', rarity: 'RARE', slotType: 'Helmet',
+        quality: 0, implicits: [], explicits: ['+300 to maximum Life', '100% increased Damage'] } },
+    });
+    const collision = equipped('__sim_uniq_0');
+    const original = structuredClone(collision);
+    const expected = replayUniques(equipped('helmet'), 'Ring 1', 'dps', [entries[0]!, entries[1]!, entries[3]!]);
+    deepStrictEqual(expected.map(row => row.item.id), ['__sim_uniq_1', '__sim_uniq_0']);
+    deepStrictEqual(rankUniqueUpgradesForSlot(collision, 'Ring 1'), expected);
+    deepStrictEqual(collision, original);
+
+    const filtered = equipped('helmet');
+    filtered.items.ring = instantiateUniqueItem(game, entries[1]!);
+    filtered.items.ring.id = 'ring';
+    filtered.equipped['Ring 2'] = 'ring';
+    const result = rankUniqueUpgradesForSlot(filtered, 'Ring 2');
+    deepStrictEqual(result, replayUniques(filtered, 'Ring 2', 'dps', [entries[0]!, entries[3]!]));
+    expect(result[0]?.item.id).toBe('__sim_uniq_0');
+    deepStrictEqual(rankUniqueUpgradesForSlot(collision, 'Ring 1'), expected);
+  });
+
+  it('rechecks one-handed eligibility across the same off-hand family and weapon sets', () => {
+    const build = buildFor('poe2');
+    const entries = registerCandidates(build.game);
+    const tree = structuredClone(getTreeForGame(build.game, build.tree.treeVersion));
+    tree.version = 'advisor-handedness';
+    tree.nodes[160]!.name.en = "Giant's Blood";
+    registerTreeData(tree);
+    build.tree.treeVersion = tree.version;
+    build.tree.weaponSet3NodeIds = [160];
+    for (const active of [1, 3, 2] as const) {
+      build.activeWeaponSet = active;
+      const slot = active === 1 ? 'Weapon 2' : active === 2 ? 'Weapon 2 Swap' : 'Weapon 2 Set 3';
+      const indexes = active === 3 ? [4, 5, 6, 7] : [4, 5, 7];
+      const expected = replayUniques(build, slot, 'ehp', indexes.map(i => entries[i]!));
+      deepStrictEqual(rankUniqueUpgradesForSlot(build, slot, 'ehp'), expected);
+    }
+  });
+
+  it('keeps the selected main skill and Spirit costs when ranking a pure buff group', () => {
+    const build = buildFor('poe2');
+    build.config.customMods = '+200 to Spirit';
+    build.config.conditionLowLife = true;
+    build.skills.push({ id: 'buff', enabled: true, label: 'Ghost Dance', gems: [
+      { instanceId: 'buff', gemId: 'poe2_ghostdance', level: 20, quality: 0, enabled: true },
+    ] });
+    const rank = () => rankSupportGemsForGroup(build, 'buff', 1000, { includeNonPositive: true });
+    const spy = vi.spyOn(engine, 'prepareBuildOffenceRunner').mockImplementation(fullCalculationRunner);
+    let expected;
+    try {
+      expected = rank();
+      expect(spy.mock.calls[0]![0].mainSkillGroupId).toBe('main');
+      expect(expected.some(row => row.spiritCostDelta > 0)).toBe(true);
+    } finally { spy.mockRestore(); }
+    engine.invalidateAdvisorAssets(build.game);
+    deepStrictEqual(rank(), expected);
+    deepStrictEqual(rank(), expected);
+  });
+
+  it('skips empty baselines and invalidates on catalog, tree and asset replacement', () => {
+    const build = buildFor('poe2');
+    const game = build.game;
+    const entries = registerCandidates(game);
+    const spy = vi.spyOn(engine, 'calculateBuild');
+    try {
+      deepStrictEqual(rankUniqueUpgradesForSlot(build, 'Helmet'), []);
+      expect(spy).not.toHaveBeenCalled();
+      registerUniques({ game, count: 1, uniques: [{ ...entries[1]!, s: 'Helmet' }] });
+      const rank = () => rankUniqueUpgradesForSlot(build, 'Helmet');
+      const expected = rank();
+      expect(expected).toHaveLength(1);
+      deepStrictEqual(rank(), expected);
+      expect(spy).toHaveBeenCalledTimes(2);
+      registerTreeData(structuredClone(getTreeForGame(game, build.tree.treeVersion)));
+      deepStrictEqual(rank(), expected);
+      engine.invalidateAdvisorAssets(game);
+      deepStrictEqual(rank(), expected);
+      expect(spy).toHaveBeenCalledTimes(6);
+      registerUniques({ game, count: 0, uniques: [] });
+      deepStrictEqual(rank(), []);
+      expect(spy).toHaveBeenCalledTimes(6);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('distinguishes signed zero, absent fields, sparse entries and ordering, and evicts old keys', () => {
+    const build = buildFor('poe1');
+    const cache = new engine.AdvisorResultCache<number>();
+    const compute = vi.fn(() => [1, 2]);
+    const rank = (inputs: unknown) => cache.rank(build, inputs, 2, compute);
+    const values = [-0, 0, {}, { x: undefined }, [, 1], [undefined, 1], { x: 1, y: 2 }, { y: 2, x: 1 }];
+    for (const value of values) {
+      rank(value)[0] = -1;
+      deepStrictEqual(rank(structuredClone(value)), [1, 2]);
+    }
+    expect(compute).toHaveBeenCalledTimes(values.length);
+    rank(-0);
+    expect(compute).toHaveBeenCalledTimes(values.length + 1);
+    const before = compute.mock.calls.length;
+    build.config.enemyFireResist = -0;
+    rank('signed');
+    build.config.enemyFireResist = 0;
+    rank('signed');
+    expect(compute).toHaveBeenCalledTimes(before + 2);
+  });
+
+  it('does not publish a partial support ranking after an interrupted simulation', () => {
+    const build = buildFor('poe1');
+    const runner = engine.prepareBuildOffenceRunner(build);
+    const evaluate = vi.spyOn(runner, 'evaluateSkills')
+      .mockImplementationOnce(() => runner.baseline)
+      .mockImplementationOnce(() => { throw new Error('cancelled'); });
+    const prepare = vi.spyOn(engine, 'prepareBuildOffenceRunner').mockReturnValueOnce(runner);
+    const rank = () => rankSupportGemsForGroup(build, 'main', 5, { includeNonPositive: true });
+    try {
+      expect(rank).toThrow('cancelled');
+      expect(evaluate).toHaveBeenCalledTimes(2);
+      const complete = rank();
+      expect(complete).toHaveLength(5);
+      deepStrictEqual(rank(), complete);
+      expect(prepare).toHaveBeenCalledTimes(2);
+    } finally { prepare.mockRestore(); evaluate.mockRestore(); }
+  });
+
+  it.each([1, 2, 3] as const)('filters aliases in shared and active weapon set %i only', activeWeaponSet => {
+    const build = buildFor('poe2');
+    const tree = structuredClone(getTreeForGame(build.game, build.tree.treeVersion));
+    tree.version = 'advisor-alias';
+    tree.nodes[110]!.shadowOfNodeId = 101;
+    tree.nodes[111]!.shadowOfNodeId = 102;
+    registerTreeData(tree);
+    build.activeWeaponSet = activeWeaponSet;
+    build.tree = { ...build.tree, treeVersion: tree.version, allocatedNodeIds: [100, 110],
+      weaponSet1NodeIds: [111], weaponSet2NodeIds: [103], weaponSet3NodeIds: [104] };
+    const ids = [110, 104, 100, 102, 103, 111, 101, 105];
+    const baseline = engine.calculateBuild(build);
+    const expected = ids.map(id => engine.computeNodePower(build, id, baseline));
+    deepStrictEqual([...computeNodePowerBatch(build, ids).values()], expected);
+    const heat = computeHeatmapBatch(build, ids);
+    deepStrictEqual([...heat.deltas.values()], expected.filter(row => !row.isAllocated));
+    deepStrictEqual([...heat.deltas.keys()], [104, 102, 103, 111, 105].filter(id =>
+      (id === 111 ? 102 : id) !== 101 + activeWeaponSet));
+  });
+
+  it('preserves root and edge tie order across resumed BFS, unlocks and weapon-set restrictions', () => {
+    const tree = structuredClone(getTreeForGame('poe2', 'advisor-parity'));
+    const edges: Record<number, number[]> = {
+      100: [103, 102, 160, 107], 101: [104], 102: [105], 103: [105], 104: [105],
+      105: [106], 106: [], 107: [108], 108: [], 160: [109], 109: [],
+    };
+    for (const [id, adjacent] of Object.entries(edges)) tree.nodes[Number(id)]!.adjacent = adjacent;
+    tree.nodes[106]!.unlockConstraint = { nodes: [101] };
+    tree.nodes[107]!.isOnlyWeaponSet = true;
+    const roots = new Set([100, 101]);
+    const path = createShortestPathFinder(tree, roots);
+    const weapon = createShortestPathFinder(tree, roots, { forbidUnallocatedGlobalNodes: true });
+    roots.clear();
+    deepStrictEqual(path(105), [103, 105]);
+    deepStrictEqual(path(102), [102]);
+    deepStrictEqual(path(109), [160, 109]);
+    deepStrictEqual(path(108), []);
+    deepStrictEqual(path(106), [103, 105, 106]);
+    deepStrictEqual(weapon(109), []);
+    deepStrictEqual(weapon(108), [107, 108]);
+    deepStrictEqual(createShortestPathFinder(tree, new Set([101, 100]))(106), [104, 105, 106]);
+    deepStrictEqual(createShortestPathFinder(tree, new Set([100]))(106), []);
   });
 });

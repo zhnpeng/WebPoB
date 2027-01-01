@@ -16,7 +16,12 @@ import {
   type PassiveNode,
   type WeaponSetId,
 } from '@webpob/core';
-import { getBaseItemStats, getGemById, getTreeForGame } from '@webpob/data';
+import {
+  getBaseItemStats, getGemById, getTreeForGame, getGemsForGame, getUniquesForGame,
+  getClassesForGame, getRuleset, getGameRuntimeConstants, getLocaleOverlay, getPassiveMods,
+  getStatMatcher, getTimelessJewelData, getPoe2RunesData, getOfficialPoe2SpectresPayload,
+  getAllClusterNotables, listBaseItemsForGame,
+} from '@webpob/data';
 import { isAllySummonGem, needsActiveGrant } from './skillGroupEligibility.js';
 import { applyAllyPresenceOverrides, computeAllySummariesAndAggregates, summarizeAllyPresence } from './allySummary.js';
 import { assembleCalcOutput, computeNodePowerWithRunner, isSkillRecoveryRow } from './calcBreakdown.js';
@@ -459,8 +464,8 @@ export function prepareBuildOffenceRunner(build: Build, suppliedBaseline?: CalcO
         const original = build.skills[index]!;
         const { gems: before, ...beforeMetadata } = original;
         const { gems: after, ...afterMetadata } = group;
-        return JSON.stringify(beforeMetadata) === JSON.stringify(afterMetadata) && after.length >= before.length &&
-          before.every((gem, i) => JSON.stringify(gem) === JSON.stringify(after[i]));
+        return sameAdvisorInput(beforeMetadata, afterMetadata) && after.length >= before.length &&
+          before.every((gem, i) => sameAdvisorInput(gem, after[i]));
       });
       if (!sameGroups || !canReuseSetup(candidate)) {
         diagnostics.setupRuns++; diagnostics.fullCandidates++;
@@ -508,4 +513,70 @@ export function arePreparedNodeModsSafe(mods: readonly Mod[]): boolean {
   return mods.length > 0 && mods.every(mod => mod.type === 'INC' && typeof mod.value === 'number' && Number.isSafeInteger(mod.value) &&
     PREPARED_NODE_STATS.has(mod.name) && !mod.tags?.length && !mod.condition &&
     (!mod.target || mod.target === 'player'));
+}
+
+// Build records are structured-clone data. JSON would conflate -0, absent keys,
+// explicit undefined, NaN and sparse arrays. Preserve insertion order as well.
+function sameAdvisorInput(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+  } else if (Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype) {
+    return false;
+  }
+  const keys = Object.keys(a), other = Object.keys(b);
+  return keys.length === other.length && keys.every((key, i) => key === other[i] &&
+    sameAdvisorInput((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
+}
+
+const advisorAssets = new Map<Build['game'], { refs: unknown[]; token: object }>();
+
+/** Also invalidate in-place hydration and Timeless buffer loads in the worker. */
+export function invalidateAdvisorAssets(game: Build['game']) {
+  advisorAssets.delete(game);
+}
+
+function advisorAssetGeneration(game: Build['game']): object {
+  // Registrations replace catalog objects. Bases and clusters instead replace
+  // entries inside a stable registry, so compare their ordered entry identities.
+  const refs = [
+    getUniquesForGame(game), getGemsForGame(game), getClassesForGame(game), getRuleset(game),
+    getLocaleOverlay(game, 'zh-TW'), getStatMatcher(game), getPassiveMods(game), getTimelessJewelData(game),
+    ...(game === 'poe2' ? [getPoe2RunesData(), getOfficialPoe2SpectresPayload()] : getAllClusterNotables()),
+    ...listBaseItemsForGame(game).map(base => base.entry),
+  ];
+  const existing = advisorAssets.get(game);
+  if (existing && existing.refs.length === refs.length && refs.every((ref, i) => ref === existing.refs[i])) {
+    return existing.token;
+  }
+  const token = {};
+  advisorAssets.set(game, { refs, token });
+  return token;
+}
+
+/** One bounded cache per advisor. Only publish completed, privately owned lists. */
+export class AdvisorResultCache<T> {
+  private entries: Array<{
+    generation: object;
+    tree: object;
+    passives: object | null;
+    key: unknown;
+    results: T[];
+  }> = [];
+
+  rank(build: Build, inputs: unknown, limit: number, compute: (generation: object) => T[]): T[] {
+    const generation = advisorAssetGeneration(build.game);
+    const tree = getTreeForGame(build.game, build.tree.treeVersion);
+    const passives = getPassiveMods(build.game, tree.version);
+    const key = { build, inputs, version: tree.version, constants: getGameRuntimeConstants(build.game) };
+    const index = this.entries.findIndex(entry => entry.generation === generation && entry.tree === tree &&
+      entry.passives === passives && sameAdvisorInput(entry.key, key));
+    const entry = index >= 0 ? this.entries.splice(index, 1)[0]! : {
+      generation, tree, passives, key: structuredClone(key), results: structuredClone(compute(generation)),
+    };
+    this.entries.unshift(entry);
+    if (this.entries.length > 4) this.entries.pop();
+    return structuredClone(entry.results.slice(0, limit));
+  }
 }

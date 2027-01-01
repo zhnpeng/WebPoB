@@ -71,11 +71,15 @@ function finishTimeless(result: { response: TimelessResponse } | { error: unknow
   const job = running?.job;
   running = undefined;
   if (!job) return;
+  const now = Date.now();
   if ('response' in result) warmKeys.add(warmKey(job.body));
   for (const subscriber of job.subscribers) {
     subscriber.cleanup();
-    if ('response' in result) subscriber.resolve(result.response);
-    else subscriber.reject(result.error);
+    if (now >= subscriber.expiresAt) subscriber.reject(new TimelessTimeoutError());
+    else if ('error' in result) subscriber.reject(result.error);
+    else if (result.response.type === 'SCORE_POE2_TIMELESS_MODS_RESULT') {
+      subscriber.resolve({ ...result.response, modImpacts: structuredClone(result.response.modImpacts) });
+    } else subscriber.resolve(result.response);
   }
   job.subscribers.clear();
   dispatchTimeless();
@@ -184,7 +188,11 @@ function requestTimeless<T extends TimelessBody>(
     const background = timelessQueue.findIndex(entry => entry.body.type === 'SCORE_POE2_TIMELESS_MODS');
     if (request.type.startsWith('SEARCH_') && background !== -1) timelessQueue.splice(background, 0, job);
     else timelessQueue.push(job);
-    dispatchTimeless();
+    // Preempt speculative hydration only after the search has secured its queue position.
+    if (request.type.startsWith('SEARCH_') && running?.job.body.type === 'WARM_TIMELESS') {
+      discardTimelessWorker();
+      finishTimeless({ error: new Error('Prewarm superseded by search') });
+    } else dispatchTimeless();
   });
 }
 
@@ -291,7 +299,7 @@ function failWorker(worker: Worker, error: Error): void {
   activePrimaryCount = 0;
   activeBackgroundTypes.clear();
   warmedWorkerKeys.clear();
-  supportRankCache.clear();
+  inFlightSupportRanks.clear();
   for (const entry of affected) entry.reject(error);
   for (const entry of deferred) entry.reject(error);
 }
@@ -540,37 +548,10 @@ export async function computeHeatmapInWorker(
   return { items: res.items, durationMs: res.durationMs };
 }
 
-const supportRankCache = new Map<string, Promise<RankedSupportRecommendation[]>>();
-const MAX_SUPPORT_RANK_CACHE = 24;
-
-function buildSupportRankCacheKey(
-  build: Build,
-  groupId: string,
-  limit: number,
-  locale?: Locale,
-  options?: RankSupportGemsOptions,
-): string {
-  return JSON.stringify({
-    game: build.game,
-    level: build.level,
-    classId: build.classId,
-    ascendancyId: build.ascendancyId,
-    activeWeaponSet: build.activeWeaponSet,
-    mainSkillGroupId: build.mainSkillGroupId,
-    bandit: build.bandit,
-    tree: build.tree,
-    skills: build.skills,
-    equipped: build.equipped,
-    activeFlaskSlots: build.activeFlaskSlots,
-    items: build.items,
-    config: build.config,
-    groupId,
-    limit,
-    locale: locale ?? 'zh-CN',
-    replaceInstanceId: options?.replaceInstanceId ?? '',
-    includeNonPositive: Boolean(options?.includeNonPositive),
-  });
-}
+// Coalesce only in-flight requests here. The worker owns completed rankings and
+// can invalidate them when its data registries change.
+type SupportRequest = Extract<CalcWorkerRequest, { type: 'RANK_SUPPORTS' }>;
+const inFlightSupportRanks = new Map<Omit<SupportRequest, 'requestId'>, Promise<RankedSupportRecommendation[]>>();
 
 export async function rankSupportGemsInWorker(
   build: Build,
@@ -586,30 +567,18 @@ export async function rankSupportGemsInWorker(
     }
     throw new Error('Web Worker is unavailable in this environment');
   }
-  const cacheKey = buildSupportRankCacheKey(build, groupId, limit, locale, options);
-  const hit = supportRankCache.get(cacheKey);
-  if (hit) return hit;
-
-  const task = sendRequest<Extract<CalcWorkerResponse, { type: 'RANK_SUPPORTS_RESULT' }>>({
-    type: 'RANK_SUPPORTS',
-    build,
-    groupId,
-    limit,
-    options,
-    locale,
-  })
-    .then((res) => res.items)
-    .catch((err) => {
-      if (supportRankCache.get(cacheKey) === task) supportRankCache.delete(cacheKey);
-      throw err;
-    });
-
-  if (supportRankCache.size >= MAX_SUPPORT_RANK_CACHE) {
-    const oldest = supportRankCache.keys().next().value;
-    if (oldest !== undefined) supportRankCache.delete(oldest);
+  const request = { type: 'RANK_SUPPORTS', build, groupId, limit, options, locale } as const;
+  for (const [snapshot, pending] of inFlightSupportRanks) {
+    if (sameTimelessInput(snapshot, request)) return structuredClone(await pending);
   }
-  supportRankCache.set(cacheKey, task);
-  return task;
+  const snapshot = structuredClone(request);
+  const task = sendRequest<Extract<CalcWorkerResponse, { type: 'RANK_SUPPORTS_RESULT' }>>(snapshot)
+    .then(res => res.items)
+    .finally(() => inFlightSupportRanks.delete(snapshot));
+  // Bound retained snapshots even if many distinct rankings queue behind one long calculation.
+  if (inFlightSupportRanks.size >= 24) inFlightSupportRanks.delete(inFlightSupportRanks.keys().next().value!);
+  inFlightSupportRanks.set(snapshot, task);
+  return structuredClone(await task);
 }
 
 export async function rankUniqueUpgradesInWorker(
