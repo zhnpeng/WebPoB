@@ -2005,8 +2005,9 @@ export function ItemsTab() {
             {build.game === 'poe2' && (
               <button type="button" data-testid="open-poe2-timeless-finder-btn"
                 onClick={() => { setPoe2FinderInit(null); setJewelTool('timeless'); }}
-                className="rounded border border-purple-500/50 bg-purple-500/10 hover:bg-purple-500/20 px-3 py-2 text-xs text-purple-200 cursor-pointer">
-                {uiText(locale, '永恒珠宝种子查找', 'Timeless Jewel Finder', '永恆珠寶種子搜尋')}
+                className="inline-flex items-center gap-1.5 rounded border border-[var(--hair)] bg-[var(--fade)] px-3 py-2 text-xs font-semibold text-[var(--lit)] hover:border-[var(--accent)] cursor-pointer transition">
+                <Sparkles className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" />
+                <span>{uiText(locale, '永恒珠宝种子查找', 'Timeless Jewel Finder', '永恆珠寶種子搜尋')}</span>
               </button>
             )}
             {build.game === 'poe2' && !squireSlot && (

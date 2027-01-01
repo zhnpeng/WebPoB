@@ -736,9 +736,10 @@ it('keeps Finder seed preview lossless on right-click and outside-circle clicks,
     const normalAltStart = byId(render().root, 'alternate-class-start-unlocked');
     expect(content(normalAltStart)).toContain('allocate passives directly from here');
 
-    // Open PoE 2 Timeless Finder via Tools dropdown on empty socket #28544 and publish a lossless preview for seed #500
-    byId(render().root, 'mobile-tree-tools-btn').props.onClick();
-    byId(render().root, 'open-poe2-timeless-finder-btn').props.onClick();
+    // Top-level quick Timeless Jewel Finder buttons open the docked Finder in 1 click without opening Tools menu
+    expect(byId(render().root, 'tree-quick-timeless-finder-btn')).toBeDefined();
+    expect(byId(render().root, 'mobile-tree-quick-timeless-finder-btn')).toBeDefined();
+    byId(render().root, 'tree-quick-timeless-finder-btn').props.onClick();
     const fp = finderProps();
     expect(fp).toBeDefined();
     fp.onPreviewChange({
