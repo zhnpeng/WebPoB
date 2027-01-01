@@ -371,6 +371,38 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     expect(readSocketedJewel()).toMatchObject({ seed: 4321, conqueror: 'Olroth' });
   });
 
+  it.each([
+    ['zh-CN', ['稀有度: 传奇', '不朽之恨', '永恒珠宝', '赞颂以特克罗之名亵渎的 712 个灵魂'],
+      ['被抑制的属性天赋技能还会提供 +5 贡品', '被抑制的小型天赋技能还会使护甲提高 4%'], '特克罗'],
+    ['zh-TW', ['稀有度: 傳奇', '不朽恨意', '永恆珠寶', '贊頌以特克羅之名褻瀆的 712 個靈魂'],
+      ['被征服的能力值天賦技能也會賦予+5貢禮', '被征服的小型天賦也會賦予增加4%護甲值'], '特克羅德'],
+  ] as const)('previews and equips both grants from a %s paste', async (language, header, lines, conquerorLabel) => {
+    locale = language;
+    await mounted();
+    await render().click('paste-toggle');
+    render().change('paste-input', [...header, ...lines].join('\n'));
+    await render().click('paste-apply');
+    const pasted = render();
+    expect(pasted.field('exact-seed').props.value).toBe('712');
+    expect(pasted.options('conqueror-select').find(option => option.props.value === 'Tecrod')?.props.children)
+      .toEqual(expect.arrayContaining([conquerorLabel]));
+    const shown = elements(pasted.field('desecrated-passive-grants').props.children).map(element => element.props.children);
+    expect(shown).toEqual(lines);
+
+    searchWorker.mockResolvedValueOnce([match(712)]);
+    await pasted.click('search-btn');
+    await render().click('apply-seed-btn');
+    const equipped = build.items[build.tree.socketedJewels![socketNodeId]!]!;
+    expect(equipped.rawText).toContain('{desecrated}Conquered Attribute Passive Skills also grant +5 to Tribute');
+    expect(equipped.rawText).toContain('{desecrated}Conquered Small Passive Skills also grant 4% increased Armour');
+    expect(readSocketedJewel()).toMatchObject({ seed: 712, conqueror: 'Tecrod' });
+
+    render().change('jewel-select', 'heroicTragedy');
+    expect(render().byId('desecrated-passive-grants')).toBeUndefined();
+    render().change('jewel-select', 'undyingHate');
+    expect(render().byId('desecrated-passive-grants')).toBeUndefined();
+  });
+
   it('runs the search with chosen notables and a weighted preset, renders matched summary pills, and equips the result', async () => {
     const heroMatch: Poe2TimelessLiveMatch = {
       ...match(1234),

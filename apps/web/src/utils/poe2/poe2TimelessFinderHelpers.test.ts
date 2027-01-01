@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { PassiveTreeData, TimelessJewelDataset } from '@webpob/core';
+import { POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS } from '@webpob/i18n';
 import {
   listPoe2SearchableTimelessMods,
   listPoe2TimelessFinderJewels,
@@ -73,7 +74,7 @@ describe('PoE 2 Timeless Jewel Finder Helpers', () => {
       'heroicTragedy', 'Medved', [],
     ],
   ])('parses localized game paste %s', (raw, jewelKey, conqueror, desecratedOverrideNames) => {
-    expect(parsePoe2TimelessJewelPaste(raw, dataset)).toEqual({ jewelKey, seed: 712, conqueror, desecratedOverrideNames });
+    expect(parsePoe2TimelessJewelPaste(raw, dataset)).toEqual({ jewelKey, seed: 712, conqueror, desecratedOverrideNames, desecratedPassiveGrants: [] });
   });
 
   it('parses PoB2 item text and its ordered overrides before finder data loads', () => {
@@ -82,7 +83,22 @@ describe('PoE 2 Timeless Jewel Finder Helpers', () => {
     });
     expect(parsePoe2TimelessJewelPaste(item.rawText!, null)).toEqual({
       jewelKey: 'undyingHate', seed: 30977, conqueror: 'Tecrod', desecratedOverrideNames: ['Spiritkeeper', 'Kingslayer'],
+      desecratedPassiveGrants: [],
     });
+  });
+
+  it.each([
+    ['en', 'Rarity: Unique\nUndying Hate\nTimeless Jewel\nGlorifying the defilement of 712 souls in tribute to Tecrod'],
+    ['zhCn', '稀有度: 传奇\n不朽之恨\n永恒珠宝\n赞颂以特克罗之名亵渎的 712 个灵魂'],
+    ['zhTw', '稀有度: 傳奇\n不朽恨意\n永恆珠寶\n贊頌以特克羅之名褻瀆的 712 個靈魂'],
+  ] as const)('round-trips the full passive grant catalog from a %s paste', (language, headers) => {
+    const lines = POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS.map(grant => grant[language].replace('{0}', String(grant.max)));
+    const expected = POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS.map(grant => grant.en.replace('{0}', String(grant.max)));
+    const parsed = parsePoe2TimelessJewelPaste([headers, ...lines].join('\n'), dataset)!;
+    expect(parsed).toMatchObject({ jewelKey: 'undyingHate', conqueror: 'Tecrod', seed: 712, desecratedPassiveGrants: expected });
+    const item = createPoe2TimelessJewelItem({ ...parsed, dataset });
+    expect(item.modLines?.filter(line => line.desecrated).map(line => line.line.toLowerCase())).toEqual(expected.map(line => line.toLowerCase()));
+    expect(parsePoe2TimelessJewelPaste(item.rawText!, dataset)).toEqual(parsed);
   });
 
   it.each([
@@ -147,6 +163,7 @@ describe('PoE 2 Timeless Jewel Finder Helpers', () => {
       conqueror: 'Kurgal',
       seed: 12345,
       desecratedOverrideNames: ['Spiritkeeper', 'Kingslayer'],
+      desecratedPassiveGrants: [],
     });
 
     const notables = listPoe2TimelessRadiusNotables(tree10, 344, new Set([dataset.poe2SolverByTree!['1_0']!.sockets['344']!.candidates[0]!]), 'zh-CN', dataset);
@@ -378,5 +395,32 @@ describe('PoE 2 Timeless Jewel Finder Helpers', () => {
     expect(newId).not.toBe('legacy-raw-uh');
     expect(afterChange.items['legacy-raw-uh']?.rawText).toBe(rawOnlyText);
     expect(parseTimelessJewel(afterChange.items[newId]!, 'poe2')?.seed).toBe(101);
+  });
+
+  it.each([712, 713])('preserves a jewel with passive grants in the stash when trial seed %s changes them', seed => {
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Ranger';
+    build.tree.treeVersion = '1_0';
+    build.tree.allocatedNodeIds = [tree10.classStartNodeIds.Ranger!, 344];
+    const params = { jewelKey: 'undyingHate', conqueror: 'Tecrod', dataset } as const;
+    const imported = createPoe2TimelessJewelItem({
+      ...params, seed: 712, id: 'conquered-grant',
+      desecratedPassiveGrants: ['Conquered Attribute Passive Skills also grant +5 to Tribute'],
+    });
+    build.items[imported.id] = imported;
+    build.tree.socketedJewels = { 344: imported.id };
+
+    const same = equipPoe2TimelessFinderItem(build, 344, createPoe2TimelessJewelItem({
+      ...params, seed: 712, desecratedPassiveGrants: ['Conquered Attribute Passive Skills also grant +5 to Tribute'],
+    }), dataset);
+    expect(same.tree.socketedJewels?.[344]).toBe(imported.id);
+    const trial = equipPoe2TimelessFinderItem(same, 344, createPoe2TimelessJewelItem({
+      ...params, seed, desecratedPassiveGrants: ['Conquered Small Passive Skills also grant 4% increased Armour'],
+    }), dataset);
+    expect(trial.tree.socketedJewels?.[344]).not.toBe(imported.id);
+    expect(trial.items[imported.id]).toEqual(imported);
+    expect(detectEquippedPoe2TimelessJewel(trial, [{ nodeId: 344, allocated: true }], 344)).toMatchObject({
+      seed, desecratedPassiveGrants: ['Conquered Small Passive Skills also grant 4% increased Armour'],
+    });
   });
 });

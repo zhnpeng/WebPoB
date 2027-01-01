@@ -5,7 +5,7 @@ import { parseTimelessJewel, resolveActiveSocketedJewels } from '@webpob/calc';
 import { parseItemText } from '@webpob/codec';
 import type { Build, Locale } from '@webpob/core';
 import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerTreeData } from '@webpob/data';
-import { localizeStatLine, POE2_TIMELESS_DESECRATED_OVERRIDES, toTraditionalZh } from '@webpob/i18n';
+import { localizeStatLine, POE2_TIMELESS_DESECRATED_OVERRIDES, POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS, toTraditionalZh } from '@webpob/i18n';
 import { resolveCraftingItem } from '../ItemsTab';
 import {
   adornedEffectLine, adornedModes, adornedSourceLine, buildTimeLostExplicitLines, buildTimeLostItem, canAddTimeLostMod, filterTimeLostMods,
@@ -179,14 +179,14 @@ it.each([
     const jewels = [
       ['Heroic Tragedy', [
         ['Vorana', '沃拉娜', '沃拉娜'],
-        ['Medved', '梅德韦德', '梅德韋德'],
+        ['Medved', '梅德维德', '梅德韋德'],
         ['Olroth', '欧罗什', '歐羅什'],
       ]],
       ['Undying Hate', [
         ['Amanamu', '阿曼娜姆', '阿姆納姆'],
         ['Kulemak', '库勒马克', '庫勒馬克'],
         ['Kurgal', '古加尔', '古加爾'],
-        ['Tecrod', '特克罗德', '特克羅德'],
+        ['Tecrod', '特克罗', '特克羅德'],
         ['Ulaman', '乌拉曼', '烏拉曼'],
       ]],
     ] as const;
@@ -208,6 +208,45 @@ it.each([
         if (language === 'zh-TW') expect(preview).toBe(toTraditionalZh(preview));
       }
     }
+  } finally {
+    locale = 'en';
+  }
+});
+
+it.each([['en', 'en'], ['zh-CN', 'zhCn'], ['zh-TW', 'zhTw']] as const)('offers all catalog grants and clamps the edited rolls in %s', async (language, template) => {
+  locale = language;
+  try {
+    const { render } = await openTimelessWorkshop('1_0', 38615);
+    render()('kind')!.props.onChange({ target: { value: 'Undying Hate' } });
+    for (const [scope, testId, count] of [['attribute', 'attr', 5], ['small', 'small', 13]] as const) {
+      const selectId = `desecrated-${testId}-grant`;
+      const valueId = `desecrated-${testId}-value`;
+      const grants = POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS.filter(grant => grant.scope === scope);
+      const options = workshopElements(render()(selectId)).filter(element => element.type === 'option' && element.props.value);
+      expect(options).toHaveLength(count);
+      expect(options.map(option => [option.props.value, option.props.children])).toEqual(grants.map(grant => [
+        grant.id, grant[template].replace('{0}', `(${grant.min}-${grant.max})`),
+      ]));
+      const grant = grants[0]!;
+      render()(selectId)!.props.onChange({ target: { value: grant.id } });
+      let view = render();
+      expect(view(valueId)!.props).toMatchObject({ value: String(grant.max), min: grant.min, max: grant.max });
+      for (const [entered, clamped] of [[grant.min - 1, grant.min], [grant.max + 1, grant.max]]) {
+        const event = { currentTarget: { value: String(entered) } };
+        view(valueId)!.props.onChange(event);
+        view = render();
+        expect(view(valueId)!.props.value).toBe(String(entered));
+        view(valueId)!.props.onBlur(event);
+        view = render();
+        expect(view(valueId)!.props.value).toBe(String(clamped));
+        expect(view('item-preview')!.props.children).toContain(grant[template].replace('{0}', String(clamped)));
+      }
+    }
+    render()('kind')!.props.onChange({ target: { value: 'Heroic Tragedy' } });
+    expect(render()('desecrated-attr-grant')).toBeUndefined();
+    render()('kind')!.props.onChange({ target: { value: 'Undying Hate' } });
+    expect(render()('desecrated-attr-grant')!.props.value).toBe('');
+    expect(render()('desecrated-small-grant')!.props.value).toBe('');
   } finally {
     locale = 'en';
   }

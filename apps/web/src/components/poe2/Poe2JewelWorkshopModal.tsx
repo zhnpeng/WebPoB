@@ -7,7 +7,7 @@ import {
   solvePoe2TimelessSocket, type Poe2SplitPersonalityClassId, type Poe2TimelessFinderJewelId,
 } from '@webpob/calc';
 import { getTimelessJewelData, getTreeForGame, loadOfficialTimelessJewels } from '@webpob/data';
-import { localizeStatLine, localizeText, POE2_TIMELESS_DESECRATED_OVERRIDES, uiText, toTraditionalZh } from '@webpob/i18n';
+import { localizeStatLine, localizeText, POE2_TIMELESS_DESECRATED_OVERRIDES, POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS, uiText, toTraditionalZh } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { calculateBatchInWorker } from '../../workers/calcWorkerClient';
 import { resolveJewelRadiusSpec } from '../../utils/jewelRadius';
@@ -17,7 +17,7 @@ import { listDiscoverableJewelSockets } from '../../utils/jewelSocketDiscovery';
 import { getPoe2WorkshopSessionDraft, savePoe2WorkshopSessionDraft } from '../../utils/jewelWorkshopSession';
 import { isPoe2BasicOnlyJewelSocket, isPoe2SinisterJewelSocketId } from '../../utils/poe2/poe2JewelSockets';
 import {
-  adornedModes, buildPoe2WorkshopItem, buildTimeLostExplicitLines, canAddTimeLostMod, clampAdornedEffect,
+  adornedModes, buildPoe2WorkshopItem, buildTimeLostExplicitLines, canAddTimeLostMod, clampAdornedEffect, clampDesecratedPassiveGrant,
   clampSeed, clampTimeLostRoll, defaultRoll, defaultTimeLostRolls, defaultWorkshopParameters, filterTimeLostMods,
   fleshDownsides, identifyUnsupportedPoe2WorkshopJewel, isSamePoe2WorkshopTargetIdentity,
   mergePoe2WorkshopItemWithSource, parsePoe2WorkshopJewelItem, rings, ringZh, seedBounds,
@@ -34,6 +34,12 @@ export {
 } from '../../utils/poe2/poe2JewelWorkshopHydration';
 
 const bonuses = POE2_DARKNESS_MODS;
+const desecratedGrantControls = [
+  { scope: 'attribute', testId: 'attr', id: 'desecratedAttrGrantId', value: 'desecratedAttrGrantValueText',
+    labels: ['渎灵属性小点加成', 'Desecrated Attribute Passive bonus', '瀆靈能力值天賦加成'] },
+  { scope: 'small', testId: 'small', id: 'desecratedSmallGrantId', value: 'desecratedSmallGrantValueText',
+    labels: ['渎灵小型天赋加成', 'Desecrated Small Passive bonus', '瀆靈小型天賦加成'] },
+] as const;
 const tradeRealmButton = 'rounded border border-slate-600 px-2 py-1.5 text-xs text-slate-300 hover:bg-slate-800 aria-pressed:border-cyan-500/50 aria-pressed:bg-cyan-500/10 aria-pressed:text-cyan-200';
 type Conqueror = { jewel: string; conqueror: string; name: string; nameZhTw?: string; stats: string[]; keystoneId: string };
 export const POE2_WORKSHOP_KEYSTONE_NAMES: Record<string, { zh: string; zhTw: string }> = {
@@ -97,7 +103,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
             : {}),
         }
       : undefined;
-    const { seed, ...parameters } = {
+    const { seed, desecratedAttrGrantValue, desecratedSmallGrantValue, ...parameters } = {
       ...defaultWorkshopParameters(tree),
       ...unsupportedPatch,
       ...hydrated,
@@ -107,7 +113,11 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
       source: equipped ? 'equipped' : hydrated ? 'draft' : null,
       unsupported: Boolean(unsupported),
       edited: false,
-      parameters: { ...parameters, seedText: String(seed) },
+      parameters: {
+        ...parameters, seedText: String(seed),
+        desecratedAttrGrantValueText: String(desecratedAttrGrantValue),
+        desecratedSmallGrantValueText: String(desecratedSmallGrantValue),
+      },
     };
   }
   const [editor, setEditor] = useState(() => openSocket(
@@ -167,12 +177,19 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
   const choices = conquerors.filter(entry => entry.jewel === kind);
   const selected = conqueror ? choices.find(entry => entry.conqueror === conqueror) : choices[0];
   const leader = selected?.conqueror ?? conqueror;
-  const item = useMemo(() => buildPoe2WorkshopItem(tree, { ...parameters, seed, conqueror: leader }),
+  const item = useMemo(() => buildPoe2WorkshopItem(tree, {
+    ...parameters, seed, conqueror: leader,
+    desecratedAttrGrantValue: Number(parameters.desecratedAttrGrantValueText),
+    desecratedSmallGrantValue: Number(parameters.desecratedSmallGrantValueText),
+  }),
     [tree, parameters, seed, leader]);
   const currentAtSocket = build.items[build.tree.socketedJewels?.[socket] ?? ''];
   const effectiveItem = useMemo(
-    () => mergePoe2WorkshopItemWithSource(item, currentAtSocket, { edited: editor.edited, tree, rolls }),
-    [item, currentAtSocket, editor.edited, tree, rolls],
+    () => mergePoe2WorkshopItemWithSource(item, currentAtSocket, {
+      edited: editor.edited, tree, rolls,
+      clearedDesecratedGrantScopes: desecratedGrantControls.filter(({ id }) => !parameters[id]).map(({ scope }) => scope),
+    }),
+    [item, currentAtSocket, editor.edited, tree, rolls, parameters],
   );
   const willPreserveEditedSourceInStash = Boolean(
     (editor.edited || editor.unsupported) &&
@@ -266,7 +283,10 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
             kind: nextKind,
             ...(nextKind === 'Heroic Tragedy' || nextKind === 'Undying Hate'
               ? { conqueror: '', seedText: String(clampSeed(seed, nextKind)) } : {}),
-            ...(nextKind !== 'Undying Hate' ? { desecratedOverrides: ['', ''] } : {}),
+            ...(nextKind !== 'Undying Hate' ? {
+              desecratedOverrides: ['', ''], desecratedAttrGrantId: '', desecratedAttrGrantValueText: '0',
+              desecratedSmallGrantId: '', desecratedSmallGrantValueText: '0',
+            } : {}),
             ...(nextKind === 'Grand Spectrum' && base === 'Diamond' ? { base: 'Ruby' } : {}),
             ...(nextKind === 'Time-Lost' ? { rolls: defaultTimeLostRolls(base) } : {}),
           });
@@ -409,6 +429,35 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
                 </option>)}
             </select>
           </label>)}
+          {kind === 'Undying Hate' && desecratedGrantControls.map(({ scope, testId, id, value, labels }) => {
+            const options = POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS.filter(grant => grant.scope === scope);
+            const selectedGrant = options.find(grant => grant.id === parameters[id]);
+            const label = text(labels[0], labels[1], labels[2]);
+            return <div key={scope} className="grid min-w-0 grid-cols-[minmax(0,1fr)_5rem] items-end gap-2">
+              <label className={selectedGrant ? 'min-w-0' : 'col-span-2 min-w-0'}>{label}
+                <select data-testid={`poe2-workshop-desecrated-${testId}-grant`} className={control}
+                  value={parameters[id]} onChange={event => {
+                    const next = options.find(grant => grant.id === event.target.value);
+                    edit({ [id]: next?.id ?? '', [value]: String(next?.max ?? 0) });
+                  }}>
+                  <option value="">{text('无', 'None', '無')}</option>
+                  {options.map(grant => <option key={grant.id} value={grant.id}>
+                    {text(grant.zhCn, grant.en, grant.zhTw).replace('{0}', `(${grant.min}-${grant.max})`)}
+                  </option>)}
+                </select>
+              </label>
+              {selectedGrant && <label className="min-w-0">
+                {text('数值', 'Roll', '數值')}
+                <input type="number" data-testid={`poe2-workshop-desecrated-${testId}-value`} className={control}
+                  aria-label={`${label} (${text('数值', 'Roll', '數值')})`} min={selectedGrant.min} max={selectedGrant.max} step={1}
+                  value={parameters[value]} onChange={event => edit({ [value]: event.currentTarget.value })}
+                  onBlur={event => {
+                    const clamped = String(clampDesecratedPassiveGrant(Number(event.currentTarget.value), selectedGrant));
+                    if (clamped !== parameters[value]) edit({ [value]: clamped });
+                  }} />
+              </label>}
+            </div>;
+          })}
           {(tradeSeedUrl || openTimelessFinder) && (
             <div className="flex flex-wrap items-center gap-2">
               {openTimelessFinder && (

@@ -22,7 +22,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  buildPoe2TimelessJewelItemText,
   buildPoe2TimelessTradeBatches,
   buildPoe2TimelessTradeQueryJson,
   getPopularPoe2TimelessModPresets,
@@ -38,11 +37,13 @@ import {
 } from '@webpob/calc';
 import type { Locale, TimelessJewelDataset } from '@webpob/core';
 import { getTreeForGame, loadOfficialTimelessJewels, TimelessTimeoutError } from '@webpob/data';
-import { toSimplifiedZh, uiText } from '@webpob/i18n';
+import { localizeStatLine, toSimplifiedZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { getDefaultTradeStatus } from '../../utils/itemDisplayName';
 import { describeJewelEvictionConflict } from '../../utils/jewelSocketDiscovery';
+import { poe2ConquerorLabel } from '../../utils/poe2/poe2ConqueredNotables';
 import {
+  buildPoe2FinderItemText,
   canApplyExactPoe2TimelessSeed,
   choosePoe2TimelessFinderSocket,
   createPoe2TimelessJewelItem,
@@ -111,6 +112,7 @@ interface FinderSelection {
   selectedNodes: number[] | null;
   exactSeed: string;
   overrides: [string, string];
+  desecratedPassiveGrants: readonly string[];
   requireOverride: boolean;
 }
 
@@ -370,7 +372,9 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     : null, [dataset, build.game, build.tree.treeVersion]);
   const supported = Boolean(tree && hasPoe2TimelessSolverSupport(tree.version, dataset) &&
     hasPoe2TimelessSolverSupport(build.tree.treeVersion ?? tree.version, dataset));
-  const jewels = useMemo(() => dataset ? listPoe2TimelessFinderJewels(locale, dataset) : [], [locale, dataset]);
+  const jewels = useMemo(() => dataset ? listPoe2TimelessFinderJewels(locale, dataset).map(jewel => ({
+    ...jewel, conquerors: jewel.conquerors.map(conqueror => ({ ...conqueror, name: poe2ConquerorLabel(conqueror.id, locale) })),
+  })) : [], [locale, dataset]);
   const sockets = useMemo(() => tree && supported ? listPoe2FinderSocketOptions(build, tree, locale, dataset) : [],
     [build, tree, supported, locale, dataset]);
   const detected = useMemo(() => supported && !props.initialJewelKey
@@ -408,6 +412,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     selectedNodes: props.initialSelectedNodes ? [...props.initialSelectedNodes] : null,
     exactSeed: String(props.initialExactSeed ?? detected?.seed ?? ''),
     overrides: initialOverrideIds,
+    desecratedPassiveGrants: jewelKey === 'undyingHate' && detected?.jewelKey === jewelKey ? detected.desecratedPassiveGrants : [],
     requireOverride: false,
   };
   const mode = editor.mode;
@@ -689,6 +694,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
       ...(socketChanged ? { scope: nextSocketChoice?.scope ?? 'allocated', selectedNodes: null } : {}),
       exactSeed: String(detected.seed),
       overrides: restoredOverrides,
+      desecratedPassiveGrants: detected.desecratedPassiveGrants,
       requireOverride: false,
     });
   }
@@ -717,6 +723,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
       conqueror: parsed.conqueror,
       exactSeed: String(parsed.seed),
       overrides: restoredOverrides,
+      desecratedPassiveGrants: parsed.desecratedPassiveGrants,
       requireOverride: false,
     });
   }
@@ -972,7 +979,8 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     setError(null);
     try {
       const item = createPoe2TimelessJewelItem({
-        jewelKey, seed, conqueror: targetConqueror.id, desecratedOverrideNames: overrideIds, dataset,
+        jewelKey, seed, conqueror: targetConqueror.id, desecratedOverrideNames: overrideIds,
+        desecratedPassiveGrants: editor.desecratedPassiveGrants, dataset,
       });
       transformBuild(current => equipPoe2TimelessFinderItem(current, socket, item, dataset));
       setEquipped({ seed, conqueror: targetConqueror.name });
@@ -985,11 +993,12 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     const targetConqueror = resolveMatchConqueror(seed);
     if (!targetConqueror) return;
     try {
-      const rawText = buildPoe2TimelessJewelItemText({
+      const rawText = buildPoe2FinderItemText({
         jewelKey,
         seed,
         conqueror: targetConqueror.id,
         desecratedOverrideNames: overrideIds,
+        desecratedPassiveGrants: editor.desecratedPassiveGrants,
         dataset,
       });
       if (!navigator.clipboard?.writeText) return;
@@ -1382,7 +1391,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
               <label className="min-w-0 space-y-1 text-xs text-[var(--muted)]">
                 {text('永恒珠宝', 'Timeless Jewel', '永恆珠寶')}
                 <select className={control} data-testid="poe2-timeless-jewel-select" value={jewelKey} onChange={event => {
-                  updateSelection({ jewelKey: event.target.value as Poe2TimelessFinderJewelId, conqueror: 'any', exactSeed: '', overrides: ['', ''], requireOverride: false });
+                  updateSelection({ jewelKey: event.target.value as Poe2TimelessFinderJewelId, conqueror: 'any', exactSeed: '', overrides: ['', ''], desecratedPassiveGrants: [], requireOverride: false });
                   setDesired([]);
                   setMinimum(0);
                   setQuery('');
@@ -1642,6 +1651,15 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                   </button>
                 </div>
               </div>
+            )}
+
+            {editor.desecratedPassiveGrants.length > 0 && (
+              <ul data-testid="poe2-timeless-desecrated-passive-grants"
+                className="min-w-0 space-y-1 break-words rounded-[var(--radius)] border border-[var(--hair)] bg-[var(--glaze)] px-3 py-2 text-xs text-[var(--ink)]">
+                {editor.desecratedPassiveGrants.map((line, index) => <li key={`${line}:${index}`}>
+                  {localizeStatLine(line, locale, 'poe2')}
+                </li>)}
+              </ul>
             )}
 
             {/* Contextual Status Strips */}
