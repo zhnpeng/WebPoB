@@ -4984,7 +4984,10 @@ export function PassiveTreeCanvas() {
         <button type="button" onClick={fitWholeTree} title={t(locale, 'tree.resetView')} aria-label={t(locale, 'tree.resetView')} className={cameraButtonClass}><Maximize2 className="w-4 h-4" /></button>
       </div>
 
-      <div className="absolute bottom-14 left-2 right-2 md:left-3 md:right-auto z-10 flex flex-wrap items-center gap-2 pointer-events-none">
+      <div
+        data-testid="tree-hud-jewel-pill"
+        className="absolute bottom-14 left-2 md:left-3 z-10 inline-flex max-w-[calc(100%-1rem)] items-stretch overflow-hidden rounded-full border border-amber-400/60 bg-[#221c12]/95 text-xs font-semibold shadow-lg"
+      >
         <button
           type="button"
           data-testid="tree-hud-jewel-sockets-btn"
@@ -5000,14 +5003,17 @@ export function PassiveTreeCanvas() {
             setJumpFilter('jewel');
             setJumpDrawerOpen(true);
           }}
-          className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-amber-400/60 bg-[#221c12]/95 px-3 py-2 text-xs font-semibold text-amber-200 shadow-lg hover:bg-amber-900 cursor-pointer"
+          className="flex min-w-0 items-center gap-1.5 px-3 py-2 text-amber-200 hover:bg-amber-900/80 cursor-pointer transition"
         >
-          <Gem className="h-4 w-4" />
-          {uiText(locale,
-            `珠宝孔 (已镶 ${jewelCounts.occupied} / 已点 ${jewelCounts.allocated})`,
-            `Jewel sockets (${jewelCounts.occupied} filled / ${jewelCounts.allocated} allocated)`,
-            `珠寶孔 (已鑲 ${jewelCounts.occupied} / 已點 ${jewelCounts.allocated})`)}
+          <Gem className="h-4 w-4 shrink-0" />
+          <span className="truncate">
+            {uiText(locale,
+              `珠宝孔 (已镶 ${jewelCounts.occupied} / 已点 ${jewelCounts.allocated})`,
+              `Jewel sockets (${jewelCounts.occupied} filled / ${jewelCounts.allocated} allocated)`,
+              `珠寶孔 (已鑲 ${jewelCounts.occupied} / 已點 ${jewelCounts.allocated})`)}
+          </span>
         </button>
+        <span aria-hidden="true" className="my-1.5 w-px shrink-0 bg-amber-400/35" />
         <button
           type="button"
           data-testid="tree-hud-timeless-finder-btn"
@@ -5023,10 +5029,10 @@ export function PassiveTreeCanvas() {
             if (build.game === 'poe2') setPoe2FinderTarget({ socketNodeId: firstTimelessContext?.socketNodeId ?? 0 });
             else setFinderSocket(0);
           }}
-          className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-[var(--hair)] bg-[color-mix(in_srgb,var(--plate)_92%,var(--gold)_10%)] px-3 py-2 text-xs font-semibold text-[var(--lit)] shadow-lg hover:border-[var(--accent)] hover:bg-[var(--fade)] cursor-pointer"
+          className="flex shrink-0 items-center gap-1.5 bg-amber-400/12 px-3 py-2 text-[var(--lit)] hover:bg-amber-400/22 cursor-pointer transition"
         >
-          <Sparkles className="h-4 w-4 text-[var(--accent)]" />
-          {uiText(locale, '查珠宝', 'Find Jewel', '查珠寶')}
+          <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+          <span>{uiText(locale, '查珠宝', 'Find Jewel', '查珠寶')}</span>
         </button>
       </div>
 
