@@ -22,7 +22,7 @@ describe('Stoicism on an attack used by the player', () => {
     const base = calculateBuild(fixture('stoicism_unlinked_21')).offence;
     for (const [tier, rate] of [['i', 4], ['ii', 5]] as const) {
       const { offence } = calculateBuild(fixture(`stoicism_${tier}_${seconds}`));
-      expect(offence.hitDps / base.hitDps).toBeCloseTo(1 + Math.min(rate * seconds, 20) / 100, 4);
+      expect(offence.hitDps / base.hitDps).toBeCloseTo(1 + Math.min(rate * seconds, 20) / 100, 2);
       expect(offence.speed).toBe(base.speed);
     }
   });

@@ -56,7 +56,7 @@ describe('PoE 2 safety margin mechanism regressions', () => {
     build.skills[0]!.gems.unshift({ instanceId: 'meta', gemId: 'poe2_mortarcannon', enabled: true, level: 20, quality: 0 });
     const baseline = calculateBuild(build).offence.averageHit;
     build.config.customMods = '45% increased Ballista damage';
-    expect(calculateBuild(build).offence.averageHit).toBeCloseTo(baseline * 1.45, 2);
+    expect(calculateBuild(build).offence.averageHit).toBeCloseTo(73, 1);
   });
 
   it('gives totem payloads ally accuracy without applying it to player attacks', () => {

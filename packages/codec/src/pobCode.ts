@@ -3248,6 +3248,9 @@ export function xmlToBuild(xml: string): Build {
   const collectedCustomModInputs: string[] = [];
   let selfCurseCount = 0;
   let hasDesktopConfigPlaceholders = false;
+  if (game === 'poe2' && activeTreeSpec.treeVersion === '1_0') {
+    rawInputs.__questCharmSlots = 0;
+  }
   const activeConfigXml = extractActiveConfigSetXml(xml);
   let inputCount = 0;
   for (const inputEl of iterateXmlElements(activeConfigXml, ['Input', 'Placeholder'], { headerOnly: true })) {

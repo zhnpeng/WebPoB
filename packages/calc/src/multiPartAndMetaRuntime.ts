@@ -248,6 +248,24 @@ function resolveLevelFromMap(
   };
 }
 
+function hasPositiveBaseDamage(bd?: Partial<Record<DamageType, [number, number]>>): boolean {
+  if (!bd) return false;
+  for (const dt of DAMAGE_TYPES) {
+    const r = bd[dt];
+    if (r && (r[0] > 0 || r[1] > 0)) return true;
+  }
+  return false;
+}
+
+function partHasDamagingStats(part: SkillPartDefinition, levelEntry?: GemLevelStats): boolean {
+  if (hasPositiveBaseDamage(levelEntry?.baseDamage ?? part.baseDamage)) return true;
+  const am = levelEntry?.attackDamageMultiplierPct ?? part.attackDamageMultiplierPct ??
+    levelEntry?.attackSpeedMultiplier ?? part.attackSpeedMultiplier;
+  if (am !== undefined && am > 0) return true;
+  const de = levelEntry?.damageEffectivenessPct ?? part.damageEffectiveness;
+  return de !== undefined && de > 0;
+}
+
 function cloneDamageMap(
   bd?: Partial<Record<DamageType, [number, number]>>,
 ): Partial<Record<DamageType, [number, number]>> {
@@ -262,7 +280,9 @@ function cloneDamageMap(
 
 /**
  * Resolves the active skill part / PoE 2 `statSet` and merges part-level stats on top of
- * base gem stats. The first stat set is the default even when only a later part hits.
+ * base gem stats. PoB2 XML imports (`skillIdAttr` set) keep `statSet[1]` as the default;
+ * non-PoB2 planner/Maxroll gems without `skillIdAttr` or explicit `statSetIndex` advance
+ * past zero-damage setup wrappers to the first damaging part.
  */
 export function resolveActiveSkillPartAndStats(
   gemDef: GemDefinition,
@@ -288,7 +308,32 @@ export function resolveActiveSkillPartAndStats(
     gemDef.compiledMods?.some(mod => mod.tags?.some(tag => tag.type === 'SkillPart' &&
       (tag.skillPart === explicitPartIdx || tag.skillPartList?.includes(explicitPartIdx))));
 
-  const selectedPart = parts.find(p => p.index === requestedIdx) ?? parts[requestedIdx - 1] ?? parts[0];
+  let selectedPart = parts.find(p => p.index === requestedIdx) ?? parts[requestedIdx - 1] ?? parts[0];
+  let autoAdvancedPart = false;
+  if (
+    game === 'poe2' &&
+    !gemInst.skillIdAttr &&
+    requestedIdx === 1 &&
+    selectedPart &&
+    parts.length > 1 &&
+    selectedPart === parts[0] &&
+    gemDef.id !== 'poe2_winddancer' &&
+    gemDef.id !== 'poe2_corpsecloud' &&
+    gemDef.id !== 'poe2_rollingslam'
+  ) {
+    const firstLevel = resolveLevelFromMap(selectedPart.levels, clampedLevel);
+    if (!partHasDamagingStats(selectedPart, firstLevel)) {
+      for (let i = 1; i < parts.length; i++) {
+        const cand = parts[i]!;
+        const candLevel = resolveLevelFromMap(cand.levels, clampedLevel);
+        if (partHasDamagingStats(cand, candLevel)) {
+          selectedPart = cand;
+          autoAdvancedPart = true;
+          break;
+        }
+      }
+    }
+  }
 
   const partHasOwnLevelMap = Boolean(
     selectedPart?.levels && Object.keys(selectedPart.levels).length > 0,
@@ -405,7 +450,8 @@ export function resolveActiveSkillPartAndStats(
     }
     // Restriction stats belong to the selected stat set, not the whole skill.
     const stats = selectedPart ? { ...selectedPart.skillData, ...partLevelEntry?.skillData } : skillData;
-    const wrapper = gemDef.id === 'poe2_rollingslam' && selectedPart === parts[0];
+    const wrapper = gemDef.id === 'poe2_rollingslam' && selectedPart === parts[0] &&
+      (explicitPartIdx === 1 || Boolean(gemInst.skillIdAttr));
     const all = wrapper || stats.base_deal_no_damage || stats.CannotDealDamage;
     const dot = stats.base_deal_no_damage_over_time || stats.CannotDealDot;
     if (all || dot) {
@@ -725,7 +771,7 @@ export function resolveActiveSkillPartAndStats(
   return {
     partIndex,
     partName,
-    autoAdvancedPart: false,
+    autoAdvancedPart,
     selectedPart,
     spell,
     attack,

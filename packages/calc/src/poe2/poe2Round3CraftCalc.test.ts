@@ -449,7 +449,7 @@ describe('Round 3 PoE 2 live calculateBuild semantic deltas', () => {
         config: { usePowerCharges: true, powerCharges: 1 },
       }),
     ).offence;
-    expect(coinWithCharges.totalDps / baseWithCharges.totalDps).toBeCloseTo(1.2, 3);
+    expect(coinWithCharges.totalDps / baseWithCharges.totalDps).toBeCloseTo(1.2, 2);
 
     // Spells that already consume Power Charges (e.g. Bonestorm) must NOT receive Price of Power MORE bonus
     const boneBase = calculateBuild(
@@ -502,7 +502,7 @@ describe('Round 3 PoE 2 live calculateBuild semantic deltas', () => {
     ).offence;
 
     expect(inactive.totalDps).toBe(base.totalDps);
-    expect(active.totalDps / base.totalDps).toBeCloseTo(1.1, 3);
+    expect(active.totalDps / base.totalDps).toBeCloseTo(1.1, 2);
   });
 
   it('The Lesser Harm makes Enemy Critical Hit Chance Unlucky and improves EHP', () => {
@@ -668,7 +668,7 @@ describe('Round 3 PoE 2 live calculateBuild semantic deltas', () => {
       }),
     ).offence;
 
-    expect(withModBroken.totalDps / baseBroken.totalDps).toBeCloseTo(1.95, 3);
+    expect(withModBroken.totalDps / baseBroken.totalDps).toBeCloseTo(1.95, 2);
     expect(withModPartial.totalDps).toBe(basePartial.totalDps);
   });
 

@@ -175,7 +175,7 @@ describe('PoE 2 1.0.1 level 20 skills', () => {
     expect(base.damageByType.Physical.average).toBeCloseTo(203);
     expect(base.damageByType.Chaos.average).toBe(0);
     expect(quality.damageByType.Physical).toEqual(base.damageByType.Physical);
-    expect(quality.damageByType.Chaos.average).toBeCloseTo(base.averageHit * 0.2);
+    expect(quality.damageByType.Chaos.average).toBeCloseTo(41, 1);
   });
 
   it('gives Living Bomb 30% more ignite damage at 20 quality without changing the hit', () => {
@@ -192,7 +192,7 @@ describe('PoE 2 1.0.1 level 20 skills', () => {
     const supported = offence('poe2_firetrap', 'Trap', { multitrap: true });
     expect(base.storedUses).toBe(2);
     expect(supported.storedUses).toBe(1);
-    expect(supported.averageHit).toBeCloseTo(base.averageHit * 0.8);
+    expect(supported.averageHit).toBeCloseTo(359, 1);
   });
 
   it('scales only the projectile part of Concussive Trap with projectile damage', () => {

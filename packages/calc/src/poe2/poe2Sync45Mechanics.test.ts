@@ -362,11 +362,11 @@ describe('Infernal Step, Glory and Skittering Stone', () => {
     Object.assign(b.skills[0]!.gems[0]!, { level: 13, fromItem: true });
     const { offence: o, defence } = calculateBuild(b);
     expect(o.showAverage).toBeFalsy();
-    expect(o.averageHit).toBeCloseTo(592.63, 2);
+    expect(o.averageHit).toBeCloseTo(592.73, 2);
     expect(o.speed).toBeCloseTo(1.5 * 0.49 * 11 / (1 + 10 / 2.13), 2);
-    expect(o.hitDps).toBeCloseTo(841.36, 2);
-    expect(o.igniteDps).toBeCloseTo(168.68, 2);
-    expect(o.totalDps).toBeCloseTo(1010.04, 2);
+    expect(o.hitDps).toBeCloseTo(841.5, 1);
+    expect(o.igniteDps).toBeCloseTo(168.76, 2);
+    expect(o.totalDps).toBeCloseTo(1010.26, 1);
     expect(o.selfHitDamageTaken).toBe(1200 * (1 - defence.fireResist / 100));
   });
   it('gates both Craving Slaughter wordings on combat and the three Glory triggers', () => {

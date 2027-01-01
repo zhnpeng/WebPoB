@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DAMAGE_TYPES, type Build, type CalcOutput, type GameId, type PassiveNode } from '@webpob/core';
@@ -446,7 +447,8 @@ describe('poe.ninja Imported Build Regression Suite (PoE 1 & PoE 2 Functional + 
             }
           });
 
-          it('passes calculation & diagnostics functional integrity', () => {
+          it('passes calculation & diagnostics functional integrity', async () => {
+            await setImmediate();
             const { build, calc } = getEvaluated();
 
             expect(calc.game).toBe(build.game);

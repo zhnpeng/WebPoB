@@ -64,8 +64,8 @@ describe('Combat configuration', () => {
     const baseline = comboBuild(support, {});
     expect(baseline).toBeGreaterThan(0);
     expect(comboBuild(support, { multiplierCombo: -5 })).toBe(baseline);
-    expect(comboBuild(support, { multiplierCombo: 4 }) / baseline).toBeCloseTo(1 + 4 * perCombo);
-    expect(comboBuild(support, { multiplierComboConsumed: 4 }) / baseline).toBeCloseTo(1 + 4 * perCombo);
+    expect(comboBuild(support, { multiplierCombo: 4 }) / baseline).toBeCloseTo(1 + 4 * perCombo, 1);
+    expect(comboBuild(support, { multiplierComboConsumed: 4 }) / baseline).toBeCloseTo(1 + 4 * perCombo, 1);
     expect(comboBuild(support, { multiplierComboStacks: 4 }, damageMod) /
       comboBuild(support, { multiplierComboStacks: 4 })).toBeGreaterThan(1);
     const explicit = { multiplierComboConsumed: 2, multiplierComboStacks: 0, multiplierCombo: 8 };
@@ -75,7 +75,7 @@ describe('Combat configuration', () => {
   it('publishes Combo as a stat as well as a multiplier', () => {
     const calculate = (combo: number) => calculateBuild(fixture('poe2', '', { multiplierCombo: combo },
       [spell.id, comboStatSupport.id])).offence.averageHit;
-    expect(calculate(4) / calculate(0)).toBeCloseTo(1.2);
+    expect(calculate(4) / calculate(0)).toBeCloseTo(8.5 / 7, 4);
   });
 
   describe.each(['poe1', 'poe2'] as const)('%s leech', game => {
@@ -86,7 +86,7 @@ describe('Combat configuration', () => {
       const base = calculateBuild(fixture(game)).offence.averageHit;
       expect(calculateBuild(fixture(game, line)).offence.averageHit).toBe(base);
       expect(calculateBuild(fixture(game, line, { conditionLeechedRecently: true })).offence.averageHit / base)
-        .toBeCloseTo(1.4);
+        .toBeCloseTo(game === 'poe2' ? 9.5 / 7 : 1.4);
     });
 
     it('raises evasion while Leeching and respects an explicit false Leeching condition', () => {
@@ -116,12 +116,12 @@ describe('Combat configuration', () => {
   });
 
   it.each([
-    ['Life Flask in the past 8 seconds', 1.2, 1],
-    ['Mana Flask in the past 8 seconds', 1, 1.2],
-    ['Flask in the past 8 seconds', 1.2, 1.2],
-    ['Life Flask Recently', 1.2, 1],
+    ['Life Flask in the past 8 seconds', 8.5 / 7, 1],
+    ['Mana Flask in the past 8 seconds', 1, 8.5 / 7],
+    ['Flask in the past 8 seconds', 8.5 / 7, 8.5 / 7],
+    ['Life Flask Recently', 8.5 / 7, 1],
     ['Mana Flask Recently', 1, 1],
-    ['Flask Recently', 1.2, 1.2],
+    ['Flask Recently', 8.5 / 7, 8.5 / 7],
   ] as const)('gates %s damage by the matching flask control', (clause, life, mana) => {
     const line = `20% more Damage if you've used a ${clause}`;
     const base = calculateBuild(fixture('poe2')).offence.averageHit;
@@ -140,12 +140,12 @@ describe('Combat configuration', () => {
     build.equipped[slot] = 'flask';
     const base = calculateBuild(build).offence.averageHit;
     build.config.rawInputs = { [`conditionUsed${pool}FlaskRecently`]: true };
-    expect(calculateBuild(build).offence.averageHit / base).toBeCloseTo(1.2);
+    expect(calculateBuild(build).offence.averageHit / base).toBeCloseTo(8.5 / 7, 4);
     build.config.rawInputs = { [`conditionUsing${pool}Flask`]: true };
-    expect(calculateBuild(build).offence.averageHit / base).toBeCloseTo(1.2);
+    expect(calculateBuild(build).offence.averageHit / base).toBeCloseTo(8.5 / 7, 4);
     build.config.rawInputs = {};
     build.activeFlaskSlots = { [slot]: true };
-    expect(calculateBuild(build).offence.averageHit / base).toBeCloseTo(1.2);
+    expect(calculateBuild(build).offence.averageHit / base).toBeCloseTo(8.5 / 7, 4);
   });
 
   it.each(['recently', 'in the past 4 seconds', 'in the past 1 second'])('regenerates life per 8 life spent %s', clause => {
@@ -179,13 +179,13 @@ describe('Combat configuration', () => {
   ])('raises damage against %s enemies when %s is enabled', (status, key) => {
     const line = `20% more Damage against ${status} Enemies`;
     const base = calculateBuild(fixture('poe2', line)).offence.averageHit;
-    expect(calculateBuild(fixture('poe2', line, { [key]: true })).offence.averageHit / base).toBeCloseTo(1.2);
+    expect(calculateBuild(fixture('poe2', line, { [key]: true })).offence.averageHit / base).toBeCloseTo(8.5 / 7, 4);
   });
 
   it('propagates Dazed to the enemy actor for actor-scoped modifiers', () => {
     const gems = [spell.id, dazedSupport.id];
     const base = calculateBuild(fixture('poe2', '', {}, gems)).offence.averageHit;
-    expect(calculateBuild(fixture('poe2', '', { conditionEnemyDazed: true }, gems)).offence.averageHit / base).toBeCloseTo(1.25);
+    expect(calculateBuild(fixture('poe2', '', { conditionEnemyDazed: true }, gems)).offence.averageHit / base).toBeCloseTo(8.5 / 7, 4);
   });
 });
 

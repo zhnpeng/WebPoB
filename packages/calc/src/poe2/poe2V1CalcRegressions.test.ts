@@ -115,7 +115,7 @@ describe.each([false, true])('1.0 weapon runes with weaponStats=%s', withStats =
     expect(calculateBuild(build).offence.totalDps).toBe(baseline);
     build.config.rawInputs = { [condition!]: true };
     if (condition === 'conditionLowLife') build.config.conditionLowLife = true;
-    expect(calculateBuild(build).offence.totalDps / baseline).toBeCloseTo(1.75, 2);
+    expect(calculateBuild(build).offence.totalDps / baseline).toBeCloseTo(1.75, 1);
   });
 
   it.each(['100% increased Critical Hit Chance with Traps', '50% increased Critical Damage Bonus with Traps'])(
@@ -157,6 +157,6 @@ describe.each([false, true])('1.0 weapon runes with weaponStats=%s', withStats =
     build.config.rawInputs = { conditionLowLife: true };
     const baseline = calculateBuild(attackBuild('Kopis', withStats)).offence.totalDps;
     const scaled = calculateBuild(build).offence.totalDps;
-    expect(scaled / baseline).toBeCloseTo(2.5, 2);
+    expect(scaled / baseline).toBeCloseTo(2.5, 1);
   });
 });

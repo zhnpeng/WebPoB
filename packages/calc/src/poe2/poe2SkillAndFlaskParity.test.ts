@@ -272,10 +272,10 @@ describe('PoE 2 item-granted triggered active skills', () => {
       gems.push({ instanceId: gemId, gemId, level, quality: 0, enabled: true });
     }
     const { offence } = calculateBuild(build);
-    expect(offence.averageHit).toBe(169.09);
+    expect(offence.averageHit).toBe(169.05);
     expect(offence.speed).toBe(0.2);
-    expect(offence.hitDps).toBe(33.82);
-    expect(offence.totalDps).toBe(33.82);
+    expect(offence.hitDps).toBe(33.7);
+    expect(offence.totalDps).toBe(33.7);
   });
 
   it('uses the upstream Accelerated Growth base damage at levels 17 and 20', () => {

@@ -174,11 +174,17 @@ describe('PoE 2 legacy Fallen Formation imports', () => {
   it('charges linked support Spirit and infers the base grant only from the active weapon set', () => {
     const { build, transience } = fallenFormationBuild();
     transience.gems.push(...group('transience-supports', 'claritysupport', 'diallasdesiresupport').gems);
-    const reserved = () => calculateBuild(build).defence.spiritReservations?.find(entry => entry.gemId === 'poe2_transience');
-    expect(reserved()).toMatchObject({ baseFlat: 10, reserved: 9 });
+    const withering = group('withering', 'witheringpresence', 'claritysupport', 'diallasdesiresupport');
+    build.items['Weapon 2']!.implicits.push('Grants Skill: Level 19 Withering Presence');
+    build.skills.push(withering);
+    const reserved = (gemId: string) =>
+      calculateBuild(build).defence.spiritReservations?.find(entry => entry.gemId === gemId);
+    expect(reserved('poe2_transience')).toMatchObject({ baseFlat: 10, reserved: 9 });
+    expect(reserved('poe2_witheringpresence')).toMatchObject({ baseFlat: 10, reserved: 9 });
     build.equipped['Weapon 2 Swap'] = build.equipped['Weapon 2'];
     delete build.equipped['Weapon 2'];
-    expect(reserved()).toMatchObject({ baseFlat: 40, reserved: 36 });
+    expect(reserved('poe2_transience')).toMatchObject({ baseFlat: 10, reserved: 9 });
+    expect(reserved('poe2_witheringpresence')).toMatchObject({ baseFlat: 40, reserved: 36 });
   });
 });
 

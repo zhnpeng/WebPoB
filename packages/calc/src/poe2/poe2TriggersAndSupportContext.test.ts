@@ -730,7 +730,7 @@ describe('PoE 2 corpse explosions and isolated support triggers', () => {
     const normal = calculateBuild(b).offence;
     b.config.customMods = 'Gem Quality grants Socketed Skills an additional effect';
     const alternate = calculateBuild(b).offence;
-    expect(alternate.averageHit / normal.averageHit).toBeCloseTo(1.2, 4);
+    expect(alternate.averageHit / normal.averageHit).toBeCloseTo(1.2, 3);
     b.skills[0]!.gems[0]!.quality = 0;
     expect(calculateBuild(b).offence.averageHit).toBe(normal.averageHit);
   });

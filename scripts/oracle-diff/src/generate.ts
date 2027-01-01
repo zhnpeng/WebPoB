@@ -241,7 +241,7 @@ async function loadExistingSnapshots(outPath: string): Promise<Map<string, Oracl
 async function regenerateTargets(selection: string) {
   const ids = selection === 'all-promotions' ? [...promotions.keys()] : selection.split(',');
   const targets = ORACLE_BENCHMARKS.filter(b => ids.includes(b.id));
-  if (targets.length !== ids.length || targets.some(b => b.game !== 'poe2' || (!promotions.has(b.id) && b.id !== beastId))) {
+  if (targets.length !== ids.length || targets.some(b => b.game !== 'poe2' || (!promotions.has(b.id) && b.id !== beastId && !b.xml.includes('treeVersion="1_0"')))) {
     throw new Error('Expected unique, reviewed PoE 2 target IDs');
   }
   const repo = path.join(CACHE_DIR, 'upstream-pob2');
@@ -255,7 +255,7 @@ async function regenerateTargets(selection: string) {
   async function worker() {
     while (cursor < targets.length) {
       const bench = targets[cursor++]!;
-      const oracle = await runUpstreamOracle(bench, bench.id !== beastId);
+      const oracle = await runUpstreamOracle(bench, promotions.has(bench.id));
       if (bench.id === beastId && (oracle.Spirit !== 1100 || oracle.SpiritReserved !== 579)) {
         throw new Error('Missing Diretusk Boar or Ancestral Bond reservation');
       }

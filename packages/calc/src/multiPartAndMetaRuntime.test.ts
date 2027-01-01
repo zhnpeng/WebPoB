@@ -146,11 +146,14 @@ describe('multiPartAndMetaRuntime', () => {
     });
 
     for (const statSetIndex of [undefined, 1, 99]) {
-      const inst = makeGemInst({ gemId: twister.id, statSetIndex });
+      const inst = makeGemInst({ gemId: twister.id, skillIdAttr: 'TwisterPlayer', statSetIndex });
       const res = resolveActiveSkillPartAndStats(twister, inst, makeGroup(), 20);
       expect(res).toMatchObject({ autoAdvancedPart: false, partIndex: 1, partName: 'Whirlwind Cast' });
     }
-    const inst = makeGemInst({ gemId: twister.id, statSetIndex: 2 });
+    const plannerInst = makeGemInst({ gemId: twister.id });
+    expect(resolveActiveSkillPartAndStats(twister, plannerInst, makeGroup(), 20))
+      .toMatchObject({ autoAdvancedPart: true, partIndex: 2, partName: 'Twister Projectile' });
+    const inst = makeGemInst({ gemId: twister.id, skillIdAttr: 'TwisterPlayer', statSetIndex: 2 });
     const selected = resolveActiveSkillPartAndStats(twister, inst, makeGroup(), 20);
     expect(selected.partName).toBe('Twister Projectile');
     expect(selected.baseDamage.Physical).toEqual([45, 85]);

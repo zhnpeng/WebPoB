@@ -1922,11 +1922,6 @@ function synthesizeGemDefinition(
   );
   const extraSkillMods = UPSTREAM_MISSING_SKILL_COMPILED_MODS[game][entry.id];
   const compiledMods = (() => {
-    if (!rawCompiledMods && (entry.id === 'poe2_vampirismsupport' || entry.id === 'poe2_silashungersupport')) {
-      // A source makes the boost available. It does not select a boosted hit.
-      return [{ name: 'Condition:HasVampiricBoostSource', type: 'FLAG' as const, value: true, flags: 0, keywordFlags: 0,
-        tags: [{ type: 'SkillType' as const, skillType: 'Strike' }] }];
-    }
     if (!extraSkillMods || extraSkillMods.length === 0) return rawCompiledMods;
     const merged = rawCompiledMods ? [...rawCompiledMods] : [];
     for (const em of extraSkillMods) {

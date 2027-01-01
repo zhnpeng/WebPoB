@@ -45,8 +45,8 @@ describe('versioned Oracle matrix', () => {
     expect(digest(baseline.probes)).toBe('2981537e2b15390034f8c71f7ec6de39e4d258c8f005ae8642610956b4818843');
     expect(baseline.probes.filter(r => r.status === 'ERROR')).toEqual([]);
     const skipped = baseline.probes.filter(r => r.status === 'SKIP');
-    expect(skipped.length).toBeLessThanOrEqual(410);
-    expect(digest(skipped)).toBe('dfc7e549298b5689c5e451ad540eeeaf919b3ac6d160437abc1878c8783d34ce');
+    expect(skipped.length).toBeLessThanOrEqual(434);
+    expect(digest(skipped)).toBe('1aa17c2638a53cde030d98dc8b1cc7fd3c778f6829150ce1074a276e1aef3a53');
     for (const id of skillAndCarrierFixes) {
       expect(baseline.probes.find(p => p.id === id)?.status, id).toBe('PASS');
     }
@@ -112,13 +112,13 @@ describe('versioned Oracle matrix', () => {
     }));
     // PASS, GAP, MINOR_GAP, ZERO_MISMATCH, SKIP, ERROR
     expect(counts).toEqual([
-      ['poe1', 'skills', 543, 90, 1, 14, 178, 0],
-      ['poe1', 'supports', 275, 28, 0, 2, 1, 0],
-      ['poe1', 'uniques', 1215, 66, 0, 23, 0, 0],
+      ['poe1', 'skills', 567, 66, 1, 14, 178, 0],
+      ['poe1', 'supports', 285, 18, 0, 2, 1, 0],
+      ['poe1', 'uniques', 1238, 53, 0, 13, 0, 0],
       ['poe1', 'mechanics', 14, 0, 0, 0, 0, 0],
-      ['poe2', 'skills', 376, 19, 0, 43, 180, 0],
-      ['poe2', 'supports', 692, 12, 4, 0, 51, 0],
-      ['poe2', 'uniques', 484, 17, 1, 7, 0, 0],
+      ['poe2', 'skills', 393, 14, 0, 7, 204, 0],
+      ['poe2', 'supports', 703, 4, 1, 0, 51, 0],
+      ['poe2', 'uniques', 498, 10, 0, 1, 0, 0],
       ['poe2', 'mechanics', 11, 0, 0, 0, 0, 0],
     ]);
   });

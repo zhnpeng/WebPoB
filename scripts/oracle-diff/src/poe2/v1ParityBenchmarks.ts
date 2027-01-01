@@ -197,7 +197,7 @@ Enemies in your Presence have at least 10% of Life Reserved
     xml: `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Melee Hit Recently Off"/>
-  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175"/></Tree>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175,9654,14354,17386,34570,46213,48343,49123,49308,55625"/></Tree>
   <Skills activeSkillSet="1" defaultGemQuality="0">
     <SkillSet id="1">
       <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Rolling Slam">
@@ -231,7 +231,7 @@ Implicits: 0
     xml: `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Melee Hit Recently On"/>
-  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175"/></Tree>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175,9654,14354,17386,34570,46213,48343,49123,49308,55625"/></Tree>
   <Skills activeSkillSet="1" defaultGemQuality="0">
     <SkillSet id="1">
       <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Rolling Slam">

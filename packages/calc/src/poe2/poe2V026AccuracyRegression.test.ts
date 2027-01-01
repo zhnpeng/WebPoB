@@ -397,7 +397,7 @@ describe('PoE 2 v0.26.0 accuracy & skill-compiler regressions', () => {
     withActiveFury.skills[1]!.gems[0]!.enableGlobal2 = true;
     const activeOut = calculateBuild(withActiveFury);
     expect(activeOut.defence.spiritReserved).toBe(30);
-    expect(activeOut.offence.averageHit / baseline.offence.averageHit).toBeCloseTo(1.29, 2);
+    expect(activeOut.offence.averageHit / baseline.offence.averageHit).toBeCloseTo(12 / 9.5, 2);
     expect(activeOut.offence.speed).toBeGreaterThan(baseline.offence.speed * 1.15);
   });
 

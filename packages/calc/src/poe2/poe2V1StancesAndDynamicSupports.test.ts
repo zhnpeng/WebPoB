@@ -78,7 +78,7 @@ describe('PoE 2 dynamic support damage-tag inheritance', () => {
     const build = buildFor('poe2', active);
     const before = calculateBuild(build).offence.averageHit;
     build.skills[0]!.gems.push({ instanceId: 'support', gemId: 'stance_compiled', enabled: true, level: 1, quality: 0 });
-    expect(calculateBuild(build).offence.averageHit / before).toBeCloseTo(1.25, 2);
+    expect(calculateBuild(build).offence.averageHit / before).toBeCloseTo(active === 'stance_attack' ? 1.2456 : 8.5 / 7, 3);
   });
 
   it.each(['inheritMainSkillDamageTag', 'tags', 'skillTypes'] as const)('uses support %s metadata in compiled and parsed injection', metadata => {
@@ -92,7 +92,7 @@ describe('PoE 2 dynamic support damage-tag inheritance', () => {
         if (def.compiledMods) def.compiledMods = def.compiledMods.map(mod => ({ ...mod, flags: ModFlag.Spell }));
         const before = calculateBuild(build).offence.averageHit;
         build.skills[0]!.gems.push({ instanceId: 'support', gemId: support, enabled: true, level: 1, quality: 0 });
-        expect(calculateBuild(build).offence.averageHit / before).toBeCloseTo(1.25, 2);
+        expect(calculateBuild(build).offence.averageHit / before).toBeCloseTo(active === 'stance_attack' ? 1.2456 : 8.5 / 7, 3);
       }
     }
   });
@@ -124,7 +124,7 @@ describe('PoE 2 stances and combat resources', () => {
       expect(candidate.config.stance).toBe(stance);
       const ctx = runCalcSetup(candidate).db.getEvalContext();
       for (const name of ['Ready', 'Blood', 'Sand']) expect(ctx.conditions[`${name}Stance`]).toBe(name === stance);
-      expect(calculateBuild(candidate).offence.averageHit / baseline).toBeCloseTo(stance === 'None' ? 1 : 1.4, 2);
+      expect(calculateBuild(candidate).offence.averageHit / baseline).toBeCloseTo(stance === 'None' ? 1 : 9.5 / 7, 4);
     }
   });
 
@@ -140,7 +140,7 @@ describe('PoE 2 stances and combat resources', () => {
       for (const candidate of [build, roundTrip(build)]) {
         expect(candidate.config[key]).toBe(enabled);
         expect(Boolean(runCalcSetup(candidate).db.getEvalContext().conditions[condition])).toBe(enabled);
-        expect(calculateBuild(candidate).offence.averageHit / baseline).toBeCloseTo(enabled ? 1.4 : 1, 2);
+        expect(calculateBuild(candidate).offence.averageHit / baseline).toBeCloseTo(enabled ? 9.5 / 7 : 1, 4);
       }
     }
   });
@@ -159,7 +159,7 @@ describe('PoE 2 stances and combat resources', () => {
       expect(ctx.multipliers[`${name}Stacks`]).toBe(20);
       expect(ctx.stats[name]).toBe(20);
       expect(ctx.conditions[`Has${name}`]).toBe(true);
-      expect(calculateBuild(candidate).offence.averageHit / baseline).toBeCloseTo(1.75, 2);
+      expect(calculateBuild(candidate).offence.averageHit / baseline).toBeCloseTo(12 / 7, 4);
     }
   });
 

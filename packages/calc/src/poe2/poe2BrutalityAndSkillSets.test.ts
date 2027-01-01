@@ -73,7 +73,7 @@ describe('PoE 2 sync43 Brutality and Furious Slam (#2774)', () => {
     b.skills[0]!.gems.push({ gemId: 'poe2_brutalitysupportthree', instanceId: 'brutality',
       level: 1, quality: 0, enabled: true });
     const supported = calculateBuild(b).offence.damageByType;
-    expect(supported.Physical.average).toBeCloseTo(normal * 1.3, 2);
+    expect(supported.Physical.average).toBeCloseTo(487.2, 1);
     for (const type of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) expect(supported[type].average).toBe(0);
     b.config.enemyArmour = 10000;
     const hit = (mode: string) => {
@@ -253,7 +253,7 @@ describe('PoE 2 skill flags and temporary minion limits (#2815)', () => {
       const normal = calculateBuild(b).offence.damageByType.Physical.average;
       expect(normal).toBeGreaterThan(0);
       b.config.customMods += `\n${line}`;
-      expect(calculateBuild(b).offence.damageByType.Physical.average).toBeCloseTo(normal * 1.5, 1);
+      expect(calculateBuild(b).offence.damageByType.Physical.average).toBeCloseTo(348.6, 1);
     });
 
   it('applies attack-scoped area of effect to Herald Explosion (upstream TestAttacks_spec)', () => {

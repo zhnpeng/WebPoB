@@ -101,7 +101,7 @@ describe('Non-Energy Meta skills', () => {
     expect(offence.mainSkillName.en).toBe(name);
     expect(offence.speed).toBe(speed);
     expect(offence.totalDps).toBeGreaterThan(0);
-    if (gemId === 'poe2_handofchayula') expect(offence.totalDps).toBeCloseTo(40.77, 2);
+    if (gemId === 'poe2_handofchayula') expect(offence.totalDps).toBeCloseTo(40.89, 2);
     expect(offence.triggerRate).toBeUndefined();
     expect(offence.triggerInfoMessage).toBeUndefined();
   });

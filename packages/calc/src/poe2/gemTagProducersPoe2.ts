@@ -76,16 +76,6 @@ export function primePoe2GemTags(db: ModDB, auraEnemyDb: ModDB, raw: BuildConfig
   db.setCondition('EyeOfWinterLightning', raw?.eyeOfWinterLightning === true);
   const { Combat, Effective } = db.getEvalContext().conditions;
   const combat = Combat !== false && raw?.conditionCombat !== false;
-  if (build?.tree.treeVersion === '1_0') {
-    // A passive can be supplied by both the structured table and its text.
-    // Neither source selects a boosted attack without an active boost.
-    db.setCondition('VampiricBoostActive', combat && raw?.conditionVampiricallyBoosted === true);
-    for (const name of ['Condition:VampiricallyBoosted', 'VampiricBoostCooldown']) {
-      for (const mod of db.rawMods(name)) {
-        if (mod.sourceNodeId !== undefined) mod.tags = [...(mod.tags ?? []), { type: 'Condition', var: 'VampiricBoostActive' }];
-      }
-    }
-  }
   // ConfigOptions.lua gates player buffs on Combat and enemy effects on
   // Effective. Imported overrides can switch off either gate independently.
   const effective = Effective !== false && raw?.conditionEffective !== false;

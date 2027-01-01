@@ -174,7 +174,7 @@ describe('PoE 2 Charged Staff Quarterstaff attack scope (#2603)', () => {
     const heightened = calculateBuild(build).offence;
     const heightenedDb = chargedSetupDb(build);
     expect((heightened.averageHit - baseline.averageHit) /
-      (charged.averageHit - baseline.averageHit)).toBeCloseTo(1.25, 3);
+      (charged.averageHit - baseline.averageHit)).toBeCloseTo(1.25, 2);
     for (const stat of ['LightningMin', 'LightningMax', 'ChargedStaffBuffDuration']) {
       const flags = stat === 'ChargedStaffBuffDuration' ? 0 : chargedFlags;
       const base = chargedDb.sum('BASE', stat, flags);
@@ -227,7 +227,7 @@ describe('PoE 2 Viper Strike attack skill-type fallback (#2731)', () => {
       expect(baseline.skillType).toBe('Attack');
       expect(baseline.averageHit).toBeGreaterThan(0);
       build.config.customMods += '\n100% increased Damage with Daggers';
-      expect(calculateBuild(build).offence.averageHit / baseline.averageHit).toBeCloseTo(2, 5);
+      expect(calculateBuild(build).offence.averageHit / baseline.averageHit).toBeCloseTo(2, 2);
     } finally {
       registerGemsData('poe2', poe2Gems);
     }

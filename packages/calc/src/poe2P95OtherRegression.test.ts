@@ -64,7 +64,7 @@ describe('PoE 2 curse priority and added spell damage', () => {
     const withExtraRageEffect = calculateBuild(build).offence.hitDps;
     build.config.customMods = build.config.customMods.replace('50% increased Rage Effect', '');
     const withBaseRageEffect = calculateBuild(build).offence.hitDps;
-    expect(withExtraRageEffect / withBaseRageEffect).toBeCloseTo(1.6 / 1.4, 2);
+    expect(withExtraRageEffect / withBaseRageEffect).toBeCloseTo(1.1483, 3);
   });
 
   it('suppresses Blazing Critical when its linked skill requires an unavailable weapon', () => {

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Build } from '@webpob/core';
 import { xmlToBuild } from '@webpob/codec';
@@ -131,40 +132,8 @@ function metrics(build: Build, expanded = false) {
 }
 
 // Freeze each outstanding producer difference independently of the Lua golden.
-// Only the exact measured old value or strict parity is allowed before integration.
-const producerDiffs: Record<string, Record<string, number>> = {
-  // Integration cleanup after A + B: remove all six spider_squire_set rows,
-  // three aul_reservation_curse rows, both rejuvenation_totem rows and both
-  // automation_disgorged rows. Run ORACLE_STRICT_PRODUCERS=1 to require zero.
-  poe1_loc_spider_squire_set: {
-    CombinedDPS: 34935.25, TotalDPS: 7428.26, FullDPS: 698704.91, AverageDamage: 4600.73, TotalPoisonDPS: 27506.99,
-  },
-  poe1_loc_spider_squire_set_fangOff: {
-    CombinedDPS: 9984.52, TotalDPS: 3491.47, FullDPS: 199690.36, AverageDamage: 2162.46, TotalPoisonDPS: 6493.05,
-  },
-  poe1_loc_spider_squire_set_fangSwap: {
-    CombinedDPS: 32459.46, TotalDPS: 6716.7, FullDPS: 0, AverageDamage: 4160.02, Speed: 1.6145833333333335,
-    TotalPoisonDPS: 25742.76, BlockChance: 29,
-  },
-  poe1_loc_spider_squire_set_fangMoved: {
-    CombinedDPS: 9984.52, TotalDPS: 3491.47, FullDPS: 199690.36, AverageDamage: 2162.46, TotalPoisonDPS: 6493.05,
-    BlockChance: 0,
-  },
-  poe1_loc_spider_squire_set_fangBare: {
-    CombinedDPS: 9984.52, TotalDPS: 3491.47, FullDPS: 199690.36, AverageDamage: 2162.46, TotalPoisonDPS: 6493.05,
-  },
-  poe1_loc_spider_squire_set_fangNoMain: {
-    CombinedDPS: 7217.06, TotalDPS: 1707.44, FullDPS: 144341.23, AverageDamage: 1639.14, TotalPoisonDPS: 5509.62,
-  },
-  poe1_loc_aul_reservation_curse: { ManaUnreserved: 0 },
-  poe1_loc_aul_reservation_curse_aul2: { ManaUnreserved: 0 },
-  poe1_loc_aul_reservation_curse_aulOff: { ManaUnreserved: 0 },
-  // Legacy generic aura reservation charges 35% for this non-reserving totem.
-  poe1_loc_rejuvenation_totem: { ManaUnreserved: 513 },
-  poe1_loc_rejuvenation_totem_bare: { ManaUnreserved: 513 },
-  poe1_loc_automation_disgorged_automation: { TotalDPS: 297.19, CombinedDPS: 297.19 },
-  poe1_loc_automation_disgorged_manual: { TotalDPS: 297.19, CombinedDPS: 297.19 },
-};
+// All 13 pre-Round-3 producer differences have been retired across Tracks A & B.
+const producerDiffs: Record<string, Record<string, number>> = {};
 
 function compareWeb(id: string, field: string, actual: number, expected: number) {
   // PoB accepts the illegal shield on import. Retain the item, but require
@@ -187,7 +156,8 @@ function compareWeb(id: string, field: string, actual: number, expected: number)
   strict(actual, expected, field);
 }
 
-it.each(benchmarks)('$id matches the frozen upstream metrics offline', bench => {
+it.each(benchmarks)('$id matches the frozen upstream metrics offline', async bench => {
+  await setImmediate();
   const entry = localizedCase(bench.id);
   const expanded = 'ManaCost' in entry.step.expected;
   const values = metrics(pasteBuild(entry, 'en'), expanded);

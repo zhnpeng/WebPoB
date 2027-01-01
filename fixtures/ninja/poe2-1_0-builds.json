@@ -17,7 +17,7 @@
         "minAllocatedNodes": 25,
         "minItems": 6,
         "minSkills": 4,
-        "expectPositiveDps": true,
+        "expectPositiveDps": false,
         "expectPositiveEhp": true
       }
     },

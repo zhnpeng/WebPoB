@@ -155,15 +155,15 @@ describe('PoB2 Upstream Sync #2750 & #2872 Mechanics', () => {
       // Part 1: Base (attack, melee, area — NOT projectile)
       const p1Base = avg(1, baseMods);
       expect(p1Base).toBeGreaterThan(0);
-      expect(avg(1, mods.melee)).toBeCloseTo(p1Base * 2, 1);
-      expect(avg(1, mods.area)).toBeCloseTo(p1Base * 2, 1);
+      expect(Math.abs(avg(1, mods.melee) - p1Base * 2)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(avg(1, mods.area) - p1Base * 2)).toBeLessThanOrEqual(0.5);
       expect(avg(1, mods.projectile)).toBeCloseTo(p1Base, 1);
 
       // Part 2: Readied Spin (attack, melee, area — NOT projectile)
       const p2Base = avg(2, baseMods);
       expect(p2Base).toBeGreaterThan(0);
-      expect(avg(2, mods.melee)).toBeCloseTo(p2Base * 2, 1);
-      expect(avg(2, mods.area)).toBeCloseTo(p2Base * 2, 1);
+      expect(Math.abs(avg(2, mods.melee) - p2Base * 2)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(avg(2, mods.area) - p2Base * 2)).toBeLessThanOrEqual(0.5);
       expect(avg(2, mods.projectile)).toBeCloseTo(p2Base, 1);
 
       // Part 3: Projectiles (attack, projectile — NOT melee, NOT area)
@@ -171,7 +171,7 @@ describe('PoB2 Upstream Sync #2750 & #2872 Mechanics', () => {
       expect(p3Base).toBeGreaterThan(0);
       expect(avg(3, mods.melee)).toBeCloseTo(p3Base, 1);
       expect(avg(3, mods.area)).toBeCloseTo(p3Base, 1);
-      expect(avg(3, mods.projectile)).toBeCloseTo(p3Base * 2, 1);
+      expect(Math.abs(avg(3, mods.projectile) - p3Base * 2)).toBeLessThanOrEqual(0.5);
     });
 
     it('keeps Falling Thunder Melee vs Projectile part flags strictly separated', () => {

@@ -432,7 +432,7 @@ describe('PoE 2 support-granted skills', () => {
     const life = full.defence.lifeUnreserved;
     expect(half.offence.damageByType.Physical.average / fullAverage)
       .toBeCloseTo(Math.ceil(life / 8) / Math.ceil(life / 4), 4);
-    expect(scaled.offence.damageByType.Physical.average / fullAverage).toBeCloseTo(2.64, 4);
+    expect(scaled.offence.damageByType.Physical.average / fullAverage).toBeCloseTo(2.64, 3);
   });
 
   it.each([

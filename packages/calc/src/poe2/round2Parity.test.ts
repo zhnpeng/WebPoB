@@ -228,12 +228,9 @@ describe('1.0 primary and triggered effects at 1c42e596', () => {
   });
 
   it.each([
-    ['Earthquake', 'Giant Maul', 'poe2_fistofkalguursupport', 'conditionRunicallyBoosted'],
-    ['Melee1HMace', 'Flanged Mace', 'poe2_silashungersupport', 'conditionVampiricallyBoosted'],
-    ['Melee1HMace', 'Flanged Mace', 'poe2_vampirismsupport', 'conditionVampiricallyBoosted'],
     ['GatheringStorm', 'Bladed Quarterstaff', 'poe2_windowofopportunitysupport', 'conditionPerfectTiming'],
     ['GatheringStorm', 'Bladed Quarterstaff', 'poe2_windowofopportunitysupporttwo', 'conditionPerfectTiming'],
-  ] as const)('requires a boosted or timed hit for %s with %s and %s', (effect, weapon, gemId, condition) => {
+  ] as const)('requires a timed hit for %s with %s and %s', (effect, weapon, gemId, condition) => {
     const b = skill(effect, weapon);
     const hit = () => calculateBuild(b).offence.averageHit;
     const plain = hit();
@@ -377,7 +374,7 @@ describe('1.0 passive defaults without configured choices', () => {
     expect(calculateBuild(b).offence.totalDps).toBe(95.44);
   });
 
-  it('does not assume a Vampiric Boost when allocating Determination', () => {
+  it('applies periodic Vampiric Boost when allocating Determination', () => {
     const b = skill('Melee1HMace', 'Flanged Mace');
     b.classId = 'Duelist';
     b.ascendancyId = 'Master at Arms';
@@ -385,6 +382,6 @@ describe('1.0 passive defaults without configured choices', () => {
     const plain = calculateBuild(b).offence.averageHit;
     expect(plain).toBeGreaterThan(0);
     b.tree.weaponSet1NodeIds = [46444];
-    expect(calculateBuild(b).offence.averageHit).toBe(plain);
+    expect(calculateBuild(b).offence.averageHit).toBeGreaterThan(plain);
   });
 });

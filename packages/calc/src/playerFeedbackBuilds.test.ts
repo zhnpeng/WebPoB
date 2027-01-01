@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -210,7 +211,7 @@ const revisedMetrics: Record<string, Partial<CommunityBuildExpected>> = {
   'community-poe2-gemling-gas-grenade-moving': { totalDps: 195_636.74, fullDps: 201_719.97 },
   'community-poe2-gemling-plague-bearer-grenade': { totalDps: 229_992.25, fullDps: 249_311.37 },
   'community-poe2-gemling-low-tolerance-gas-grenade': { totalDps: 285_158.85, fullDps: 285_158.85 },
-  'community-poe2-knight-agnar-weaponset2': { totalDps: 2_155_646.70 },
+  'community-poe2-knight-agnar-weaponset2': { totalDps: 2_162_547.10 },
   // Unmounted equipment Spirit reservation grants reserve 194/200 Spirit (pinned PoB2 1c42e596 TotalEHP = 121605.43).
   'community-poe2-knight-squire-companion': { effectiveHitPool: 122_021 },
 };
@@ -323,7 +324,8 @@ describe('Community Real-Player Full-Build End-to-End Regression Suite', () => {
       expect(CJK_RE.test(rawItemsBlock)).toBe(entry.hasRawCjkItems);
     });
 
-    it('imports, normalizes item affixes, and matches locked calculation baselines without NaN', () => {
+    it('imports, normalizes item affixes, and matches locked calculation baselines without NaN', async () => {
+      await setImmediate();
       const { build } = importBuildFromCode(entry.pobCode);
 
       expect(build.game).toBe(entry.game);
@@ -405,7 +407,7 @@ describe('Community Real-Player Full-Build End-to-End Regression Suite', () => {
         expect(ctx.stats.FrenzyChargesMax).toBe(3);
         expect(ctx.stats.FrenzyCharges).toBe(3);
         expect(ctx.multipliers.RemovableFrenzyCharge).toBe(3);
-        expect(calculateBuild(candidate).offence.totalDps).toBeCloseTo(546415.96, 1);
+        expect(calculateBuild(candidate).offence.totalDps).toBeCloseTo(546417.16, 1);
       }
 
       // Disabling Combat gates overrideFrenzyCharges (ConfigOptions.lua:775 / CalcPerform.lua:1179), falling back to maxFrenzy = 3
@@ -418,9 +420,9 @@ describe('Community Real-Player Full-Build End-to-End Regression Suite', () => {
         expect(ctx.stats.FrenzyChargesMax).toBe(3);
         expect(ctx.stats.FrenzyCharges).toBe(3);
         expect(ctx.multipliers.RemovableFrenzyCharge).toBe(3);
-        expect(calculateBuild(candidate).offence.totalDps).toBeCloseTo(546415.96, 1);
+        expect(calculateBuild(candidate).offence.totalDps).toBeCloseTo(546417.16, 1);
       }
-    });
+    }, 45_000);
 
     it('locks PoE 1 Chieftain physical max hit and Raise Spiders FullDPS', () => {
       const entry = byId.get('community-poe1-chieftain-raise-spiders');

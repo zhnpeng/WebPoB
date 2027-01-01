@@ -23,7 +23,7 @@ const issue78 = 'poe2_loc_issue78_dueling_wand_and_storm_caster';
 describe.each(locales)('PoE 2 1.0 clipboard / %s', lang => {
   it.each([
     ['3894_tri_pool', 1285, 4036, 58, 10678.06],
-    ['1823_helmet_es', 1250, 3929, 95, 10604.07],
+    ['1823_helmet_es', 1250, 3929, 95, 10603.5],
   ] as const)('applies Skyfall %s once on either input path', (suffix, life, mana, energyShield, dps) => {
     const entry = localizedCase('poe2_loc_skyfall_' + suffix);
     for (const amulet of [false, true]) {
@@ -84,7 +84,7 @@ describe.each(locales)('PoE 2 1.0 clipboard / %s', lang => {
     const phases = [one, dual, haste, parry, zero, full].map(b => calculateBuild(b).offence);
     for (let i = 1; i < phases.length; i++) expect(phases[i]!.totalDps).toBeGreaterThan(phases[i - 1]!.totalDps);
     expect(phases[5]!.speed).toBeGreaterThan(phases[4]!.speed);
-    expect(phases[5]!.totalDps).toBe(50613.31);
+    expect(phases[5]!.totalDps).toBe(50613.1);
   });
 
   it('links both wand grants and previews fractured Elemental Discharge without inventing hits', () => {

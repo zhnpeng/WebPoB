@@ -1455,9 +1455,10 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
               rAvg += r.average;
             }
           }
+          const rMid = (rMin + rMax) / 2;
           const rollUplift =
-            rAvg > 0 && rMax > rMin && igniteRollFrac !== 0.5
-              ? (rMin + (rMax - rMin) * igniteRollFrac) / rAvg
+            rMid > 0 && rMax > rMin && igniteRollFrac !== 0.5
+              ? (rMin + (rMax - rMin) * igniteRollFrac) / rMid
               : 1;
           const baseCritMult = noCritAilments ? 1 : Math.max(1, (input.critMultiplierPct ?? 200) / 100);
           const baseCritEff = 1 - critFrac + critFrac * baseCritMult;

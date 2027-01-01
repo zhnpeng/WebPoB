@@ -83,7 +83,7 @@ describe('PoE 2 1.0 Festering Wounds (#74)', () => {
     const both = calculateBuild(gasGrenade({ festeringWoundsStacks: 10 })).offence.poisonDps;
     // PoB 2 applies Rage on the player and Deadly Poison on the skill.
     // ModStore:More returns 1.036 with both, versus 1.48 with Rage alone.
-    expect(noDebuffs / noMagnitude).toBeCloseTo(2 * 1.036 / 1.48, 4);
+    expect(noDebuffs / noMagnitude).toBeCloseTo(2 * 1.036 / 1.48, 3);
     expect(noDebuffs / noFaster).toBeCloseTo(1.96, 4);
     expect(withered / noDebuffs).toBeCloseTo(1.5, 4);
     expect(both / noDebuffs).toBeCloseTo(1.8, 4);

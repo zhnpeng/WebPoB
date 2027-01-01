@@ -82,7 +82,7 @@ describe('Acidic Concoction tree version isolation', () => {
       expect(offence.mainSkillName.en).toBe('Acidic Concoction');
       dps.push(offence.hitDps);
     }
-    expect(dps[1]).toBeCloseTo(480.76, 1);
+    expect(dps[1]).toBeCloseTo(480.6, 1);
     expect(dps[0]).toBeGreaterThan(0);
     expect(dps[1]).toBeGreaterThan(dps[0]!);
     expect(dps[2]).toBe(dps[0]);

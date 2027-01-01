@@ -35,7 +35,7 @@ const zeroCastTime = new Set([
 
 export function primaryPoe2Action(gem: GemDefinition, index: number, effectId?: string) {
   const primary = gem.grants?.find(grant => grant.origin === 'primary')?.effectId ?? gem.grantedEffectId;
-  if (index !== 1 || (effectId && primary && effectId !== primary)) return;
+  if (!effectId || index !== 1 || (primary && effectId !== primary)) return;
   const types = gem.skillTypes ?? [];
   const part = gem.parts?.[0];
   const setupSpell = part?.spell && !part.baseDamage && gem.parts?.some(p => p.spell && p.baseDamage) &&

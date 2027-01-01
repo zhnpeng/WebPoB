@@ -2073,7 +2073,7 @@ export function computeGroupOffence(
   if (
     build.game === 'poe2' &&
     compatibleSupportNames.has('fist of kalguur') &&
-    (build.config.rawInputs?.conditionRunicallyBoosted === true || skillDb.getEvalContext().conditions.RunicallyBoosted) &&
+    build.config.rawInputs?.conditionRunicallyBoosted !== false &&
     effectiveSkillTypeSet.has('slam') &&
     !effectiveSkillTypeSet.has('channel')
   ) {
@@ -2911,12 +2911,13 @@ export function computeGroupOffence(
     Object.values(resolvedPartOrBaseDmg ?? {}).some((range) => range[1] > 0) ||
     Object.values(computeOffenceBaseDamageResult.preFlatBaseDamageByType).some((range) => range.max > 0) ||
     Object.values(specialSkillDmg.flatAddedDamage).some((range) => range.max > 0);
-  // Socketed utility spells can add damage to another actor or skill.
+  // Socketed utility spells and non-hit warcries can add damage to another actor or skill.
   // Without a hit of their own they must never consume that flat damage.
-  const utilitySpell = build.game === 'poe1' && !isAttack && isSpell &&
+  const utilitySpell = build.game === 'poe1' &&
     !effectiveSkillTypeSet.has('damage') && !effectiveSkillTypeSet.has('hit') && !hasDirectDamage &&
-    (effectiveSkillTypeSet.has('buff') || effectiveSkillTypeSet.has('appliescurse') ||
-      activeSkillData?.buffAllies || effectiveSkillTypeSet.has('hasreservation'));
+    ((!isAttack && isSpell && (effectiveSkillTypeSet.has('buff') || effectiveSkillTypeSet.has('appliescurse') ||
+      activeSkillData?.buffAllies || effectiveSkillTypeSet.has('hasreservation'))) ||
+      (!isAttack && effectiveSkillTypeSet.has('warcry')));
   const effectiveCanCrit = !utilitySpell && !castingBuff && !castingBuffPart && !placingTotem && specialSkillDmg.canHit && !isPoe2DegenOnly && !activeSkillData?.noDirectHit &&
     (build.game !== 'poe2' || hasPoe2HitSource);
   // RedbladeForgePlayer has base_deal_no_damage. Its thrown weapon's
@@ -3138,7 +3139,7 @@ export function computeGroupOffence(
     isAttack &&
     (skillDb.flag('HitChanceCanExceed100', flags, kwFlags) ||
       skillDb.flag('Condition:HitChanceCanExceed100', flags, kwFlags));
-  if (isAttack && (!cannotBeEvaded || canExceedHitChance)) {
+  if (isAttack && !utilitySpell && (!cannotBeEvaded || canExceedHitChance)) {
     let accuracy = Math.max(
       1,
       skillDb.calcStat('Accuracy', flags, kwFlags).total * skillDb.more('AccuracyVsEnemy', flags, kwFlags),

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { getGemById, getTreeForGame } from '@webpob/data';
 import { ModFlag, type CalcOutput, type Build } from '@webpob/core';
@@ -225,7 +226,8 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
   });
 
   for (const snap of snapshots.filter(s => !contracts.has(s.id))) {
-    it(`matches official PoB oracle [${snap.id}] (${snap.title})`, () => {
+    it(`matches official PoB oracle [${snap.id}] (${snap.title})`, async () => {
+      await setImmediate();
       const build = xmlToBuild(snap.xml);
       if (snap.game === 'poe2') {
         expect(build.tree.treeVersion).toBe('1_0');

@@ -47,7 +47,7 @@ describe('primary passive differential probes', () => {
       49340, 60913, 8525, 61039, 22908, 33570, 55375]) expect(row(1, id).status, String(id)).toBe('PASS');
     for (const [id, effect, delta] of [[18158, 60556, 13.235714], [42416, 41875, 17.517857], [60287, 37397, 22.578571]] as const) {
       expect(row(1, id)).toMatchObject({ variant: { n: id, e: effect }, changes: { TotalDPS: [delta, expect.any(Number)] } });
-      expect(row(1, id).status).toBe(id === 42416 ? 'DELTA_GAP' : 'PASS');
+      expect(row(1, id).status).toBe('PASS');
     }
     expect(row(1, 52068)).toMatchObject({ status: 'PASS', rawChanges: { BlockEffect: [100, 85, 100, 85] } });
     const target = plan('poe2').find(n => n.id === 46444)!;

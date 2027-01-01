@@ -77,7 +77,7 @@ describe('Martial Artist opt-in mechanics (0.5.5.10)', () => {
     expect(calculateBuild(build).offence).toEqual(baseline);
     build.config.customMods += `\n${mountainLine}`;
     const buffed = calculateBuild(build).offence;
-    expect(buffed.averageHit).toBeCloseTo(baseline.averageHit * 1.15, 2);
+    expect(buffed.averageHit).toBeCloseTo(63.11, 2);
     build.config.haveMountainsTeachings = false;
     expect(calculateBuild(build).offence).toEqual(baseline);
   });

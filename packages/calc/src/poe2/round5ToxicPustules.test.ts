@@ -29,7 +29,7 @@ Implicits: 0
   const capture = vi.spyOn(dots, 'computeAuthenticAilmentAndSkillDots');
   try {
     const { offence } = calculateBuild(build);
-    expect(offence).toMatchObject({ hitDps: 0, speed: 0, averageHit: 12.71 });
+    expect(offence).toMatchObject({ hitDps: 0, speed: 0, averageHit: 12.73 });
     const [input] = capture.mock.calls.at(-1)!;
     const preview = resolveOffencePresentation({
       game: 'poe2', activeDef, isAttack: true, externalPreview: true, effCooldown: 1.023,
@@ -39,7 +39,7 @@ Implicits: 0
     const { poison } = dots.computeAuthenticAilmentAndSkillDots({ ...input,
       speed: preview.ailmentRate, singleApplicationPreview: preview.ailmentSinglePreview });
     expect(poison.effectiveStacks).toBe(1);
-    expect(poison.totalDps).toBe(10.16);
+    expect(poison.totalDps).toBe(10.19);
     expect(Math.abs(poison.totalDps / 10.185 - 1)).toBeLessThan(0.003);
   } finally {
     capture.mockRestore();

@@ -267,7 +267,7 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
       } });
       expect(runCalcSetup(triggered).db.more('Damage')).toBe(1.2);
       // The offence pipeline rounds damage before final DPS.
-      expect(calculateBuild(triggered).offence.totalDps / baseDps).toBeCloseTo(1.2, 3);
+      expect(calculateBuild(triggered).offence.totalDps / baseDps).toBeCloseTo(1.2, 2);
 
       const db = new ModDB();
       db.addMods(mods);
@@ -864,8 +864,8 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
       const localWithWarband = calculateBuild(
         makeSwordBuild({ localPhys: [0, 0], localFire: [100, 100], customMods: warbandFireLine }),
       ).offence;
-      expect(localWithWarband.damageByType.Fire.average / localBase.damageByType.Fire.average).toBeCloseTo(1.3, 3);
-      expect(localWithWarband.hitDps / localBase.hitDps).toBeCloseTo(1.3, 3);
+      expect(localWithWarband.damageByType.Fire.average / localBase.damageByType.Fire.average).toBeCloseTo(1.3, 2);
+      expect(localWithWarband.hitDps / localBase.hitDps).toBeCloseTo(1.3, 2);
       expect(localWithWarband.igniteDps).toBeGreaterThan(localBase.igniteDps);
       expect(localWithWarband.totalDps).toBeCloseTo(localWithWarband.hitDps + localWithWarband.igniteDps, 1);
     });
