@@ -47,8 +47,9 @@ import {
   poe2EnergySourceCandidates,
   spellslingerPayloadCosts,
 } from './calcOffence.js';
+import { activeSquireBridge } from './itemPseudoLinks.js';
 import type { CalcSetupResult } from './calcSetup.js';
-import { calcActionSpeedMod, getActiveEquippedItems } from './calcSharedHelpers.js';
+import { calcActionSpeedMod } from './calcSharedHelpers.js';
 import {
   aggregateGroupCombinedDps,
   buildOffenceBaseBuses,
@@ -57,7 +58,6 @@ import {
 import type { GrantedSkillCandidate } from './grantedSkills.js';
 import type { ModDB } from './modDb.js';
 import {
-  collectSquireSupportsForMainHand,
   POE1_MONSTER_ALLY_LIFE_TABLE,
   resolvePoe2MetaGemGroup,
 } from './multiPartAndMetaRuntime.js';
@@ -910,13 +910,11 @@ export function computeAllySummariesAndAggregates(
 ): AllySummariesResult {
   let offenceContext: {
     baseBuses: ReturnType<typeof buildOffenceBaseBuses>;
-    squireBridge: ReturnType<typeof collectSquireSupportsForMainHand>;
+    squireBridge: ReturnType<typeof activeSquireBridge>;
   } | undefined;
   const getOffenceContext = () => offenceContext ??= {
     baseBuses: { ...buildOffenceBaseBuses(build, setup.db, setup.auraMinionDb, setup.auraEnemyDb), activation: setup.activation },
-    squireBridge: collectSquireSupportsForMainHand(
-      build.skills, getActiveEquippedItems(build), id => getGemById(build.game, id),
-    ),
+    squireBridge: activeSquireBridge(build),
   };
   const candidates = detectActiveAllyCandidates(build, {
     allocatedNodes: setup.allAllocatedNodeDefs,

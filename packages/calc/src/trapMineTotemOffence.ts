@@ -9,7 +9,7 @@ import type { SkillSpecialDamageResult } from './offenceUpgrade.js';
 /** Attack/cast, trap/mine, cooldown and triggered/proxy skill cadence. */
 import {
   type EquipmentSlotId,
-  isSlotActiveForWeaponSet,
+  isSlotActiveForWeaponSet, getWeaponSlotsForSet,
   KeywordFlag,
   ModFlag,
   type Build,
@@ -537,8 +537,9 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     compatibleSupportNames.has('greater multistrike');
   // Placement is a player cast. Attack and spell-totem-specific speed only
   // affect the separate UsedByTotem grant; generic Cast/Skill Speed still applies.
+  const { main: activeMainSlot, off: activeOffSlot } = getWeaponSlotsForSet(build.activeWeaponSet);
   const placingTotem = build.game === 'poe2' && effectiveSkillTypeSet.has('summonstotem') &&
-    !isAttack && !effectiveSkillTypeSet.has('hit') && !effectiveSkillTypeSet.has('meta');
+    !isAttack && !effectiveSkillTypeSet.has('hit');
   const baseSpeedQueryFlags = placingTotem ? (effectiveSkillTypeSet.has('spell') ? ModFlag.Spell | ModFlag.Cast : ModFlag.Spell) :
     isAttack && hasMultistrikeSup && (activeDef.modFlags & ModFlag.Melee) !== 0
       ? flags | ModFlag.Melee
@@ -792,11 +793,18 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       // The cooldown belongs to the throw, not its separately granted attack.
       (effectiveSkillTypeSet.has('throwstrap') && (activeDef.grants?.length ?? 0) > 1 &&
         !activeSkillData?.noDirectHit && isAttack));
+  // ConfigOptions.lua enables these charge bypasses by default, independently of
+  // the configured number of charges currently affecting the player's stats.
+  const bypassOption = build.game !== 'poe1' ? undefined :
+    activeDef.id === 'poe1_consecratedpathaltx' ? 'ConcPathBypassCD' :
+    activeDef.id === 'poe1_flickerstrikealtx' ? 'FlickerStrikeBypassCD' :
+    activeDef.id === 'poe1_vigilantstrike' ? 'VigilantStrikeBypassCD' : undefined;
+  const bypassChargeCooldown = bypassOption && build.config.rawInputs?.[bypassOption] !== false;
   const cooldownDoesNotLimitSkillSpeed = skillDb.flag('CooldownDoesNotLimitSkillSpeed', flags, kwFlags);
   if (
     effCooldown &&
     effCooldown > 0 &&
-    !specialSkillDmg.bypassCooldown &&
+    !specialSkillDmg.bypassCooldown && !bypassChargeCooldown &&
     !skipPoe2AverageTrapCooldownCap &&
     !cooldownDoesNotLimitSkillSpeed
   ) {
@@ -812,7 +820,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     }
     const cooldownTime = (build.game === 'poe1' || (build.game === 'poe2' &&
       !/^0[._]/.test(build.tree.treeVersion) && (effectiveSkillTypeSet.has('createsfissure') || effectiveSkillTypeSet.has('warcry')))) &&
-      Number(activeSkillData?.storedUses ?? 1) <= 1
+      ((build.game === 'poe1' && isTrapSkill) || Number(activeSkillData?.storedUses ?? 1) <= 1)
       ? Math.ceil(rawCooldownTime / 0.033 - 1e-9) * 0.033 : rawCooldownTime;
     const cdRate = cdRepeats / cooldownTime;
     const isPoe2InbuiltCritTrigger =
@@ -1193,7 +1201,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   } else if (
     build.game === 'poe1' &&
     !isAttack &&
-    (mainGroup.slot === 'Weapon 1' || mainGroup.slot === 'Weapon 2') &&
+    (mainGroup.slot === activeMainSlot || mainGroup.slot === activeOffSlot) &&
     isSlotActiveForWeaponSet(mainGroup.slot, build.activeWeaponSet, build.game)
   ) {
     // PoE 1 Weapon-Triggered Spells: Mjolner (0.25s CD on hit, Lightning spells) & Cospri's Malice (0.25s CD on melee crit, Cold spells)
@@ -1227,7 +1235,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       }
       if (trigAtkDef) {
         const cdr = Math.max(0, skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags));
-        const trigWep = mainGroup.slot === 'Weapon 2' ? (offWeaponStats ?? weaponStats) : weaponStats;
+        const trigWep = mainGroup.slot === activeOffSlot ? (offWeaponStats ?? weaponStats) : weaponStats;
         const trigBaseAps = trigWep?.attacksPerSecond ?? 1.2;
         const atkFlags =
           trigAtkDef.modFlags |

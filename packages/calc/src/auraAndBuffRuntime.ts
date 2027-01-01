@@ -1,3 +1,4 @@
+import { poe1CostMultiplier } from './poe1/gemTagProducersPoe1.js';
 import { activeGrants, grantsForInstance, grantSourceId, hasEnabledEffect, orderedActiveEffects } from './grantedEffects.js';
 import type { GrantV1 } from '@webpob/core';
 import { parseItemCurse, type ItemCurse } from './poe2/itemCurses.js';
@@ -380,8 +381,8 @@ export function hasSocketedNoReservation(playerDb: ModDB, slot: string | undefin
   return slotDb.flag('SocketedNoReservation');
 }
 
-export function enlightenReservationMultiplier(level: number): number {
-  return Math.max(0.5, 1 - Math.max(0, level - 1) * 0.04);
+export function enlightenReservationMultiplier(level: number, awakened = false): number {
+  return poe1CostMultiplier(awakened ? 'poe1_supportawakenedenlighten' : 'poe1_supportenlighten', level);
 }
 
 const ITEM_CURSE_NAMES = /^(?:Vulnerability|Temporal Chains|Flammability|Frostbite|Conductivity|Elemental Weakness|Despair|Enfeeble|Punishment|Poacher's Mark|Assassin's Mark|Sniper's Mark|Warlord's Mark)$/i;
@@ -1656,7 +1657,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         const effect = unboundMods?.find((mod) => mod.name === 'EnemyShockEffect' && mod.type === 'INC');
         groupSkitterbotAilmentEffectInc += typeof effect?.value === 'number' ? effect.value : 0;
       } else if (lower === 'enlighten' || lower === 'awakened enlighten') {
-        groupEnlightenMult *= enlightenReservationMultiplier(effLevel);
+        groupEnlightenMult *= enlightenReservationMultiplier(effLevel, lower === 'awakened enlighten');
       } else if (lower === 'generosity' || lower === 'awakened generosity') {
         groupHasGenerosity = true;
         const fromStats = resolvedStats ? extractAuraEffectFromStats(resolvedStats) : 0;

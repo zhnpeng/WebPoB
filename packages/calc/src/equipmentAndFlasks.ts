@@ -372,7 +372,7 @@ function normalizeTinctureWeaponLine(line: string, tinctureWeaponEquipped: boole
  * and strips trailing `during Effect`).
  */
 function normalizeFlaskBuffLine(line: string): string {
-  if (/^Ward does not Break during (?:Flask )?Effect$/i.test(line)) return line;
+  if (/^(?:Ward does not Break|Skills Cost no Mana) during (?:Flask )?Effect$/i.test(line)) return line;
   const mAddEleRes = line.match(/^(\d+)% additional Elemental Resistances(?: during Effect)?$/i);
   if (mAddEleRes) {
     return `+${mAddEleRes[1]}% to all Elemental Resistances`;
@@ -818,7 +818,8 @@ export function evaluateActiveFlasks(
         explicitLines.push(normalized);
         continue;
       }
-      if (/Onslaught/i.test(line) && !/Effect of Onslaught/i.test(line)) {
+      if (/Onslaught/i.test(line) && !/Effect of Onslaught/i.test(line) &&
+          (!/per Frenzy Charge consumed/i.test(line) || (build.config.useFrenzyCharges && build.config.frenzyCharges > 0))) {
         grantsOnslaught = true;
       }
 

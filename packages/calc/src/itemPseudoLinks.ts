@@ -6,7 +6,7 @@
  * so UI badges and effective calculation stay strictly aligned.
  */
 import {
-  ModFlag,
+  ModFlag, getWeaponSlotsForSet, isSlotActiveForWeaponSet,
   type Build,
   type EquipmentSlotId,
   type GemDefinition,
@@ -23,6 +23,40 @@ import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import { collectSquireSupportsForMainHand } from './multiPartAndMetaRuntime.js';
 import { parseSupportFamily, resolveCompatibleSupports } from './skillActorRuntime.js';
+
+// CalcSetup normalizes the equipped hands only after filtering the physical slots.
+// Feed a single normalized off-hand to the bridge, even for second-set groups.
+export function activeSquireBridge(build: Build) {
+  const { off } = getWeaponSlotsForSet(build.activeWeaponSet);
+  const normalize = <T extends { slot?: EquipmentSlotId }>(entry: T) =>
+    off === 'Weapon 2' ? entry : { ...entry, slot: 'Weapon 2' as const };
+  const equipped = getActiveEquippedItems(build).filter(item => item.slot === off);
+  const bridge = collectSquireSupportsForMainHand(
+    build.skills.filter(group => group.slot === off && group.enabled).map(normalize),
+    equipped.map(normalize),
+    id => getGemById(build.game, id),
+  );
+  if (!bridge.hasSquire || build.game !== 'poe1') return bridge;
+  const colors = equipped[0]?.item.sockets?.toUpperCase().match(/[RGBWA]/g);
+  if (!colors) return bridge;
+  const gems = build.skills.filter(group => group.slot === off).flatMap(group => group.gems);
+  for (const gem of bridge.bridgedSupports) {
+    const index = gems.findIndex(instance => instance.instanceId === gem.instanceId);
+    const color = getGemById('poe1', gem.gemId)?.color;
+    const socket = colors[index];
+    if (socket && 'RGB'.includes(socket) && socket === color?.[0]?.toUpperCase()) gem.quality += 10;
+  }
+  return bridge;
+}
+
+// Keep all distinct instances until addBestSupport has compared effective levels and quality.
+export function siblingSupports(build: Build, group: SkillGroup, slotItem: Item | undefined) {
+  if (build.game !== 'poe1' || !slotItem || !group.slot || (group.sourceItemId && group.sourceItemId !== slotItem.id) ||
+      !isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game) ||
+      !(group.source?.startsWith('Item:') || group.gems.some(g => g.enabled && g.fromItem))) return [];
+  return build.skills.flatMap(other => other.enabled && other.id !== group.id && other.slot === group.slot
+    ? other.gems.filter(g => g.enabled && getGemById('poe1', g.gemId)?.category === 'support') : []);
+}
 
 export const LEGACY_ITEM_SUPPORT_ALIASES: Record<string, string> = {
   poison: 'Chance to Poison',
@@ -273,7 +307,7 @@ function computeDiallaBonusesForGroup(
     const mGreen = cl.match(/^Gems Socketed in Green Sockets have \+(\d+)% Quality$/i);
     if (mGreen) greenQual = Number(mGreen[1]);
   }
-  if (redLv === 0 && greenQual === 0) return out;
+  if (!slotItem.sockets && !redLv && !greenQual) return out;
 
   const slotSocketColors: string[] = [];
   if (slotItem.sockets) {
@@ -283,22 +317,20 @@ function computeDiallaBonusesForGroup(
       }
     }
   }
-  const socketGroups = group.gems.some((g) => g.fromItem)
-    ? build.skills.filter((g) => g.enabled && g.slot === group.slot)
-    : [group];
+  const socketGroups = build.skills.filter(g => g.slot === group.slot);
   let sockCursor = 0;
   for (const sg of socketGroups) {
     for (const gm of sg.gems) {
-      if (gm.fromItem) continue;
+      if (gm.fromItem) { sockCursor++; continue; }
       const def = getGemById('poe1', gm.gemId);
       const colorKey =
         def?.color === 'red' ? 'R' : def?.color === 'green' ? 'G' : def?.color === 'blue' ? 'B' : null;
       const sockCol = slotSocketColors[sockCursor];
       sockCursor++;
       let diallaLevelBonus = 0;
-      let diallaQualBonus = 0;
+      let diallaQualBonus = colorKey && colorKey === sockCol ? 10 : 0;
       if (sockCol === 'R' || (!sockCol && colorKey === 'R')) diallaLevelBonus = redLv;
-      else if (sockCol === 'G' || (!sockCol && colorKey === 'G')) diallaQualBonus = greenQual;
+      else if (sockCol === 'G' || (!sockCol && colorKey === 'G')) diallaQualBonus += greenQual;
       out.set(gm.instanceId, { diallaLevelBonus, diallaQualBonus });
     }
   }
@@ -317,7 +349,7 @@ export function resolveSkillGroupPseudoLinks(
   group: SkillGroup,
   opts?: { engineItemSupports?: readonly ItemGrantedSupportSummary[] },
 ): SkillGroupPseudoLinksReport {
-  if (build.game !== 'poe1' || !group.slot) {
+  if (build.game !== 'poe1' || !group.slot || !isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game)) {
     return { supports: [], socketedBonusLines: [], squireBridgedSupports: [] };
   }
   const equippedItemId = build.equipped[group.slot];
@@ -333,13 +365,8 @@ export function resolveSkillGroupPseudoLinks(
     def: GemDefinition;
     syntheticId: string;
   }> = [];
-  if (group.slot === 'Weapon 1') {
-    const squireEquippedList = getActiveEquippedItems(build);
-    const squireBridge = collectSquireSupportsForMainHand(
-      build.skills,
-      squireEquippedList,
-      (id) => getGemById('poe1', id),
-    );
+  if (group.slot === getWeaponSlotsForSet(build.activeWeaponSet).main) {
+    const squireBridge = activeSquireBridge(build);
     if (squireBridge.hasSquire && squireBridge.bridgedSupports.length > 0) {
       let sqSeq = 0;
       for (const supInst of squireBridge.bridgedSupports) {
@@ -363,7 +390,7 @@ export function resolveSkillGroupPseudoLinks(
     isSquire?: boolean;
   };
   const allCandidates: UnifiedCandidate[] = [];
-  for (const gemInst of group.gems) {
+  for (const gemInst of [...group.gems, ...siblingSupports(build, group, slotItem)]) {
     if (!gemInst.enabled) continue;
     const def = getGemById('poe1', gemInst.gemId);
     if (!def || def.category !== 'support') continue;

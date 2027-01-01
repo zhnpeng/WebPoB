@@ -22,7 +22,7 @@ import { calcActionSpeedMod, matchesModSource, resolveGemLevelEntry } from './ca
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { isSingleLevelSkill, parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import {
-  activeMatchesItemSupportScope,
+  activeMatchesItemSupportScope, siblingSupports,
   parseItemGrantedSupports,
   selectBestSupportChoices,
 } from './itemPseudoLinks.js';
@@ -49,6 +49,7 @@ import {
 } from './skillActorRuntime.js';
 import { enduringLegacy, supportsBanner, POE2_GEM_LEVEL_REQS } from './poe2/bannerSupports.js';
 import { enumerateGroupActiveSkills, type GroupActiveSkill } from './poe2/poe2SupportGrantedSkills.js';
+import { poe1CostMultiplier } from './poe1/gemTagProducersPoe1.js';
 import { resolveSquireAttack } from './poe2/squireRuntime.js';
 
 const DYNAMIC_INHERIT_SKILL_TYPE_RE = /^(?:DynamicDamageTag|InheritDamageTag)$/i;
@@ -539,7 +540,8 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     let sockCursor = 0;
     for (const group of socketGroups) {
       for (const gm of group.gems) {
-        if (gm.fromItem) continue;
+        // CalcSetup.lua indexes every entry, including grants, before group filtering.
+        if (gm.fromItem) { sockCursor++; continue; }
         const col = slotSocketColors[sockCursor];
         if (col) gemSocketColorByInstance.set(gm.instanceId, col);
         sockCursor++;
@@ -706,60 +708,24 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         actionSpeedMod: calcActionSpeedMod(baseBuses.playerDb, build.game, 0, 0),
       } : undefined,
     });
-  // Item-granted skills inherit supports socketed in their granting item.
-  if (build.game === 'poe1' && mainGroup.slot &&
-      (mainGroup.source?.startsWith('Item:') || activeCandidates.some(candidate => candidate.inst.fromItem))) {
-    const existing = new Set(supportCandidates.map(candidate => candidate.gem.id));
-    for (const group of build.skills) {
-      if (!group.enabled || group.id === mainGroup.id || group.slot !== mainGroup.slot) continue;
-      for (const instance of group.gems) {
-        if (!instance.enabled) continue;
-        const gem = getGemById('poe1', instance.gemId);
-        if (gem?.category !== 'support' || existing.has(gem.id)) continue;
-        existing.add(gem.id);
-        supportCandidates.push({ gem, instance, enabled: true });
-      }
-    }
-  }
-  if (build.game === 'poe1' && mainGroup.slot === 'Body Armour' && skillDb.flag('AmuletSupportsBodyArmour')) {
-    const existing = new Set(supportCandidates.map(candidate => candidate.gem.id));
+  const supportInstances = new Set(supportCandidates.map(entry => entry.instance.instanceId));
+  const addSupport = (instance: GemInstance, preScaledBySquire = false) => {
+    if (!instance.enabled || supportInstances.has(instance.instanceId)) return;
+    const gem = getGemById(build.game, instance.gemId);
+    if (gem?.category !== 'support') return;
+    supportInstances.add(instance.instanceId);
+    supportCandidates.push({ gem, instance, enabled: true, preScaledBySquire });
+  };
+  for (const instance of siblingSupports(build, mainGroup, slotItem)) addSupport(instance);
+  if (build.game === 'poe1' && mainGroup.slot === 'Body Armour' && build.equipped.Amulet &&
+      build.items[build.equipped.Amulet] && skillDb.flag('AmuletSupportsBodyArmour')) {
     for (const group of build.skills) {
       if (!group.enabled || group.slot !== 'Amulet') continue;
-      for (const instance of group.gems) {
-        const gem = instance.enabled ? getGemById('poe1', instance.gemId) : undefined;
-        if (!gem || gem.category !== 'support' || existing.has(gem.id)) continue;
-        existing.add(gem.id);
-        supportCandidates.push({ gem, instance, enabled: true, preScaledBySquire: true });
-      }
+      for (const instance of group.gems) addSupport(instance, true);
     }
   }
-  // Merge The Squire off-hand supports into Weapon 1 skill groups
-  if (build.game === 'poe1' && mainGroup.slot && activeCandidates.some((candidate) =>
-    candidate.inst.fromItem && (candidate.def.modFlags & ModFlag.Attack) !== 0)) {
-    const supportIds = new Set(supportCandidates.map((entry) => entry.gem.id));
-    for (const group of build.skills) {
-      if (!group.enabled || group.id === mainGroup.id || group.slot !== mainGroup.slot) continue;
-      for (const instance of group.gems) {
-        if (!instance.enabled) continue;
-        const gem = getGemById('poe1', instance.gemId);
-        if (gem?.category !== 'support' || supportIds.has(gem.id)) continue;
-        supportIds.add(gem.id);
-        supportCandidates.push({ gem, instance, enabled: true });
-      }
-    }
-  }
-  if (mainGroup.slot === 'Weapon 1' && squireBridgedSupports.length > 0) {
-    for (const bridgedInst of squireBridgedSupports) {
-      const def = getGemById(build.game, bridgedInst.gemId);
-      if (def && def.category === 'support') {
-        supportCandidates.push({
-          gem: def,
-          instance: bridgedInst,
-          enabled: true,
-          preScaledBySquire: true,
-        });
-      }
-    }
+  if (mainGroup.slot === getWeaponSlotsForSet(build.activeWeaponSet).main) {
+    for (const instance of squireBridgedSupports) addSupport(instance, true);
   }
   // Instantiate PoE 1 item-granted pseudo-link supports (`Socketed [Scope] Gems/Skills are Supported by Level X <Support>`).
   // Keep each item-granted support independent with its `requiredScope` and `fromItem: true` so:
@@ -1306,7 +1272,6 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       supEntry: (typeof supportResolution.compatible)[number];
       def: GemDefinition;
       lower: string;
-      supSock: { qualBonus: number; diallaLevelBonus: number; diallaQualBonus: number };
       effSupLevel: number;
       effSupQuality: number;
     }
@@ -1325,7 +1290,6 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
           supEntry,
           def,
           lower,
-          supSock: { qualBonus: 0, diallaLevelBonus: 0, diallaQualBonus: 0 },
           effSupLevel: Math.min(40, Math.max(1, gemInst.level)),
           effSupQuality: 0,
         });
@@ -1363,8 +1327,8 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         40,
         Math.max(1, gemInst.level + supBonus.levelBonus + extraNonExc + extraCritSupLv + supSock.diallaLevelBonus),
       );
-      const effSupQuality = gemInst.quality + supBonus.qualityBonus + supSock.diallaQualBonus;
-      resolvedCompatibleSupports.push({ supEntry, def, lower, supSock, effSupLevel, effSupQuality });
+      const effSupQuality = gemInst.quality + supBonus.qualityBonus + supSock.diallaQualBonus + supSock.qualBonus;
+      resolvedCompatibleSupports.push({ supEntry, def, lower, effSupLevel, effSupQuality });
     }
 
     const bestSupports = selectBestSupportChoices(resolvedCompatibleSupports);
@@ -1402,7 +1366,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     // PoB rounds explicit minion modifiers on the actor separately from
     // ordinary supports on its attack. Defer the latter until the actor is complete.
     const minionSkillMods = build.game === 'poe1' && chosen.def.minionBase ? new ModDB() : undefined;
-    for (const { supEntry, def, lower, supSock, effSupLevel, effSupQuality } of bestSupports) {
+    for (const { supEntry, def, lower, effSupLevel, effSupQuality } of bestSupports) {
       const parent = getGemById(build.game, supEntry.instance.gemId);
       const supportGrant = parent?.grants?.find(g => g.support && (g.origin === 'primary' ||
         g.effect?.id === def.id || def.altIds?.includes(g.effectId)));
@@ -1417,12 +1381,10 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
           skillDb.addMod({ name: 'HasNoCost', type: 'FLAG', value: true, flags: 0, keywordFlags: 0,
             source: def.name.en, sourceId: supportSourceId });
         }
-        // Eclipse has a negative mana multiplier that the compact gem data can omit.
-        const eclipseCostMultiplier = def.id === 'poe1_supporteclipse'
-          ? 1 - Math.min(19, effSupLevel + Math.min(effSupLevel, 4)) / 100
-          : 1;
-        poe1SupportCostMultiplier *= Number(resolveGemLevelEntry(def, effSupLevel)?.skillData?.supportCostMultiplier ??
-          def.skillData?.supportCostMultiplier ?? eclipseCostMultiplier);
+        const levelData = resolveGemLevelEntry(def, effSupLevel)?.skillData;
+        const multiplier = levelData?.manaMultiplier ?? def.skillData?.manaMultiplier;
+        poe1SupportCostMultiplier *= Number(levelData?.supportCostMultiplier ?? def.skillData?.supportCostMultiplier ??
+          (typeof multiplier === 'number' ? 1 + multiplier / 100 : poe1CostMultiplier(def.id, effSupLevel)));
       }
       compatibleSupportNames.add(lower);
       if (lower === 'spell totem' || lower === 'ballista totem') {
@@ -1444,7 +1406,8 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       // CalcActiveSkill.getSourceGemPropertyInfo requires gemData. An item-granted
       // action can take ordinary supports and global levels, but is not a socketed gem.
       const hasSourceGem = build.game === 'poe2' && !chosen.inst.fromItem && !chosen.def.skillData?.fromItem;
-      if ((hasSourceGem || def.id === 'poe1_supporteclipse') && uhtredCountSatisfied) {
+      if ((hasSourceGem || def.id === 'poe1_supporteclipse' ||
+          (build.game === 'poe1' && def.skillData?.auraCannotAffectSelf && !chosen.inst.fromItem)) && uhtredCountSatisfied) {
         const supLvCmods = resolveGemLevelEntry(def, effSupLevel)?.compiledMods ?? def.compiledMods ?? [];
         const activeTagsLowerForSup = new Set(chosen.def.tags.map((t) => t.toLowerCase()));
         for (const cm of supLvCmods) {
@@ -1506,7 +1469,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
           groupMinionDb.addMod({ name: 'InvertEleResChance', type: 'BASE', value: invChance,
             flags: 0, keywordFlags: 0, source: `Support: Invert the Rules (Lv.${effSupLevel})` });
         }
-        applyGemQualityStats(def, effSupQuality, 'Support', supSock.qualBonus, undefined,
+        applyGemQualityStats(def, effSupQuality, 'Support', 0, undefined,
           Boolean((chosen.def.minionBase || chosen.def.id === "poe1_raisespectre") && (chosen.def.modFlags & ModFlag.Attack) === 0), supportSourceId);
         continue;
       }
@@ -1540,7 +1503,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
             tags: [{ type: 'Condition', var: 'MultiplierThreshold:UnholyResonanceCount:25' }],
           });
         }
-        applyGemQualityStats(def, effSupQuality, 'Support', supSock.qualBonus, undefined, false, supportSourceId);
+        applyGemQualityStats(def, effSupQuality, 'Support', 0, undefined, false, supportSourceId);
         continue;
       }
 
@@ -1558,7 +1521,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
             source: `Support: ${def.name.en}`,
           });
         }
-        applyGemQualityStats(def, effSupQuality, 'Support', supSock.qualBonus, undefined, false, supportSourceId);
+        applyGemQualityStats(def, effSupQuality, 'Support', 0, undefined, false, supportSourceId);
         continue;
       }
       if (lower === 'empower' || lower === 'awakened empower') {
@@ -1799,7 +1762,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
           { game: build.game },
         );
       }
-      applyGemQualityStats(def, effSupQuality, 'Support', supSock.qualBonus, supCmods,
+      applyGemQualityStats(def, effSupQuality, 'Support', 0, supCmods,
         Boolean((chosen.def.minionBase || chosen.def.id === "poe1_raisespectre") && (chosen.def.modFlags & ModFlag.Attack) === 0), supportSourceId);
     }
     if (minionSkillMods) {
@@ -1945,6 +1908,16 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     const hasPartOverride = Boolean(
       resolvedPartStats.selectedPart || resolvedPartStats.corpseExplosionDamageType,
     );
+    // A shared level table overrides the part's damage values but omits
+    // constant part-only counters (for example, the selected Blade Vortex blades).
+    if (build.game === 'poe1' && resolvedPartStats.selectedPart) {
+      for (const mod of resolvedPartStats.selectedPart.compiledMods ?? []) {
+        if (mod.type === 'BASE' && mod.name.startsWith('Multiplier:') &&
+            !resolvedPartStats.compiledMods.some(existing => existing.name === mod.name)) {
+          resolvedPartStats.compiledMods.push(mod);
+        }
+      }
+    }
     const activeCmods = (
       (hasPartOverride || activeDef.id === 'poe2_radiance') && resolvedPartStats.compiledMods.length > 0
         ? resolvedPartStats.compiledMods
@@ -1952,6 +1925,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         if (build.game === 'poe1' && (isReaperMinionPenalty(mod) || (mod.target === 'minion' &&
           mod.tags?.some(tag => tag.type === 'Condition' && tag.var === 'HolyRelicBoonActive')))) return false;
         if (mod.target !== 'player') return true;
+        if (build.game === 'poe1' && bestSupports.some(({ def }) => def.skillData?.auraCannotAffectSelf)) return false;
         // The reservation effect never owns the activated buff's stats.
         if (chosen.grant?.reservationRef && !chosen.grant.global && chosen.def.grants?.some(g => g.global)) return false;
         if (chosen.grant && build.game === 'poe1') {

@@ -484,11 +484,14 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
       skillDb.setMultiplier('GhastlyEyeJewel', ghastlyCount);
     }
     // PoE 1 Champion Master of Metal: populate EnemyImpaleStacks before base hit damage evaluation
-    if (isAttack && mults.EnemyImpaleStacks === undefined) {
+    if (mults.EnemyImpaleStacks === undefined) {
       const earlyImpaleChance = skillDb.sum('BASE', 'ImpaleChance', flags, kwFlags);
-      if (earlyImpaleChance > 0) {
-        const earlyMaxImpale = 5 + skillDb.sum('BASE', 'ImpaleStacksMax', flags, kwFlags);
-        skillDb.setMultiplier('EnemyImpaleStacks', earlyMaxImpale);
+      if ((isAttack && earlyImpaleChance > 0) || skillDb.sum('BASE', 'MasterOfMetalPhysMaxPerImpale') > 0) {
+        // The stacks are on the enemy, even for spell damage granted per Impale.
+        const earlyMaxImpale = 5 + skillDb.sum('BASE', 'ImpaleStacksMax', flags | ModFlag.Attack, kwFlags);
+        const requested = build.config.rawInputs?.multiplierImpaleStacks;
+        skillDb.setMultiplier('EnemyImpaleStacks', typeof requested === 'number'
+          ? Math.max(0, Math.min(requested, earlyMaxImpale)) : earlyMaxImpale);
       }
     }
     // PoE 1 Unnerve on Hit: 10% increased Spell Damage Taken when enemy is not already Unnerved
@@ -727,7 +730,7 @@ export function computeSkillResourceCosts(input: {
     skillDb.flag('BloodMagic', flags, kwFlags) ||
     skillDb.flag('CostLifeInsteadOfMana', flags, kwFlags) ||
     (build.game === 'poe1' && compatibleSupportNames.has('lifetap'));
-  const costEsInstead = skillDb.flag('CostESInsteadOfManaOrLife', flags, kwFlags);
+  const costEsInstead = skillDb.flag(['CostESInsteadOfManaOrLife', 'SkillsCostEnergyShield'], flags, kwFlags);
   const spellCostEsInstead = skillDb.flag('SpellCostESInsteadOfMana', flags, kwFlags) &&
     (Boolean(flags & ModFlag.Spell) || effectiveSkillTypeSet.has('spell') || activeDef.skillTypes?.includes('Spell'));
   const additionalESCostPct = Math.max(0, skillDb.sum('BASE', 'ManaCostAsEnergyShieldCost', flags, kwFlags));

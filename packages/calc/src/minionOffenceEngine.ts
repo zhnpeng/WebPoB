@@ -1215,7 +1215,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
       Math.ceil(rawCd / POB_SERVER_TICK_SEC - 1e-9) * POB_SERVER_TICK_SEC,
     );
     uncappedSpeed = 1 / rawCd;
-    speedExact = Math.min(1 / quantizedCd, input.relicTriggerHitRate ?? Infinity);
+    speedExact = Math.min(1 / quantizedCd, input.relicTriggerHitRate ?? 1);
   } else {
     const profileAttackRate =
       isPoe1HeraldOfAgony && POE1_MINION_PROFILES.HeraldOfAgonySpiderPlated?.attackTime
@@ -1243,7 +1243,11 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     speedExact = Math.min(speedExact, 1 / cooldown);
   }
 
-  const selectedMinionCooldown = zombieSlam ? 6 : game === 'poe1' ? Number(input.skillData?.minionCooldown ?? 0) : 0;
+  // LightningGolemArcSummoned (Storm Orb) stores two uses with an eight-second
+  // recharge. Its sustained rate is independent of the projectile spell's cast time.
+  const stormOrb = game === 'poe1' && gemIdLower.startsWith('poe1_summonlightninggolem') &&
+    (input.gemInst?.skillMinionSkill ?? 1) === 1;
+  const selectedMinionCooldown = zombieSlam ? 6 : stormOrb ? 8 : game === 'poe1' ? Number(input.skillData?.minionCooldown ?? 0) : 0;
   if (selectedMinionCooldown > 0) {
     speedExact = Math.min(speedExact,
       Math.max(0.01, 1 + minionDb.sum('INC', 'CooldownRecovery', flags, kwFlags) / 100) *
@@ -1380,7 +1384,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     perMinion: {
       damageByType,
       averageHit: round2(avgHitWithCrit),
-      speed: spider || poe2Command ? speedExact : round2(speedExact),
+      speed: spider || stormOrb || poe2Command ? speedExact : round2(speedExact),
       hitChance,
       critChance,
       critMultiplier,

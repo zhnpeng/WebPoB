@@ -462,3 +462,42 @@ describe('dedicated Timeless worker', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe('worker advisor assets', () => {
+  it('invalidates on new metadata, locale and Timeless loads while reusing warm assets', async () => {
+    vi.useRealTimers();
+    const fs = await import('node:fs');
+    const host = { onmessage: null as null | ((event: { data: CalcWorkerRequest }) => Promise<void>), postMessage: vi.fn() };
+    vi.stubGlobal('self', host);
+    vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+      const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const { pathname } = new URL(raw, 'http://example.test');
+      const file = `apps/web/public${pathname}`;
+      if (!pathname.startsWith('/data/') || !fs.existsSync(file)) return new Response(null, { status: 404 });
+      return new Response(fs.readFileSync(file), { headers: { 'Content-Type': 'application/json' } });
+    });
+    const calc = await import('@webpob/calc');
+    const invalidate = vi.spyOn(calc, 'invalidateAdvisorAssets');
+    try {
+      await import('./calc.worker');
+      const warm = async (type: 'WARM' | 'WARM_TIMELESS', locale: 'en' | 'zh-TW') => {
+        invalidate.mockClear();
+        const requestId = host.postMessage.mock.calls.length + 1;
+        await host.onmessage!({ data: { type, requestId, game: 'poe1', treeVersion: '3_30', locale } });
+        expect(host.postMessage).toHaveBeenLastCalledWith({ type: `${type}_RESULT`, requestId });
+      };
+      await warm('WARM', 'en');
+      expect(invalidate).toHaveBeenCalledWith('poe1');
+      await warm('WARM', 'zh-TW');
+      expect(invalidate.mock.calls).toEqual([['poe1']]);
+      await warm('WARM', 'zh-TW');
+      expect(invalidate).not.toHaveBeenCalled();
+      await warm('WARM_TIMELESS', 'zh-TW');
+      expect(invalidate).toHaveBeenCalledWith('poe1');
+      await warm('WARM_TIMELESS', 'zh-TW');
+      expect(invalidate).not.toHaveBeenCalled();
+    } finally {
+      invalidate.mockRestore();
+    }
+  }, 30000);
+});

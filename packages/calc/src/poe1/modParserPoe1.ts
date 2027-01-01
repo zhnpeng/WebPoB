@@ -175,6 +175,44 @@ function dmgModName(raw?: string): string {
  * combat, defences, block, reservation, flasks, ailments, and endgame tree/cluster/unique mods.
  */
 export const POE1_EXTRA_MOD_RULES: ModRule[] = [
+  { pattern: /^([A-Za-z' ]+?) has no Reservation$/i,
+    build: (m, src) => [mkMod(`NoReservation:${m[1]!.toLowerCase()}`, 'FLAG', true, src)] },
+  { pattern: /^Skills Cost no Mana during (?:Flask )?Effect$/i,
+    build: (_, src) => [{ ...mkMod('ManaCost', 'MORE', -100, src),
+      tags: [{ type: 'Condition', var: 'UsingFlask' }] }] },
+  { pattern: /^You have no Intelligence$/i,
+    build: (_, src) => [mkMod('Int', 'OVERRIDE', 0, src)] },
+  { pattern: /^Intelligence provides no inherent bonus to Maximum Mana$/i,
+    build: (_, src) => [mkMod('NoIntManaBonus', 'FLAG', true, src)] },
+  { pattern: /^\+(\d+) to maximum Life if there are no Life Modifiers on other Equipped Items$/i,
+    build: (m, src, opts) => [{ ...mkMod('Life', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'ItemCondition', itemSlot: opts?.slotName ?? 'Body Armour', searchCond: 'life',
+        allSlots: true, excludeSelf: true, neg: true }] }] },
+  { pattern: /^\+?(\d+)% Chance to Block (Attack|Spell) Damage while (not )?Cursed$/i,
+    build: (m, src) => [{ ...mkMod(m[2]!.toLowerCase() === 'attack' ? 'BlockChance' : 'SpellBlockChance', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'Cursed', neg: Boolean(m[3]) }] }] },
+  { pattern: /^You are at Maximum Chance to Block Attack Damage if you have not Blocked Recently$/i,
+    build: (_, src) => [{ ...mkMod('MaxBlockIfNotBlockedRecently', 'FLAG', true, src),
+      tags: [{ type: 'Condition', var: 'BlockedRecently', neg: true }] }] },
+  { pattern: /^Cannot Block$/i,
+    build: (_, src) => ['CannotBlockAttacks', 'CannotBlockSpells'].map(name => mkMod(name, 'FLAG', true, src)) },
+  { pattern: /^You have Onslaught while not on Low Mana$/i,
+    build: (_, src) => [{ ...mkMod('Onslaught', 'FLAG', true, src),
+      tags: [{ type: 'Condition', var: 'LowMana', neg: true }] }] },
+  { pattern: /^Ancestral Bond$/i,
+    build: (_, src) => ['AncestralBond', 'DealNoDamageYourself'].map(name => mkMod(name, 'FLAG', true, src)) },
+  { pattern: /^Deal no Damage when not on Low Life$/i,
+    build: (_, src) => ['Physical', 'Lightning', 'Cold', 'Fire', 'Chaos'].map(type => ({
+      ...mkMod(`DealNo${type}`, 'FLAG', true, src), tags: [{ type: 'Condition' as const, var: 'LowLife', neg: true }],
+    })) },
+  { pattern: /^Deal no Physical or Elemental Damage$/i,
+    build: (_, src) => ['Physical', 'Lightning', 'Cold', 'Fire'].map(type => mkMod(`DealNo${type}`, 'FLAG', true, src)) },
+  { pattern: /^(?:Voracious Flame|Cannot deal non-Fire Damage)$/i,
+    build: (_, src) => [mkMod('DealNoNonFire', 'FLAG', true, src)] },
+  { pattern: /^You have Resolute Technique while you do not have Elemental Overload$/i,
+    build: (_, src) => ['HitsCantBeEvaded', 'NeverCrit'].map(name => ({
+      ...mkMod(name, 'FLAG', true, src), tags: [{ type: 'Condition' as const, var: 'HaveElementalOverload', neg: true }],
+    })) },
   { pattern: /^Counts as Dual Wielding$/i,
     build: (_, src) => [mkMod('CountsAsDualWielding', 'FLAG', true, src)] },
   { pattern: /^You can't deal Damage with Skills yourself$/i,
@@ -3810,6 +3848,10 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     ],
   },
   {
+    pattern: /^(?:Unholy Might|(?:\d+% chance to )?Inflict Withered for \d+ seconds? on Hit with this Weapon|Wither on Hit with this Weapon against Enemies with at least \d+ Poisons on them|Chaos Skills inflict up to \d+ Withered Debuffs on Hit for \d+ seconds)$/i,
+    build: (_, src) => [mkMod('Condition:CanWither', 'FLAG', true, src)],
+  },
+  {
     pattern: /^Melee Weapon Hits Inflict (\d+) Withered Debuffs? for \d+ seconds?$/i,
     build: (_, src) => [mkMod('WitherOnHit', 'FLAG', true, src, ModFlag.Melee)],
   },
@@ -4285,7 +4327,7 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     },
   },
   {
-    pattern: /^Every second, inflict Withered on nearby Enemies(?: for \d+ seconds)?$/i,
+    pattern: /^Every second, inflict Withered on (?:nearby Enemies|Enemies within \d+ metres)(?: for \d+ seconds)?$/i,
     build: (_, src) => [mkMod('WitheredOnNearbyEnemies', 'FLAG', true, src)],
   },
   {
@@ -5294,9 +5336,7 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   })),
   {
     pattern: /^Skills gain a Base Life Cost equal to (\d+)% of Base Mana Cost$/i,
-    // Only the equipped item grants this independently of the grouped passive.
-    build: (m, src) => src.startsWith('Item (')
-      ? [mkMod('BaseManaCostAsLifeCost', 'BASE', Number(m[1]), src)] : [],
+    build: (m, src) => [mkMod('BaseManaCostAsLifeCost', 'BASE', Number(m[1]), src)],
   },
   {
     pattern: /^(?:Regenerate (\d+) Life per second|(\d+)% increased Maximum Life) if no Equipped Items are Corrupted$/i,
