@@ -141,8 +141,19 @@ describe('PoE 1 attack offence mechanisms', () => {
 
   it('links socketed supports to an item granted attack in the same slot', () => {
     const build = fixture('poe1_doryanistouch');
-    build.equipped = {};
-    build.items = {};
+    build.items = {
+      gloves: {
+        id: 'gloves',
+        name: "Doryani's Fist",
+        baseName: 'Vaal Gauntlets',
+        rarity: 'UNIQUE',
+        slotType: 'Gloves',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      },
+    };
+    build.equipped = { Gloves: 'gloves' };
     build.skills[0]!.slot = 'Gloves';
     build.skills[0]!.gems[0]!.fromItem = true;
     build.config.customMods += '\nAdds 100 to 100 Lightning Damage';

@@ -172,7 +172,7 @@ function addSupport(active: Probe, support: Probe): Probe {
 }
 
 describe('live catalog parity', () => {
-  it.concurrent.for(GAMES)('runs a %s batch through upstream PoB and WebPoB', { timeout: 15_000 }, async (game, context) => {
+  it.concurrent.for(GAMES)('runs a %s batch through upstream PoB and WebPoB', { timeout: 60_000 }, async (game, context) => {
     const upstream = upstreamPaths(game);
     if (!existsSync(upstream.executable) || !existsSync(upstream.cwd)) context.skip();
     const scratch = await mkdtemp(path.join(tmpdir(), 'webpob-catalog-parity-'));

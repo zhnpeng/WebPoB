@@ -243,21 +243,22 @@ describe('real PoE 2 1.0 gem catalog Decay end-to-end', () => {
   });
 
   it('scales Soul Extraction and Soulrend DoT bonus smoothly across 0%, partial, config-boosted, and 100% Decay uptime', () => {
-    const seOnly = realBuild([group('se', ['poe2_soulextraction'])]);
+    const seGroup = () => ({ ...group('se', ['poe2_soulextraction']), includeInFullDps: true });
+    const seOnly = realBuild([seGroup()]);
     const seZero = calculateBuild(seOnly).offence;
     expect(seZero.decayUptimeRatio).toBe(0);
 
-    const seWithEd = realBuild([group('se', ['poe2_soulextraction']), group('ed', ['poe2_essencedrain'])], 'se');
+    const seWithEd = realBuild([seGroup(), group('ed', ['poe2_essencedrain'])], 'se');
     const sePartial = calculateBuild(seWithEd).offence;
     const expectedSeUptime = (13644 / 60) / (160087 / 60);
     expect(sePartial.decayUptimeRatio).toBeCloseTo(expectedSeUptime * 100, 1);
-    expect(sePartial.totalDps).toBeGreaterThan(seZero.totalDps);
+    expect(sePartial.fullDps).toBeGreaterThan(seZero.fullDps!);
 
-    const seAlways = realBuild([group('se', ['poe2_soulextraction'])]);
+    const seAlways = realBuild([seGroup()]);
     seAlways.config.conditionEnemyAlwaysDecayed = true;
     const seFull = calculateBuild(seAlways).offence;
     expect(seFull.decayUptimeRatio).toBe(100);
-    expect(seFull.totalDps).toBeGreaterThan(sePartial.totalDps);
+    expect(seFull.fullDps).toBeGreaterThan(sePartial.fullDps!);
 
     const srOnly = realBuild([{ ...group('sr', ['poe2_soulrend']), skillPart: 2 }]);
     const srZero = calculateBuild(srOnly).offence;
@@ -293,40 +294,41 @@ describe('real PoE 2 1.0 gem catalog Decay end-to-end', () => {
   });
 
   it('requires a compatible enabled source skill before counting support-granted Decay (Decaying Hex)', () => {
-    const seBase = calculateBuild(realBuild([group('se', ['poe2_soulextraction'])])).offence;
+    const seGroup = () => ({ ...group('se', ['poe2_soulextraction']), includeInFullDps: true });
+    const seBase = calculateBuild(realBuild([seGroup()])).offence;
 
     const standaloneHex = calculateBuild(realBuild([
-      group('se', ['poe2_soulextraction']),
+      seGroup(),
       group('hex', ['poe2_decayinghexsupport']),
     ], 'se')).offence;
     expect(standaloneHex.decayInflictedTotal).toBe(0);
     expect(standaloneHex.decayUptimeRatio).toBe(0);
-    expect(standaloneHex.totalDps).toBe(seBase.totalDps);
+    expect(standaloneHex.fullDps).toBe(seBase.fullDps);
 
     const fireballHex = calculateBuild(realBuild([
-      group('se', ['poe2_soulextraction']),
+      seGroup(),
       group('fb', ['poe2_fireball', 'poe2_decayinghexsupport']),
     ], 'se')).offence;
     expect(fireballHex.decayInflictedTotal).toBe(0);
     expect(fireballHex.decayUptimeRatio).toBe(0);
-    expect(fireballHex.totalDps).toBe(seBase.totalDps);
+    expect(fireballHex.fullDps).toBe(seBase.fullDps);
 
     const disabledDespair = group('curse', ['poe2_despair', 'poe2_decayinghexsupport']);
     disabledDespair.gems[0]!.enabled = false;
     const disabledSource = calculateBuild(realBuild([
-      group('se', ['poe2_soulextraction']),
+      seGroup(),
       disabledDespair,
     ], 'se')).offence;
     expect(disabledSource.decayInflictedTotal).toBe(0);
     expect(disabledSource.decayUptimeRatio).toBe(0);
 
     const validDespair = calculateBuild(realBuild([
-      group('se', ['poe2_soulextraction']),
+      seGroup(),
       group('curse', ['poe2_despair', 'poe2_decayinghexsupport']),
     ], 'se')).offence;
     expect(validDespair.decayInflictedTotal).toBeCloseTo(11896 / 60, 1);
     expect(validDespair.decayUptimeRatio).toBeGreaterThan(0);
-    expect(validDespair.totalDps).toBeGreaterThan(seBase.totalDps);
+    expect(validDespair.fullDps).toBeGreaterThan(seBase.fullDps!);
 
     const alwaysBuild = realBuild([group('curse', ['poe2_despair', 'poe2_decayinghexsupport'])]);
     alwaysBuild.config.conditionEnemyAlwaysDecayed = true;

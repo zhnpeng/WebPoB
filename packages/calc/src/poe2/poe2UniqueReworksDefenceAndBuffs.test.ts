@@ -229,6 +229,7 @@ describe('Integrated U1+U2 real item text contracts (Cloak of Defiance & Reverie
     expect(scaledSetup.db.sum('INC', 'Damage', ModFlag.Spell)).toBeGreaterThan(baseSpellInc);
 
     const minionBuild = buildFor('poe2_unearth', 'poe2_painoffering');
+    minionBuild.skills[0]!.gems[0]!.skillMinionSkill = 1;
     const baseMinionDps = calculateBuild(minionBuild).offence.totalDps;
     equip(minionBuild, 'Body Armour', 'Cloak of Defiance', 'Havoc Raiment',
       ['Energy Shield: 100', '--------', 'Offering Skills have 25% increased Buff effect']);

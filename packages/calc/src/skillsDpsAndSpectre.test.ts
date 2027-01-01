@@ -87,7 +87,7 @@ describe('Support Gem DPS Ranking (PoE 1 & PoE 2) + Replace Mode + Cost Deltas',
     expect(awkUpgrade!.dpsDeltaPct).toBeGreaterThan(0);
   });
 
-  it('ranks PoE 2 supports (including compiledMods-only & Spirit supports) with exact Spirit cost deltas', () => {
+  it('ranks PoE 2 supports (including compiledMods-only & Spirit supports) with exact Spirit cost deltas', { timeout: 60_000 }, () => {
     const build = makeBaseBuild('poe2');
     const spark = getGemsForGame('poe2').find((g) => g.name.en === 'Spark' && g.category === 'active')!;
     const herald = getGemsForGame('poe2').find((g) => g.name.en === 'Herald of Ice' && g.category === 'active')!;

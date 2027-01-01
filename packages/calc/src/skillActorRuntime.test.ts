@@ -1613,6 +1613,7 @@ describe('skillActorRuntime — 5. PoB 1 & PoB 2 Ailment, Skill DoT, Routing & M
       minionDb: relicMinionDb,
       enemyDb: new ModDB(),
       effLevel: 20,
+      relicTriggerHitRate: 10,
       gemInst: { gemId: 'poe1_summonholyrelicaltx', level: 20, quality: 20 },
     });
     expect(relicRes.perMinion.critChance).toBeCloseTo(1, 2);

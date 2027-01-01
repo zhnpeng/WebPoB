@@ -476,11 +476,12 @@ describe('PoB2 Upstream Sync #2750 & #2872 Mechanics', () => {
       expect(skelPlayerDb.getEvalContext().conditions.UsedMinionSkillRecently).not.toBe(true);
       expect(skelMinionDb.getEvalContext().conditions.UsedMinionSkillRecently).not.toBe(true);
 
-      // End-to-end conditional damage scaling in calculateBuild
+      // End-to-end conditional damage scaling in calculateBuild (select Bone Construct minion action on hybrid Unearth)
       const condMod = "Minions deal 100% increased Damage if you've used a Minion Skill Recently";
-      const unearthBefore = calculateBuild(makeBuild([gemInst('poe2_unearth')])).offence.averageHit;
+      const unearthMinionGem = () => ({ ...gemInst('poe2_unearth'), skillMinionSkill: 1 });
+      const unearthBefore = calculateBuild(makeBuild([unearthMinionGem()])).offence.averageHit;
       const unearthAfter = calculateBuild(
-        makeBuild([gemInst('poe2_unearth')], {
+        makeBuild([unearthMinionGem()], {
           customMods: `Your hits can't be Evaded\nNever deal Critical Hits\n${condMod}`,
         }),
       ).offence.averageHit;

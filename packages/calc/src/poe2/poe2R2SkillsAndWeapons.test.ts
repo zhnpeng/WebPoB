@@ -306,7 +306,8 @@ describe('PoE 2 1.0 Round 2 — Skills, Weapons & Offence Regressions (A-01..A-0
   describe('A-03: Explicit non-ailment DoTs (Soul Extraction, Blood Pool, Candlemaker Incinerate)', () => {
     it('restores Soul Extraction base DoT, Decay bonus, Spell Damage scaling, and Blood Pool DoT', () => {
       const se = makeBuild('Soul Extraction');
-      expect(calculateBuild(se).offence.totalDps).toBeCloseTo(151.6, 1);
+      se.skills[0]!.includeInFullDps = true;
+      expect(calculateBuild(se).offence.fullDps).toBeCloseTo(151.6, 1);
 
       const seDecay: Build = {
         ...se,
@@ -315,7 +316,7 @@ describe('PoE 2 1.0 Round 2 — Skills, Weapons & Offence Regressions (A-01..A-0
           rawInputs: { conditionEnemyHasDecay: true },
         },
       };
-      expect(calculateBuild(seDecay).offence.totalDps).toBeCloseTo(151.6 + 1515.97, 1);
+      expect(calculateBuild(seDecay).offence.fullDps).toBeCloseTo(151.6 + 1515.97, 1);
 
       const seSpellDmg: Build = {
         ...se,
@@ -324,7 +325,7 @@ describe('PoE 2 1.0 Round 2 — Skills, Weapons & Offence Regressions (A-01..A-0
           customMods: `${se.config.customMods}\n100% increased Spell Damage`,
         },
       };
-      expect(calculateBuild(seSpellDmg).offence.totalDps).toBeCloseTo(303.2, 1);
+      expect(calculateBuild(seSpellDmg).offence.fullDps).toBeCloseTo(303.2, 1);
 
       const bp = makeBuild('Blood Pool');
       expect(calculateBuild(bp).offence.totalDps).toBeCloseTo(536.9, 1);

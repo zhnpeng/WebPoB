@@ -863,7 +863,7 @@ describe('parseWeGamePoe2Build', () => {
     expect(body.filledSocketCount).toBe(5);
     expect(body.armourStats?.ward).toBe(1722);
     expect(body.armourStats?.armour).toBeUndefined();
-    expect(body.explicits).toContain('11% increased Global Defences per Socket filled');
+    expect(body.explicits).toContain('11% increased Global Armour, Evasion and Energy Shield per Socket filled');
     expect(body.explicits).toContain('+14 to Spirit per Socket filled');
     expect(body.implicits).toContain('Idols socketed in this item gain the benefits of their Bonded modifiers');
     expect(body.runes).toContain('Fox Idol');

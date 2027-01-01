@@ -211,6 +211,7 @@ describe('PoE 2 1.0 Withered', () => {
     const build = buildFor('poe1');
     const before = calculateBuild(build).offence.damageByType;
     build.config.witheredStacks = 20;
+    build.config.rawInputs = { ...build.config.rawInputs, conditionEnemyWithered: true };
     const setup = runCalcSetup(build);
     expect(setup.auraEnemyDb.sum('INC', 'ChaosDamageTaken')).toBe(90);
     expect(setup.auraEnemyDb.sum('INC', 'DamageTakenOverTime')).toBe(0);

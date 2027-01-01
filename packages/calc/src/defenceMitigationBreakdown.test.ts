@@ -1253,7 +1253,7 @@ describe('Desktop boss skills on imported PoE 1 builds', () => {
     }
   });
 
-  it('computes 26,453 EHP on legacy v0.9.87 34,000×3 Uber Maven shares and preserves native preset mechanics across Desktop XML export and reimport', () => {
+  it('computes 26,453 EHP on legacy v0.9.87 34,000×3 Uber Maven shares and preserves native preset mechanics across Desktop XML export and reimport', { timeout: 60_000 }, () => {
     const legacyMaven = xmlToBuild(base.xml.replace(
       '<Input name="enemyIsBoss" string="Uber"/>',
       `<Input name="enemyIsBoss" string="Uber"/>

@@ -58,8 +58,7 @@ function mapSlotDefStats(rawDef: string): Array<'Armour' | 'Evasion' | 'EnergySh
 
 const COMMON_PRE_RULES: ParserRule[] = [
   { pattern: /^(?:Companion Skills have (\d+)% increased Reservation Efficiency|(\d+)% increased Reservation Efficiency of Companion Skills)$/i,
-    build: (m, src) => [{ ...mkMod('ReservationEfficiency', 'INC', Number(m[1] ?? m[2]), src),
-      tags: [{ type: 'SkillType', skillType: 'Companion' }] }] },
+    build: (m, src) => [mkMod('CompanionReservationEfficiency', 'INC', Number(m[1] ?? m[2]), src)] },
   { pattern: /^Grants Skill: Kelari's Judge?ment$/i,
     build: (_, src) => [mkMod('GrantedSkill', 'LIST', "Kelari's Judgement", src)] },
   {

@@ -595,6 +595,8 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string?]> = {
   'greater shocking shrine': ['高级感电神殿', 'Greater Shocking Shrine', '高級感電神殿'],
   'life converted to armour': ['生命转为护甲', 'Life Converted to Armour', '生命轉為護甲'],
   'life converted to energy shield': ['生命转为能量护盾', 'Life Converted to Energy Shield', '生命轉為能量護盾'],
+  'mana gained as armour': ['魔力额外获得护甲', 'Mana gained as Armour', '魔力額外獲得護甲'],
+  impurity: ['不净', 'Impurity', '不淨'],
   'life cost added damage': ['生命消耗附加伤害', 'Life Cost Added Damage', '生命消耗附加傷害'],
   'lightningdamage from missing resistance': ['缺失抗性提供的闪电伤害', 'LightningDamage from Missing Resistance', '缺失抗性提供的閃電傷害'],
   'overcapped resistance penetration deduplication': ['超上限抗性穿透去重', 'Overcapped Resistance Penetration Deduplication', '超上限抗性穿透去重'],
@@ -1753,10 +1755,11 @@ function peelTrailingProvenanceSuffixes(
       core = core.slice(0, mMaxPct.index).trimEnd();
       continue;
     }
-    const mAttrParen = core.match(/\s*\((Strength|Dexterity|Intelligence)\s+(\d+)\)$/i);
+    const mAttrParen = core.match(/\s*\((Strength|Dexterity|Intelligence)(?:\s+(\d+))?\)$/i);
     if (mAttrParen) {
+      const attrLabel = localizeAttrName(mAttrParen[1]!, locale);
       localizedSuffixes.unshift(
-        ` (${localizeAttrName(mAttrParen[1]!, locale)} ${mAttrParen[2]})`,
+        mAttrParen[2] ? ` (${attrLabel} ${mAttrParen[2]})` : ` (${attrLabel})`,
       );
       core = core.slice(0, mAttrParen.index).trimEnd();
       continue;

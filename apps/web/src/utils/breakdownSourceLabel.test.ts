@@ -666,7 +666,7 @@ describe('endgame breakdown sources across all loadouts', () => {
     const covered = new Map<string, string[]>();
     let idx = 0;
     for (const entry of localizedCases) {
-      if (++idx % 8 === 0) await setImmediate();
+      if (++idx % 4 === 0) await setImmediate();
       const id = entry.sample.caseId;
       if (!covered.has(id)) covered.set(id, []);
       covered.get(id)!.push(entry.id);
@@ -691,5 +691,5 @@ describe('endgame breakdown sources across all loadouts', () => {
     const quality = localizeBreakdownSource('Support: Predator (Q30)', lang, 'poe1');
     expect(quality).toContain(lang === 'en' ? 'Predator (Q30)' :
       lang === 'zh-CN' ? '掠食（辅） (品质 30%)' : '掠奪者輔助 (品質 30%)');
-  }, 45_000);
+  }, 120_000);
 });

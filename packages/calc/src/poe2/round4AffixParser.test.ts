@@ -61,7 +61,7 @@ it('keeps attack, minion, flask and companion scopes intact', () => {
     expect(parse(line)).toMatchObject([{ name: 'MinionLifeRegenPercent', value: 2, keywordFlags: KeywordFlag.Minion }]);
   }
   for (const line of ['25% increased Reservation Efficiency of Companion Skills', 'Companion Skills have 25% increased Reservation Efficiency']) {
-    expect(parse(line)).toMatchObject([{ name: 'ReservationEfficiency', type: 'INC', value: 25, tags: [{ type: 'SkillType', skillType: 'Companion' }] }]);
+    expect(parse(line)).toMatchObject([{ name: 'CompanionReservationEfficiency', type: 'INC', value: 25 }]);
   }
   for (const line of ['Grants Onslaught during effect', 'Gain Onslaught during Effect']) {
     expect(parse(line)).toMatchObject([{ name: 'Condition:Onslaught', tags: [{ type: 'Condition', var: 'UsingFlask' }] }]);

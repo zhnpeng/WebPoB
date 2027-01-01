@@ -327,7 +327,8 @@ export function resolveActiveSkillPartAndStats(
     selectedPart === parts[0] &&
     gemDef.id !== 'poe2_winddancer' &&
     gemDef.id !== 'poe2_corpsecloud' &&
-    gemDef.id !== 'poe2_rollingslam'
+    gemDef.id !== 'poe2_rollingslam' &&
+    gemDef.id !== 'poe2_galvanicfield'
   ) {
     const firstLevel = resolveLevelFromMap(selectedPart.levels, clampedLevel);
     if (!partHasDamagingStats(selectedPart, firstLevel)) {

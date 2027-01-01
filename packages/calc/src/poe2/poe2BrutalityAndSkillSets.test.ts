@@ -156,7 +156,7 @@ describe('PoE 2 removed stat sets (#2784)', () => {
     ] };
     b.skills[0]!.gems[0]!.statSetIndex = 1;
     const normal = resolve(b, def);
-    expect(normal.autoAdvancedPart).toBe(true);
+    expect(normal.autoAdvancedPart).toBe(false);
     b.skills[0]!.gems[0]!.statSetIndex = 99;
     expect(resolve(b, def)).toEqual(normal);
   });

@@ -64,7 +64,7 @@ const targetedBuilds = [
   ['poe1_tornadoshot_80pct_asm_boots_tailwind', /Tailwind \(Action Speed\)/],
   ['poe2_crossbow_additional_bolt_instant_reload', /Crossbow Reload Cycle/],
   ['poe2_cross_weapon_set_sigil_of_power', /Sigil of Power/],
-  ['poe2_kernel_f4_incoming_evade_deflection', /Campaign Base Spirit/],
+  ['poe2_kernel_f4_incoming_evade_deflection', /Tree: Gem(?:rot|bloom|crust) Skull/],
 ] as const;
 
 describe('Breakdown provenance localization', () => {

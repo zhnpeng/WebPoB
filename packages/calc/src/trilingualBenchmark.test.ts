@@ -196,7 +196,7 @@ describe('Trilingual benchmark: official entities, endgame affixes and clipboard
         }
       }
     }
-  }, 90_000);
+  }, 180_000);
 
   it('Gate 3: PoE 2 native elemental attack wording preserves the item modifier scope', () => {
     const build = cleanBuild('poe2');

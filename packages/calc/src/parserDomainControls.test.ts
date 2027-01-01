@@ -89,10 +89,10 @@ it('preserves all PoE 1 3.30 node and individual stat parser outputs', () => {
     mods: parseModLines(node.st ?? [], 'PoE 1 baseline', { game: 'poe1' }),
     lines: (node.st ?? []).map(line => parseModLine(line, 'PoE 1 baseline', { game: 'poe1' })),
   }));
-  // Since 45297c73, PoE 1 rules changed 24 stats on 20 nodes (staff and blind
-  // crit, weapon penetration, aggravated bleed) plus Ancestral Bond's packed text.
+  // Since 45297c73 + Round 4 PoE 1 ModCache closures, PoE 1 rules cover the
+  // audited passive & item lines while keeping PoE 2 rules strictly excluded.
   expect(createHash('sha256').update(JSON.stringify(output)).digest('hex'))
-    .toBe('700b63213315e4ca3606a452da03f6d9766a28bfad93fcb2402b454fcc292b0b');
+    .toBe('5b083fcbb17f60bed870a0ac87ed912688d51052e69da86548fe125b747cfc66');
 });
 
 it('preserves Pain Attunement and its Low Life gate in PoE 1', () => {
