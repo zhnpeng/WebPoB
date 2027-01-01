@@ -1414,8 +1414,8 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)for each (?:type of )?Elemental Ailment(?: type)? (?:on Enemy|among your Ailments on them)$/i,
-    apply: () => ({ tags: [{ type: 'Multiplier', var: 'EnemyElementalAilmentCount' }] }),
+    regex: /(?:\s*,\s*|\s+)for\s+each\s+(?:type\s+of\s+)?Elemental\s+Ailment(?: type)? (?:on\s+(?:the\s+)?Enemy|among your Ailments on them)$/i,
+    apply: () => ({ flags: ModFlag.Hit | ModFlag.Ailment, tags: [{ type: 'Multiplier', var: 'EnemyElementalAilmentCount' }] }),
   },
   {
     regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+Impale on Enemy$/i,
@@ -2074,10 +2074,6 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
   {
     regex: /(?<!bonuses gained)(?<!bonus gained)(?:\s*,\s*|\s+)from\s+(?:your\s+)?Equipped\s+(Body Armour|Shield|Helmet|Focus|Boots|Gloves)$/i,
     apply: (m) => ({ slotScope: normalizeSlotScope(m[1]!) }),
-  },
-  {
-    regex: /(?:\s*,\s*|\s+)for\s+each\s+type\s+of\s+Elemental\s+Ailment\s+on\s+(?:the\s+)?Enemy$/i,
-    apply: () => ({ tags: [{ type: 'Multiplier', var: 'ElementalAilmentTypesOnEnemy' }] }),
   },
   {
     regex: /(?:\s*,\s*|\s+)while\s+a\s+(?:Rare\s+or\s+)?Unique\s+Enemy\s+is\s+(?:Nearby|in\s+your\s+Presence)$/i,

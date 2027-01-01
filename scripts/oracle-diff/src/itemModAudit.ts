@@ -177,7 +177,12 @@ async function upstream(game: GameId) {
   };
 }
 
-export async function audit(game: GameId, compareUpstream = false) {
+interface TemplateReplay {
+  previous: ReadonlyMap<number, readonly string[]>;
+  report: (result: { locale: 'zh-CN' | 'zh-TW'; inputs: string; emptyIds: number[]; exceptions: Record<string, string> }) => void;
+}
+
+export async function audit(game: GameId, compareUpstream = false, replay?: TemplateReplay) {
   registerOracleWorkerData(game);
   const bases = load<CompactBaseItemsPayload>(game + '-bases');
   registerBaseItems(bases);
@@ -189,7 +194,7 @@ export async function audit(game: GameId, compareUpstream = false) {
   const buckets: Record<string, ReturnType<typeof totals>> = {};
   // Ordinals are stable within the exact input digest. Record local scope
   // separately so a weapon mod silently becoming global cannot buy coverage.
-  const exceptions: number[] = [], localIds: number[] = [];
+  const exceptions: number[] = [], localIds: number[] = [], unparsedLocalIds: number[] = [];
   const localBases = new Map<string, string>();
   let step = 0;
   for await (const entry of catalog(game, bases.bases)) {
@@ -200,6 +205,7 @@ export async function audit(game: GameId, compareUpstream = false) {
     if (isLocal) {
       localBases.set(cluster(line), base);
       localIds.push(id);
+      if (!en) unparsedLocalIds.push(id);
     } else if (!en) exceptions.push(id);
     oracle?.record(line, en || isLocal);
     for (const c of [counts, buckets[bucket] ??= totals()]) {
@@ -210,16 +216,17 @@ export async function audit(game: GameId, compareUpstream = false) {
       if (isLocal || en) c.parsedLocalOrGlobal++;
     }
   }
-  const catalogRow = { inputs: digest(inputs), counts, buckets, exceptions, localIds };
+  const catalogRow = { inputs: digest(inputs), counts, buckets, exceptions, localIds, unparsedLocalIds };
   const templates = load<string[][]>('i18n-item-templates');
   const instantiate = (line: string) => line.replace(/\{(\d+)\}/g, (_, n) => ['25', '40', '15'][Number(n)]!);
-  async function scan(locale: 'zh-CN' | 'zh-TW') {
+  async function scan(locale: 'zh-CN' | 'zh-TW', previous?: TemplateReplay['previous']) {
     const pairs: [number, string, string][] = [];
     const counts = { entries: 0, paired: 0, parsedEn: 0, parsedLocalOrGlobal: 0,
       enHas_locEmpty: 0, structMismatch: 0, locOnly: 0, bothEmpty: 0 };
     const exceptions: Record<string, string> = {};
     const emptyIds: number[] = [];
-    for (const [id, row] of templates.entries()) {
+    for (const [id, template] of templates.entries()) {
+      const row = previous?.get(id) ?? template;
       if (++step % 128 === 0) await setImmediate();
       const translation = row[locale === 'zh-CN' ? 1 : 2];
       if (translation === undefined) continue;
@@ -243,7 +250,11 @@ export async function audit(game: GameId, compareUpstream = false) {
     }
     return { locale, inputs: digest(pairs), counts, exceptions, emptyIds };
   }
-  return { game, catalog: catalogRow, locales: [await scan('zh-CN'), await scan('zh-TW')], upstream: oracle?.summary() };
+  const locales = [await scan('zh-CN'), await scan('zh-TW')];
+  // Replay historical clipboard strings with today's normalizer and parser.
+  // Reuse signature caches and never serialize this second pass into the baseline.
+  if (replay) for (const { locale } of locales) replay.report(await scan(locale, replay.previous));
+  return { game, catalog: catalogRow, locales, upstream: oracle?.summary() };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

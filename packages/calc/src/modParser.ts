@@ -7,7 +7,7 @@ import { parseModCompositional } from './compositionalModParser.js';
 import { matchCompiledStatLine } from './statMatcher.js';
 import { POE1_EXTRA_MOD_RULES } from './poe1/modParserPoe1.js';
 export { poe2PassiveMods } from './poe2/modParserPoe2.js';
-import { POE2_EXTRA_MOD_RULES, POE2_NO_OP_STAT } from './poe2/modParserPoe2.js';
+import { normalizePoe2ItemCritical, POE2_EXTRA_MOD_RULES, POE2_NO_OP_STAT } from './poe2/modParserPoe2.js';
 
 function mkMod(
   name: string,
@@ -57,6 +57,11 @@ function mapSlotDefStats(rawDef: string): Array<'Armour' | 'Evasion' | 'EnergySh
 }
 
 const COMMON_PRE_RULES: ParserRule[] = [
+  { pattern: /^(?:Companion Skills have (\d+)% increased Reservation Efficiency|(\d+)% increased Reservation Efficiency of Companion Skills)$/i,
+    build: (m, src) => [{ ...mkMod('ReservationEfficiency', 'INC', Number(m[1] ?? m[2]), src),
+      tags: [{ type: 'SkillType', skillType: 'Companion' }] }] },
+  { pattern: /^Grants Skill: Kelari's Judge?ment$/i,
+    build: (_, src) => [mkMod('GrantedSkill', 'LIST', "Kelari's Judgement", src)] },
   {
     pattern: /^Gain Accuracy Rating equal to twice your Strength$/i,
     build: (_, src) => [{ ...mkMod('Accuracy', 'BASE', 2, src), tags: [{ type: 'PerStat', stat: 'Str', div: 1 }] }],
@@ -810,11 +815,11 @@ const COMMON_PRE_RULES: ParserRule[] = [
     },
   },
   {
-    pattern: /^(?:(\d+)% increased (?:Rage Effect|Effect of Rage)|Rage Effect is increased by (\d+)%)$/i,
+    pattern: /^(?:(\d+)% increased (?:Rage Effect|Effects? of Rage)|Rage Effect is increased by (\d+)%)$/i,
     build: (m, src) => [mkMod('RageEffect', 'INC', Number(m[1] ?? m[2]), src)],
   },
   {
-    pattern: /^(\d+)% increased (Elemental )?Damage(?: with Hits and Ailments)? (?:for each type of|per) (?:Elemental Ailment|Freeze, Shock (?:or|and) Ignite) on Enemy$/i,
+    pattern: /^(\d+)% increased (Elemental )?Damage(?: with Hits and Ailments)? (?:for each type of|per) (?:Elemental Ailment|Freeze, Shock (?:or|and) Ignite) on (?:the )?Enemy$/i,
     build: (m, src) => [
       {
         ...mkMod(m[2] ? 'ElementalDamage' : 'Damage', 'INC', Number(m[1]), src, ModFlag.Hit | ModFlag.Ailment),
@@ -873,7 +878,7 @@ const COMMON_PRE_RULES: ParserRule[] = [
     ],
   },
   {
-    pattern: /^Critical Strike Chance is increased by (Overcapped|Uncapped) Lightning Resistance(?: \(%\))?$/i,
+    pattern: /^Critical (?:Strike|Hit) Chance is increased by (Overcapped|Uncapped) Lightning Resistance(?: \(%\))?$/i,
     build: (m, src) => [
       mkMod(
         m[1]!.toLowerCase() === 'overcapped'
@@ -2121,7 +2126,7 @@ const COMMON_POST_RULES: ParserRule[] = [
     build: (m, src) => [mkMod('ArmourPerStrReqBootsGlovesHelmetPct', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^Gain (\d+)% of Evasion Rating as extra Armour$/i,
+    pattern: /^Gain (\d+(?:\.\d+)?)% of Evasion Rating as extra Armour$/i,
     build: (m, src) => [mkMod('EvasionAsExtraArmour', 'BASE', Number(m[1]), src)],
   },
   {
@@ -2751,6 +2756,11 @@ export function parseModLineWithProvenance(rawLine: string, source: string, opts
     opts.game === 'poe2' && /[\u4e00-\u9fff]/.test(rawLine)
       ? normalizeStatLineToPoe2En(rawLine, { target: 'import' })
       : normalizeStatLineToEn(rawLine, opts.game);
+  // Legacy equipment aliases are valid on imported items. Keep the raw passive
+  // and jewel rule gates intact for PoE 1-only terminology.
+  if (opts.game === 'poe2' && (opts.slotName || opts.origin?.sourceSlot || /^(?:(?:Item|Unique|Socketed|Flask|PoE 2 Rune|Per-Socket)\b|Jewel \(\d+\):)/i.test(source))) {
+    canonical = normalizePoe2ItemCritical(canonical);
+  }
   // Legacy clipboard phrasings are normalized here because these effects now have semantic owners.
   if (/^(?:获得|獲得)等同[于於]力量\s*2\s*倍的命中[值率]$/u.test(canonical)) canonical = 'Gain Accuracy Rating equal to twice your Strength';
   if (/^(?:镜像|鏡像)?(?:反映|反射|映照|映射)(?:你的)?(?:另一枚|对侧|對側)戒指$/u.test(canonical)) canonical = 'Reflects your other Ring';

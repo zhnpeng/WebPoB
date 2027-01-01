@@ -312,7 +312,32 @@ function exposureMods(src: string, element?: string, tags: ModTag[] = [], value 
 
 const firstPoison = { type: 'ActorCondition', actor: 'enemy', var: 'Poisoned', neg: true } as const;
 
+// Normalize only the equivalent item forms. Preserve the entire suffix so
+// compositional parsing retains skill, actor, weapon and per-stat scopes.
+export function normalizePoe2ItemCritical(line: string): string {
+  if (!/Critical Strike/i.test(line)) return line;
+  if (/^Your Critical Strike Multiplier is [\d.]+%$/i.test(line)) {
+    return line.replace(/Critical Strike Multiplier/i, 'Critical Damage Bonus');
+  }
+  if (/^(?:(?:Minions|Nearby Allies|Skills used by this Graft|Socketed Spells) have )?[+-]?\d+(?:\.\d+)?% to (?:Global )?Critical Strike Multiplier\b/i.test(line)) {
+    return line.replace(/([+-]?[\d.]+)% to (?:Global )?Critical Strike Multiplier/i, (_, roll: string) =>
+      Math.abs(Number(roll)) + '% ' + (Number(roll) < 0 ? 'reduced' : 'increased') + ' Critical Damage Bonus');
+  }
+  if (/^(?:[\d.]+% increased (?:Melee |Global |Spell )?Critical Strike Chance(?: for Spells| during Effect)?|[+-]?[\d.]+% to Critical Strike Chance|Modifiers to Claw Critical Strike Chance also apply to Unarmed Critical Strike Chance with Melee Skills)$/i.test(line)) {
+    return line.replace(/Critical Strike Chance/gi, 'Critical Hit Chance');
+  }
+  return line;
+}
+
 const rules: readonly Poe2ParserRule[] = [
+  { pattern: /^Base Spell Critical (?:Strike|Hit) Chance of Spells is equal to that of Main Hand Weapon$/i,
+    build: (_, src) => [mkMod('SpellCritChanceFromMainHandWeapon', 'FLAG', true, src)] },
+  { pattern: /^Minions have (\d+)% increased Critical (?:Strike|Hit) Chance$/i,
+    build: (m, src) => [mkMod('MinionCritChance', 'INC', Number(m[1]), src, 0, KeywordFlag.Minion)] },
+  { pattern: /^Can Allocate (?:Passives|Passive Skills) from the ([A-Za-z]+)'s starting point$/i,
+    build: (m, src) => [mkMod('JewelRadiusRule', 'LIST', "Can Allocate Passive Skills from the " + capFirst(m[1]!) + "'s starting point", src)] },
+  { pattern: /^Upgrades Radius to (Medium|Large|Very Large)$/i,
+    build: (m, src) => [mkMod('JewelRadiusRule', 'LIST', 'Upgrades Radius to ' + m[1]!.split(' ').map(capFirst).join(' '), src)] },
   { pattern: /^Life Recovery from Regeneration is not applied$/i,
     build: (_, src) => [mkMod('UnaffectedByLifeRegen', 'FLAG', true, src)] },
   { pattern: /^Regenerate (\d+(?:\.\d+)?) Life per second per Maximum Energy Shield$/i,
@@ -531,7 +556,7 @@ const rules: readonly Poe2ParserRule[] = [
       tags: [{ type: 'Condition', var: 'SpellCostsLife' }],
     }] },
   { pattern: /^(?:Gain|Grants)\s+Onslaught\s+during\s+Effect$/i,
-    build: (_, src) => [mkMod('Condition:Onslaught', 'FLAG', true, src)] },
+    build: (_, src) => [{ ...mkMod('Condition:Onslaught', 'FLAG', true, src), tags: [{ type: 'Condition', var: 'UsingFlask' }] }] },
   { pattern: /^Inevitable Attack Critical Hits$/i,
     build: (_, src) => [mkMod('InevitableCriticalHits', 'FLAG', true, src, ModFlag.Attack)] },
   { pattern: /^Hits with this Weapon penetrate infinite (Fire|Cold|Lightning|Chaos|Elemental) Resistance of ([a-z]+) monsters$/i,
@@ -691,7 +716,7 @@ const rules: readonly Poe2ParserRule[] = [
       return [mkMod(`Flask${capFirst(m[3]!)}Recovery`, type, value, src)];
     },
   },
-  { pattern: /^No Mana Recovery$/i,
+  { pattern: /^(?:No Mana Recovery|Cannot recover Mana)$/i,
     build: (_, src) => [mkMod('FlaskRecovery', 'MORE', -100, src)] },
   { pattern: /^Consumes all charges when used to grant Bloodwell for \d+ seconds?$/i,
     build: (_, src) => [mkMod('Bloodwell', 'FLAG', true, src)] },
@@ -2302,8 +2327,8 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod(`${resourceModName(m[2]!).replace(/\s+/g, '')}Per${capFirst(m[3]!)}Charge`, 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^Minions Regenerate (\d+(?:\.\d+)?)% of Life per second$/i,
-    build: (m, src) => [mkMod('MinionLifeRegenPercent', 'BASE', Number(m[1]), src)],
+    pattern: /^Minions Regenerate (\d+(?:\.\d+)?)% of (?:maximum )?Life per second$/i,
+    build: (m, src) => [mkMod('MinionLifeRegenPercent', 'BASE', Number(m[1]), src, 0, KeywordFlag.Minion)],
   },
   {
     pattern: /^(\d+)% chance to Avoid (?:being Stunned|Elemental Ailments|being Poisoned|Bleeding|being Chilled|being Frozen|being Shocked|being Ignited)$/i,
