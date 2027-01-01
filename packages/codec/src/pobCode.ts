@@ -321,6 +321,15 @@ function poe2VariantMods(lines: readonly string[]): string[] {
     .sort();
 }
 
+const POE2_ORDER_SENSITIVE_MOD_RE = /^one conquered notable passive skill becomes\b/i;
+
+function poe2OrderSensitiveMods(lines: readonly string[]): string[] {
+  return lines.flatMap(line => line.split(/\r?\n/))
+    .filter(line => !isJewelHeader(line))
+    .map(poe2VariantModKey)
+    .filter(key => POE2_ORDER_SENSITIVE_MOD_RE.test(key));
+}
+
 function poe2VariantProvenance(lines: readonly ItemModLine[] = []): string[] {
   return lines.filter(mod => !isJewelHeader(mod.line)).map(mod => JSON.stringify([
     poe2VariantModKey(mod.line), mod.bucket, !!mod.crafted, !!mod.fractured, !!mod.desecrated,
@@ -333,11 +342,18 @@ function matchesPoe2VariantItem(item: Item, parsed: Item): boolean {
     'sockets', 'socketCount', 'jewelSocketCount', 'levelReq', 'itemLevel', 'spiritBase', 'charmSlots'] as const;
   const flags = ['corrupted', 'doubleCorrupted', 'mirrored', 'sanctified', 'fractured'] as const;
   // Workshop includes the equip-limit header in its flat modifiers. The parser skips it.
+  // Timeless desecrated overrides select targets in modifier order, so their relative order must also match.
   return fields.every(key => item[key] === parsed[key]) &&
     flags.every(key => Boolean(item[key]) === Boolean(parsed[key])) &&
     sameLines(item.runes ?? [], parsed.runes ?? []) &&
     sameLines(poe2VariantMods(item.implicits), poe2VariantMods(parsed.implicits)) &&
     sameLines(poe2VariantMods(item.explicits), poe2VariantMods(parsed.explicits)) &&
+    sameLines(poe2OrderSensitiveMods(item.implicits), poe2OrderSensitiveMods(parsed.implicits)) &&
+    sameLines(poe2OrderSensitiveMods(item.explicits), poe2OrderSensitiveMods(parsed.explicits)) &&
+    sameLines(
+      poe2OrderSensitiveMods((item.modLines ?? []).map(mod => mod.line)),
+      poe2OrderSensitiveMods((parsed.modLines ?? []).map(mod => mod.line)),
+    ) &&
     sameLines(poe2VariantProvenance(item.modLines), poe2VariantProvenance(parsed.modLines));
 }
 

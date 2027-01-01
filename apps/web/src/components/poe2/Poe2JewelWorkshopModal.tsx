@@ -19,7 +19,8 @@ import { extractPoe2TimelessDesecratedPassiveGrants } from '../../utils/poe2/poe
 import { isPoe2BasicOnlyJewelSocket, isPoe2SinisterJewelSocketId } from '../../utils/poe2/poe2JewelSockets';
 import {
   adornedModes, buildPoe2WorkshopItem, buildTimeLostExplicitLines, canAddTimeLostMod, clampAdornedEffect, clampDesecratedPassiveGrant,
-  clampSeed, clampTimeLostRoll, defaultRoll, defaultTimeLostRolls, defaultWorkshopParameters, filterTimeLostMods,
+  clampSeed, clampTimeLostRoll, defaultRoll, defaultTimeLostRolls, defaultWorkshopParameters,
+  doesPoe2WorkshopEditPreserveSourceInStash, filterTimeLostMods,
   fleshDownsides, identifyUnsupportedPoe2WorkshopJewel, isSamePoe2WorkshopTargetIdentity,
   mergePoe2WorkshopItemWithSource, parsePoe2WorkshopJewelItem, rings, ringZh, seedBounds,
   timeLostCounts, timeLostLabel, timeLostRadii,
@@ -196,7 +197,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
   const willPreserveEditedSourceInStash = Boolean(
     (editor.edited || editor.unsupported) &&
     currentAtSocket &&
-    effectiveItem === item &&
+    doesPoe2WorkshopEditPreserveSourceInStash(effectiveItem, item) &&
     isSamePoe2WorkshopTargetIdentity(currentAtSocket, kind, base, tree),
   );
   const geometry = useMemo(() => resolveJewelRadiusSpec(effectiveItem, 'poe2', tree, tree.nodes[socket], allocated), [effectiveItem, tree, socket, allocated]);
@@ -614,8 +615,8 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
         </div>
         <button type="button" data-testid="poe2-workshop-equip" disabled={!valid || !preview} onClick={() => {
           if (!valid || !preview) return;
-          // Only compatible edits return a clone of the socketed jewel.
-          const finalId = effectiveItem !== item
+          // Only compatible edits that do not preserve the source in stash reuse the socketed jewel ID.
+          const finalId = !doesPoe2WorkshopEditPreserveSourceInStash(effectiveItem, item)
             ? resolveReusableSocketJewelId(build, socket, 'poe2-workshop')
             : `poe2-workshop-${crypto.randomUUID()}`;
           const finalItem = { ...effectiveItem, id: finalId };

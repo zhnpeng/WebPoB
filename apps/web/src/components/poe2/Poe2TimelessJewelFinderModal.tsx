@@ -453,8 +453,11 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     () => jewelKey === 'undyingHate' ? [...editor.desecratedPassiveGrants] : undefined,
     [jewelKey, scoringGrantsKey],
   );
+  const hasTriggeredInitialScoreRef = useRef(false);
 
-  // Live background per-notable DPS/EHP sensitivity scoring for the active build & socket
+  // Live background per-notable DPS/EHP sensitivity scoring for the active build & socket.
+  // Fire immediately on first mount to warm the worker, and debounce subsequent changes so
+  // rapid jewel/socket toggles never queue obsolete scores ahead of explicit Search.
   useEffect(() => {
     if (!supported || socket === undefined || !dataset) {
       setModImpacts(null);
@@ -465,23 +468,50 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     scoreModsRef.current = controller;
     const startSessionEpoch = latestSessionEpochRef.current;
     let active = true;
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined;
     setModImpacts(null);
     setScoringMods(true);
-    void scorePoe2TimelessModsInWorker(build, { jewelKey, socketNodeId: socket, desecratedPassiveGrants: scoringGrants }, locale, controller.signal, 60_000)
-      .then(result => {
-        if (active && !controller.signal.aborted && latestSessionEpochRef.current === startSessionEpoch) {
-          setModImpacts(result);
-          setScoringMods(false);
-        }
-      })
-      .catch(() => {
-        if (active && latestSessionEpochRef.current === startSessionEpoch) setScoringMods(false);
-      })
-      .finally(() => {
-        if (scoreModsRef.current === controller) scoreModsRef.current = null;
-      });
+
+    const runScore = () => {
+      if (!active || controller.signal.aborted) return;
+      void scorePoe2TimelessModsInWorker(build, { jewelKey, socketNodeId: socket, desecratedPassiveGrants: scoringGrants }, locale, controller.signal, 60_000)
+        .then(result => {
+          if (active && !controller.signal.aborted && latestSessionEpochRef.current === startSessionEpoch) {
+            setModImpacts(result);
+            setScoringMods(false);
+          }
+        })
+        .catch(() => {
+          if (active && latestSessionEpochRef.current === startSessionEpoch) setScoringMods(false);
+        })
+        .finally(() => {
+          if (scoreModsRef.current === controller) scoreModsRef.current = null;
+        });
+    };
+
+    const onAbort = () => {
+      if (debounceTimer !== undefined) {
+        clearTimeout(debounceTimer);
+        debounceTimer = undefined;
+      }
+      if (active && latestSessionEpochRef.current === startSessionEpoch) setScoringMods(false);
+    };
+    controller.signal.addEventListener('abort', onAbort, { once: true });
+
+    if (!hasTriggeredInitialScoreRef.current) {
+      hasTriggeredInitialScoreRef.current = true;
+      runScore();
+    } else {
+      debounceTimer = setTimeout(() => {
+        debounceTimer = undefined;
+        runScore();
+      }, 200);
+    }
+
     return () => {
       active = false;
+      if (debounceTimer !== undefined) clearTimeout(debounceTimer);
+      controller.signal.removeEventListener('abort', onAbort);
       if (scoreModsRef.current === controller) scoreModsRef.current = null;
       controller.abort();
     };

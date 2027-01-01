@@ -74,12 +74,91 @@ export function searchPoe2TimelessJewelsInWorker(
   signal?: AbortSignal,
   timeoutMs = 120_000,
 ): Promise<Poe2TimelessLiveMatch[]> {
-  return requestPoe2TimelessWorker(
-    { type: 'SEARCH_POE2_TIMELESS_JEWEL', build, options, locale },
-    msg => msg.type === 'SEARCH_POE2_TIMELESS_JEWEL_RESULT' ? msg.items : undefined,
-    signal,
-    timeoutMs,
-  );
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    // Explicit Search immediately drops any waiting background score that has not entered the worker yet.
+    dropQueuedPoe2Score(new Error('Background PoE 2 Timeless scoring superseded by search'));
+
+    const needsImpacts = (options.rankBy === 'dps' || options.rankBy === 'ehp') && !options.modImpacts;
+    const key = needsImpacts
+      ? poe2ScoreCacheKey(build, {
+          jewelKey: options.jewelKey,
+          socketNodeId: options.socketNodeId,
+          desecratedPassiveGrants: options.jewelKey === 'undyingHate' ? options.desecratedPassiveGrants : undefined,
+        }, locale)
+      : null;
+
+    if (key) {
+      const cached = getCachedPoe2Score(key);
+      if (cached) {
+        dispatchPoe2Search(
+          { type: 'SEARCH_POE2_TIMELESS_JEWEL', build, options: { ...options, modImpacts: cached }, locale },
+          signal,
+          timeoutMs,
+          resolve,
+          reject,
+        );
+        return;
+      }
+      if (poe2ActiveScore && poe2ActiveScore.key === key) {
+        // Reuse the identical in-flight score on the warm worker instead of recomputing all notables.
+        const worker = poe2TimelessWorker;
+        const startMs = Date.now();
+        let settled = false;
+        const active = poe2ActiveScore;
+        const onAbort = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          active.waiters.delete(waiter);
+          if (worker) resetPoe2TimelessWorker(worker, signal?.reason);
+          reject(signal?.reason);
+        };
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          signal?.removeEventListener('abort', onAbort);
+          active.waiters.delete(waiter);
+          if (worker) resetPoe2TimelessWorker(worker, new TimelessTimeoutError());
+          reject(new TimelessTimeoutError());
+        }, timeoutMs);
+        const waiter = {
+          onResult(modImpacts: Record<string, Poe2TimelessModImpact>) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', onAbort);
+            const remaining = Math.max(1, timeoutMs - (Date.now() - startMs));
+            dispatchPoe2Search(
+              { type: 'SEARCH_POE2_TIMELESS_JEWEL', build, options: { ...options, modImpacts }, locale },
+              signal,
+              remaining,
+              resolve,
+              reject,
+            );
+          },
+          onError(error: unknown) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', onAbort);
+            reject(error);
+          },
+        };
+        active.waiters.add(waiter);
+        signal?.addEventListener('abort', onAbort, { once: true });
+        return;
+      }
+    }
+
+    dispatchPoe2Search(
+      { type: 'SEARCH_POE2_TIMELESS_JEWEL', build, options, locale },
+      signal,
+      timeoutMs,
+      resolve,
+      reject,
+    );
+  });
 }
 
 export function scorePoe2TimelessModsInWorker(
@@ -89,26 +168,287 @@ export function scorePoe2TimelessModsInWorker(
   signal?: AbortSignal,
   timeoutMs = 60_000,
 ): Promise<Record<string, Poe2TimelessModImpact>> {
-  return requestPoe2TimelessWorker(
-    { type: 'SCORE_POE2_TIMELESS_MODS', build, options, locale },
-    msg => msg.type === 'SCORE_POE2_TIMELESS_MODS_RESULT' ? msg.modImpacts : undefined,
-    signal,
-    timeoutMs,
-  );
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const key = poe2ScoreCacheKey(build, options, locale);
+    const cached = getCachedPoe2Score(key);
+    if (cached) {
+      resolve(cached);
+      return;
+    }
+
+    // Reuse an identical in-flight score already running on the warm worker.
+    if (poe2ActiveScore && poe2ActiveScore.key === key) {
+      subscribeToActivePoe2Score(poe2ActiveScore, signal, timeoutMs, resolve, reject);
+      return;
+    }
+
+    // At most one background SCORE runs on the worker at a time; newer changes coalesce in JS
+    // so obsolete score requests never stack ahead of explicit Search.
+    if (poe2ActiveScore || poe2ActiveSearchCount > 0) {
+      dropQueuedPoe2Score(new Error('Superseded by newer PoE 2 Timeless scoring request'));
+      const queued: QueuedPoe2Score = {
+        key,
+        request: { type: 'SCORE_POE2_TIMELESS_MODS', build, options, locale },
+        signal,
+        timeoutMs,
+        resolve,
+        reject,
+        cancel() {
+          if (poe2QueuedScore === queued) poe2QueuedScore = null;
+          signal?.removeEventListener('abort', queued.cancel);
+          reject(signal?.reason);
+        },
+      };
+      poe2QueuedScore = queued;
+      signal?.addEventListener('abort', queued.cancel, { once: true });
+      return;
+    }
+
+    startActivePoe2Score(key, { type: 'SCORE_POE2_TIMELESS_MODS', build, options, locale }, signal, timeoutMs, resolve, reject);
+  });
+}
+
+const POE2_SCORE_CACHE_LIMIT = 8;
+const poe2ScoreCache = new Map<string, Record<string, Poe2TimelessModImpact>>();
+
+function poe2ScoreCacheKey(
+  build: Build,
+  options: Pick<Poe2TimelessSearchOptions, 'jewelKey' | 'socketNodeId' | 'desecratedPassiveGrants'>,
+  locale?: Locale,
+): string {
+  const grants = options.jewelKey === 'undyingHate' ? (options.desecratedPassiveGrants ?? []) : [];
+  return JSON.stringify([options.jewelKey, options.socketNodeId, grants, locale ?? '', build]);
+}
+
+function getCachedPoe2Score(key: string): Record<string, Poe2TimelessModImpact> | undefined {
+  const hit = poe2ScoreCache.get(key);
+  if (!hit) return undefined;
+  poe2ScoreCache.delete(key);
+  poe2ScoreCache.set(key, hit);
+  return hit;
+}
+
+function putCachedPoe2Score(key: string, value: Record<string, Poe2TimelessModImpact>): void {
+  poe2ScoreCache.delete(key);
+  poe2ScoreCache.set(key, value);
+  while (poe2ScoreCache.size > POE2_SCORE_CACHE_LIMIT) {
+    const oldest = poe2ScoreCache.keys().next().value;
+    if (oldest !== undefined) poe2ScoreCache.delete(oldest);
+  }
+}
+
+interface ActivePoe2ScoreWaiter {
+  onResult: (result: Record<string, Poe2TimelessModImpact>) => void;
+  onError: (error: unknown) => void;
+}
+
+interface ActivePoe2Score {
+  requestId: number;
+  worker: Worker;
+  key: string;
+  waiters: Set<ActivePoe2ScoreWaiter>;
+}
+
+interface QueuedPoe2Score {
+  key: string;
+  request: DistributiveOmit<Extract<CalcWorkerRequest, { type: 'SCORE_POE2_TIMELESS_MODS' }>, 'requestId'>;
+  signal?: AbortSignal;
+  timeoutMs: number;
+  resolve: (value: Record<string, Poe2TimelessModImpact>) => void;
+  reject: (error: unknown) => void;
+  cancel: () => void;
 }
 
 let poe2TimelessWorker: Worker | null = null;
+let poe2ActiveScore: ActivePoe2Score | null = null;
+let poe2QueuedScore: QueuedPoe2Score | null = null;
+let poe2ActiveSearchCount = 0;
 const poe2TimelessPending = new Map<number, {
   receive: (msg: AnySuccessResponse) => void;
   fail: (error: unknown) => void;
 }>();
 
+function dropQueuedPoe2Score(reason: unknown): void {
+  if (!poe2QueuedScore) return;
+  const queued = poe2QueuedScore;
+  poe2QueuedScore = null;
+  queued.signal?.removeEventListener('abort', queued.cancel);
+  queued.reject(reason);
+}
+
+function flushQueuedPoe2Score(): void {
+  if (poe2ActiveScore || poe2ActiveSearchCount > 0 || !poe2QueuedScore) return;
+  const next = poe2QueuedScore;
+  poe2QueuedScore = null;
+  next.signal?.removeEventListener('abort', next.cancel);
+  if (next.signal?.aborted) {
+    next.reject(next.signal.reason);
+    return;
+  }
+  const cached = getCachedPoe2Score(next.key);
+  if (cached) {
+    next.resolve(cached);
+    return;
+  }
+  startActivePoe2Score(next.key, next.request, next.signal, next.timeoutMs, next.resolve, next.reject);
+}
+
+function subscribeToActivePoe2Score(
+  active: ActivePoe2Score,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+  resolve: (value: Record<string, Poe2TimelessModImpact>) => void,
+  reject: (error: unknown) => void,
+): void {
+  let settled = false;
+  const cleanup = () => {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
+    active.waiters.delete(waiter);
+  };
+  const cancel = () => {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    reject(signal?.reason);
+  };
+  const timer = setTimeout(() => {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    resetPoe2TimelessWorker(active.worker, new TimelessTimeoutError());
+    reject(new TimelessTimeoutError());
+  }, timeoutMs);
+  const waiter: ActivePoe2ScoreWaiter = {
+    onResult(result) {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(result);
+    },
+    onError(error) {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    },
+  };
+  active.waiters.add(waiter);
+  signal?.addEventListener('abort', cancel, { once: true });
+}
+
+function startActivePoe2Score(
+  key: string,
+  request: DistributiveOmit<Extract<CalcWorkerRequest, { type: 'SCORE_POE2_TIMELESS_MODS' }>, 'requestId'>,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+  resolve: (value: Record<string, Poe2TimelessModImpact>) => void,
+  reject: (error: unknown) => void,
+): void {
+  let worker: Worker;
+  try {
+    worker = getPoe2TimelessWorker();
+  } catch (error) {
+    reject(error);
+    return;
+  }
+  const requestId = ++seq;
+  const active: ActivePoe2Score = { requestId, worker, key, waiters: new Set() };
+  poe2ActiveScore = active;
+  subscribeToActivePoe2Score(active, signal, timeoutMs, resolve, reject);
+
+  const settleAll = (fn: (waiter: ActivePoe2ScoreWaiter) => void) => {
+    poe2TimelessPending.delete(requestId);
+    if (poe2ActiveScore === active) poe2ActiveScore = null;
+    for (const waiter of [...active.waiters]) fn(waiter);
+    flushQueuedPoe2Score();
+  };
+
+  poe2TimelessPending.set(requestId, {
+    fail(error) {
+      settleAll(waiter => waiter.onError(error));
+    },
+    receive(msg) {
+      if (msg.type !== 'SCORE_POE2_TIMELESS_MODS_RESULT') return;
+      putCachedPoe2Score(key, msg.modImpacts);
+      settleAll(waiter => waiter.onResult(msg.modImpacts));
+    },
+  });
+
+  try {
+    worker.postMessage({ ...request, requestId } satisfies CalcWorkerRequest);
+  } catch (error) {
+    resetPoe2TimelessWorker(worker, error);
+  }
+}
+
+function dispatchPoe2Search(
+  request: DistributiveOmit<Extract<CalcWorkerRequest, { type: 'SEARCH_POE2_TIMELESS_JEWEL' }>, 'requestId'>,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+  resolve: (items: Poe2TimelessLiveMatch[]) => void,
+  reject: (error: unknown) => void,
+): void {
+  if (signal?.aborted) {
+    reject(signal.reason);
+    return;
+  }
+  let worker: Worker;
+  try {
+    worker = getPoe2TimelessWorker();
+  } catch (error) {
+    reject(error);
+    return;
+  }
+  const requestId = ++seq;
+  poe2ActiveSearchCount++;
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    poe2ActiveSearchCount = Math.max(0, poe2ActiveSearchCount - 1);
+    poe2TimelessPending.delete(requestId);
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
+  };
+  const fail = (error: unknown) => {
+    cleanup();
+    reject(error);
+    flushQueuedPoe2Score();
+  };
+  const cancel = () => {
+    resetPoe2TimelessWorker(worker, signal?.reason);
+  };
+  const timer = setTimeout(() => resetPoe2TimelessWorker(worker, new TimelessTimeoutError()), timeoutMs);
+  poe2TimelessPending.set(requestId, {
+    fail,
+    receive(msg) {
+      if (msg.type !== 'SEARCH_POE2_TIMELESS_JEWEL_RESULT') return;
+      cleanup();
+      resolve(msg.items);
+      flushQueuedPoe2Score();
+    },
+  });
+  signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    worker.postMessage({ ...request, requestId } satisfies CalcWorkerRequest);
+  } catch (error) {
+    resetPoe2TimelessWorker(worker, error);
+  }
+}
+
 function resetPoe2TimelessWorker(worker: Worker, error: unknown): void {
   if (poe2TimelessWorker !== worker) return;
   poe2TimelessWorker = null;
+  poe2ActiveScore = null;
+  poe2ActiveSearchCount = 0;
   worker.onmessage = worker.onerror = worker.onmessageerror = null;
   worker.terminate();
-  for (const pending of poe2TimelessPending.values()) pending.fail(error);
+  dropQueuedPoe2Score(error);
+  const pendingEntries = [...poe2TimelessPending.values()];
+  poe2TimelessPending.clear();
+  for (const pending of pendingEntries) pending.fail(error);
 }
 
 function getPoe2TimelessWorker(): Worker {
@@ -140,49 +480,6 @@ function getPoe2TimelessWorker(): Worker {
     throw error;
   }
   return worker;
-}
-
-function requestPoe2TimelessWorker<T>(
-  request: DistributiveOmit<Extract<CalcWorkerRequest, { type: 'SEARCH_POE2_TIMELESS_JEWEL' | 'SCORE_POE2_TIMELESS_MODS' }>, 'requestId'>,
-  selectResult: (msg: AnySuccessResponse) => T | undefined,
-  signal: AbortSignal | undefined,
-  timeoutMs: number,
-): Promise<T> {
-  return new Promise((resolve, reject) => {
-    signal?.throwIfAborted();
-    const worker = getPoe2TimelessWorker();
-    const requestId = ++seq;
-    const cleanup = () => {
-      poe2TimelessPending.delete(requestId);
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', cancel);
-    };
-    const fail = (error: unknown) => {
-      cleanup();
-      reject(error);
-    };
-    const cancel = () => {
-      if (request.type === 'SEARCH_POE2_TIMELESS_JEWEL') resetPoe2TimelessWorker(worker, signal?.reason);
-      else fail(signal?.reason);
-    };
-    const timer = setTimeout(() => resetPoe2TimelessWorker(worker, new TimelessTimeoutError()), timeoutMs);
-    poe2TimelessPending.set(requestId, {
-      fail,
-      receive(msg) {
-        const result = selectResult(msg);
-        if (result !== undefined) {
-          cleanup();
-          resolve(result);
-        }
-      },
-    });
-    signal?.addEventListener('abort', cancel, { once: true });
-    try {
-      worker.postMessage({ ...request, requestId } satisfies CalcWorkerRequest);
-    } catch (error) {
-      resetPoe2TimelessWorker(worker, error);
-    }
-  });
 }
 
 let workerInstance: Worker | null = null;

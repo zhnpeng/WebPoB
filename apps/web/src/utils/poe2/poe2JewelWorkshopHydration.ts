@@ -985,6 +985,12 @@ function hydrateTimelessGrants(item: Item): Partial<WorkshopParameters> {
   return grants;
 }
 
+const stashPreservingWorkshopItems = new WeakSet<Item>();
+
+export function doesPoe2WorkshopEditPreserveSourceInStash(effectiveItem: Item, builtItem: Item): boolean {
+  return effectiveItem === builtItem || stashPreservingWorkshopItems.has(effectiveItem);
+}
+
 export function mergePoe2WorkshopItemWithSource(
   builtItem: Item,
   sourceItem: Item | undefined | null,
@@ -1051,6 +1057,7 @@ export function mergePoe2WorkshopItemWithSource(
   const timeless = source.kind === 'Heroic Tragedy' || source.kind === 'Undying Hate';
   let timelessModLines: ItemModLine[] | undefined;
   let timelessVariantRawText: string | undefined;
+  let preserveSourceInStash = false;
   if (timeless) {
     const legacySource = sourceItem as Item & { variantAlt?: number };
     const variantSource = withStructuredVariantHeaders(sourceItem);
@@ -1257,8 +1264,18 @@ export function mergePoe2WorkshopItemWithSource(
         item: merged, source: variantRaw, selection: sourceSelection, implicitRows, explicitRows,
         editedGrants, builtExplicits, isUndyingHate,
       });
-      if (rawText === null) return builtItem;
-      timelessVariantRawText = rawText;
+      if (rawText === null) {
+        // Variant syntax cannot keep 1 edited + N-1 untouched copies of a repeated variant row
+        // alongside inactive variants: materialize the active replacement (preserving untouched
+        // copies) and mint a fresh ID so the multi-variant original stays intact in Build Stash.
+        preserveSourceInStash = true;
+        delete merged.variant;
+        delete merged.selectedVariant;
+        delete merged.variantAlts;
+        delete (merged as Item & { variantAlt?: number }).variantAlt;
+      } else {
+        timelessVariantRawText = rawText;
+      }
     }
     merged.implicits = resolvedImplicits.lines;
     const builtTimelessModLines = builtExplicits.filter(line => !limitHeader.test(line)).map(explicitModLine);
@@ -1323,16 +1340,19 @@ export function mergePoe2WorkshopItemWithSource(
   const headers = [...builtHeaders, ...sourceHeaders];
   const limit = headers.find(line => limitHeader.test(line));
   const radius = builtHeaders.find(line => /^Radius\s*:/i.test(line)) ?? sourceHeaders.find(line => /^Radius\s*:/i.test(line));
-  const cleanedSourceRaw = (sourceItem.rawText ?? '')
-    .split(/\r?\n/)
-    .filter(line => !/^Radius\s*:/i.test(line.trim()))
-    .join('\n');
+  const cleanedSourceRaw = preserveSourceInStash
+    ? ''
+    : (sourceItem.rawText ?? '')
+        .split(/\r?\n/)
+        .filter(line => !/^Radius\s*:/i.test(line.trim()))
+        .join('\n');
   const rawText = [radius, timeless ? limit : undefined, timeless ? stripTimelessWorkshopParameters(cleanedSourceRaw) : cleanedSourceRaw]
     .filter(Boolean).join('\n');
   const raw = formatItemToPobText({ ...merged, explicits: mods, rawText }, 'poe2');
   merged.rawText = limit && !/^(?:Limited to|仅限|僅限)\s*:/im.test(raw)
     ? raw.replace(/^Implicits:/m, `${limit}\nImplicits:`)
     : raw;
+  if (preserveSourceInStash) stashPreservingWorkshopItems.add(merged);
   return merged;
 }
 

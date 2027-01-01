@@ -165,6 +165,71 @@ describe('dedicated PoE 2 Timeless worker lifecycle', () => {
     replacement.replyTimeless();
     await expect(retry).resolves.toEqual([]);
   });
+
+  it('coalesces superseded background scores, drops queued scores before Search, and reuses in-flight/cached impacts', async () => {
+    const client = await import('./calcWorkerClient');
+    const heroicOpts = { jewelKey: 'heroicTragedy', socketNodeId: 344 } as const;
+    const undyingOpts = { jewelKey: 'undyingHate', socketNodeId: 344 } as const;
+
+    // 1. Rapidly trigger 4 background score requests while the first is still running:
+    // only the first hits worker.postMessage; intermediate queued scores are superseded in JS.
+    const c1 = new AbortController();
+    const c2 = new AbortController();
+    const c3 = new AbortController();
+    const c4 = new AbortController();
+    const p1 = client.scorePoe2TimelessModsInWorker(build, heroicOpts, 'en', c1.signal);
+    const p2 = client.scorePoe2TimelessModsInWorker(build, undyingOpts, 'en', c2.signal);
+    const p3 = client.scorePoe2TimelessModsInWorker(build, { jewelKey: 'undyingHate', socketNodeId: 999 }, 'en', c3.signal);
+    const p4 = client.scorePoe2TimelessModsInWorker(build, undyingOpts, 'en', c4.signal);
+    const worker = current();
+    expect(worker.requests.map(r => r.type)).toEqual(['SCORE_POE2_TIMELESS_MODS']);
+    await expect(p2).rejects.toThrow(/superseded/i);
+    await expect(p3).rejects.toThrow(/superseded/i);
+
+    // Explicit Search immediately drops queued p4 so it never enters the worker queue.
+    const search = client.searchPoe2TimelessJewelsInWorker(build, { ...searchOptions, rankBy: 'ehp' }, 'en');
+    await expect(p4).rejects.toThrow(/superseded/i);
+    expect(worker.requests.map(r => r.type)).toEqual(['SCORE_POE2_TIMELESS_MODS', 'SEARCH_POE2_TIMELESS_JEWEL']);
+    c1.abort(new Error('toggled'));
+    await expect(p1).rejects.toThrow('toggled');
+    worker.replyTimeless(0);
+    worker.replyTimeless(1);
+    await expect(search).resolves.toEqual([]);
+
+    // 2. Switching back to Heroic Tragedy hits the warm LRU cache (0 extra worker requests) and attaches modImpacts to Search.
+    const cachedHeroic = await client.scorePoe2TimelessModsInWorker(build, heroicOpts, 'en');
+    expect(cachedHeroic).toEqual({});
+    expect(worker.requests).toHaveLength(2);
+    const searchHeroic = client.searchPoe2TimelessJewelsInWorker(
+      build,
+      { jewelKey: 'heroicTragedy', socketNodeId: 344, conqueror: 'any', scope: 'allocated', desiredMods: [], rankBy: 'dps' },
+      'en',
+    );
+    const lastSearch = worker.requests.at(-1)!;
+    expect(lastSearch.type === 'SEARCH_POE2_TIMELESS_JEWEL' ? lastSearch.options.modImpacts : undefined).toEqual({});
+    worker.replyTimeless();
+    await expect(searchHeroic).resolves.toEqual([]);
+
+    // 3. When an identical SCORE is already in flight on the worker, ranked Search waits and reuses its modImpacts directly.
+    const inflightScore = client.scorePoe2TimelessModsInWorker(build, undyingOpts, 'en');
+    const scoreReqIdx = worker.requests.length - 1;
+    const reuseSearch = client.searchPoe2TimelessJewelsInWorker(build, { ...searchOptions, rankBy: 'ehp' }, 'en');
+    // Search waits for the matching in-flight score instead of posting a duplicate search without modImpacts.
+    expect(worker.requests).toHaveLength(scoreReqIdx + 1);
+    const computedImpacts = {
+      abyss_notable_25: { dpsDeltaPct: 0, ehpDeltaPct: 4.2, dpsDelta: 0, ehpDelta: 500, lifeDelta: 0 },
+    };
+    worker.onmessage?.({
+      data: { type: 'SCORE_POE2_TIMELESS_MODS_RESULT', requestId: worker.requests[scoreReqIdx]!.requestId, modImpacts: computedImpacts },
+    });
+    await expect(inflightScore).resolves.toEqual(computedImpacts);
+    const dispatched = worker.requests.at(-1)!;
+    expect(dispatched.type).toBe('SEARCH_POE2_TIMELESS_JEWEL');
+    expect(dispatched.type === 'SEARCH_POE2_TIMELESS_JEWEL' ? dispatched.options.modImpacts : undefined).toEqual(computedImpacts);
+    worker.replyTimeless();
+    await expect(reuseSearch).resolves.toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
 
 describe('shared calculation worker lifecycle', () => {

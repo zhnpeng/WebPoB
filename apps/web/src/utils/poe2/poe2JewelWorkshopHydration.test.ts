@@ -13,7 +13,8 @@ import { listDiscoverableJewelSockets } from '../jewelSocketDiscovery';
 import { clearJewelWorkshopSession, getPoe2WorkshopSessionDraft, savePoe2WorkshopSessionDraft } from '../jewelWorkshopSession';
 import {
   buildPoe2WorkshopItem, buildTimeLostExplicitLines, buildTimeLostItem, defaultWorkshopParameters,
-  mergePoe2WorkshopItemWithSource, parsePoe2WorkshopJewelItem, POE2_DARKNESS_MODS, POE2_HEART_PREFIXES, POE2_HEART_SUFFIXES,
+  doesPoe2WorkshopEditPreserveSourceInStash, mergePoe2WorkshopItemWithSource, parsePoe2WorkshopJewelItem,
+  POE2_DARKNESS_MODS, POE2_HEART_PREFIXES, POE2_HEART_SUFFIXES,
   POE2_TIME_LOST_MOD_CATALOG, POE2_WORKSHOP_JEWEL_BASE_NAMES, POE2_WORKSHOP_JEWEL_NAMES,
   rings, workshopGems, workshopKeystones, workshopNotables, type WorkshopParameters,
 } from './poe2JewelWorkshopHydration';
@@ -212,7 +213,9 @@ describe('PoE 2 workshop item hydration', () => {
     { clear: false, inactive: '' },
     { clear: true, inactive: '' },
     { clear: false, inactive: '{variant:2}12% increased Damage' },
+    { clear: true, inactive: '{variant:2}12% increased Damage' },
     { clear: false, inactive: '{variant:1,2}12% increased Damage' },
+    { clear: true, inactive: '{variant:1,2}12% increased Damage' },
   ])('preserves the untouched repeated roll (clear=$clear, extra row="$inactive")', ({ clear, inactive }) => {
     const armour = 'Conquered Small Passive Skills also grant 4% increased Armour';
     const raw = [
@@ -231,16 +234,24 @@ describe('PoE 2 workshop item hydration', () => {
     });
     const armourRolls = (lines: string[]) => lines.filter(line => line.includes('increased Armour')).map(stripItemModTags);
     expect(armourRolls(source.explicits)).toEqual([armour, armour]);
-    if (inactive) {
-      expect(merged).toBe(built);
-      expect(source.rawText).toBe(raw);
-      return;
-    }
     const expected = clear ? [armour] : [armour.replace('4%', '3%'), armour];
-    expect(merged.id).toBe(source.id);
     expect(armourRolls(merged.explicits)).toEqual(expected);
     expect(armourRolls(merged.modLines!.map(mod => mod.line))).toEqual(expected);
     expect(armourRolls(parseItemText(merged.rawText!, 'rt', 'poe2')!.explicits)).toEqual(expected);
+    const build = createEmptyBuild('poe2');
+    build.tree.treeVersion = '1_0';
+    build.items.saved = { ...merged, id: 'saved' };
+    const shared = Object.values(importBuildFromCode(encodeBuildToPobCode(build)).build.items)[0]!;
+    expect(armourRolls(shared.explicits)).toEqual(expected);
+    if (inactive) {
+      expect(doesPoe2WorkshopEditPreserveSourceInStash(merged, built)).toBe(true);
+      expect(source.rawText).toBe(raw);
+      expect(merged.rawText).not.toContain('Allow Duplicate Variants');
+      expect(merged.rawText).not.toContain('{variant:2}');
+    } else {
+      expect(doesPoe2WorkshopEditPreserveSourceInStash(merged, built)).toBe(false);
+      expect(merged.id).toBe(source.id);
+    }
   });
 
   it.each(['Implicit: 2', 'Implicit：2'])('keeps the correct implicit section when the import has %s', header => {

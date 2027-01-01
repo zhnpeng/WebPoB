@@ -120,6 +120,34 @@ describe('PoE 2 selectable item XML round-trips', () => {
     expect(withProvenance.modLines?.find(mod => mod.line === armour(4))?.desecrated).toBeUndefined();
     expect(withProvenance.rawText).not.toContain('{variant:2}');
   });
+
+  it('does not restore a stale Timeless desecrated override order on share-code export', () => {
+    const kingslayer = 'One Conquered Notable Passive Skill becomes Kingslayer';
+    const reserve = 'One Conquered Notable Passive Skill becomes Ancient Reserve';
+    const raw = jewelText(
+      '{variant:1}{desecrated}' + kingslayer,
+      '{variant:1}{desecrated}' + reserve,
+      '{variant:2}' + damage,
+    );
+    const source = parseItemText(raw, 'timeless', 'poe2')!;
+    const swappedExplicits = [...source.explicits];
+    const kIdx = swappedExplicits.indexOf(kingslayer);
+    const rIdx = swappedExplicits.indexOf(reserve);
+    expect(kIdx).toBeGreaterThanOrEqual(0);
+    expect(rIdx).toBeGreaterThan(kIdx);
+    [swappedExplicits[kIdx], swappedExplicits[rIdx]] = [swappedExplicits[rIdx]!, swappedExplicits[kIdx]!];
+    const swappedModLines = [...source.modLines!];
+    const kmIdx = swappedModLines.findIndex(mod => mod.line === kingslayer);
+    const rmIdx = swappedModLines.findIndex(mod => mod.line === reserve);
+    [swappedModLines[kmIdx], swappedModLines[rmIdx]] = [swappedModLines[rmIdx]!, swappedModLines[kmIdx]!];
+
+    const restored = shareJewel({ ...source, explicits: swappedExplicits, modLines: swappedModLines });
+    const restoredOverrides = restored.explicits.filter(line => line.startsWith('One Conquered Notable Passive Skill becomes '));
+    expect(restoredOverrides).toEqual([reserve, kingslayer]);
+    expect(restored.modLines?.filter(mod => mod.line.startsWith('One Conquered Notable Passive Skill becomes ')).map(mod => mod.line))
+      .toEqual([reserve, kingslayer]);
+    expect(restored.rawText).not.toContain('{variant:2}');
+  });
 });
 
 describe('PoE 2 augment socket variants', () => {
