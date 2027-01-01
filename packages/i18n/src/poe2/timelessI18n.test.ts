@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import type { TimelessJewelDataset } from '@webpob/core';
+import { POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS, t } from '../index.js';
 import {
   localizeStatLine,
   matchPoe2TimelessNotable,
@@ -23,6 +24,12 @@ const data = JSON.parse(readFileSync(new URL(
 function expectEnglish(line: string, english: string) {
   expect(normalizeStatLineToEn(line, 'poe2').toLowerCase(), line).toBe(english.toLowerCase());
   expect(normalizeStatLineToPoe2En(line, { target: 'import' }).toLowerCase(), line).toBe(english.toLowerCase());
+}
+
+function expectCanonicalEnglish(line: string, english: string) {
+  expect(normalizeStatLineToEn(line, 'poe2'), line).toBe(english);
+  expect(normalizeStatLineToPoe2En(line), line).toBe(english);
+  expect(normalizeStatLineToPoe2En(line, { target: 'import', item: true }), line).toBe(english);
 }
 
 describe('PoE 2 Timeless passives and jewel modifiers', () => {
@@ -77,6 +84,125 @@ describe('PoE 2 Timeless passives and jewel modifiers', () => {
   });
 });
 
+describe('PoE 2 Timeless conqueror names', () => {
+  it.each([
+    ['Vorana', '沃拉娜', ['弗拉娜']],
+    ['Medved', '梅德维德', ['梅德伟德', '梅德韦德', '梅德伟', '梅德偉德', '梅德韋德']],
+    ['Olroth', '欧罗什', ['奥尔罗斯', '奥罗斯', '奧爾羅斯']],
+  ] as const)('localizes the %s seed and accepts legacy names', (conqueror, cn, aliases) => {
+    const en = `Remembrancing 100 songworthy deeds by the line of ${conqueror}`;
+    expect(t('zh-CN', `timeless.conqueror.${conqueror}`)).toBe(cn);
+    expect(localizeStatLine(en, 'zh-CN', 'poe2')).toBe(`纪念 100 件${cn}世系值得传唱的事迹`);
+    for (const name of [cn, ...aliases]) {
+      expectCanonicalEnglish(`纪念 100 件${name}世系值得传唱的事迹`, en);
+    }
+  });
+
+  it.each([
+    ['Amanamu', '阿曼娜姆', ['阿曼纳姆', '阿姆纳姆', '阿曼納姆']],
+    ['Kulemak', '库勒马克', ['库雷马克', '庫勒馬克']],
+    ['Kurgal', '古加尔', ['库尔加尔', '库加尔', '库尔加', '庫加爾']],
+    ['Tecrod', '特克罗', ['特克罗德', '泰克罗德', '特克羅德']],
+    ['Ulaman', '乌拉曼', ['尤拉曼', '烏拉曼']],
+  ] as const)('localizes the %s seed and accepts legacy names', (conqueror, cn, aliases) => {
+    const en = `Glorifying the defilement of 100 souls in tribute to ${conqueror}`;
+    expect(t('zh-CN', `timeless.conqueror.${conqueror}`)).toBe(cn);
+    expect(localizeStatLine(en, 'zh-CN', 'poe2')).toBe(`赞颂以${cn}之名亵渎的 100 个灵魂`);
+    for (const name of [cn, ...aliases]) {
+      expectCanonicalEnglish(`赞颂以${name}之名亵渎的 100 个灵魂`, en);
+      expectCanonicalEnglish(`以100个玷污的灵魂荣耀${name}之名`, en);
+      if (conqueror !== 'Kulemak') {
+        expectCanonicalEnglish(`征服 100 个受${name}奴役的灵魂`, `Subjugating 100 souls in the thrall of ${conqueror}`);
+      }
+    }
+  });
+
+  it('uses the Tencent Tecrod spelling in older subjugation lines', () => {
+    const en = 'Subjugating 100 souls in the thrall of Tecrod';
+    expect(localizeStatLine(en, 'zh-CN', 'poe2')).toBe('征服 100 个受特克罗奴役的灵魂');
+    expect(localizeStatLine(en, 'zh-TW', 'poe2')).toBe('征服 100 個受特克羅德奴役的靈魂');
+  });
+});
+
+describe('PoE 2 Undying Hate desecrated passive grants', () => {
+  it('matches the game data for every attribute and small passive roll', () => {
+    const { mods } = JSON.parse(readFileSync(new URL(
+      '../../../../apps/web/public/data/poe2-item-mods.json', import.meta.url,
+    ), 'utf8')) as { mods: { id: string; p: string; w: Record<string, number>; s: string[]; sz: string[]; stw: string[] }[] };
+    const grants = mods.filter(mod => mod.p === 'desecrated' && (mod.w.historic_abyss_jewel_1 || mod.w.historic_abyss_jewel_2));
+    expect(grants).toHaveLength(18);
+    expect(grants.filter(mod => mod.w.historic_abyss_jewel_1)).toHaveLength(5);
+    expect(POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS).toEqual(grants.map(mod => {
+      const [range, min, max] = mod.s[0]!.match(/\((\d+)-(\d+)\)/)!;
+      const en = mod.s[0]!.replace(range, '{0}');
+      return {
+        id: mod.id,
+        scope: mod.w.historic_abyss_jewel_1 ? 'attribute' : 'small',
+        min: Number(min),
+        max: Number(max),
+        en,
+        zhCn: mod.sz[0]!.replace(range, '{0}'),
+        zhTw: mod.stw[0]!.replace(range, '{0}'),
+        grantEn: en.split(' also grant ')[1],
+      };
+    }));
+  });
+
+  it.each(POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS)('round-trips all rolls for $id', grant => {
+    for (let value = grant.min; value <= grant.max; value++) {
+      const render = (template: string) => template.replace('{0}', String(value));
+      const en = render(grant.en);
+      const cn = render(grant.zhCn);
+      const tw = render(grant.zhTw);
+      for (const english of [en, en.toLowerCase(), en.replace(/\b(?:damage|rate)\b/gi, word => word.toUpperCase())]) {
+        expect(localizeStatLine(english, 'zh-CN', 'poe2')).toBe(cn);
+        expect(localizeStatLine(english, 'zh-TW', 'poe2')).toBe(tw);
+      }
+      expectCanonicalEnglish(cn, en);
+      for (const verb of ['还会提供', '还会使', '同时提供', '也会提供', '也会使']) {
+        expectCanonicalEnglish(cn.replace(/还会(?:提供|使)/, verb), en);
+      }
+
+      const twWithSkill = tw.replace(/天賦(?:技能)?/, '天賦技能');
+      const twWithoutSkill = tw.replace('技能', '');
+      for (const line of new Set([tw, twWithSkill, twWithoutSkill])) {
+        const spaced = line.replace('也會賦予', '也會賦予 ').replace(/(\d+%?)/, '$1 ');
+        expectCanonicalEnglish(line, en);
+        expectCanonicalEnglish(spaced, en);
+        for (const verb of ['還會提供', '同時提供', '也會提供', '也會使']) {
+          expectCanonicalEnglish(spaced.replace('也會賦予', verb), en);
+        }
+      }
+
+      if (grant.grantEn === '+{0} to Tribute') {
+        expectCanonicalEnglish(cn.replace(' 贡品', ' 点贡品'), en);
+        expectCanonicalEnglish(tw.replace('貢禮', '點貢禮'), en);
+        expectCanonicalEnglish(twWithoutSkill.replace('貢禮', ' 點 貢禮').replace('賦予+', '賦予 +'), en);
+      }
+    }
+  });
+
+  it.each([
+    ['Attribute', '属性', '屬性'],
+    ['Small', '小型', '小型'],
+    ['Notable', '核心', '核心'],
+  ])('preserves the generic %s grant format', (scope, cnScope, twScope) => {
+    const stat = scope === 'Attribute' ? '+2 to maximum Life' : '+2 to Intelligence';
+    const en = `Conquered ${scope} Passive Skills also grant ${stat}`;
+    const zh = scope === 'Attribute' ? '+2 生命' : '+2 智慧';
+    const cn = `被抑制的${cnScope}天赋技能还会提供 ${zh}`;
+    const tw = `被抑制的${twScope}天賦技能還會提供 ${zh}`;
+    expectCanonicalEnglish(cn, en);
+    expectCanonicalEnglish(tw, en);
+    expect(localizeStatLine(en, 'zh-CN', 'poe2')).toBe(
+      `被抑制的${cnScope}天赋技能还会提供 ${localizeStatLine(stat, 'zh-CN', 'poe2')}`,
+    );
+    expect(localizeStatLine(en, 'zh-TW', 'poe2')).toBe(
+      `被抑制的${twScope}天賦技能還會提供 ${localizeStatLine(stat, 'zh-TW', 'poe2')}`,
+    );
+  });
+});
+
 it.each([false, true])('distinguishes TW regeneration from recovery with item catalog loaded = %s', async loaded => {
   vi.resetModules();
   const normalizer = await import('../normalizer.js');
@@ -97,11 +223,6 @@ it.each([false, true])('distinguishes TW regeneration from recovery with item ca
 describe('PoE 2 Undying Hate desecrated overrides', () => {
   const overrides = data.poe2SolverByTree!['1_0']!.desecratedOverrides;
   const modifierEn = 'One Conquered Notable Passive Skill becomes ';
-
-  function expectCanonicalEnglish(line: string, english: string) {
-    expect(normalizeStatLineToEn(line, 'poe2'), line).toBe(english);
-    expect(normalizeStatLineToPoe2En(line, { target: 'import' }), line).toBe(english);
-  }
 
   function expectCleanChinese(line: string) {
     expect(line).toMatch(/\p{Script=Han}/u);

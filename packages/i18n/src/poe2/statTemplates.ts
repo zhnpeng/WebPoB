@@ -528,6 +528,165 @@ export const POE2_CRAFT_CLIENT_TEMPLATES: readonly StatTemplate[] = [
   ]),
 ];
 
+export interface Poe2TimelessDesecratedPassiveGrant {
+  readonly id: string;
+  readonly scope: "attribute" | "small";
+  readonly min: number;
+  readonly max: number;
+  readonly en: string;
+  readonly zhCn: string;
+  readonly zhTw: string;
+  /** Official inner stat template (without "Conquered ... also grant ") for tooltip/calc/preview reuse. */
+  readonly grantEn: string;
+}
+
+export const POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS: readonly Poe2TimelessDesecratedPassiveGrant[] = [
+  {
+    id: "HistoricAbyssJewelAttributesGrantExtraTribute",
+    scope: "attribute", min: 2, max: 5,
+    en: "Conquered Attribute Passive Skills also grant +{0} to Tribute",
+    zhCn: "被抑制的属性天赋技能还会提供 +{0} 贡品",
+    zhTw: "被征服的能力值天賦技能也會賦予+{0}貢禮",
+    grantEn: "+{0} to Tribute",
+  },
+  {
+    id: "HistoricAbyssJewelAttributesGrantExtraStrength",
+    scope: "attribute", min: 4, max: 8,
+    en: "Conquered Attribute Passive Skills also grant +{0} to Strength",
+    zhCn: "被抑制的属性天赋技能还会提供 +{0} 点力量",
+    zhTw: "被征服的能力值天賦也會賦予+{0}力量",
+    grantEn: "+{0} to Strength",
+  },
+  {
+    id: "HistoricAbyssJewelAttributesGrantExtraDexterity",
+    scope: "attribute", min: 4, max: 8,
+    en: "Conquered Attribute Passive Skills also grant +{0} to Dexterity",
+    zhCn: "被抑制的属性天赋技能还会提供 +{0} 点敏捷",
+    zhTw: "被征服的能力值天賦也會賦予+{0}敏捷",
+    grantEn: "+{0} to Dexterity",
+  },
+  {
+    id: "HistoricAbyssJewelAttributesGrantExtraIntelligence",
+    scope: "attribute", min: 4, max: 8,
+    en: "Conquered Attribute Passive Skills also grant +{0} to Intelligence",
+    zhCn: "被抑制的属性天赋技能还会提供 +{0} 点智慧",
+    zhTw: "被征服的能力值天賦也會賦予+{0}智慧",
+    grantEn: "+{0} to Intelligence",
+  },
+  {
+    id: "HistoricAbyssJewelAttributesGrantExtraAllAttributes",
+    scope: "attribute", min: 2, max: 3,
+    en: "Conquered Attribute Passive Skills also grant +{0} to all Attributes",
+    zhCn: "被抑制的属性天赋技能还会提供 +{0} 点全属性",
+    zhTw: "被征服的能力值天賦也會賦予+{0}全部能力值",
+    grantEn: "+{0} to all Attributes",
+  },
+  {
+    id: "HistoricAbyssJewelSmallGrantEvasionRatingIncrease",
+    scope: "small", min: 2, max: 4,
+    en: "Conquered Small Passive Skills also grant {0}% increased Evasion Rating",
+    zhCn: "被抑制的小型天赋技能还会使闪避值提高 {0}%",
+    zhTw: "被征服的小型天賦也會賦予增加{0}%閃避值",
+    grantEn: "{0}% increased Evasion Rating",
+  },
+  {
+    id: "HistoricAbyssJewelSmallGrantArmourIncrease",
+    scope: "small", min: 2, max: 4,
+    en: "Conquered Small Passive Skills also grant {0}% increased Armour",
+    zhCn: "被抑制的小型天赋技能还会使护甲提高 {0}%",
+    zhTw: "被征服的小型天賦也會賦予增加{0}%護甲值",
+    grantEn: "{0}% increased Armour",
+  },
+  {
+    id: "HistoricAbyssJewelSmallGrantEnergyShieldIncrease",
+    scope: "small", min: 2, max: 4,
+    en: "Conquered Small Passive Skills also grant {0}% increased Energy Shield",
+    zhCn: "被抑制的小型天赋技能还会使能量护盾提高 {0}%",
+    zhTw: "被征服的小型天賦也會賦予增加{0}%能量護盾",
+    grantEn: "{0}% increased Energy Shield",
+  },
+  {
+    id: "HistoricAbyssJewelSmallGrantManaRegenerationRateIncrease",
+    scope: "small", min: 2, max: 3,
+    en: "Conquered Small Passive Skills also grant {0}% increased Mana Regeneration rate",
+    zhCn: "被抑制的小型天赋技能还会使魔力再生率提高 {0}%",
+    zhTw: "被征服的小型天賦也會賦予增加{0}%魔力回復率",
+    grantEn: "{0}% increased Mana Regeneration rate",
+  },
+  {
+    id: "HistoricAbyssJewelSmallGrantLifeRegenerationRateIncrease",
+    scope: "small", min: 2, max: 3,
+    en: "Conquered Small Passive Skills also grant {0}% increased Life Regeneration rate",
+    zhCn: "被抑制的小型天赋技能还会使生命再生率提高 {0}%",
+    zhTw: "被征服的小型天賦也會賦予增加{0}%生命回復率",
+    grantEn: "{0}% increased Life Regeneration rate",
+  },
+  {
+    id: "HistoricAbyssJewelSmallGrantSpellDamageIncrease",
+    scope: "small", min: 3, max: 5,
+    en: "Conquered Small Passive Skills also grant {0}% increased Spell damage",
+    zhCn: "被抑制的小型天赋技能还会使法术伤害提高 {0}%",
+    zhTw: "被征服的小型天賦也會賦予增加{0}%法術傷害",
+    grantEn: "{0}% increased Spell damage",
+  },
+  {
+    id: "HistoricAbyssJewelSmallGrantAttackDamageIncrease",
+    scope: "small", min: 3, max: 5,
+    en: "Conquered Small Passive Skills also grant {0}% increased Attack damage",
+    zhCn: "被抑制的小型天赋技能还会使攻击伤害提高 {0}%",
+    zhTw: "被征服的小型天賦也會賦予增加{0}%攻擊傷害",
+    grantEn: "{0}% increased Attack damage",
+  },
+  {
+    id: "HistoricAbyssJewelSmallGrantElementalDamageIncrease",
+    scope: "small", min: 3, max: 5,
+    en: "Conquered Small Passive Skills also grant {0}% increased Elemental Damage",
+    zhCn: "被抑制的小型天赋技能还会使元素伤害提高 {0}%",
+    zhTw: "被征服的小型天賦也會賦予增加{0}%元素傷害",
+    grantEn: "{0}% increased Elemental Damage",
+  },
+  {
+    id: "HistoricAbyssJewelSmallGrantPhysicalDamageIncrease",
+    scope: "small", min: 3, max: 5,
+    en: "Conquered Small Passive Skills also grant {0}% increased Physical damage",
+    zhCn: "被抑制的小型天赋技能还会使物理伤害提高 {0}%",
+    zhTw: "被征服的小型天賦也會賦予增加{0}%物理傷害",
+    grantEn: "{0}% increased Physical damage",
+  },
+  {
+    id: "HistoricAbyssJewelSmallGrantChaosDamageIncrease",
+    scope: "small", min: 3, max: 5,
+    en: "Conquered Small Passive Skills also grant {0}% increased Chaos damage",
+    zhCn: "被抑制的小型天赋技能还会使混沌伤害提高 {0}%",
+    zhTw: "被征服的小型天賦也會賦予增加{0}%混沌傷害",
+    grantEn: "{0}% increased Chaos damage",
+  },
+  {
+    id: "HistoricAbyssJewelSmallGrantMinionDamageIncrease",
+    scope: "small", min: 3, max: 5,
+    en: "Conquered Small Passive Skills also grant Minions deal {0}% increased damage",
+    zhCn: "被抑制的小型天赋技能还会使召唤生物造成的伤害提高 {0}%",
+    zhTw: "被征服的小型天賦也會賦予召喚物增加{0}%造成的傷害",
+    grantEn: "Minions deal {0}% increased damage",
+  },
+  {
+    id: "HistoricAbyssJewelSmallGrantStunThresholdIncrease",
+    scope: "small", min: 3, max: 6,
+    en: "Conquered Small Passive Skills also grant {0}% increased Stun Threshold",
+    zhCn: "被抑制的小型天赋技能还会使晕眩阈值提高 {0}%",
+    zhTw: "被征服的小型天賦也會賦予增加{0}%暈眩門檻",
+    grantEn: "{0}% increased Stun Threshold",
+  },
+  {
+    id: "HistoricAbyssJewelSmallGrantElementalAilmentThresholdIncrease",
+    scope: "small", min: 3, max: 6,
+    en: "Conquered Small Passive Skills also grant {0}% increased Elemental Ailment Threshold",
+    zhCn: "被抑制的小型天赋技能还会使元素异常状态阈值提高 {0}%",
+    zhTw: "被征服的小型天賦也會賦予增加{0}%元素異常狀態門檻",
+    grantEn: "{0}% increased Elemental Ailment Threshold",
+  },
+];
+
 // Keep display and clipboard wording together, including the distinct player and enemy gains.
 // Version 1_0 client names and descriptions for the desecrated Undying Hate modifier.
 export const POE2_TIMELESS_DESECRATED_OVERRIDES: readonly Readonly<{
@@ -735,6 +894,7 @@ for (const { stats, statsZh, statsZhTw } of POE2_TIMELESS_DESECRATED_OVERRIDES) 
 export const POE2_CATALOG_TEMPLATES: readonly StatTemplate[] = [
   // Timeless passives. Both Chinese clients put the Tribute threshold before the roll.
   ...desecratedOverrideTemplates.values(),
+  ...POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS.map(({ en, zhCn, zhTw }): StatTemplate => [en, zhCn, zhTw]),
   ["Strength provides no inherent bonus to Maximum Life", "力量不再为生命上限提供固有加成", "力量不再為最大生命提供固有加成"],
   ["{0}% increased maximum Energy Shield per {1} Strength", "每 {1} 点力量使能量护盾上限提高 {0}%", "每{1}點力量增加{0}%最大能量護盾"],
   ["{0}% increased Armour per {1} Dexterity", "每 {1} 点敏捷使护甲提高 {0}%", "每{1}點敏捷增加{0}%護甲值"],

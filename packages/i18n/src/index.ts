@@ -4,7 +4,11 @@ import { toTraditionalZh } from './traditional.js';
 export * from './clientItemFormat.js';
 export * from './messages.js';
 export * from './normalizer.js';
-export { POE2_TIMELESS_DESECRATED_OVERRIDES } from './poe2/statTemplates.js';
+export {
+  POE2_TIMELESS_DESECRATED_OVERRIDES,
+  POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS,
+  type Poe2TimelessDesecratedPassiveGrant,
+} from './poe2/statTemplates.js';
 export * from './statProjection.js';
 export * from './traditional.js';
 
