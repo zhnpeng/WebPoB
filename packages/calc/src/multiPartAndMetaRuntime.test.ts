@@ -117,7 +117,7 @@ describe('multiPartAndMetaRuntime', () => {
     expect(res.skillData.explosionRadius).toBe(24);
   });
 
-  it('auto-advances past zero-damage PoE 2 statSet[1] (Twister) to the primary damaging part', () => {
+  it('keeps the first PoE 2 stat set until the player selects a damaging part', () => {
     const twister = makeGemDef({
       id: 'poe2_twister',
       en: 'Twister',
@@ -145,20 +145,15 @@ describe('multiPartAndMetaRuntime', () => {
       ],
     });
 
-    // Unset part -> auto-advances to part 2
-    const instUnset = makeGemInst({ gemId: twister.id });
-    const resUnset = resolveActiveSkillPartAndStats(twister, instUnset, makeGroup(), 20);
-    expect(resUnset.autoAdvancedPart).toBe(true);
-    expect(resUnset.partIndex).toBe(2);
-    expect(resUnset.partName).toBe('Twister Projectile');
-    expect(resUnset.damageEffectivenessPct).toBe(165);
-    expect(resUnset.baseDamage.Physical).toEqual([45, 85]);
-
-    // Explicitly requesting part 1 on a 0-damage wrapper also auto-advances to damaging part 2
-    const instPart1 = makeGemInst({ gemId: twister.id, statSetIndex: 1 });
-    const resPart1 = resolveActiveSkillPartAndStats(twister, instPart1, makeGroup(), 20);
-    expect(resPart1.autoAdvancedPart).toBe(true);
-    expect(resPart1.partIndex).toBe(2);
+    for (const statSetIndex of [undefined, 1, 99]) {
+      const inst = makeGemInst({ gemId: twister.id, statSetIndex });
+      const res = resolveActiveSkillPartAndStats(twister, inst, makeGroup(), 20);
+      expect(res).toMatchObject({ autoAdvancedPart: false, partIndex: 1, partName: 'Whirlwind Cast' });
+    }
+    const inst = makeGemInst({ gemId: twister.id, statSetIndex: 2 });
+    const selected = resolveActiveSkillPartAndStats(twister, inst, makeGroup(), 20);
+    expect(selected.partName).toBe('Twister Projectile');
+    expect(selected.baseDamage.Physical).toEqual([45, 85]);
   });
 
   it('computes Molten Strike of the Zenith 5th-attack 1000% more and sequence average multipliers', () => {
@@ -694,6 +689,18 @@ describe('multiPartAndMetaRuntime', () => {
     expect(bridged.bridgedSupports[0]!.quality).toBe(60); // 20 + 40
     expect(bridged.bridgedSupports[0]!.level).toBe(21); // 20 + 1
     expect(bridged.bridgedSupports[1]!.quality).toBe(40); // 0 + 40
+
+    const lookup = (id: string) => defs.get(id);
+    const swap = makeGroup({ slot: 'Weapon 2 Swap', gems: [makeGemInst({ gemId: 'sup_b', level: 9 })] });
+    const groups = [...skills, swap, { ...swap, enabled: false }];
+    const primary = { 'Weapon 2': squire };
+    expect(collectSquireSupportsForMainHand(groups, primary, lookup, 1)).toEqual(bridged);
+    expect(collectSquireSupportsForMainHand(groups, primary, lookup, 2).hasSquire).toBe(false);
+    const both = { ...primary, 'Weapon 2 Swap': squire };
+    expect(collectSquireSupportsForMainHand(groups, both, lookup, 2).bridgedSupports)
+      .toMatchObject([{ gemId: 'sup_b', level: 10 }]);
+    expect(collectSquireSupportsForMainHand(skills, [{ slot: 'Weapon 2 Swap', item: squire }], lookup, 2))
+      .toMatchObject({ hasSquire: true, bridgedSupports: [] });
 
     // Ordinary shield does not bridge supports
     const normalShield: Item = { ...squire, name: 'Rare Shield', explicits: ['+100 to maximum Life'] };

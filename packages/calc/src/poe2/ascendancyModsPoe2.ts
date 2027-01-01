@@ -112,6 +112,12 @@ export function applyPoe2PreStatAscendancies(
     return treeOwnsStat(db, stat, id, node.id, type);
   }
 
+  // The 1.0 base slot count is zero. Equipment and quest rewards add
+  // usable slots before charm effects are evaluated.
+  if (treeVersion === '1_0' && !db.rawMods('CharmSlots').length && !db.rawMods('CharmLimit').length) {
+    addMod(db, 'CharmSlots', 'BASE', 0, 'Base');
+  }
+
   // Maximum one Coin buff, independent of Titan's small-passive effect.
   if (db.flag('HasProsperoHulkingForm')) {
     const source = "Prospero's Coin: Hulking Form";

@@ -1,5 +1,7 @@
 import { resolveOffencePresentation } from './offencePresentation.js';
 import { linkAttackClock, type AttackSource } from './poe1/activationPoe1.js';
+import { elementalExpressionShare, primaryPoe2Action } from './poe2/skillPartTiming.js';
+import { wingedEntropy } from './poe2/poe2SpectreOffence.js';
 import { externalItemTriggers } from './poe2/activationPoe2.js';
 import { combinePoe2WeaponHits } from './poe2/dualWieldHits.js';
 import { applyPoe2LightRadiusToArea } from './poe2/uniqueMechanicsPoe2.js';
@@ -437,7 +439,7 @@ export function prepareTriggerActivation(build: Build, setup: CalcSetupResult, d
   const reservations: ReservationIntent[] = [];
   const buses = buildOffenceBaseBuses(build, setup.db, setup.auraMinionDb, setup.auraEnemyDb);
   const bridge = collectSquireSupportsForMainHand(build.skills, getActiveEquippedItems(build),
-    id => getGemById(build.game, id)).bridgedSupports;
+    id => getGemById(build.game, id), build.activeWeaponSet).bridgedSupports;
   const energyEvents = new Map<string, Poe2EnergySource>();
   const attacks: AttackSource[] = [];
   const clockTargets: AttackSource[] = [];
@@ -898,10 +900,13 @@ export function computeGroupOffence(
   }
   const globalSkillQualityBonus = Math.max(0, Math.round(baseBuses.playerDb.sum('BASE', 'GemQuality:all')));
 
+  if (build.game === 'poe2') skillDb.setCondition('CorruptedGem', chosenActiveInst?.corrupted === true);
   const activeLevelEntry = resolveGemLevelEntry(activeDef, activeLevel);
   const usePartOverride = Boolean(
     resolvedPartStats?.selectedPart || resolvedPartStats?.corpseExplosionDamageType,
   );
+  const nativeAction = build.game === 'poe2' && build.tree.treeVersion === '1_0'
+    ? primaryPoe2Action(activeDef, resolvedPartStats?.partIndex ?? 1, chosenActiveInst?.skillIdAttr) : undefined;
   const mergedActiveSkillData: Record<string, number | boolean | string> = {
     ...(activeDef.skillData ?? {}),
     ...(activeLevelEntry?.skillData ?? {}),
@@ -915,6 +920,17 @@ export function computeGroupOffence(
     const perQuality = activeDef.qualityCompiledMods?.find(mod => mod.name === 'AreaOfEffectRadius')?.value;
     mergedActiveSkillData.radius = Number(mergedActiveSkillData.radius ?? 18) +
       Math.floor(activeQuality * (typeof perQuality === 'number' ? perQuality * 10 : 0.2));
+  }
+  if (nativeAction?.castOnly || nativeAction?.attackContainer) {
+    mergedActiveSkillData.noDirectHit = true;
+    mergedActiveSkillData.fakeHit = false;
+  }
+  if (nativeAction?.setupSpell || nativeAction?.setupAttack) {
+    mergedActiveSkillData.activationOnly = true;
+    if (nativeAction.setupSpell || activeDef.skillTypes?.includes('NoAttackOrCastTime')) {
+      mergedActiveSkillData.CritChance = resolvedPartStats?.critChance ?? 0;
+      activeDef = { ...activeDef, baseCritChance: resolvedPartStats?.critChance || undefined };
+    }
   }
   const earthquakeAftershock = build.game === 'poe2' && activeDef.id === 'poe2_earthquake' &&
     resolvedPartStats?.partIndex === 2;
@@ -1029,6 +1045,16 @@ export function computeGroupOffence(
           };
         })()
       : undefined);
+  // The summon is a container. The separately selected command still uses its attack profile.
+  if (nativeAction && !chosenActiveInst?.skillMinionSkill &&
+      ['poe2_spiralingconspiracy', 'poe2_mistraven', 'poe2_triggeredskitteringstoneonslam'].includes(activeDef.id)) {
+    resolvedMinionBase = undefined;
+    mergedActiveSkillData.noDirectHit = true;
+    mergedActiveSkillData.fakeHit = false;
+    if (activeDef.id === 'poe2_spiralingconspiracy') {
+      Object.assign(mergedActiveSkillData, wingedEntropy(activeLevel, Number(build.config.rawInputs?.configMistRavenCount ?? 0)));
+    }
+  }
   // Hostile phantasms use their own projectile spell with no base crit.
   if (build.game === 'poe1' && resolvedMinionBase && activeSkillData?.minionLevelIsEnemyLevel &&
       activeDef.skillTypes?.includes('Mark')) {
@@ -1417,13 +1443,13 @@ export function computeGroupOffence(
     activeDef.parts?.[0]?.name === 'Buff' &&
     activeDef.parts[0].hit === false && (chosenActiveInst?.skillPart ?? chosenActiveInst?.statSetIndex ??
       mainGroup.skillPart ?? mainGroup.statSetIndex ?? 1) === 1;
-  if (castingBuff && activeDef.castTime === undefined) {
+  if ((castingBuff || nativeAction?.castOnly) && activeDef.castTime === undefined) {
     const types = activeDef.skillTypes ?? [];
     const castTime = types.includes('Warcry') ? 0.8 : types.includes('Channel') ? 1.125 :
       activeDef.id === 'poe2_icetippedarrows' ? 0.7 : types.includes('Spell') ? 0.75 : 1;
     activeDef = { ...activeDef, castTime };
   }
-  const isAttack = !castingBuff && !placingTotem && (usePartOverride && resolvedPartStats
+  const isAttack = !nativeAction?.castOnly && !castingBuff && !placingTotem && (usePartOverride && resolvedPartStats
     ? resolvedPartStats.attack : (activeDef.modFlags & ModFlag.Attack) !== 0);
   const isSpell = effectiveSkillTypeSet.has('spell') || activeDef.tags.some((tag) => tag.toLowerCase() === 'spell');
   if (build.game === 'poe1' && isAttack) {
@@ -2047,6 +2073,7 @@ export function computeGroupOffence(
   if (
     build.game === 'poe2' &&
     compatibleSupportNames.has('fist of kalguur') &&
+    (build.config.rawInputs?.conditionRunicallyBoosted === true || skillDb.getEvalContext().conditions.RunicallyBoosted) &&
     effectiveSkillTypeSet.has('slam') &&
     !effectiveSkillTypeSet.has('channel')
   ) {
@@ -2842,6 +2869,11 @@ export function computeGroupOffence(
   const movementSpeedWhileUsingSkillPercent = hasMovementSkillModifier
     ? Math.round(Math.max(0, (1 - (1 - (skillDb.flag('NoMovementSpeedPenalty', flags, kwFlags) ? 1 : skillMovementSpeedMore)) * penaltyMod) * 100) * 1000) / 1000
     : undefined;
+  if (build.game === 'poe2' && effectiveSkillTypeSet.has('perfecttiming')) {
+    // Having a timing window does not imply the release landed in it.
+    skillDb.setCondition('PerfectTiming', build.config.rawInputs?.conditionPerfectTiming === true ||
+      skillDb.flag('Condition:PerfectTiming', flags, kwFlags));
+  }
   const thornsPhysicalMin = Math.round(skillDb.sum('BASE', 'ThornsPhysicalMin', flags, kwFlags));
   const thornsPhysicalMax = Math.round(skillDb.sum('BASE', 'ThornsPhysicalMax', flags, kwFlags));
   const minionRevivalTime = computePoe2MinionRevivalTime(build.game, activeDef, skillDb, flags, kwFlags);
@@ -3316,7 +3348,8 @@ export function computeGroupOffence(
     effectiveSkillTypeSet, activeDef, isNonWeaponAttack, build, supportEffectiveLevels,
     isUnarmedConcoction, forceMainHand, mainWeaponStats, isDualWield,
     offWeaponStats, skillDb, flags, kwFlags,
-    weaponStats, activeSkillData, offHandAttackTimeMs, isShieldOffHandAttack,
+    weaponStats: build.game === 'poe2' && !isAttack ? undefined : weaponStats,
+    activeSkillData, offHandAttackTimeMs, isShieldOffHandAttack,
     usePartOverride, resolvedPartStats, activeWeapons, offSlotLabel,
     isAttack, expandPoe2LocalRunes, mainSlotLabel, compatibleSupportNames,
     postUniqueRes, specialSkillDmg, activeNameLower, proxyKwFlags,
@@ -3337,7 +3370,7 @@ export function computeGroupOffence(
   });
   // Rapid Clip and Fresh Clip scale hit damage by the reload cycle. Resolve it
   // once before hit scaling, retaining the same speed for the DPS calculation.
-  const isPoe2CrossbowNonGrenade = build.game === 'poe2' &&
+  const isPoe2CrossbowNonGrenade = build.game === 'poe2' && isAttack &&
     weaponStats?.weaponType === 'Crossbow' && !effectiveSkillTypeSet.has('grenade');
   const crossbowCadence = isPoe2CrossbowNonGrenade ? resolveCadence() : undefined;
 
@@ -3466,6 +3499,29 @@ export function computeGroupOffence(
   let { speedExact, effCooldown, actionSpeedMult, hollowFormChannel, sustainedFocus, sustainedResonance,
     baseSkillCooldown, isTrapSkill, isMineSkill, triggerRate, triggerRateCap, speedBreakdownMeta } =
     crossbowCadence ?? resolveCadence(weaponBaseCrit, enemyCritBonus, hasDiamondShrine);
+  if (build.game === 'poe2' && build.tree.treeVersion === '1_0' && triggerRate === undefined) {
+    // A linked item attack has a cooldown preview even without an external
+    // source. A standalone event has only a per-hit preview.
+    const linkedItemAttack = isAttack && activeSkillData?.fromItem && effCooldown && compatibleSupportNames.size > 0;
+    if (activeDef.id === 'poe2_ascendancyelementalexpression') {
+      speedExact *= elementalExpressionShare(resolvedPartStats?.partName ?? '', _defence);
+      triggerRate = speedExact;
+    } else if (nativeAction?.zeroTime && !linkedItemAttack && !activeSkillData?.castTimeOverride) {
+      speedExact = 0;
+      speedBreakdownMeta.zeroSpeedReason = 'no_source';
+    } else if (activeDef.id === 'poe2_uniquebreachlightningbolt' && !skillDb.sum('BASE', 'CooldownRecoveryFromTemporalis', flags, kwFlags)) {
+      // The default critical event is one 5% roll per second.
+      triggerRate = 1 / 20;
+      speedExact = triggerRate;
+    } else if (effCooldown && Number(activeSkillData?.storedUses ?? 1) <= 1 &&
+        !skillDb.flag('CooldownDoesNotLimitSkillSpeed', flags, kwFlags) && !isTrapSkill && !specialSkillDmg.bypassCooldown &&
+        (speedBreakdownMeta.effectiveCooldownSec || speedExact * effCooldown === 1)) {
+      const rounded = roundPoe2Cooldown(speedBreakdownMeta.effectiveCooldownSec ?? effCooldown);
+      speedBreakdownMeta.effectiveCooldownSec = rounded;
+      speedBreakdownMeta.cooldownCapRate = (speedBreakdownMeta.cooldownRepeats ?? 1) / rounded;
+      speedExact = Math.min(speedExact, speedBreakdownMeta.cooldownCapRate);
+    }
+  }
   // An inbuilt trigger without its parent has a hit but no event rate.
   const standaloneStorm = hailstorm && activeDef.id === 'poe2_apocalypsecoldplayer';
   const standaloneTrigger = build.game === 'poe2' && triggerRate === undefined &&
@@ -3932,7 +3988,9 @@ export function computeGroupOffence(
   const presentation = resolveOffencePresentation({
     game: build.game, activeDef, activeSkillData, effectiveSkillTypeSet, isAttack,
     externalPreview, effCooldown, hitRateForDps,
-    defaultShowAverage: storm || defaultShowAverage,
+    defaultShowAverage: storm || defaultShowAverage ||
+      (nativeAction?.zeroTime && speedExact === 0 && Boolean(activeDef.skillData?.showAverage) && !isFakeHitPoe2) ||
+      (nativeAction !== undefined && speedExact === 0 && Boolean(activeSkillData?.showAverage) && effectiveSkillTypeSet.has('inbuilttrigger') && triggerRate === undefined),
     defaultDisplaySpeed: storm ? 0 : defaultDisplaySpeed,
   });
   const { displaySpeed } = presentation;
@@ -4363,7 +4421,7 @@ export function computeGroupOffence(
         energyCostTotal: poe2MetaResolution.energy.energyCostTotal,
         ...(poe2MetaResolution.energy.triggerInfoMessage ? { triggerInfoMessage: poe2MetaResolution.energy.triggerInfoMessage } : {}),
       } : {}),
-      damageByType: selfDamageBlocked || castingBuff || castingBuffPart ? emptyRanges : damageByType,
+      damageByType: selfDamageBlocked || castingBuff || castingBuffPart || nativeAction?.castOnly || activationOnly ? emptyRanges : damageByType,
       averageHit: Math.round(effectiveAvgHit * 100) / 100,
       ...(build.game === 'poe2' ? {
         averageBurstHits, averageBurstDamage: effectiveAvgHit ? averageDamage * averageBurstHits : 0,

@@ -313,6 +313,13 @@ function exposureMods(src: string, element?: string, tags: ModTag[] = [], value 
 const firstPoison = { type: 'ActorCondition', actor: 'enemy', var: 'Poisoned', neg: true } as const;
 
 const rules: readonly Poe2ParserRule[] = [
+  { pattern: /^Life Recovery from Regeneration is not applied$/i,
+    build: (_, src) => [mkMod('UnaffectedByLifeRegen', 'FLAG', true, src)] },
+  { pattern: /^Regenerate (\d+(?:\.\d+)?) Life per second per Maximum Energy Shield$/i,
+    build: (m, src) => [{ ...mkMod('LifeRegen', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'PerStat', stat: 'EnergyShieldBeforeOverride', div: 1 }] }] },
+  { pattern: /^Hits with this Weapon have no Critical Damage Bonus$/i,
+    build: (_, src) => [withThisWeapon(mkMod('NoCritExtraDamage', 'FLAG', true, src, ModFlag.Hit))] },
   {
     pattern: /^Your maximum Energy Shield is equal to (\d+)% of your (Strength|Dexterity|Intelligence)$/i,
     build: (m, src) => [{
@@ -6360,10 +6367,10 @@ const rules: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^Skills from Corrupted Gems have (\d+)% of Mana Costs Converted to Life Costs$/i,
-    build: (m, src) => [
-      mkMod('ManaCostConvertToLife', 'BASE', Number(m[1]), src),
-      mkMod('SkillManaCostConvertToLifeCost', 'BASE', Number(m[1]), src),
-    ],
+    build: (m, src) => ['ManaCostConvertToLife', 'SkillManaCostConvertToLifeCost'].map(name => ({
+      ...mkMod(name, 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'CorruptedGem' }],
+    })),
   },
   {
     pattern: /^Skills Gain (\d+(?:\.\d+)?)% of Mana Cost as Extra Life Cost$/i,
@@ -6727,8 +6734,8 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => {
       const el = capFirst(m[3]!);
       return [
-        mkMod(`${el}Min`, 'BASE', Number(m[1]), src),
-        mkMod(`${el}Max`, 'BASE', Number(m[2]), src),
+        { ...mkMod(`${el}Min`, 'BASE', Number(m[1]), src, ModFlag.Attack), tags: [{ type: 'Condition', var: 'Unarmed' }] },
+        { ...mkMod(`${el}Max`, 'BASE', Number(m[2]), src, ModFlag.Attack), tags: [{ type: 'Condition', var: 'Unarmed' }] },
       ];
     },
   },

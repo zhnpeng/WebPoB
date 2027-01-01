@@ -629,9 +629,9 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
   const poe2ArmourBreakAllHits =
     poe2ArmourFullyBroken && skillDb.flag('FullyBrokenArmourIncreasesAllDamageFromHits', flags, kwFlags);
 
-  // Native weapon stat sets have an independent roll per converted type.
-  // Preserve fractional packet scaling for separate gain-as-extra effects
-  // and legacy, non-weapon, or single-set estimates.
+  // CalcOffence.lua rounds each damage type after conversion, before averaging or luck.
+  const isPoe2V1HitRounding = !activeSkillData?.unscalableDamage && build.game === 'poe2' &&
+    Boolean(build.tree.treeVersion) && !/^0[._]/.test(build.tree.treeVersion);
   const weaponStatSet = isAttack && !isNonWeaponAttack && !isUnarmedConcoction &&
     !/^0[._]/.test(build.tree.treeVersion) && chosenActiveInst?.skillIdAttr?.endsWith('Player') &&
     (activeDef.parts?.length || chosenActiveInst.statSetIndex);
@@ -693,7 +693,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       rawMin += pktMin;
       rawMax += pktMax;
     }
-    if (roundHit) {
+    if (roundHit || isPoe2V1HitRounding) {
       // A gain-only packet uses the same physical roll, with no second
       // independent roll. Converted types have their own rounded ranges.
       if (weaponStatSet && input.physicalOnly && dt !== 'Physical') {

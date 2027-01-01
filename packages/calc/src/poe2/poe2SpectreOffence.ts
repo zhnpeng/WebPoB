@@ -107,6 +107,16 @@ const POE2_SPECTRE_COMPANION_GEM_RE = /^poe2_(?:summonspectre|bindspectre|summon
 // Upstream PoB2 `Data/Misc.lua` `data.gameConstants["SkillDamageBaseEffectiveness"]`.
 const POE2_SKILL_DAMAGE_BASE_EFFECTIVENESS = 3.885209;
 
+// ApplyTangmazuSwarmAuraPlayer (Winged Entropy) is the flock's default
+// action. CalcTools interpolates each per-minute amount before division.
+export function wingedEntropy(level: number, count: number) {
+  const actor = clamp(level * 2, 1, 100) - 1;
+  const effectiveness = POE2_SKILL_DAMAGE_BASE_EFFECTIVENESS * 7.1999998092651 *
+    (1 + 0.25 * actor) * Math.pow(1 + 0.041499998420477, actor);
+  const perSecond = (base: number) => Math.round(effectiveness * base) / 60 * (1 + clamp(count, 0, 30) * 0.05);
+  return { ChaosDot: perSecond(26.666667660077), PhysicalDot: perSecond(6.6666669150194) };
+}
+
 export type Poe2MinionGemHint = Partial<
   Pick<
     GemInstance,

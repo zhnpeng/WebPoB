@@ -248,34 +248,6 @@ function resolveLevelFromMap(
   };
 }
 
-function hasPositiveBaseDamage(bd?: Partial<Record<DamageType, [number, number]>>): boolean {
-  if (!bd) return false;
-  for (const dt of DAMAGE_TYPES) {
-    const r = bd[dt];
-    if (r && (r[0] > 0 || r[1] > 0)) return true;
-  }
-  return false;
-}
-
-function partHasDamagingStats(part: SkillPartDefinition, levelEntry?: GemLevelStats): boolean {
-  if (hasPositiveBaseDamage(levelEntry?.baseDamage ?? part.baseDamage)) {
-    return true;
-  }
-  const am =
-    levelEntry?.attackDamageMultiplierPct ??
-    part.attackDamageMultiplierPct ??
-    levelEntry?.attackSpeedMultiplier ??
-    part.attackSpeedMultiplier;
-  if (am !== undefined && am > 0) {
-    return true;
-  }
-  const de = levelEntry?.damageEffectivenessPct ?? part.damageEffectiveness;
-  if (de !== undefined && de > 0) {
-    return true;
-  }
-  return false;
-}
-
 function cloneDamageMap(
   bd?: Partial<Record<DamageType, [number, number]>>,
 ): Partial<Record<DamageType, [number, number]>> {
@@ -290,9 +262,7 @@ function cloneDamageMap(
 
 /**
  * Resolves the active skill part / PoE 2 `statSet` and merges part-level stats on top of
- * base gem stats. Auto-advances past zero-damage PoE 2 setup `statSet[1]` parts (such as
- * `Twister`) to the primary damaging part, and computes PoB-authentic multi-hit / sequence /
- * corpse-explosion multipliers for iconic multi-part skills.
+ * base gem stats. The first stat set is the default even when only a later part hits.
  */
 export function resolveActiveSkillPartAndStats(
   gemDef: GemDefinition,
@@ -318,33 +288,7 @@ export function resolveActiveSkillPartAndStats(
     gemDef.compiledMods?.some(mod => mod.tags?.some(tag => tag.type === 'SkillPart' &&
       (tag.skillPart === explicitPartIdx || tag.skillPartList?.includes(explicitPartIdx))));
 
-  let selectedPart: SkillPartDefinition | undefined;
-  let autoAdvancedPart = false;
-
-  if (parts.length > 0) {
-    const requestedPart = parts.find((p) => p.index === requestedIdx) ?? parts[requestedIdx - 1] ?? parts[0];
-    selectedPart = requestedPart;
-
-    // Auto-advance past PoE 2 0-damage statSet[1] wrapper (e.g. Twister) when unset or requesting part 1
-    const isDefaultOrFirst = requestedIdx === 1;
-    const nativeActivation = Boolean(gemInst.skillIdAttr) && (parts[0]?.name === 'Bells' || parts[0]?.name === 'Crystal' ||
-      gemDef.skillTypes?.includes('NoAttackOrCastTime') || gemDef.altIds?.includes('ElementalStormPlayer'));
-    if (isDefaultOrFirst && !nativeActivation && gemDef.id !== 'poe2_winddancer' && gemDef.id !== 'poe2_corpsecloud' && gemDef.id !== 'poe2_rollingslam' &&
-      selectedPart && parts.length > 1 && selectedPart === parts[0]) {
-      const firstLevel = resolveLevelFromMap(selectedPart.levels, clampedLevel);
-      if (!partHasDamagingStats(selectedPart, firstLevel)) {
-        for (let i = 1; i < parts.length; i++) {
-          const cand = parts[i]!;
-          const candLevel = resolveLevelFromMap(cand.levels, clampedLevel);
-          if (partHasDamagingStats(cand, candLevel)) {
-            selectedPart = cand;
-            autoAdvancedPart = true;
-            break;
-          }
-        }
-      }
-    }
-  }
+  const selectedPart = parts.find(p => p.index === requestedIdx) ?? parts[requestedIdx - 1] ?? parts[0];
 
   const partHasOwnLevelMap = Boolean(
     selectedPart?.levels && Object.keys(selectedPart.levels).length > 0,
@@ -433,7 +377,8 @@ export function resolveActiveSkillPartAndStats(
         1);
 
   const critChance =
-    partLevelEntry?.critChance ?? selectedPart?.critChance ?? gemDef.baseCritChance ?? 0;
+    partLevelEntry?.critChance ?? selectedPart?.critChance ??
+    (game === 'poe2' && selectedPart && parts.some(p => p.critChance !== undefined) ? 0 : gemDef.baseCritChance ?? 0);
 
   const compiledMods: CompiledGemMod[] = [...(partHasOwnLevelMap
     ? (partLevelEntry?.compiledMods ??
@@ -460,7 +405,7 @@ export function resolveActiveSkillPartAndStats(
     }
     // Restriction stats belong to the selected stat set, not the whole skill.
     const stats = selectedPart ? { ...selectedPart.skillData, ...partLevelEntry?.skillData } : skillData;
-    const wrapper = gemDef.id === 'poe2_rollingslam' && selectedPart === parts[0] && explicitPartIdx === 1;
+    const wrapper = gemDef.id === 'poe2_rollingslam' && selectedPart === parts[0];
     const all = wrapper || stats.base_deal_no_damage || stats.CannotDealDamage;
     const dot = stats.base_deal_no_damage_over_time || stats.CannotDealDot;
     if (all || dot) {
@@ -479,14 +424,14 @@ export function resolveActiveSkillPartAndStats(
 
   if (
     game === 'poe2' &&
-    gemDef.id === 'poe2_rollingslam' &&
     selectedPart &&
-    selectedPart === parts[0] &&
+    ((gemDef.id === 'poe2_rollingslam' && selectedPart === parts[0]) ||
+      gemDef.id === 'poe2_conduitofthestormyseas') &&
     selectedPart.attackDamageMultiplierPct === undefined &&
     partLevelEntry?.attackDamageMultiplierPct === undefined
   ) {
-    // Rolling Slam statSet[1] ("Rolling Slam") has no baseMultiplier in PoB2 (defaults to 100%),
-    // whereas top-level gemDef.attackDamageMultiplierPct / BaseMultiplier comes from statSet[2] ("First Slam").
+    // Neither the first Rolling Slam set nor the Conduit sets declare a
+    // multiplier. PoB defaults to 100% independently of other sets.
     attackDamageMultiplierPct = 100;
     skillData.BaseMultiplier = 1;
     delete skillData.baseMultiplier;
@@ -780,7 +725,7 @@ export function resolveActiveSkillPartAndStats(
   return {
     partIndex,
     partName,
-    autoAdvancedPart,
+    autoAdvancedPart: false,
     selectedPart,
     spell,
     attack,
@@ -1149,7 +1094,7 @@ export function resolvePoe2MetaGemGroup(
       metaDef,
       payloadActives,
       routedSupports,
-      metaSupportMods,
+      metaSupportMods: metaDef.category === 'support' && metaDef.compiledMods?.length ? [] : metaSupportMods,
       addedSkillTypes: ['UsedByClone', 'UsedByProxy', 'SupportedByHollowForm'],
       estimatedTriggerRate: 0,
     };
@@ -1174,7 +1119,7 @@ export function resolvePoe2MetaGemGroup(
       metaDef,
       payloadActives,
       routedSupports,
-      metaSupportMods,
+      metaSupportMods: metaDef.category === 'support' && metaDef.compiledMods?.length ? [] : metaSupportMods,
       addedSkillTypes: ['UsedByClone', 'UsedByProxy', 'SupportedByMirageDeadeye'],
       estimatedTriggerRate: 0,
     };
@@ -2241,11 +2186,11 @@ type EquippedItemsInput =
   | ReadonlyArray<{ slot: EquipmentSlotId; item: Item }>
   | Partial<Record<EquipmentSlotId, Item | undefined>>;
 
-function findOffHandItem(equippedItems: EquippedItemsInput): Item | undefined {
+function findOffHandItem(equippedItems: EquippedItemsInput, offSlot: EquipmentSlotId): Item | undefined {
   if (Array.isArray(equippedItems)) {
-    return equippedItems.find((entry) => entry.slot === 'Weapon 2')?.item;
+    return equippedItems.find((entry) => entry.slot === offSlot)?.item;
   }
-  return (equippedItems as Partial<Record<EquipmentSlotId, Item | undefined>>)['Weapon 2'];
+  return (equippedItems as Partial<Record<EquipmentSlotId, Item | undefined>>)[offSlot];
 }
 
 function isSquireItem(item: Item | undefined): boolean {
@@ -2263,16 +2208,17 @@ function isSquireItem(item: Item | undefined): boolean {
 
 /**
  * Detects `The Squire` (or any off-hand item with `"Socketed Support Gems can also Support
- * Skills from your Main Hand"`) in `Weapon 2` and collects all enabled support gems from
- * `<Skill slot="Weapon 2">` groups with The Squire's socketed support quality/level bonuses
- * pre-applied so `engine.ts` can merge them directly into `<Skill slot="Weapon 1">`.
+ * Skills from your Main Hand" in the active off-hand slot) and applies socket bonuses
+ * to enabled support gems from that physical slot.
  */
 export function collectSquireSupportsForMainHand(
   skills: readonly SkillGroup[],
   equippedItems: EquippedItemsInput,
   getGemDef: GemDefLookup,
+  activeWeaponSet: 1 | 2 | 3 = 1,
 ): SquireSupportBridgeResult {
-  const offHand = findOffHandItem(equippedItems);
+  const offSlot: EquipmentSlotId = activeWeaponSet === 2 ? 'Weapon 2 Swap' : 'Weapon 2';
+  const offHand = findOffHandItem(equippedItems, offSlot);
   if (!isSquireItem(offHand) || !offHand) {
     return {
       hasSquire: false,
@@ -2297,7 +2243,7 @@ export function collectSquireSupportsForMainHand(
 
   const bridgedSupports: GemInstance[] = [];
   for (const group of skills) {
-    if (!group.enabled || group.slot !== 'Weapon 2') continue;
+    if (!group.enabled || group.slot !== offSlot) continue;
     for (const gem of group.gems) {
       if (!gem.enabled) continue;
       const def = getGemDef(gem.gemId);

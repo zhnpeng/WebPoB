@@ -1,4 +1,5 @@
-import { KeywordFlag, isOffHandWeaponSlot } from '@webpob/core';
+import { getGemById } from '@webpob/data';
+import { KeywordFlag, isOffHandWeaponSlot, type EquipmentSlotId } from '@webpob/core';
 import type { Build, Item, Mod, ModType, PassiveNode } from '@webpob/core';
 import { cleanModLine as cleanItemLine, scaleParsedMods } from '../equipmentAndFlasks.js';
 import { isKalandrasTouch } from '../calcSharedHelpers.js';
@@ -34,6 +35,56 @@ function collectCleanItemLines(item: Item): string[] {
     }
   }
   return out;
+}
+
+// The shared parser predates the two games' different Onslaught values
+// and collapses "to Attacks per" into the unscoped attribute stat.
+export function applyPoe2EquipmentScopes(build: Build, db: ModDB) {
+  const raw = build.config.rawInputs;
+  if (raw?.conditionCastSpellRecently === undefined && raw?.conditionCombat !== false &&
+      db.getEvalContext().conditions.Combat !== false && db.rawMods('LifeRegen').some(mod =>
+        mod.tags?.some(tag => tag.type === 'Condition' && tag.var === 'CastSpellRecently'))) {
+    const main = build.skills.find(g => g.id === build.mainSkillGroupId) ?? build.skills.find(g => g.enabled);
+    const active = main?.enabled && main.gems.filter(g => g.enabled).map(g => getGemById('poe2', g.gemId))
+      .filter(def => def?.category === 'active')[(main.mainActiveSkillIndex ?? 1) - 1];
+    if (active && active.skillTypes?.includes('Spell') &&
+        !active.skillTypes.some(t => ['Triggered', 'Trap', 'Mine', 'Totem', 'SummonsTotem'].includes(t))) {
+      db.setCondition('CastSpellRecently', true);
+    }
+  }
+  const itemFor = (mod: Mod) => mod.sourceSlot && build.items[build.equipped[mod.sourceSlot as EquipmentSlotId] ?? ''];
+  const sourceLines = (mod: Mod) => {
+    const item = itemFor(mod);
+    if (!item) return [];
+    if (mod.sourceLine === undefined) return collectCleanItemLines(item);
+    const line = (mod.sourceImplicit ? item.implicits : item.explicits)[mod.sourceLine];
+    return line ? [cleanModLine(line)] : [];
+  };
+  for (const [, mods] of db.entriesByPrefix('FlatMinPerAttr:').concat(db.entriesByPrefix('FlatMaxPerAttr:'))) {
+    for (const mod of mods) {
+      if (sourceLines(mod).some(line => /Damage to Attacks per \d+ (Strength|Dexterity|Intelligence)$/i.test(line))) {
+        mod.keywordFlags |= KeywordFlag.Attack;
+      }
+    }
+  }
+  for (const mod of db.rawMods('MovementSpeed')) {
+    if (mod.type !== 'INC' || mod.value !== 20) continue;
+    if (sourceLines(mod).some(line => /^Onslaught$/i.test(line))) mod.value = 10;
+  }
+  // Item-granted Impurity has no cost. An explicitly mounted group owns
+  // its own activation switches and aura scaling.
+  for (const mod of db.rawMods('GrantedSkill')) {
+    if (mod.value !== 'Impurity' || build.skills.some(g => g.gems.some(gem => gem.gemId === 'poe2_impurity'))) continue;
+    const item = itemFor(mod);
+    const match = item && collectCleanItemLines(item).join('\n').match(/Grants Skill: Level (\d+) Impurity/i);
+    if (!match) continue;
+    const def = getGemById('poe2', 'poe2_impurity');
+    const effect = (def?.levelScaling?.[Number(match[1])]?.compiledMods ?? def?.compiledMods)
+      ?.find(cm => cm.name === 'ChaosResist');
+    if (effect && !db.rawMods('ChaosResist').some(m => m.source === 'Aura/Buff: Impurity')) {
+      db.addMod({ ...mod, name: 'ChaosResist', type: 'BASE', value: effect.value, source: 'Aura/Buff: Impurity' });
+    }
+  }
 }
 
 function normalizeName(name: string): string {

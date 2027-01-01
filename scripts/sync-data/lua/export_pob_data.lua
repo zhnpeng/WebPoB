@@ -812,6 +812,16 @@ local function extractLevelSnapshot(ge, ss, level)
     end
   end
 
+  -- These restrictions belong to this stat set. A later effect on the
+  -- same gem can still hit, crit or apply a damaging ailment.
+  if isPoe2 then
+    for _, key in ipairs({ "base_deal_no_damage", "base_deal_no_damage_over_time" }) do
+      if stats[key] and stats[key] ~= 0 then
+        out.sdata = out.sdata or {}
+        out.sdata[key] = true
+      end
+    end
+  end
   if #lines > 0 then out.st = lines end
   if not out.st and isPoe2 and ge.fromItem and stats.base_number_of_projectiles then
     out.st = emptyArray
@@ -1091,7 +1101,7 @@ for _, gemKey in ipairs(gemKeys) do
             rec.partsIncomplete = true
           end
         end
-        if ge.castTime and ge.castTime > 0 then rec.ct = ge.castTime end
+        if ge.castTime and (ge.castTime > 0 or (isPoe2 and ge.castTime == 0)) then rec.ct = ge.castTime end
         local cd = (lvl20 and lvl20.cooldown) or (ssLvl20 and ssLvl20.cooldown)
         if cd and cd > 0 then rec.cd = cd end
         if ge.baseMods and type(ge.baseMods) == "table" then

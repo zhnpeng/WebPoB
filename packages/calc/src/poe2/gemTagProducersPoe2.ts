@@ -7,6 +7,27 @@ import { canSupportActiveSkill } from '../supportCompatibility.js';
 import { spiritSkillAvailability } from './spiritReservation.js';
 import type { ModDB } from '../modDb.js';
 
+// The shared setup skips all slotted groups as possible item grants. Native
+// skill gems with a slot still contribute to Virtuous Barrier (CalcSetup.lua).
+export function includeSlottedMotes(build: Build, db: ModDB) {
+  if (!db.rawMods('ManaRegen').some(mod => mod.tags?.some(tag =>
+    tag.type === 'Multiplier' && tag.var === 'IntelligenceMoteSkillCount'))) return;
+  for (const group of build.skills) {
+    if (!group.slot || !group.enabled || group.source) continue;
+    for (const gem of group.gems) {
+      if (!gem.enabled || gem.fromItem) continue;
+      const def = getGemById('poe2', gem.gemId);
+      if (!def || def.category !== 'active' || /^poe2_(playerdefault|virtuousbarrier)/.test(def.id)) continue;
+      if (gem.enableGlobal1 === false && def.tags.some(t => t === 'aura' || t === 'persistent')) continue;
+      const attrs = ['Strength', 'Dexterity', 'Intelligence'].filter(attr => def.tags.includes(attr.toLowerCase()));
+      for (const attr of attrs) {
+        const key = attr + 'MoteSkillCount';
+        db.setMultiplier(key, (db.getEvalContext().multipliers[key] ?? 3) + (attrs.length === 1 ? 2 : 1));
+      }
+    }
+  }
+}
+
 const whirlwindOptions = [
   ['whirlwindBuffCold', 'WhirlwindBuffCold', 'Chilled'],
   ['whirlwindBuffFire', 'WhirlwindBuffFire', 'Ignited'],
@@ -36,7 +57,10 @@ function primeBreachFlames(build: Build, db: ModDB) {
   const lucid = tree.nodes[52395];
   if (!lucid || lucid.ascendancyId !== build.ascendancyId || !reachable.has(lucid.id)) return;
   const choice = getSelectedPassiveVariantEffect(lucid, build.tree.masteryEffects?.[lucid.id]);
-  const stats = choice?.stats ?? build.tree.nodeOverrides?.[lucid.id]?.stats;
+  // An unselected multi-choice node exposes all its grants in CalcSetup.
+  // Either colour restriction prevents the default purple flame buff.
+  const stats = choice?.stats ?? build.tree.nodeOverrides?.[lucid.id]?.stats ??
+    lucid.variantEffects?.flatMap(effect => effect.stats);
   for (const line of stats ?? []) {
     const colour = /^All Flames of Chayula (?:that you manifest )?are (Red|Blue|Purple)$/i.exec(line)?.[1];
     if (colour) db.addMod({ name: 'BreachFlameOnly' + colour, type: 'FLAG', value: true,
@@ -52,6 +76,16 @@ export function primePoe2GemTags(db: ModDB, auraEnemyDb: ModDB, raw: BuildConfig
   db.setCondition('EyeOfWinterLightning', raw?.eyeOfWinterLightning === true);
   const { Combat, Effective } = db.getEvalContext().conditions;
   const combat = Combat !== false && raw?.conditionCombat !== false;
+  if (build?.tree.treeVersion === '1_0') {
+    // A passive can be supplied by both the structured table and its text.
+    // Neither source selects a boosted attack without an active boost.
+    db.setCondition('VampiricBoostActive', combat && raw?.conditionVampiricallyBoosted === true);
+    for (const name of ['Condition:VampiricallyBoosted', 'VampiricBoostCooldown']) {
+      for (const mod of db.rawMods(name)) {
+        if (mod.sourceNodeId !== undefined) mod.tags = [...(mod.tags ?? []), { type: 'Condition', var: 'VampiricBoostActive' }];
+      }
+    }
+  }
   // ConfigOptions.lua gates player buffs on Combat and enemy effects on
   // Effective. Imported overrides can switch off either gate independently.
   const effective = Effective !== false && raw?.conditionEffective !== false;

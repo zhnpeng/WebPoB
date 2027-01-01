@@ -8,7 +8,7 @@ import {
   type SpiritReservationEntry, type WeaponSetId,
 } from '@webpob/core';
 import { enduringLegacy, isEnduringLegacy, resolvePoe2LinkedSupportEffects, supportsBanner } from './bannerSupports.js';
-import { findSpectreCompanionEntry, getBaseItemStats, getGemById, getPoe2SpectreMonsterData, getTreeForGame } from '@webpob/data';
+import { findGemByName, findSpectreCompanionEntry, getBaseItemStats, getGemById, getPoe2SpectreMonsterData, getTreeForGame } from '@webpob/data';
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { ModDB } from '../modDb.js';
 import { resolveGemBonuses, parseSocketedGemBonuses } from '../gemBonus.js';
@@ -202,7 +202,7 @@ export function meetsPoe2SkillWeaponRequirement(
   return !requirements || matchesReservationWeapon(build, weaponSet, requirements);
 }
 
-export function spiritSkillAvailability(build: Build, group: SkillGroup, gem: GemInstance, def: GemDefinition, db?: ModDB): SpiritReservationEntry['inactiveReason'] | undefined {
+export function spiritSkillAvailability(build: Build, group: SkillGroup, gem: GemInstance, def: GemDefinition, db?: ModDB, activeTreeGrant = false): SpiritReservationEntry['inactiveReason'] | undefined {
   // Keep the raw selection for share-link fidelity while disabling removed monsters
   // and non-Beast monsters on Companion gems (PoE 2 only allows Beasts to be tamed).
   const isCompanionGem =
@@ -215,7 +215,7 @@ export function spiritSkillAvailability(build: Build, group: SkillGroup, gem: Ge
       return 'weapon_requirement';
     }
   }
-  if ((/^(?:Ascendancy|Tree|Node):/i.test(group.source ?? '') || (!group.source && isTreeOnlyGem(def))) &&
+  if (!activeTreeGrant && (/^(?:Ascendancy|Tree|Node):/i.test(group.source ?? '') || (!group.source && isTreeOnlyGem(def))) &&
       !isSkillGroupValidForActiveWeaponSet(build, group, undefined, db)) return 'inactive_weapon_set';
   if (def.skillData?.reservesInAllWeaponSets) return undefined;
   if (!gem.fromItem && !group.source) {
@@ -270,6 +270,24 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
   // PoB generates a socket group for each unmounted reservation grant.
   // An existing group (even a disabled one) owns its switches and costs.
   const groups = [...build.skills];
+  const defaultWardGrants = new Set<string>();
+  const wardNode = db.rawMods('SkillHasNoBaseReservation').find(m => m.sourceNodeId !== undefined)?.sourceNodeId;
+  if (build.tree.treeVersion === '1_0' && wardNode !== undefined && !chosenSkill &&
+      !build.tree.masteryEffects?.[wardNode] && !build.tree.nodeOverrides?.[wardNode]) {
+    // Without a selected variant CalcSetup exposes every grant and none
+    // qualifies as ChosenSkill. Feed actual gems through the usual pricing.
+    const node = getTreeForGame('poe2', build.tree.treeVersion).nodes[wardNode];
+    for (const line of node?.variantEffects?.flatMap(effect => effect.stats) ?? []) {
+      const name = /^Grants Skill: (.+)$/i.exec(line)?.[1];
+      const def = name && findGemByName('poe2', name);
+      if (!def || !def.spiritReservation) continue;
+      defaultWardGrants.add(def.id);
+      if (groups.some(g => g.gems.some(gem => gem.gemId === def.id))) continue;
+      const id = `ward_${wardNode}_${def.id}`;
+      groups.push({ id, label: def.name.en, enabled: true, source: `Ascendancy:${node!.name.en}`,
+        gems: [{ instanceId: id, gemId: def.id, level: 1, quality: 0, enabled: true }] });
+    }
+  }
   if (equippedSkillGrants.size && !/^0[._]/.test(build.tree.treeVersion)) {
     for (const grant of discoverGrantedSkills(build)) {
       const { gem, slot, level, sourceTag } = grant;
@@ -406,10 +424,13 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       // reservation itself. Only consult the charging effect's aliases here.
       const grants = grantsForInstance(def, gem);
       const owner = grants.find(g => g.reservationRef === g.effectId);
+      // The active passive mod has already established ownership for these
+      // unselected variants. The regular grant lookup only sees explicit choices.
+      const activeTreeGrant = defaultWardGrants.has(def.id);
       let inactiveReason = owner && grants.length > 1
         ? spiritSkillAvailability(build, group, { ...gem, skillIdAttr: owner.effectId },
-          { ...def, altIds: [owner.effectId] }, db)
-        : spiritSkillAvailability(build, group, gem, def, db);
+          { ...def, altIds: [owner.effectId] }, db, activeTreeGrant)
+        : spiritSkillAvailability(build, group, gem, def, db, activeTreeGrant);
       if (isSpectreGem && !monster) inactiveReason ??= 'weapon_requirement';
       if (isNonBeastCompanion) inactiveReason ??= 'weapon_requirement';
       const activeInWeaponSet = !inactiveReason;

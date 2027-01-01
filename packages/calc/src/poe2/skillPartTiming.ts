@@ -18,6 +18,50 @@ export function poe2ManaPerMinute(gem: GemDefinition, level: number, data?: Reco
   return undefined;
 }
 
+// The older compact catalog merges a gem's activation with its follow-up.
+// Recover the first stat set's missing native flags (1c42e596 Data/Skills).
+// Keep these scoped to the primary effect so an explicit child can still hit.
+const setupAttacks = new Set([
+  'poe2_ascendancyelementalexpression', 'poe2_elementalsundering', 'poe2_rollingslam',
+  'poe2_cracklingpalm', 'poe2_gelidpalm', 'poe2_sandblast', 'poe2_toxicdomain',
+  'poe2_seethingmetal', 'poe2_nightmare', 'poe2_conduitofthestormyseas', 'poe2_tempestofthesnowypeaks',
+]);
+const zeroCastTime = new Set([
+  'poe2_archonofchayulatornadoplayer', 'poe2_heartofice', 'poe2_trailofcaltrops', 'poe2_vividstampede',
+  'poe2_voidillusion', 'poe2_shadowillusion', 'poe2_frostflame', 'poe2_seethingmetal', 'poe2_radiance',
+  'poe2_dreamerspath', 'poe2_eternalscreams', 'poe2_flamewalker', 'poe2_chargedflame',
+  'poe2_triggeredimpalingbladeonstun', 'poe2_triggeredskitteringstoneonslam',
+]);
+
+export function primaryPoe2Action(gem: GemDefinition, index: number, effectId?: string) {
+  const primary = gem.grants?.find(grant => grant.origin === 'primary')?.effectId ?? gem.grantedEffectId;
+  if (index !== 1 || (effectId && primary && effectId !== primary)) return;
+  const types = gem.skillTypes ?? [];
+  const part = gem.parts?.[0];
+  const setupSpell = part?.spell && !part.baseDamage && gem.parts?.some(p => p.spell && p.baseDamage) &&
+    !part.skillData?.fakeHit && !part.skillData?.explodeCorpse;
+  const utility = !types.some(t => ['Hit', 'Damage', 'Attack', 'Projectile'].includes(t)) &&
+    (types.includes('Mark') || types.includes('AppliesCurse') || types.includes('CreatesShades') ||
+      types.includes('EmpowersOtherSkill') || types.includes('InbuiltTrigger') ||
+      (types.includes('HasReservation') && gem.tags.includes('trigger')));
+  const castOnly = utility && gem.grants?.some(grant => grant.origin === 'additional') &&
+    !gem.skillData?.usesDefaultSkillFlags;
+  return {
+    castOnly, setupSpell, setupAttack: setupAttacks.has(gem.id),
+    attackContainer: setupAttacks.has(gem.id) && !types.includes('HasReservation') &&
+      (gem.parts?.length ?? 0) < 2 && gem.grants?.some(grant => grant.origin === 'additional'),
+    zeroTime: zeroCastTime.has(gem.id) || (gem.castTime === 0 && types.includes('InbuiltTrigger')),
+  };
+}
+
+// CalcTriggers.lua chooses an Elemental Expression for each trigger in
+// proportion to the corresponding attribute. The parent has no such roll.
+export function elementalExpressionShare(part: string, { str, dex, int }: { str: number; dex: number; int: number }) {
+  const value = part === 'Fiery Explosion' ? str : part === 'Icy Wave' ? int : part === 'Arcing Bolt' ? dex : undefined;
+  const total = str + dex + int;
+  return value === undefined ? 1 : total > 0 ? value / total : 1 / 3;
+}
+
 const doubleHitSkills = new Set([
   'earthshatter', 'volcanicfissure', 'eviscerate', 'cyclone', 'arcticcyclone', 'bladeconduit',
   'gladiatorsprowess', 'guillotine', 'sandblast', 'swordslash',
