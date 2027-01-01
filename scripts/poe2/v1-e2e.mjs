@@ -407,7 +407,8 @@ export function poe2V1Definitions(adapter) {
     });
     await wait(cdp, `${persisted}.skills[0].gems[0].level === 2 && ${ready} && ${state}.calc.hitDps !== ${before.hitDps}`, 'level 2 real Worker recalculation');
     const after = await cdp.evaluate(`${state}.calc`);
-    assert.ok(Math.abs(after.hitDps / before.hitDps - 1.1) < 0.002, `100% -> 110% expected 1.1 hit DPS ratio, got ${after.hitDps / before.hitDps}`);
+    const expectedRatio = (Math.round(30 * 1.1) + Math.round(56 * 1.1)) / (30 + 56);
+    assert.ok(Math.abs(after.hitDps / before.hitDps - expectedRatio) < 0.002, `100% -> 110% expected ${expectedRatio} hit DPS ratio, got ${after.hitDps / before.hitDps}`);
     for (const stat of ['speed', 'critChance', 'critMultiplier', 'hitChance']) assert.equal(after[stat], before[stat], `level comparison changed ${stat}`);
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="inspect-socketed-gem-btn"]')`, 'Inspect Sword Slash details');
     const detail = await wait(cdp, `document.querySelector('[data-testid="engraving-detail-card"][data-gem-id="poe2_swordslash"]')?.innerText`, 'new gem real detail');

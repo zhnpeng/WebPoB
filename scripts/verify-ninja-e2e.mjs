@@ -3463,7 +3463,7 @@ async function verifyPoe2JewelWorkshop(port, viewport, builds) {
     const splitGolden = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'fixtures/oracle/snapshots.json'), 'utf8'))
       .snapshots.find(snapshot => snapshot.id === 'poe2_jewel_split_personality_warrior_start');
     if (!splitGolden) throw new Error('Missing Issue #16 Split Personality golden fixture');
-    const splitXml = splitGolden.xml.replace(',38646,3936,13397,1207,38323"', '"')
+    const splitXml = splitGolden.xml.replace(',38646,3936,13397,1207,38323', '')
       .replace('<Sockets><Socket nodeId="61834" itemId="1"/></Sockets>', '<Sockets/>');
     const splitCode = deflateSync(Buffer.from(splitXml)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     const splitEvidence = [];
