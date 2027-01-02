@@ -94,6 +94,10 @@ describe('PoE 2 jewel catalog, workshop contracts and sockets', () => {
     expect(jewels.find((u: { en: string }) => u.en === 'Voices').variants).toHaveLength(3);
     expect(jewels.find((u: { en: string }) => u.en === 'Controlled Metamorphosis').variants).toHaveLength(8);
     expect(jewels.find((u: { en: string }) => u.en === 'The Adorned').e).toEqual(['70% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels']);
+    expect(jewels.find((u: { en: string }) => u.en === "Pale Sovereign's Demand")).toMatchObject({
+      zh: '苍白王谕', zhTw: '蒼白君主的號令', b: 'Diamond', limit: 1,
+      e: ['Grants Lesser Agility Affinity', 'Grants Moderate Marksman Affinity'],
+    });
   });
 
   it.each(['Ruby', '红玉', '紅玉', '红宝石', 'Emerald', '翠绿', '翠綠', '翡翠', '绿宝石', 'Sapphire', '蓝玉', '藍玉', '蓝宝石', 'Diamond', '宝钻', '寶鑽', '钻石', 'Time-Lost Diamond', '失落的翡翠', '时迭红玉', '時迭翠綠', '永恒珠宝', '永恆珠寶'])('classifies localized base %s', base => {
@@ -163,6 +167,19 @@ describe('PoE 2 jewel catalog, workshop contracts and sockets', () => {
     const next = socketJewelInBuild(build, 3, item, tree);
     expect(next.tree.socketedJewels?.[2]).toBeUndefined();
     expect(next.tree.socketedJewels?.[3]).toBe('new'); expect(next.items.old).toBe(old);
+  });
+
+  it.each(["Conqueror's Demand", '苍白王谕', '蒼白君主的號令', '苍白君主的号令', '蒼白王諭',
+    '苍白君王的苛求', '蒼白君王的苛求'])('replaces a socketed Pale Sovereign’s Demand imported as %s', alias => {
+    const { build, tree } = fixture();
+    const old = { ...jewel(alias), id: 'old' };
+    const stashed = { ...jewel("Pale Sovereign's Demand"), id: 'stash' };
+    const crafted = { ...stashed, id: 'new' };
+    build.items = { old, stash: stashed };
+    build.tree.socketedJewels = { 2: old.id };
+    const next = allocateAndSocketJewelInBuild(build, 3, crafted, tree);
+    expect(next.tree.socketedJewels).toEqual({ 3: crafted.id });
+    expect(next.items).toMatchObject({ old, stash: stashed, new: crafted });
   });
 
   it.each([true, false])('updates Heroic Tragedy at #38615 on tree 1_0 with ignoreJewelLimits = %s', ignoreJewelLimits => {
@@ -274,7 +291,7 @@ describe('PoE 2 workshop interactions', () => {
   it('keeps Against the Darkness first and offers every special jewel builder', () => {
     const modal = renderWorkshop(); const options = byId(modal, 'poe2-workshop-kind').props.children as Element[];
     expect(options[0]?.props.value).toBe('Against the Darkness');
-    expect(options.map(el => el.props.value)).toEqual(expect.arrayContaining(['The Adorned', 'Grand Spectrum', 'Voices', 'Megalomaniac', 'Flesh Crucible', 'Heart of the Well', 'Time-Lost']));
+    expect(options.map(el => el.props.value)).toEqual(expect.arrayContaining(['The Adorned', 'Grand Spectrum', 'Voices', 'Megalomaniac', 'Flesh Crucible', 'Heart of the Well', 'Time-Lost', "Pale Sovereign's Demand"]));
     expect(preview(modal)).toContain('Limited to: 1');
     expect(POE2_DARKNESS_MODS.some(line => line.startsWith('Small Passive'))).toBe(true);
     expect(POE2_DARKNESS_MODS.some(line => line.startsWith('Notable Passive'))).toBe(true);

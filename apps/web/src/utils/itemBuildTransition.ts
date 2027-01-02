@@ -81,7 +81,7 @@ const POE2_LIMITED_JEWEL_NAMES = [
   ['Prism of Belief', '信念的棱镜', '信念的稜鏡', '信仰棱镜', '信仰稜鏡'],
   ['Megalomaniac', '妄想症'], ['Flesh Crucible', '血肉玄炉', '血肉熔炉', '血肉熔爐', '血肉坩埚', '血肉坩堝'],
   ['Heart of the Well', '泉井之心', '深井之心', '水井之心'], ['Grand Spectrum', '聚光之石', '巨光谱', '巨光譜'],
-  ["Pale Sovereign's Demand", '苍白君王的苛求', '蒼白君王的苛求'],
+  ["Pale Sovereign's Demand", '苍白王谕', '蒼白君主的號令', '苍白君主的号令', '蒼白王諭', '苍白君王的苛求', '蒼白君王的苛求', "Conqueror's Demand"],
 ];
 export function poe2LimitedJewelKey(item: Item): string | undefined {
   if (item.rarity !== 'UNIQUE') return undefined;

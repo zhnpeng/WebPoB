@@ -7,7 +7,11 @@ import {
   solvePoe2TimelessSocket, type Poe2SplitPersonalityClassId, type Poe2TimelessFinderJewelId,
 } from '@webpob/calc';
 import { getTimelessJewelData, getTreeForGame, loadOfficialTimelessJewels } from '@webpob/data';
-import { localizeStatLine, localizeText, POE2_TIMELESS_DESECRATED_OVERRIDES, POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS, uiText, toTraditionalZh } from '@webpob/i18n';
+import {
+  getPoe2AffinityBonusLines, getPoe2AffinityName, getPoe2AffinityTagLabel, localizePoe2AffinityGrantLine,
+  localizeStatLine, localizeText, lookupPoe2Affinity, POE2_GREATER_AFFINITIES, POE2_LESSER_AFFINITIES, POE2_MODERATE_AFFINITIES,
+  POE2_TIMELESS_DESECRATED_OVERRIDES, POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS, uiText, toTraditionalZh,
+} from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { calculateBatchInWorker } from '../../workers/calcWorkerClient';
 import { resolveJewelRadiusSpec } from '../../utils/jewelRadius';
@@ -19,8 +23,8 @@ import { extractPoe2TimelessDesecratedPassiveGrants } from '../../utils/poe2/poe
 import { isPoe2BasicOnlyJewelSocket, isPoe2SinisterJewelSocketId } from '../../utils/poe2/poe2JewelSockets';
 import {
   adornedModes, buildPoe2WorkshopItem, buildTimeLostExplicitLines, canAddTimeLostMod, clampAdornedEffect, clampDesecratedPassiveGrant,
-  clampSeed, clampTimeLostRoll, defaultRoll, defaultTimeLostRolls, defaultWorkshopParameters,
-  doesPoe2WorkshopEditPreserveSourceInStash, filterTimeLostMods, getPoe2WorkshopStashPreserveReason,
+  clampSeed, clampTimeLostRoll, countEquippedPoe2AffinityTagItems, defaultRoll, defaultTimeLostRolls, defaultWorkshopParameters,
+  doesPoe2WorkshopEditPreserveSourceInStash, filterTimeLostMods, getPoe2AffinityTierRows, getPoe2WorkshopStashPreserveReason,
   fleshDownsides, identifyUnsupportedPoe2WorkshopJewel, isSamePoe2WorkshopTargetIdentity,
   mergePoe2WorkshopItemWithSource, parsePoe2WorkshopJewelItem, rings, ringZh, seedBounds,
   timeLostCounts, timeLostLabel, timeLostRadii,
@@ -36,6 +40,15 @@ export {
 } from '../../utils/poe2/poe2JewelWorkshopHydration';
 
 const bonuses = POE2_DARKNESS_MODS;
+const affinityControls = [
+  { tier: 'lesser', field: 'lesserAffinity', options: POE2_LESSER_AFFINITIES,
+    labels: ['低阶亲和（3 阶奖励）', 'Lesser Affinity (3 tiers)', '低階親和（3 階獎勵）'] },
+  { tier: 'moderate', field: 'moderateAffinity', options: POE2_MODERATE_AFFINITIES,
+    labels: ['中阶亲和（5 阶奖励）', 'Moderate Affinity (5 tiers)', '中階親和（5 階獎勵）'] },
+  { tier: 'greater', field: 'greaterAffinity', options: POE2_GREATER_AFFINITIES,
+    labels: ['高阶亲和（可选，7 阶奖励）', 'Greater Affinity (optional, 7 tiers)', '高階親和（可選，7 階獎勵）'] },
+] as const;
+const affinitySearchLocales = ['en', 'zh-CN', 'zh-TW'] as const;
 const desecratedGrantControls = [
   { scope: 'attribute', testId: 'attr', id: 'desecratedAttrGrantId', value: 'desecratedAttrGrantValueText',
     labels: ['渎灵属性小点加成', 'Desecrated Attribute Passive bonus', '瀆靈能力值天賦加成'] },
@@ -129,6 +142,9 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
   const { socket, parameters } = editor;
   const { kind, splitClass, radius, ring, seedText, conqueror, desecratedOverrides, keystone, gemId, level, bonus1, bonus2, resists,
     base, rolls, adornedMode, adornedEffect, voicesCount, notableIds, notableCount, downside, price, heart } = parameters;
+  const affinityJewel = kind === "Pale Sovereign's Demand";
+  const selectedAffinities = affinityControls.map(({ field }) => lookupPoe2Affinity(parameters[field]));
+  const affinityTagCounts = useMemo(() => affinityJewel ? countEquippedPoe2AffinityTagItems(build) : {}, [affinityJewel, build]);
   const edit = (patch: Partial<typeof parameters>) => setEditor(prev => ({
     ...prev, edited: true, parameters: { ...prev.parameters, ...patch },
   }));
@@ -231,6 +247,8 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
     && (kind !== 'Megalomaniac' || selectedNotables.every(id => tree.nodes[id]?.kind === 'notable')
       && new Set(selectedNotables).size === notableCount)
     && (kind !== 'Heart of the Well' || new Set(heart).size === 4)
+    && (!affinityJewel || (selectedAffinities[0]?.tier === 'lesser' && selectedAffinities[1]?.tier === 'moderate'
+      && (!parameters.greaterAffinity || selectedAffinities[2]?.tier === 'greater')))
     && (kind !== 'Time-Lost' || rolls.every(roll => roll.value !== '' && (Boolean(roll.preservedSource) || Number(roll.value) === clampTimeLostRoll(roll))))
     && (!timeless || (!!selected && seedValid && parseTimelessJewel(item, 'poe2') !== null));
   useEffect(() => {
@@ -346,7 +364,21 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
           <label>{text('代价', 'Vivisection price')}<select className={control} value={downside} onChange={e => edit({ downside: e.target.value })}>{fleshDownsides.map(value => <option key={value} value={value}>{localizeStatLine(`15% less ${value}`, locale, 'poe2')}</option>)}</select></label>
           <label>{text('减少百分比', 'Less')} %<input className={control} type="number" min={10} max={20} value={price} onChange={e => edit({ price: Math.max(10, Math.min(20, Number(e.target.value))) })} /></label>
         </>}
-        {(kind === 'Megalomaniac' || kind === 'Heart of the Well') && <label>{text('搜索', 'Search')}<input className={control} value={filter} onChange={e => setFilter(e.target.value)} /></label>}
+        {(kind === 'Megalomaniac' || kind === 'Heart of the Well' || affinityJewel) && <label className="min-w-0">{text('搜索', 'Search', '搜尋')}<input data-testid="poe2-workshop-search" className={control} value={filter} onChange={e => setFilter(e.target.value)} /></label>}
+        {affinityJewel && affinityControls.map(({ tier, field, options: affinities, labels }) => (
+          <label key={tier} className="min-w-0">{text(labels[0], labels[1], labels[2])}
+            <select data-testid={`poe2-workshop-affinity-${tier}`} className={control} value={parameters[field]}
+              onChange={e => edit({ [field]: e.target.value })}>
+              {tier === 'greater' && <option value="">{text('无高阶亲和', 'No Greater Affinity', '無高階親和')}</option>}
+              {affinities.filter(affinity => !filter.trim() || affinity.en === parameters[field] || affinitySearchLocales.some(language => [
+                getPoe2AffinityName(affinity, language), getPoe2AffinityTagLabel(affinity, language),
+                ...getPoe2AffinityBonusLines(affinity, language),
+              ].some(matches))).map(affinity => (
+                <option key={affinity.en} value={affinity.en}>{`${getPoe2AffinityName(affinity, locale)} [${getPoe2AffinityTagLabel(affinity, locale)}]`}</option>
+              ))}
+            </select>
+          </label>
+        ))}
         {kind === 'Megalomaniac' && <>
           <label>{text('核心天赋数量', 'Number of notables')}<select className={control} value={notableCount} onChange={e => edit({ notableCount: Number(e.target.value) })}><option>2</option><option>3</option></select></label>
           {Array.from({ length: notableCount }, (_, i) => <label key={i}>{text('核心天赋', 'Notable')} #{i + 1}<select className={control} value={notableIds[i] ?? 0} onChange={e => { const next = [...notableIds]; next[i] = Number(e.target.value); edit({ notableIds: next }); }}><option value={0}>{text('选择核心天赋', 'Select a notable')}</option>{notables.filter(n => (matches(`${n.name.en} ${localizeText(n.name, locale)}`) || n.id === notableIds[i]) && (!notableIds.includes(n.id) || n.id === notableIds[i])).map(n => <option key={n.id} value={n.id}>{localizeText(n.name, locale)}</option>)}</select></label>)}
@@ -389,8 +421,33 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
             const ksNode = keystones.find(n => n.name.en.toLowerCase() === clean.toLowerCase());
             if (ksNode) return localizeText(ksNode.name, locale);
           }
-          return localizeStatLine(clean, locale, 'poe2');
+          return localizePoe2AffinityGrantLine(clean, locale) ?? localizeStatLine(clean, locale, 'poe2');
         }).join('\n')}</pre>
+        {affinityJewel && <section data-testid="poe2-workshop-affinity-breakdown" className="min-w-0 space-y-2 [overflow-wrap:anywhere]">
+          <h3 className="text-sm font-semibold text-purple-200">{text('亲和阶层奖励', 'Live Affinity Tier Breakdown', '親和階層獎勵')}</h3>
+          {selectedAffinities.map(affinity => {
+            if (!affinity) return null;
+            const tag = getPoe2AffinityTagLabel(affinity, locale);
+            const equippedCount = affinityTagCounts[affinity.tag] ?? 0;
+            const grant = `Grants ${affinity.en}`;
+            return <div key={affinity.en} className="min-w-0 rounded border border-slate-700 p-2 text-xs">
+              <p className="font-medium text-slate-200">
+                {localizePoe2AffinityGrantLine(grant, locale) ?? grant} · {text(
+                  '已装备', 'Equipped ', '已裝備',
+                )}<span className="rounded bg-slate-800 px-1 text-cyan-200">{text(`【${tag}】`, tag, `【${tag}】`)}</span>{text(
+                  `词缀物品：${equippedCount} 件`, `-tagged items: ${equippedCount}`, `詞綴物品：${equippedCount} 件`,
+                )}
+              </p>
+              <ol className="mt-1 space-y-1">
+                {getPoe2AffinityTierRows(affinity, locale, equippedCount).map(({ step, bonus, active }) => (
+                  <li key={step} value={step} data-active={active} className={active ? 'text-emerald-300' : 'text-slate-500'}>
+                    {step}. {bonus}{active && <span className="ml-1" aria-label={text('已生效', 'Active', '已生效')}>✓</span>}
+                  </li>
+                ))}
+              </ol>
+            </div>;
+          })}
+        </section>}
         {kind === 'Split Personality' && <>
           <label>{text('职业起点', 'Class starting point')}<select data-testid="poe2-workshop-split-class" className={control}
             value={splitClass} onChange={e => edit({ splitClass: e.target.value as Poe2SplitPersonalityClassId })}>
@@ -597,7 +654,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
           </button>}
         </>}
         {kind === 'Against the Darkness' && [bonus1, bonus2].map((value, index) => <label key={index}>{text('范围词缀', 'Radius modifier')} #{index + 1}<select className={control} value={value} onChange={e => edit(index ? { bonus2: e.target.value } : { bonus1: e.target.value })}>{[...new Set([...bonuses, value])].map(line => <option key={line} value={line}>{localizeStatLine(line, locale, 'poe2')}</option>)}</select></label>)}
-        {kind !== 'Split Personality' && <div data-testid="poe2-workshop-affected" className="rounded border border-purple-500/25 p-2 text-sm" data-count={affected.length}>
+        {kind !== 'Split Personality' && !affinityJewel && <div data-testid="poe2-workshop-affected" className="rounded border border-purple-500/25 p-2 text-sm" data-count={affected.length}>
           {text('范围内天赋', 'Passives in radius')}: {affected.length} · {text('核心天赋', 'Notables')}: {notableCountInRadius}<br />
           {text('已分配核心 / 小天赋', 'Allocated notables / small passives')}: {allocatedNotableCount} / {affected.filter(node => node.kind === 'small' && allocated.has(node.id)).length}
         </div>}

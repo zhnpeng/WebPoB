@@ -1,15 +1,16 @@
-import { isVariantActiveForItem, stripItemModTags, stripPoe2ClientKeyMarkup } from '@webpob/core';
-import type { Item, ItemModLine, Locale, LocalizedText, PassiveTreeData } from '@webpob/core';
+import { hasPoe2ExtraRingSlotUnlock, isSlotActiveForWeaponSet, isVariantActiveForItem, POE2_EXTRA_RING_SLOT, stripItemModTags, stripPoe2ClientKeyMarkup } from '@webpob/core';
+import type { Build, Item, ItemModLine, Locale, LocalizedText, PassiveTreeData } from '@webpob/core';
 import {
   createPoe2SplitPersonalityItem, detectPoe2SplitPersonalityClassId,
-  extractActiveItemRawLines, getRawVariantRepeatCount, POE2_SPLIT_PERSONALITY_VARIANTS,
+  extractActiveItemRawLines, getRawVariantRepeatCount, isKalandrasTouch, POE2_SPLIT_PERSONALITY_VARIANTS,
   resolveActiveItemVariants, resolveRawItemVariantSelection, shouldIncludeRawVariantLine,
   stripItemSelectorTags, type Poe2RawVariantSelection, type Poe2SplitPersonalityClassId,
 } from '@webpob/calc';
 import { formatItemToPobText, interpolateModRanges, parseItemText } from '@webpob/codec';
 import { getGemsForGame, resolveBaseItemName } from '@webpob/data';
 import {
-  localizeStatLine, localizeText, matchClientKeyValueHeader, matchClientStateOrInfluenceLine, normalizeStatLineToEn, normalizeStatLineToPoe2En,
+  getPoe2AffinityBonusLines, localizeStatLine, localizeText, lookupPoe2Affinity, matchClientKeyValueHeader, matchClientStateOrInfluenceLine,
+  normalizeStatLineToEn, normalizeStatLineToPoe2En, type Poe2AffinityDef,
   POE2_TIMELESS_DESECRATED_OVERRIDES, POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS,
   toSimplifiedZh, uiText, type Poe2TimelessDesecratedPassiveGrant,
 } from '@webpob/i18n';
@@ -102,6 +103,7 @@ export const POE2_WORKSHOP_JEWEL_NAMES = [
   ['The Adorned', '浮华', '浮華'], ['Grand Spectrum', '聚光之石', '聚光之石'],
   ['Voices', '天神之音', '天神之音'], ['Megalomaniac', '妄想症', '妄想症'],
   ['Flesh Crucible', '血肉玄炉', '血肉熔爐'], ['Heart of the Well', '泉井之心', '深井之心'],
+  ["Pale Sovereign's Demand", '苍白王谕', '蒼白君主的號令'],
 ] as const;
 export const POE2_WORKSHOP_JEWEL_BASE_NAMES = [
   ['Ruby', '红玉', '紅玉'], ['Emerald', '翡翠', '翠綠'],
@@ -562,6 +564,46 @@ const desecratedGrantFields = {
   attribute: { id: 'desecratedAttrGrantId', value: 'desecratedAttrGrantValue' },
   small: { id: 'desecratedSmallGrantId', value: 'desecratedSmallGrantValue' },
 } as const;
+const defaultAffinities = {
+  lesserAffinity: 'Lesser Agility Affinity',
+  moderateAffinity: 'Moderate Marksman Affinity',
+  greaterAffinity: '',
+};
+
+export function countEquippedPoe2AffinityTagItems(build: Build): Record<string, number> {
+  const counts = new Map<string, number>();
+  for (const [slot, itemId] of Object.entries(build.equipped)) {
+    if (/^(?:Flask|Charm|Jewel|Squire)(?: |$)/.test(slot) || !isSlotActiveForWeaponSet(slot, build.activeWeaponSet ?? 1)) continue;
+    if (slot === POE2_EXTRA_RING_SLOT && !hasPoe2ExtraRingSlotUnlock(build)) continue;
+    let item = itemId ? build.items[itemId] : undefined;
+    if (!item) continue;
+    if ((slot === 'Ring 1' || slot === 'Ring 2') && isKalandrasTouch(item, 'poe2')) {
+      const oppositeId = build.equipped[slot === 'Ring 1' ? 'Ring 2' : 'Ring 1'];
+      item = oppositeId ? build.items[oppositeId] : undefined;
+      if (!item || isKalandrasTouch(item, 'poe2')) continue;
+    }
+
+    const selection = resolveRawItemVariantSelection(item);
+    const tags = item.modLines
+      ? item.modLines.filter(mod => (mod.bucket === 'enchant' || mod.bucket === 'implicit' || mod.bucket === 'explicit')
+          && shouldIncludeRawVariantLine(mod.line, selection))
+          .flatMap(mod => mod.modTags ?? [])
+      : [...item.implicits, ...item.explicits]
+          .filter(line => !/\{rune\}/i.test(line) && shouldIncludeRawVariantLine(line, selection))
+          .flatMap(line => [...line.matchAll(/\{tags:([^}]+)\}/gi)].flatMap(match => match[1]!.split(',')));
+    for (const tag of new Set(tags.map(tag => tag.trim().toLowerCase()).filter(Boolean))) {
+      counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    }
+  }
+  return Object.fromEntries(counts);
+}
+
+export function getPoe2AffinityTierRows(affinity: Poe2AffinityDef, locale: Locale, equippedCount: number) {
+  const bonuses = getPoe2AffinityBonusLines(affinity, locale);
+  return affinity.bonusesEn.flatMap((line, index) => line
+    ? [{ step: index + 1, bonus: bonuses[index]!, active: index < equippedCount }]
+    : []);
+}
 
 export function clampDesecratedPassiveGrant(value: number, grant: Poe2TimelessDesecratedPassiveGrant) {
   return Number.isFinite(value) ? Math.max(grant.min, Math.min(grant.max, Math.trunc(value))) : grant.max;
@@ -581,6 +623,7 @@ export function defaultWorkshopParameters(tree: PassiveTreeData) {
     adornedMode: 'uncultivated' as AdornedMode, adornedEffect: Number(adornedModes.uncultivated.initial),
     voicesCount: 4, notableIds: [] as number[], notableCount: 2, downside: 'Spirit', price: 15,
     heart: [POE2_HEART_PREFIXES[0]!, POE2_HEART_PREFIXES[1]!, POE2_HEART_SUFFIXES[0]!, POE2_HEART_SUFFIXES[1]!],
+    ...defaultAffinities,
   };
 }
 export type WorkshopParameters = ReturnType<typeof defaultWorkshopParameters>;
@@ -641,6 +684,12 @@ export function buildPoe2WorkshopItem(tree: PassiveTreeData, parameters: Worksho
     const target = tree.nodes[keystone];
     if (target) explicits.push(target.name.en);
     explicits.push(`${price}% less ${downside}`);
+  } else if (kind === "Pale Sovereign's Demand") {
+    const { lesserAffinity, moderateAffinity, greaterAffinity } = parameters;
+    for (const [tier, name] of [['lesser', lesserAffinity], ['moderate', moderateAffinity], ['greater', greaterAffinity]] as const) {
+      const affinity = lookupPoe2Affinity(name);
+      if (affinity?.tier === tier) explicits.push(`Grants ${affinity.en}`);
+    }
   } else if (kind === 'Heart of the Well') {
     explicits.push(...heart.map(line => `{desecrated}${line}`));
   } else {
@@ -666,10 +715,12 @@ export function buildPoe2WorkshopItem(tree: PassiveTreeData, parameters: Worksho
     baseNameZh,
     baseNameZhTw,
     rarity: 'UNIQUE', slotType: 'Any', quality: 0, implicits: [], explicits,
-    rawText: ['Rarity: Unique', kind, baseName, '--------',
+    rawText: (kind === "Pale Sovereign's Demand"
+      ? ['Rarity: UNIQUE', kind, baseName, 'Limited to: 1', 'Implicits: 0', ...explicits.slice(1)]
+      : ['Rarity: Unique', kind, baseName, '--------',
       ...(['Controlled Metamorphosis', 'Against the Darkness', 'From Nothing', 'Heroic Tragedy', 'Undying Hate'].includes(kind) ? [`Radius: ${header}`] : []), '--------',
       ...explicits,
-      ...(corrupted ? ['Corrupted'] : [])].join('\n') };
+      ...(corrupted ? ['Corrupted'] : [])]).join('\n') };
 }
 
 const timelessOverrideLine = /^One Conquered Notable Passive Skill becomes (.+)$/i;
@@ -1050,6 +1101,14 @@ export function mergePoe2WorkshopItemWithSource(
     merged.selectedVariant = builtItem.selectedVariant;
     merged.corrupted = builtItem.corrupted;
   }
+  const affinityJewel = built.kind === "Pale Sovereign's Demand";
+  if (affinityJewel) {
+    // Workshop edits materialize the selected grants as ordinary explicit modifiers.
+    delete merged.variant;
+    delete merged.selectedVariant;
+    delete merged.variantAlts;
+    delete (merged as Item & { variantAlt?: number }).variantAlt;
+  }
   let builtExplicits = [...builtItem.explicits];
   let builtExplicitModLines = builtItem.modLines?.filter(mod => mod.bucket === 'explicit');
   const limitHeader = /^(?:Limited to|仅限|僅限)\s*[:：]?\s*\d+/i;
@@ -1354,7 +1413,7 @@ export function mergePoe2WorkshopItemWithSource(
     ? ''
     : (sourceItem.rawText ?? '')
         .split(/\r?\n/)
-        .filter(line => !/^Radius\s*:/i.test(line.trim()))
+        .filter(line => !/^Radius\s*:/i.test(line.trim()) && !(affinityJewel && POE2_TIMELESS_VARIANT_HEADER.test(line.trim())))
         .join('\n');
   const rawText = [radius, timeless ? limit : undefined, timeless ? stripTimelessWorkshopParameters(cleanedSourceRaw) : cleanedSourceRaw]
     .filter(Boolean).join('\n');
@@ -1376,6 +1435,10 @@ const clientNames: Partial<Record<WorkshopKind, string>> = {
 function key(value: string) {
   return stripPoe2ClientKeyMarkup(value).replace(/[\s【】]/g, '').replace(/：/g, ':').toLowerCase();
 }
+
+const paleSovereignImportNames = new Set([
+  "Conqueror's Demand", '苍白君主的号令', '蒼白王諭', '苍白君王的苛求', '蒼白君王的苛求',
+].map(key));
 
 function hasName(name: LocalizedText, value: string) {
   const target = key(value);
@@ -1688,9 +1751,24 @@ export function parsePoe2WorkshopJewelItem(item: Item | undefined | null, tree: 
   if (!item) return null;
   const headers = workshopHeaders(item);
   const named = POE2_WORKSHOP_JEWEL_NAMES.find(([en, cn, tw]) =>
-    [en, cn, tw, clientNames[en]].some(name => name && headers.some(header => key(header) === key(name))))?.[0];
+    [en, cn, tw, clientNames[en]].some(name => name && headers.some(header => key(header) === key(name))))?.[0]
+    ?? (headers.some(header => paleSovereignImportNames.has(key(header))) ? "Pale Sovereign's Demand" : undefined);
   const jewelBase = !named || named === 'Grand Spectrum' || named === 'Time-Lost' ? identifyBase(headers) : null;
   const kind = named ?? (jewelBase?.timeLost ? 'Time-Lost' : null);
+  if (kind === "Pale Sovereign's Demand") {
+    const source = withStructuredVariantHeaders(item);
+    const selection = resolveRawItemVariantSelection(source);
+    const explicits = item.explicits.flatMap(line => line.split(/\r?\n/))
+      .filter(line => shouldIncludeRawVariantLine(line, selection));
+    const affinities = [...explicits, ...extractActiveItemRawLines(source)].map(line =>
+      lookupPoe2Affinity(line) ?? (/[亲親]和/.test(line) ? lookupPoe2Affinity(normalizeStatLineToPoe2En(line)) : undefined));
+    return {
+      kind,
+      lesserAffinity: affinities.find(aff => aff?.tier === 'lesser')?.en ?? defaultAffinities.lesserAffinity,
+      moderateAffinity: affinities.find(aff => aff?.tier === 'moderate')?.en ?? defaultAffinities.moderateAffinity,
+      greaterAffinity: affinities.find(aff => aff?.tier === 'greater')?.en ?? defaultAffinities.greaterAffinity,
+    };
+  }
   const lines = workshopLines(item, kind === 'Undying Hate' || kind === 'Heroic Tragedy');
   switch (kind) {
     case 'Against the Darkness': {

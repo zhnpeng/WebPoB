@@ -55,7 +55,7 @@ import {
   type Poe2SplitPersonalityClassId,
 } from '@webpob/calc';
 import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
-import { getSlotLabel, localizeStatLine, t, toTraditionalZh, uiText } from '@webpob/i18n';
+import { getSlotLabel, isPoe2AffinityGrantLine, localizePoe2AffinityGrantLine, localizeStatLine, lookupPoe2Affinity, t, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore, weaponComparisonSlot } from '../store/useWebPobStore';
 import { formatItemSetTitle } from '../utils/buildDisplayLabels';
 import {
@@ -126,6 +126,7 @@ import { AnointButton, ItemStatusBadges, ModBadges, UniqueWorkbenchPanel } from 
 import { Poe1UniqueWorkbenchPanel } from './poe1/Poe1UniqueWorkbenchPanel';
 import { applyPoe1UniqueVariant, getPoe1UniqueVariantState } from '../utils/poe1/poe1UniqueWorkbench';
 import { itemDisplayRows, saveUnique, uniqueRolls } from '../utils/poe2/uniqueWorkbench';
+import { countEquippedPoe2AffinityTagItems, getPoe2AffinityTierRows } from '../utils/poe2/poe2JewelWorkshopHydration';
 import { RareWorkbenchPanel, type LoadEquippedRequest } from './RareWorkbenchPanel';
 import { getJewelTransparencyHint } from '../utils/jewelHints';
 import {
@@ -265,7 +266,9 @@ export function createItemModFormatter(tree: PassiveTreeData, game: GameId, loca
       if (name) return (locale === 'zh-TW' ? '設定 ' : '配置 ') + name;
       return localizeStatLine('Allocates ' + match[1], locale, game);
     }
-    return localizeStatLine(line, locale, game);
+    return game === 'poe2'
+      ? localizePoe2AffinityGrantLine(line, locale) ?? localizeStatLine(line, locale, 'poe2')
+      : localizeStatLine(line, locale, game);
   };
 }
 
@@ -760,6 +763,22 @@ export function ItemsTab() {
 
   const formatItemMod = useMemo(() => createItemModFormatter(tree, build.game, locale),
     [tree, build.game, locale, treeRevision]);
+  const affinityTagCounts = useMemo(() => build.game === 'poe2' ? countEquippedPoe2AffinityTagItems(build) : {}, [build]);
+  const renderItemMod = (line: string) => {
+    const formatted = formatItemMod(line);
+    const affinity = build.game === 'poe2' && isPoe2AffinityGrantLine(line) ? lookupPoe2Affinity(line) : undefined;
+    if (!affinity) return formatted;
+    return <>
+      {formatted}
+      <ol className="mb-1 ml-2 border-l border-slate-700 pl-2 text-[11px] [overflow-wrap:anywhere]">
+        {getPoe2AffinityTierRows(affinity, locale, affinityTagCounts[affinity.tag] ?? 0).map(({ step, bonus, active }) => (
+          <li key={step} value={step} data-active={active} className={active ? 'text-emerald-300' : 'text-slate-500'}>
+            {step}. {bonus}{active && <span className="ml-1" aria-label={uiText(locale, '已生效', 'Active', '已生效')}>✓</span>}
+          </li>
+        ))}
+      </ol>
+    </>;
+  };
 
   const jewelSocketEntries = useMemo(() => {
     void treeRevision;
@@ -1896,7 +1915,7 @@ export function ItemsTab() {
                     </summary>
                     <div className="mt-1 text-zinc-400">{displayBase(item)}</div>
                     {getDisplayItemModEntries([...item.implicits, ...item.explicits], item.variant ?? item.selectedVariant)
-                      .map((entry, index) => <div className="text-blue-300" key={index}>{formatItemMod(entry.text)}</div>)}
+                      .map((entry, index) => <div className="text-blue-300" key={index}>{renderItemMod(entry.text)}</div>)}
                   </details>
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                     {target && <button type="button" data-testid={`stash-equip-squire-${item.id}`}
@@ -2185,7 +2204,7 @@ export function ItemsTab() {
                     <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
                       {itemDisplayRows(activeJewelEntry.item, true).map(
                         (entry, i) => (
-                          <div key={i}><ModBadges entry={entry} locale={locale} />{formatItemMod(entry.text)}</div>
+                          <div key={i}><ModBadges entry={entry} locale={locale} />{renderItemMod(entry.text)}</div>
                         ),
                       )}
                     </div>
@@ -2216,7 +2235,7 @@ export function ItemsTab() {
                                 {uiText(locale, '渎灵', 'Desecrated', '褻瀆')}
                               </span>
                             )}
-                            <span><ModBadges entry={entry} locale={locale} />{formatItemMod(entry.text)}</span>
+                            <div className="min-w-0 [overflow-wrap:anywhere]"><ModBadges entry={entry} locale={locale} />{renderItemMod(entry.text)}</div>
                           </div>
                         ),
                       )}
@@ -2449,7 +2468,7 @@ export function ItemsTab() {
               {equippedItem.implicits.length > 0 && (
                 <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
                   {itemDisplayRows(equippedItem, true).map((entry, i) => (
-                    <div key={i}><ModBadges entry={entry} locale={locale} />{formatItemMod(entry.text)}</div>
+                    <div key={i}><ModBadges entry={entry} locale={locale} />{renderItemMod(entry.text)}</div>
                   ))}
                 </div>
               )}
@@ -2536,7 +2555,7 @@ export function ItemsTab() {
                         {uiText(locale, '渎灵', 'Desecrated', '褻瀆')}
                       </span>
                     )}
-                    <span><ModBadges entry={entry} locale={locale} />{formatItemMod(entry.text)}</span>
+                    <div className="min-w-0 [overflow-wrap:anywhere]"><ModBadges entry={entry} locale={locale} />{renderItemMod(entry.text)}</div>
                   </div>
                 ))}
               </div>
@@ -2881,7 +2900,11 @@ export function ItemsTab() {
                     {localizedVariantCaption(v, locale)}
                   </button>)}
                 </div>}
-                {u.e.length > 0 && (
+                {build.game === 'poe2' && u.e.some(isPoe2AffinityGrantLine) ? (
+                  <div className="min-w-0 text-[11px] text-indigo-200/80 [overflow-wrap:anywhere]">
+                    {u.e.map((line, index) => <div key={index}>{renderItemMod(line)}</div>)}
+                  </div>
+                ) : u.e.length > 0 && (
                   <div className="text-[10px] text-indigo-200/80 line-clamp-2 leading-tight">
                     {u.e.slice(0, 2).map((line) => formatItemMod(line)).join(' · ')}
                   </div>

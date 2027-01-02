@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseTimelessJewel, solvePoe2TimelessSocket } from '@webpob/calc';
-import { stripItemModTags, type Build, type Item, type Locale } from '@webpob/core';
+import { getWeaponSlotsForSet, stripItemModTags, type Build, type Item, type Locale } from '@webpob/core';
 import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerGemsData, registerTreeData } from '@webpob/data';
 import { buildToPobXml, encodeBuildToPobCode, importBuildFromCode, parseItemText, xmlToBuild } from '@webpob/codec';
 import { localizeStatLine, localizeText, POE2_TIMELESS_DESECRATED_OVERRIDES, POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS, toSimplifiedZh } from '@webpob/i18n';
@@ -12,7 +12,7 @@ import { allocateAndSocketJewelInBuild, resolveReusableSocketJewelId } from '../
 import { listDiscoverableJewelSockets } from '../jewelSocketDiscovery';
 import { clearJewelWorkshopSession, getPoe2WorkshopSessionDraft, savePoe2WorkshopSessionDraft } from '../jewelWorkshopSession';
 import {
-  buildPoe2WorkshopItem, buildTimeLostExplicitLines, buildTimeLostItem, defaultWorkshopParameters,
+  buildPoe2WorkshopItem, buildTimeLostExplicitLines, buildTimeLostItem, countEquippedPoe2AffinityTagItems, defaultWorkshopParameters,
   doesPoe2WorkshopEditPreserveSourceInStash, mergePoe2WorkshopItemWithSource, parsePoe2WorkshopJewelItem,
   POE2_DARKNESS_MODS, POE2_HEART_PREFIXES, POE2_HEART_SUFFIXES,
   POE2_TIME_LOST_MOD_CATALOG, POE2_WORKSHOP_JEWEL_BASE_NAMES, POE2_WORKSHOP_JEWEL_NAMES,
@@ -48,11 +48,100 @@ const cases: Parameters[] = [
   { kind: 'Flesh Crucible', keystone: keystone.id, downside: 'Movement Speed', price: 19 },
   { kind: 'Heart of the Well', heart: [POE2_HEART_PREFIXES[3]!, POE2_HEART_PREFIXES[5]!, POE2_HEART_SUFFIXES[7]!, POE2_HEART_SUFFIXES[12]!] },
   { kind: 'Split Personality', splitClass: 'Shadow' },
+  { kind: "Pale Sovereign's Demand", lesserAffinity: 'Lesser Molten Affinity', moderateAffinity: 'Moderate Monument Affinity', greaterAffinity: 'Greater Molten Affinity' },
 ];
 const craft = (params: Parameters) => buildPoe2WorkshopItem(tree, { ...defaults, ...params });
 const parse = (item: Item | null) => parsePoe2WorkshopJewelItem(item, tree);
 const rawOnly = (rawText: string): Item => ({
   id: 'paste', name: '', baseName: '', rarity: 'UNIQUE', slotType: 'Any', quality: 0, implicits: [], explicits: [], rawText,
+});
+
+describe('Pale Sovereign’s Demand affinities', () => {
+  const kind = "Pale Sovereign's Demand";
+  const moltenAndMonument = {
+    kind, lesserAffinity: 'Lesser Molten Affinity', moderateAffinity: 'Moderate Monument Affinity', greaterAffinity: 'Greater Molten Affinity',
+  } as const;
+
+  it('builds the catalog defaults and uses them when imported grants are missing', () => {
+    const item = craft({ kind });
+    expect(item).toMatchObject({ name: kind, nameZh: '苍白王谕', nameZhTw: '蒼白君主的號令',
+      baseName: 'Diamond', baseNameZh: '宝钻', baseNameZhTw: '寶鑽', rarity: 'UNIQUE',
+      explicits: ['Limited to: 1', 'Grants Lesser Agility Affinity', 'Grants Moderate Marksman Affinity'] });
+    expect(item.rawText).toContain('Limited to: 1\nImplicits: 0\n');
+    const expected = { kind, lesserAffinity: 'Lesser Agility Affinity', moderateAffinity: 'Moderate Marksman Affinity', greaterAffinity: '' };
+    expect(parse(parseItemText(item.rawText!, item.id, 'poe2'))).toEqual(expected);
+    expect(parse({ ...item, rawText: undefined, explicits: ['Grants Greater Molten Affinity'] }))
+      .toEqual({ ...expected, greaterAffinity: 'Greater Molten Affinity' });
+  });
+
+  it.each([
+    [kind, 'Grants Lesser Molten Affinity', 'Grants Moderate Monument Affinity', 'Grants Greater Molten Affinity'],
+    ['苍白王谕', '赋予低阶熔火亲和', '赋予中阶丰碑亲和', '赋予高阶熔火亲和'],
+    ['蒼白君主的號令', '賦予低階熔火親和', '賦予中階豐碑親和', '賦予高階熔火親和'],
+    ['苍白君主的号令', '获得[LesserMoltenAffinity|低阶熔火亲和]', '获得[ModerateMonumentAffinity|中阶丰碑亲和]', '获得[GreaterMoltenAffinity|高阶熔火亲和]'],
+  ])('rehydrates two and three grants from %s', (name, lesser, moderate, greater) => {
+    for (const greaterAffinity of ['', moltenAndMonument.greaterAffinity]) {
+      const lines = [lesser, moderate, ...(greaterAffinity ? [greater] : [])];
+      const expected = { ...moltenAndMonument, greaterAffinity };
+      const header = ['Rarity: UNIQUE', name, 'Diamond', 'Implicits: 0'];
+      expect(parse(rawOnly([...header, ...lines].join('\n')))).toEqual(expected);
+      expect(parse({ ...rawOnly(''), name, explicits: lines })).toEqual(expected);
+      expect(parse(parseItemText(craft(expected).rawText!, 'round-trip', 'poe2'))).toEqual(expected);
+    }
+  });
+
+  it.each(["Conqueror's Demand", '蒼白王諭', '苍白君王的苛求', '蒼白君王的苛求'])('accepts legacy identity %s', name => {
+    const item = craft(moltenAndMonument);
+    expect(parse({ ...item, name: 'Unknown', nameZh: undefined, nameZhTw: name, rawText: undefined })).toEqual(moltenAndMonument);
+  });
+
+  it('hydrates active grouped variants and removes outdated selectors when editing them', () => {
+    const text = [
+      'Rarity: UNIQUE', kind, 'Diamond', 'Selected Variant Group: 1=1', 'Selected Variant Group: 2=65',
+      'Selected Variant Group: 3=79', 'Limited to: 1', 'Implicits: 0',
+      '{group:1}{variant:13}Grants Lesser Agility Affinity', '{group:1}{variant:1}Grants Lesser Molten Affinity',
+      '{group:2}{variant:65}Grants Moderate Monument Affinity', '{group:3}{variant:79}Grants Greater Molten Affinity',
+    ].join('\n');
+    expect(parse(rawOnly(text))).toEqual(moltenAndMonument);
+    const imported = parseItemText(text, 'original', 'poe2')!;
+    const edited = craft({ kind });
+    const merged = mergePoe2WorkshopItemWithSource(edited, imported, { edited: true, tree });
+    expect(merged.rawText).not.toMatch(/Variant Group|Greater Molten/);
+    expect(parse(parseItemText(merged.rawText!, 'round-trip', 'poe2'))).toEqual(parse(edited));
+  });
+
+  it('counts distinct eligible tags per active equipment slot including a mirrored ring', () => {
+    const build = createEmptyBuild('poe2');
+    const equippedItem = (id: string, patch: Partial<Item>): Item => ({
+      ...rawOnly(''), id, name: id, rarity: 'RARE', ...patch,
+    });
+    build.items = {
+      armour: equippedItem('armour', { modLines: [
+        { bucket: 'enchant', line: 'Enchant', modTags: ['fire'] },
+        { bucket: 'implicit', line: 'Implicit', modTags: ['attack', 'fire'] },
+        { bucket: 'explicit', line: 'Explicit', modTags: ['attack'] },
+        { bucket: 'rune', line: 'Rune', modTags: ['lightning'] },
+      ] }),
+      ring: equippedItem('ring', { implicits: ['{tags:fire,Life}Implicit'],
+        explicits: ['{tags:life}{tags:attack}Explicit', '{rune}{tags:lightning}Rune'] }),
+      mirror: equippedItem('mirror', { name: "Kalandra's Touch", rarity: 'UNIQUE' }),
+      first: equippedItem('first', { explicits: ['{tags:fire}Explicit'] }),
+      second: equippedItem('second', { explicits: ['{tags:cold}Explicit'] }),
+      secondOffhand: equippedItem('secondOffhand', { explicits: ['{tags:cold}Explicit'] }),
+      utility: equippedItem('utility', { explicits: ['{tags:chaos}Explicit'] }),
+      structured: equippedItem('structured', { modLines: [], explicits: ['{tags:chaos}Explicit'] }),
+    };
+    const first = getWeaponSlotsForSet(1);
+    const second = getWeaponSlotsForSet(2);
+    build.equipped = { 'Body Armour': 'armour', 'Ring 1': 'ring', 'Ring 2': 'mirror',
+      [first.main]: 'first', [second.main]: 'second', [second.off]: 'secondOffhand',
+      'Flask 1': 'utility', 'Charm 1': 'utility', 'Squire Weapon 1': 'utility', Helmet: 'structured' };
+    build.tree.socketedJewels = { 2: 'utility' };
+    const legacyBuild = { ...build };
+    Reflect.deleteProperty(legacyBuild, 'activeWeaponSet');
+    expect(countEquippedPoe2AffinityTagItems(legacyBuild)).toEqual({ fire: 4, attack: 3, life: 2 });
+    expect(countEquippedPoe2AffinityTagItems({ ...build, activeWeaponSet: 2 })).toEqual({ fire: 3, attack: 3, life: 2, cold: 2 });
+  });
 });
 
 describe('PoE 2 workshop item hydration', () => {
