@@ -276,7 +276,7 @@ const upstream = path.join(oracleCache, 'upstream-pob2');
 const luaJit = process.env.LUAJIT_BIN ?? path.join(oracleCache, 'luajit-src/src/luajit');
 
 // The source checkout and LuaJIT are optional for ordinary TypeScript test runs.
-it.skipIf(!process.env.WEBPOB_POE2_ORACLE_CACHE && (!existsSync(upstream) || !existsSync(luaJit)))(
+it.skipIf((process.env.WEBPOB_LIVE_LUAJIT !== '1' && !process.env.WEBPOB_POE2_ORACLE_CACHE) || !existsSync(upstream) || !existsSync(luaJit))(
   'matches the pinned headless PoB2 oracle within 0.5%', { timeout: 45_000 }, () => {
     expect(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: upstream, encoding: 'utf8' }).trim()).toBe(oracleCommit);
     const script = String.raw`

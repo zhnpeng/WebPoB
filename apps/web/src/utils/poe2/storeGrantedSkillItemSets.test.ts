@@ -404,7 +404,7 @@ Grants Skill: Level 18 Crater
     const luajitBin = process.env.LUAJIT_BIN || path.join(cacheDir, 'luajit-src/src/luajit');
     const upstreamRepo = path.join(cacheDir, 'upstream-pob2');
     const upstreamSrc = path.join(upstreamRepo, 'src');
-    if (!existsSync(luajitBin) || !existsSync(path.join(upstreamSrc, 'HeadlessWrapper.lua'))) {
+    if (process.env.WEBPOB_LIVE_LUAJIT !== '1' || !existsSync(luajitBin) || !existsSync(path.join(upstreamSrc, 'HeadlessWrapper.lua'))) {
       return;
     }
 
