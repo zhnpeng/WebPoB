@@ -898,6 +898,39 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
   }
   const currency = (id: string) => ({ kind: 'currency', id } as const);
 
+  it('excludes intersecting modifier families across prefix and suffix rolls', () => {
+    const first = { ...mod('spell'), families: ['spell', 'skill-level'] };
+    const conflict = { ...mod('projectile', 'S'), families: ['skill-level', 'projectile'] };
+    const allowed = { ...mod('attack', 'S'), families: ['attack-speed'] };
+    const { testCtx, item, add } = fixture([first, conflict, allowed]);
+    const held = add(first.id);
+    testCtx.mods = [first, conflict, allowed];
+    expect(computePoolProbabilities(item, testCtx).suffixGroups.map(g => g.group)).toEqual(['attack']);
+    expect(computePoolProbabilities(item, testCtx, { excludeUid: held.uid }).suffixGroups.map(g => g.group))
+      .toEqual(expect.arrayContaining(['projectile', 'attack']));
+  });
+
+  it('blocks same-family corruption on both new and historical items', () => {
+    const cold = {
+      ...mod('cold-implicit', 'P', 'ColdSkill', 1, 'corrupted'),
+      t: 'C' as const, s: ['+1 to Level of all Cold Spell Skills'], families: ['skill-level'],
+    };
+    const chaos = { ...cold, id: 'chaos-implicit', g: 'ChaosSkill', s: ['+1 to Level of all Chaos Spell Skills'] };
+    const life = { ...cold, id: 'life-implicit', g: 'Life', s: ['+25 to maximum Life'], families: ['life'] };
+    const hybrid = { ...cold, id: 'hybrid-implicit', g: 'Hybrid', families: ['skill-level', 'life'] };
+    const { testCtx, item } = fixture([cold, chaos, life, hybrid]);
+    const blank = { ...item, rarity: 'NORMAL' as const, socketCount: 0, socketLimit: 0, baseSocketMax: 0 };
+    const action = { kind: 'double_corrupt' as const };
+    testCtx.mods = [cold, chaos];
+    expect(validateCraftAction(blank, action, ['OmenofCorruption'], testCtx).valid).toBe(false);
+    testCtx.mods = [hybrid, cold, chaos, life];
+    const crafted = applyCraftAction(blank, action, ['OmenofCorruption'], testCtx, () => 0);
+    expect(crafted.nextState.corruptedImplicits).toEqual([cold.s[0], life.s[0]]);
+    const legacy = { ...blank, corrupted: true, corruptedImplicits: cold.s, corruptedImplicitGroups: [cold.g] };
+    const upgraded = applyCraftAction(legacy, action, ['OmenofCorruption'], testCtx, () => 0);
+    expect(upgraded.nextState.corruptedImplicits).toEqual([cold.s[0], life.s[0]]);
+  });
+
   it('P1-1 resolves shared Flask/Charm modifiers and ranks them in both pools', () => {
     const shared = { ...mod('shared', 'S', 'Shared', 1, 'flask'), pools: ['flask', 'charm'] as const };
     const { testCtx, item } = fixture([{ ...shared, pools: [...shared.pools] }]);

@@ -522,6 +522,7 @@ async function exportGame(game: GameId): Promise<void> {
         ...(pool === 'bloodmarked' ? { fractured: true } : {}),
         ...(softWraps.length ? { softWraps } : {}),
         ...(mod.affix ? { affix: mod.affix } : {}),
+        ...(game === 'poe2' && list(mod.families).length ? { families: list(mod.families) } : {}),
       },
       wk: sorted(wk),
       ek: sorted(ek),
@@ -651,11 +652,11 @@ async function exportGame(game: GameId): Promise<void> {
       const luaMod = explicit[id];
       const im = itemModById.get(id);
       if (im && /^EssenceVampireCorruptedBloodWith/.test(id) && (im.t === 'P' || im.t === 'S')) {
-        add(id, { ...im.s, group: im.g, type: im.t === 'P' ? 'Prefix' : 'Suffix', level: im.lv, affix: im.a, modTags: im.tags }, 'essence', [...tags]);
+        add(id, { ...im.s, group: im.g, type: im.t === 'P' ? 'Prefix' : 'Suffix', level: im.lv, affix: im.a, modTags: im.tags, families: im.families }, 'essence', [...tags]);
       } else if (luaMod) {
         add(id, luaMod, 'essence', [...tags]);
       } else if (im && (im.t === 'P' || im.t === 'S')) {
-        add(id, { ...im.s, group: im.g, type: im.t === 'P' ? 'Prefix' : 'Suffix', level: im.lv, affix: im.a, modTags: im.tags }, 'essence', [...tags]);
+        add(id, { ...im.s, group: im.g, type: im.t === 'P' ? 'Prefix' : 'Suffix', level: im.lv, affix: im.a, modTags: im.tags, families: im.families }, 'essence', [...tags]);
       }
     }
     for (const mod of items.mods) {
@@ -666,7 +667,7 @@ async function exportGame(game: GameId): Promise<void> {
           (weight > 0 ? wk : ek).push(tag);
         }
         if (wk.length) {
-          add(mod.id, { ...mod.s, group: mod.g, type: mod.t === 'P' ? 'Prefix' : 'Suffix', level: mod.lv, affix: mod.a, modTags: mod.tags }, 'base', wk, ek);
+          add(mod.id, { ...mod.s, group: mod.g, type: mod.t === 'P' ? 'Prefix' : 'Suffix', level: mod.lv, affix: mod.a, modTags: mod.tags, families: mod.families }, 'base', wk, ek);
         }
       }
     }
@@ -720,7 +721,7 @@ async function exportGame(game: GameId): Promise<void> {
     for (const mod of items.mods) {
       if (mod.id === 'EssenceGrantedPassive') {
         specialIds.add(mod.id);
-        add(mod.id, { ...mod.s, group: mod.g, type: 'Prefix', level: mod.lv, affix: mod.a }, 'essence', ['body_armour']);
+        add(mod.id, { ...mod.s, group: mod.g, type: 'Prefix', level: mod.lv, affix: mod.a, families: mod.families }, 'essence', ['body_armour']);
       }
       if (mod.p !== 'alloy') continue;
       const wk: string[] = [], ek: string[] = [];
@@ -936,7 +937,7 @@ async function exportGame(game: GameId): Promise<void> {
     );
     const seen = new Set<string>();
     const rows = f.rows.filter(r => {
-      const identity = JSON.stringify([r.tier.template, r.wk, r.ek]);
+      const identity = JSON.stringify([r.tier.template, r.wk, r.ek, r.tier.families]);
       if (seen.has(identity)) return false;
       seen.add(identity); return true;
     });

@@ -78,6 +78,18 @@ itemBases["Legacy Sword"] = {
 });
 
 describe('upstream craft contracts', () => {
+  it.each([
+    ['Amulet', 'Crimson Amulet', 'suffix', ['GlobalSpellGemsLevel3', 'GlobalProjectileSkillGemLevel3']],
+    ['Weapon 1', 'Gelid Staff', 'corrupted', ['CorruptionGlobalColdSpellGemsLevel1', 'CorruptionGlobalChaosSpellGemsLevel1']],
+  ] as const)('preserves exclusion metadata on exact tiers offered for %s (%s)', (slot, base, kind, ids) => {
+    const families = query('poe2', slot, base, 'all', kind);
+    const first = families.find(f => f.tiers.some(tier => tier.id === ids[0]));
+    const second = families.find(f => f.tiers.some(tier => tier.id === ids[1]));
+    expect(first?.group).not.toBe(second?.group);
+    expect(first?.tiers.find(tier => tier.id === ids[0])?.families).toContain('IncreaseSocketedGemLevel');
+    expect(second?.tiers.find(tier => tier.id === ids[1])?.families).toContain('IncreaseSocketedGemLevel');
+  });
+
   it('exposes one family per active Alloy with its exact first-match weight clauses', () => {
     const { mods } = read<CompactItemModsPayload>('poe2-item-mods.json');
     const all = contracts.poe2.mods.families.filter(f => f.pool === 'alloy');

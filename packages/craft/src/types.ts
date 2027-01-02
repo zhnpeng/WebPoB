@@ -134,6 +134,7 @@ export interface CraftingItemState {
   corruptedBonusSockets?: number;
   doubleCorrupted?: boolean;
   corruptedImplicitGroups?: string[];
+  corruptedImplicitFamilies?: string[];
   quality: number;
   catalystId?: string;
   catalystTag?: string;

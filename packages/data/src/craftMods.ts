@@ -40,6 +40,8 @@ export interface CraftModTier {
   wk?: readonly string[];
   /** Optional tier-specific excluded weight keys (weightVal === 0 before a positive match). */
   ek?: readonly string[];
+  /** Additional exclusion families declared for this exact tier. */
+  families?: readonly string[];
 }
 
 export interface CraftModFamily {
@@ -243,8 +245,9 @@ export function queryCraftModFamilies(opts: {
       if (!eligible(f.weightKeys, f.excludeKeys)) return [];
       const seen = new Set<string>();
       const tiers = f.tiers.filter(t => {
-        if (!eligible(t.wk ?? f.weightKeys, t.ek ?? f.excludeKeys) || seen.has(t.template)) return false;
-        seen.add(t.template);
+        const identity = JSON.stringify([t.template, t.families]);
+        if (!eligible(t.wk ?? f.weightKeys, t.ek ?? f.excludeKeys) || seen.has(identity)) return false;
+        seen.add(identity);
         return true;
       })
         .map((t, i) => ({ ...t, tier: i + 1 }));

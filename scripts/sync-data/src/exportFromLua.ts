@@ -31,6 +31,7 @@ interface ExportedStatSet extends ExportedGemLevel {
   label?: string;
   baseFlags?: Record<string, boolean>;
   ls?: Record<string, ExportedGemLevel>;
+  levels?: ReadonlyArray<{ baseMultiplier?: number }> | Record<string, { baseMultiplier?: number }>;
 }
 
 interface GemPartEntry extends ExportedStatSet {
@@ -159,7 +160,9 @@ async function fetchClusterZhDict(): Promise<{ dn: Map<string, string>; sd: Map<
   return { dn, sd };
 }
 
-export type RawLuaUniqueEntry = Pick<CompactUniqueEntry, 'en' | 'b' | 's' | 'sk' | 'i' | 'e'>;
+export type RawLuaUniqueEntry = Pick<CompactUniqueEntry, 'en' | 'b' | 's' | 'sk' | 'i' | 'e' | 'variants'>;
+
+const KULEMAK_RING = 'Grip of Kulemak||Abyssal Signet';
 
 function uniqueKey({ en, b }: Pick<RawLuaUniqueEntry, 'en' | 'b'>): string {
   return `${en}||${b}`;
@@ -234,16 +237,27 @@ export function enrichExportedUniques(
     const b = alias && previous.has(uniqueKey({ en: u.en, b: alias })) ? alias : u.b;
     const key = uniqueKey({ en: u.en, b });
     const prev = previous.get(key);
-    const zh = poe2 ? prev?.zh ?? zhDict.get(u.en) : zhDict.get(u.en) ?? prev?.zh;
+    const kulemak = poe2 && key === KULEMAK_RING;
+    const zh = poe2 ? prev?.zh ?? (kulemak ? '库勒马克的掌握' : zhDict.get(u.en)) : zhDict.get(u.en) ?? prev?.zh;
     const bz = poe2 ? prev?.bz ?? zhDict.get(b) : zhDict.get(b) ?? prev?.bz;
     const entry: CompactUniqueEntry = {
       ...(poe2 ? prev : undefined),
       ...u,
       ...(zh ? { zh } : {}),
+      ...(kulemak ? { zhTw: prev?.zhTw ?? '庫勒馬克的掌握' } : {}),
       b,
       ...(bz ? { bz } : {}),
       e: selectedExplicits(Array.isArray(u.e) ? u.e : [], poe2 ? prev : undefined),
     };
+    if (kulemak && u.variants && prev?.variants) {
+      // Upstream can renumber variants when it removes a mod. Translation
+      // belongs to the label, and the incoming list owns option eligibility.
+      const translations = new Map(prev.variants.map(option => [option.en, option]));
+      entry.variants = u.variants.map(option => {
+        const prior = translations.get(option.en);
+        return { ...option, zh: prior?.zh ?? option.zh, zhTw: prior?.zhTw ?? option.zhTw };
+      });
+    }
     if (poe2 && prev?.cultivated && entry.variants) {
       // Eligibility comes from the client rather than Lua. Keep it only when
       // explicit positions still match, also restoring JSON arrays which Lua
@@ -306,6 +320,10 @@ function sameStringArray(a: readonly string[] | undefined, b: readonly string[] 
   return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((line, index) => line === b[index]);
 }
 
+export function splitLuaStatLines(lines: readonly string[] | undefined): string[] | undefined {
+  return lines?.flatMap(line => line.replace(/\\n/g, '\n').match(/[^\r\n]+/g) ?? []);
+}
+
 function buildLuaOwnedLevel(snapshot: ExportedGemLevel, previous?: ExportedGemLevel): ExportedGemLevel | undefined {
   const next: ExportedGemLevel = {};
   for (const key of ['am', 'de', 'mc', 'rl'] as const) {
@@ -314,9 +332,10 @@ function buildLuaOwnedLevel(snapshot: ExportedGemLevel, previous?: ExportedGemLe
   if (snapshot.cmods?.length) next.cmods = structuredClone(snapshot.cmods);
   if (snapshot.bd && Object.keys(snapshot.bd).length > 0) next.bd = structuredClone(snapshot.bd);
   if (snapshot.sdata && Object.keys(snapshot.sdata).length > 0) next.sdata = { ...snapshot.sdata };
-  if (snapshot.st?.length) {
-    next.st = [...snapshot.st];
-    if (sameStringArray(previous?.st, snapshot.st)) {
+  const statLines = splitLuaStatLines(snapshot.st);
+  if (statLines?.length) {
+    next.st = statLines;
+    if (sameStringArray(previous?.st, statLines)) {
       if (previous?.stZh) next.stZh = [...previous.stZh];
       if (previous?.stZhTw) next.stZhTw = [...previous.stZhTw];
     }
@@ -349,9 +368,10 @@ function buildLuaOwnedPart(source: ExportedStatSet | GemPartEntry, idx: number, 
   if (source.bd && Object.keys(source.bd).length > 0) next.bd = structuredClone(source.bd);
   if (source.cmods?.length) next.cmods = structuredClone(source.cmods);
   if (source.sdata && Object.keys(source.sdata).length > 0) next.sdata = { ...source.sdata };
-  if (source.st?.length) {
-    next.st = [...source.st];
-    if (sameStringArray(previous?.st, source.st)) {
+  const statLines = splitLuaStatLines(source.st);
+  if (statLines?.length) {
+    next.st = statLines;
+    if (sameStringArray(previous?.st, statLines)) {
       if (previous?.stZh) next.stZh = [...previous.stZh];
       if (previous?.stZhTw) next.stZhTw = [...previous.stZhTw];
     }
@@ -369,7 +389,7 @@ function buildLuaOwnedPart(source: ExportedStatSet | GemPartEntry, idx: number, 
 
 function sameNormalizedStats(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
   if (!a?.length && !b?.length) return true;
-  return sameStringArray(a, b);
+  return sameStringArray(a, splitLuaStatLines(b));
 }
 
 function refreshLuaOwnedParts(
@@ -407,6 +427,28 @@ function refreshLuaOwnedParts(
   return incomingSets.map((source, index) => buildLuaOwnedPart(source, index + 1, matched[index]));
 }
 
+export function mergeExplicitSecondaryAttackMultipliers(
+  parts: readonly GemPartEntry[],
+  sets: readonly ExportedStatSet[],
+): GemPartEntry[] {
+  return parts.map(part => {
+    const atIndex = sets[part.idx - 1];
+    if (part.idx === 1 || atIndex?.label !== part.name || !atIndex.levels || atIndex.baseFlags?.hit === false) return part;
+    const levels = Array.isArray(atIndex.levels)
+      ? atIndex.levels.map((level, index) => [String(index + 1), level] as const)
+      : Object.entries(atIndex.levels);
+    let ls = part.ls;
+    for (const [level, row] of levels) {
+      // PoB applies UseSetAttackMulti during generation. A raw secondary
+      // multiplier of 1 explicitly overrides the primary damage with 100%.
+      if (row?.baseMultiplier !== 1 || ls?.[level]?.am === 100) continue;
+      if (ls === part.ls) ls = { ...part.ls };
+      ls![level] = { ...ls![level], am: 100 };
+    }
+    return ls === part.ls ? part : { ...part, ls };
+  });
+}
+
 function mergeLuaGem(entry: GemEntry, lua: ExportedGemData, game: 'poe1' | 'poe2', grantsOnly = false): GemEntry {
   const enriched: GemEntry = lua.grants
     ? { ...entry, gemKey: lua.gemId, variantId: lua.variantId, grants: lua.grants }
@@ -417,6 +459,11 @@ function mergeLuaGem(entry: GemEntry, lua: ExportedGemData, game: 'poe1' | 'poe2
     'cmods', 'qmods', 'stypes', 'mstypes', 'reqTypes', 'addTypes', 'excTypes', 'altIds', 'supportContext',
     'additionalGrantedEffectIds', 'zhTw', 'descZh', 'descZhTw', 'cls', 'tier', 'attr', 'gid']) {
     if (lua[key] !== undefined) enriched[key] = lua[key];
+  }
+  if (lua.ls) {
+    enriched.ls = Object.fromEntries(Object.entries(lua.ls).map(([level, row]) => [
+      level, row.st ? { ...row, st: splitLuaStatLines(row.st) } : row,
+    ]));
   }
   if (lua.partsIncomplete) {
     // Keep previously evaluated parts and localization intact when Lua failed to evaluate a part snapshot.
@@ -437,7 +484,11 @@ function mergeLuaGem(entry: GemEntry, lua: ExportedGemData, game: 'poe1' | 'poe2
   } else if (lua.statSets && !enriched.parts) {
     enriched.statSets = lua.statSets;
   }
-  if (lua.st?.length) enriched.st = lua.st;
+  if (game === 'poe2' && enriched.parts && !lua.partsIncomplete && lua.statSets) {
+    enriched.parts = mergeExplicitSecondaryAttackMultipliers(enriched.parts, lua.statSets);
+  }
+  const statLines = splitLuaStatLines(lua.st);
+  if (statLines?.length) enriched.st = statLines;
   else if (lua.st) {
     delete enriched.st;
     delete enriched.stZh;

@@ -1,6 +1,8 @@
 import { isShieldItemType } from '@webpob/core';
 import {
+  addModExclusions,
   evaluateModSpawnTag,
+  hasModExclusion,
   modBelongsToPool,
   type CompactEssenceEntry,
   type CompactItemModEntry,
@@ -292,6 +294,19 @@ export function getExistingModGroups(
     if (aff.group) groups.add(aff.group);
   }
   return groups;
+}
+
+export function getExistingModExclusions(
+  state: CraftingItemState,
+  ctx: CraftDataContext,
+  excludeUid?: string,
+): Set<string> {
+  const exclusions = new Set<string>();
+  for (const aff of [...state.prefixes, ...state.suffixes]) {
+    if (aff.uid === excludeUid || aff.forgemark && aff.forgemark.kind !== 'upgrading_forgemark') continue;
+    addModExclusions(exclusions, aff.group, ctx.modById.get(aff.modId)?.families);
+  }
+  return exclusions;
 }
 
 /** Collects all `modTags` across existing explicit modifiers (for Homogenising Omen matching). */
@@ -624,9 +639,9 @@ export function computePoolProbabilities(
   const tierRankMap = buildBaseTierRankMap(pool, baseOnlyTags, ctx);
   const recombBaseCategory = pool === 'item' || (includeBasePool && primaryPool === 'item')
     ? resolveRecombBaseCategory(state, ctx) : null;
-  const existingGroups = opts.ignoreSlotCapacity
+  const existingExclusions = opts.ignoreSlotCapacity
     ? new Set<string>()
-    : getExistingModGroups(state, opts.excludeUid);
+    : getExistingModExclusions(state, ctx, opts.excludeUid);
 
   const catTags = opts.catalystMatchTags && opts.catalystMatchTags.length > 0 ? new Set(opts.catalystMatchTags) : null;
   const catMult = opts.catalystMultiplier && opts.catalystMultiplier > 1 ? opts.catalystMultiplier : 1;
@@ -672,7 +687,7 @@ export function computePoolProbabilities(
     if (!allowedSides.has(mod.t)) continue;
     if (state.itemLevel < minLv) continue;
     if (minLv > 0 && mod.lv < minLv && mod.lv !== highestByFamily.get(mod.g)) continue;
-    if (mod.g && existingGroups.has(mod.g)) continue;
+    if (hasModExclusion(existingExclusions, mod.g, mod.families)) continue;
 
     const ranks = primaryTierRankMap && mod.p !== 'desecrated' ? primaryTierRankMap : tierRankMap;
     const tierRank = ranks.get(mod.id) ?? 1;

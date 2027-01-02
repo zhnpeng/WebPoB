@@ -21,6 +21,56 @@ const normal = { en: 'Lightning Bolt', gemId: 'Metadata/Items/Gems/SkillGemLight
 const breach = { en: 'Lightning Bolt', gemId: 'Metadata/Items/Gems/SkillGemUniqueBreachLightningBolt', grantedEffectId: 'UniqueBreachLightningBoltPlayer', ct: 0.85, cd: 0.5 };
 const spark = { en: 'Spark', gemId: 'SkillGemSpark', grantedEffectId: 'SparkPlayer' };
 const gems = { LightningBoltPlayer: normal, UniqueBreachLightningBoltPlayer: breach, SparkPlayer: spark };
+
+it('preserves an explicit 100% secondary attack multiplier and splits consecutive description breaks', () => {
+  const entry = {
+    id: 'poe2_sample', en: "Alchemist's Boon", cat: 'active' as const, color: 'green' as const, tags: [],
+    zh: '炼金师的恩典', zhTw: '煉金師恩惠', descZh: '说明', descZhTw: '說明',
+    parts: [
+      { idx: 1, name: 'Primary', ls: { '1': { am: 180 } } },
+      { idx: 2, name: 'Secondary', am: 217, ls: { '1': { am: 180, stZh: ['示例'] } } },
+    ],
+  };
+  const [updated] = mergeExportedLuaGems([entry], {
+    AlchemistsBoonPlayer: {
+      en: entry.en, sup: 0,
+      st: ['30% of recovery from your Flasks is also\\n\\ngranted to Allies in your Presence'],
+      statSets: [
+        { label: 'Primary', levels: [{ baseMultiplier: 1.8 }] },
+        { label: 'Secondary', levels: [{ baseMultiplier: 1 }, {}] },
+      ],
+    },
+  }, 'poe2');
+  expect(updated).toMatchObject({
+    zh: entry.zh, zhTw: entry.zhTw, descZh: entry.descZh, descZhTw: entry.descZhTw,
+    st: ['30% of recovery from your Flasks is also', 'granted to Allies in your Presence'],
+    parts: [entry.parts[0], { ...entry.parts[1], ls: { '1': { am: 100, stZh: ['示例'] } } }],
+  });
+});
+
+it('ships all 14 explicit secondary multiplier overrides', async () => {
+  const { gems: catalog } = JSON.parse(await fs.readFile(path.join(ROOT, 'apps/web/public/data/poe2-gems.json'), 'utf8'));
+  const rows = [
+    ['ascendancytriggerelementalsurge', 'Fire Surge', 7],
+    ['ascendancytriggerelementalsurge', 'Lightning Surge', 7],
+    ['arcticcyclone', 'Blood-Enhanced', 5],
+    ['bloodhunt', 'Explosion', 1],
+    ['cyclone', 'Blood-Enhanced', 5],
+    ['geminisurge', 'Fire Surge', 7],
+    ['oilbarrage', 'Empowered', 1],
+    ['primalstrikes', 'Final Strike', 1],
+    ['rapidassault', 'Final Strike', 1],
+    ['shieldcharge', 'Collision', 5],
+    ['tempestbell', 'Shockwave', 15],
+    ['vipersbite', 'Serpent', 5],
+    ['whirlingslash', 'Whirlwind', 7],
+    ['whirlwindlance', 'Whirlwind', 7],
+  ] as const;
+  for (const [id, part, level] of rows) {
+    const gem = catalog.find((g: { id: string }) => g.id === `poe2_${id}`);
+    expect(gem.parts.find((p: { name: string }) => p.name === part)?.ls?.[level]?.am, `${id} ${part} ${level}`).toBe(100);
+  }
+});
 const artilleryIdentity = {
   en: 'Artillery Ballista', sup: 0, grantedEffectId: 'ArtilleryBallistaPlayer',
   gemId: 'Metadata/Items/Gems/SkillGemArtilleryBallista', gid: 'Metadata/Items/Gems/SkillGemRipwireBallista',
@@ -510,6 +560,7 @@ describe('PoE 2 unique catalog enrichment', () => {
     const { uniques } = JSON.parse(await fs.readFile(POE2_UNIQUES_FILE, 'utf8')) as CompactUniquesPayload;
     const special = new Set([
       'From Nothing', 'Against the Darkness', 'Prism of Belief', 'Megalomaniac', 'Flesh Crucible', 'Heart of the Well',
+      'Grip of Kulemak',
     ]);
     const raw = uniques
       .filter(u => !special.has(u.en) && !(u.en === 'Pragmatism' && u.b === 'Explorer Armour'))
@@ -524,7 +575,7 @@ describe('PoE 2 unique catalog enrichment', () => {
       ['Maji Platemail', '務實主義'], ['Explorer Armour', undefined],
     ]);
     expect(enrichedUniques.filter(u => special.has(u.en))).toHaveLength(special.size);
-    expect(enrichedUniques.filter(u => u.variants?.[0]?.id.startsWith('variant-'))).toHaveLength(105);
+    expect(enrichedUniques.filter(u => u.variants?.[0]?.id.startsWith('variant-'))).toHaveLength(106);
     expect(enrichedUniques.filter(u => u.variants && !u.variants[0]?.id.startsWith('variant-'))).toHaveLength(12);
     expect(enrichedUniques.find(u => u.en === "Pale Sovereign's Demand")).toMatchObject({
       limit: 1, corrupted: false, zhTw: '蒼白君主的號令', bzTw: '寶鑽',
@@ -663,7 +714,7 @@ end
       const shipped = await fs.readFile(POE2_UNIQUES_FILE, 'utf8');
       const catalog = JSON.parse(shipped) as CompactUniquesPayload;
       const { enrichedUniques } = enrichExportedUniques(raw.uniques, new Map(), indexPreviousUniques(catalog.uniques));
-      expect(enrichedUniques).toHaveLength(509);
+      expect(enrichedUniques).toHaveLength(510);
       expect(enrichedUniques).toEqual(catalog.uniques);
       const exported = JSON.stringify({ game: 'poe2', count: enrichedUniques.length, uniques: enrichedUniques });
       expect(exported === shipped, 'repeat sync must preserve the manifest hash').toBe(true);

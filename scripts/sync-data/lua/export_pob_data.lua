@@ -1328,6 +1328,7 @@ if outUniquesPath then
     end
   end
   local variantLabels = {
+    None = {"无", "無"},
     Current = {"当前", "當前"}, Incubating = {"孵化中"}, Physical = {"物理"},
     Fire = {"火焰"}, Cold = {"冰霜", "冰冷"}, Lightning = {"闪电", "閃電"}, Chaos = {"混沌"},
     Helmet = {"头盔", "頭盔"}, Gloves = {"手套"}, Boots = {"鞋子"}, Shield = {"盾牌"},
@@ -1361,11 +1362,33 @@ if outUniquesPath then
     return names and (names[locale] or names[1]) or label
   end
 
+  local removedKulemakMods = {
+    AmanamuReducedMovementPenalty = true,
+    KurgalAbyssalWastingVolatility = true,
+    AmanamuYouAndAllyCooldownPresence = true,
+    AmanamuFasterCursedActivation = true,
+    KurgalManaRegenWhileSurrounded = true,
+    KurgalMetaSkillsGenerateIncreasedEnergy = true,
+    KurgalTriggeredSkillsDealIncreasedDamage = true,
+    KurgalAbyssalWastingAccuracyRatingPlusPercent = true,
+    UlamanLifeRegenWhileSurrounded = true,
+    UlamanYouAndAllyAccuracyRatingPercent = true,
+    KurgalAbyssalWastingInstantManaLeechPercent = true,
+    UlamanAbyssalWastingInstantLifeLeechPercent = true,
+  }
+  local function isCurrentKulemak(raw)
+    if not raw:match("^Grip of Kulemak\nAbyssal Signet\n") then return false end
+    for name in raw:gmatch("\nVariant: ([^\r\n]+)") do
+      if removedKulemakMods[name:gsub(" ", "")] then return false end
+    end
+    return true
+  end
+
   local uniquesOut = {}
   local seenUnique = {}
   local catKeys = {}
   for cat, list in pairs(data.uniques or {}) do
-    if type(list) == "table" and CAT_TO_SLOT[cat] then
+    if type(list) == "table" and (CAT_TO_SLOT[cat] or (isPoe2 and cat == "generated")) then
       table.insert(catKeys, cat)
     end
   end
@@ -1374,7 +1397,9 @@ if outUniquesPath then
   for _, cat in ipairs(catKeys) do
     local slot = CAT_TO_SLOT[cat]
     for _, raw in ipairs(data.uniques[cat]) do
-      if type(raw) == "string" then
+      -- Replaying an older upstream archive must keep the shipped ring pool
+      -- rather than republish its obsolete modifier choices.
+      if type(raw) == "string" and (cat ~= "generated" or isCurrentKulemak(raw)) then
         local lines = {}
         for l in raw:gmatch("[^\r\n]+") do
           local t = l:match("^%s*(.-)%s*$")
@@ -1534,7 +1559,8 @@ if outUniquesPath then
           if #name > 0 and entry and not seenUnique[key] then
             seenUnique[key] = true
             entry.en, entry.league = name, league
-            entry.s = isPoe2 and cat == "flask" and entry.b:match(" Charm$") and "Charm 1" or slot
+            entry.s = cat == "generated" and CAT_TO_SLOT.ring
+              or (isPoe2 and cat == "flask" and entry.b:match(" Charm$") and "Charm 1" or slot)
             if isPoe2 and #variants > 0 then entry.variantNames = variants end
             -- Single choices and independent slot/defence choices. Keep
             -- combinatorial multi-group items on their dedicated selectors.

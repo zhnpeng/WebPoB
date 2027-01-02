@@ -39,6 +39,8 @@ export interface CompactItemModEntry {
   lv: number;
   /** Mutually exclusive mod group */
   g: string;
+  /** Additional exclusion families shared across mod groups. */
+  families?: string[];
   /** English stat lines with exact (min-max) roll ranges */
   s: string[];
   /** Simplified Chinese stat lines */
@@ -182,6 +184,17 @@ export function modBelongsToPool(
   }
   if (pool.has(mod.p)) return true;
   return Array.isArray(mod.pools) && mod.pools.some((member) => pool.has(member));
+}
+
+/** Group IDs and family IDs are separate namespaces in the upstream tables. */
+export function addModExclusions(exclusions: Set<string>, group: string, families?: readonly string[]): void {
+  if (group) exclusions.add(`group:${group}`);
+  for (const family of families ?? []) exclusions.add(`family:${family}`);
+}
+
+export function hasModExclusion(exclusions: ReadonlySet<string>, group: string, families?: readonly string[]): boolean {
+  return exclusions.size > 0 &&
+    (exclusions.has(`group:${group}`) || Boolean(families?.some(family => exclusions.has(`family:${family}`))));
 }
 
 /**

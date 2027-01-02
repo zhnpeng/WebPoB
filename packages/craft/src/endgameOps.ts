@@ -1,4 +1,4 @@
-import { getPoe2RunesData, lookupPoe2LegacyRuneName, POE2_RUNE_ZH_CN_NAMES, resolvePoe2RuneNameToEn } from '@webpob/data';
+import { addModExclusions, getPoe2RunesData, hasModExclusion, lookupPoe2LegacyRuneName, POE2_RUNE_ZH_CN_NAMES, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { localizeStatLine, toTraditionalZh } from '@webpob/i18n';
 import { applyCraftAction, validateCraftAction } from './operations.js';
 import {
@@ -228,12 +228,16 @@ export function convertElementalAffixesForAldurRune(
     });
     const tiers = (aff.side === 'P' ? report.prefixGroups : report.suffixGroups).flatMap((g) => g.tiers);
     const rank = aff.tierRank ?? tiers.find((t) => t.mod.id === aff.modId)?.tierRank;
-    const candidates = tiers.filter(({ mod }) =>
-      (group !== aff.group && mod.g === group) || (aff.modId.includes(source) && mod.id.replace(/_$/, '') === id));
+    const exclusions = new Set<string>();
+    for (const other of allAffixes(next)) {
+      if (other !== aff) addModExclusions(exclusions, other.group, ctx.modById.get(other.modId)?.families);
+    }
+    const candidates = tiers.filter(({ mod }) => !hasModExclusion(exclusions, mod.g, mod.families) &&
+      ((group !== aff.group && mod.g === group) || (aff.modId.includes(source) && mod.id.replace(/_$/, '') === id)));
     const match = candidates.find((t) => t.mod.id.replace(/_$/, '') === id)
       ?? candidates.find((t) => t.tierRank === rank)
       ?? candidates.sort((a, b) => Math.abs(a.mod.lv - aff.level) - Math.abs(b.mod.lv - aff.level))[0];
-    if (!match || allAffixes(next).some((a) => a !== aff && a.group === match.mod.g)) continue;
+    if (!match) continue;
 
     const converted = instantiateRolledMod(match.mod, aff.side, rng, {
       tierRank: match.tierRank, isFractured: aff.isFractured, isCrafted: aff.isCrafted, isDesecrated: aff.isDesecrated,
@@ -563,8 +567,13 @@ function recombinePlan(input: RecombineInput, ctx: CraftDataContext) {
   if (!fromA.length || !fromB.length || fromA.length !== selectedAUids.length || fromB.length !== selectedBUids.length
     || selectedAUids.some((uid) => selectedBUids.includes(uid)))
     return invalid('Select at least one distinct modifier from each item.', '请从每件物品上各选至少一个不同的词缀。', '請從每件物品上各選至少一個不同的詞綴。');
-  if (new Set(selected.map((a) => a.group)).size !== selected.length)
-    return invalid('Selected modifiers share a family.', '所选词缀属于同一词缀组。', '所選詞綴屬於同一詞綴組。');
+  const exclusions = new Set<string>();
+  for (const affix of selected) {
+    const families = ctx.modById.get(affix.modId)?.families;
+    if (hasModExclusion(exclusions, affix.group, families))
+      return invalid('Selected modifiers share a family.', '所选词缀属于同一词缀组。', '所選詞綴屬於同一詞綴組。');
+    addModExclusions(exclusions, affix.group, families);
+  }
   if (selected.filter((a) => a.isFractured).length > 1)
     return invalid('Only one fractured modifier can be selected.', '只能选择一个分裂词缀。', '只能選擇一個分裂詞綴。');
   if (base.itemClass !== 'Jewel' && selected.filter((a) => a.isDesecrated).length > 1)
