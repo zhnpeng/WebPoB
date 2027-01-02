@@ -11,7 +11,7 @@ import type {
   SkippedGemDiagnostic,
   WeaponSetId,
 } from '@webpob/core';
-import { getWeaponSetForSlot, isPoe2SquireSlot, isShieldItemType, isSlotActiveForWeaponSet, type Poe2SquireSlotId } from '@webpob/core';
+import { getWeaponSetForSlot, isPoe2SquireSlot, isShieldItemType, isSlotActiveForWeaponSet, POE2_PROSPERO_COIN_SLOTS, type Poe2SquireSlotId } from '@webpob/core';
 import {
   createDefaultConfig,
   findGemByName,
@@ -608,6 +608,7 @@ export function isUnmappedPoe2Equipment(id: string | null | undefined, item: Pic
 function resolveSlot(raw: GggRawItem, game: GameId): EquipmentSlotId | undefined {
   const inv = typeof raw.inventoryId === 'string' ? raw.inventoryId : '';
   if (!inv) return undefined;
+  if (game === 'poe2' && inv === 'AssassinCoins') return POE2_PROSPERO_COIN_SLOTS[raw.x ?? 0];
   if (inv === 'Flask' && typeof raw.x === 'number' && raw.x >= 0 && raw.x < 5) {
     return `Flask ${raw.x + 1}` as EquipmentSlotId;
   }
@@ -1226,6 +1227,92 @@ export function reconcileCharacterImportSkills(incoming: Build, existing: Build)
   return { ...incoming, skills, mainSkillGroupId };
 }
 
+function matchesReimportedEquipment(previous: Item, imported: Item): boolean {
+  if (previous.baseName !== imported.baseName || previous.rarity !== imported.rarity ||
+      (previous.baseTypeId && imported.baseTypeId && previous.baseTypeId !== imported.baseTypeId)) return false;
+  if (previous.id === imported.id) return true;
+  if (previous.name !== imported.name ||
+      (previous.itemLevel && imported.itemLevel && previous.itemLevel !== imported.itemLevel)) return false;
+  // A rare's generated name usually survives crafting, even when its API ID changes.
+  if (previous.rarity === 'RARE' && previous.name !== previous.baseName) return true;
+  return JSON.stringify([previous.implicits, previous.explicits]) === JSON.stringify([imported.implicits, imported.explicits]);
+}
+
+/** Replace a character's active equipment while preserving items used by planned sets and trees. */
+export function reconcileCharacterImportEquipment(incoming: Build, existing: Build): Build {
+  const existingSets = existing.itemSets;
+  if (!existingSets || existingSets.length < 2) return incoming;
+  const activeItemSetIndex = Math.max(0, Math.min(existingSets.length - 1, existing.activeItemSetIndex ?? 0));
+  const existingTrees = existing.treeSpecs;
+  const activeTreeSpecIndex = existingTrees?.length
+    ? Math.max(0, Math.min(existingTrees.length - 1, existing.activeTreeSpecIndex ?? 0)) : 0;
+  const retainedIds = new Set<string>();
+  const retain = (slots?: Record<string, string | undefined>) => {
+    for (const id of Object.values(slots ?? {})) if (id && Object.hasOwn(existing.items, id)) retainedIds.add(id);
+  };
+  existingSets.forEach((set, index) => { if (index !== activeItemSetIndex) retain(set.equipped); });
+  existingTrees?.forEach((spec, index) => { if (index !== activeTreeSpecIndex) retain(spec.socketedJewels); });
+
+  // Keep shared item IDs stable so the planned equipment and jewel references still resolve.
+  const remappedIds = new Map<string, string>();
+  const claimedSharedIds = new Set<string>();
+  for (const [slot, id] of Object.entries(incoming.equipped)) {
+    const previousId = existing.equipped[slot as EquipmentSlotId];
+    if (!id || !previousId || !retainedIds.has(previousId) || claimedSharedIds.has(previousId) || remappedIds.has(id)) continue;
+    const imported = incoming.items[id];
+    if (imported && matchesReimportedEquipment(existing.items[previousId]!, imported)) {
+      remappedIds.set(id, previousId);
+      claimedSharedIds.add(previousId);
+    }
+  }
+  const items = Object.fromEntries([...retainedIds].map(id => [id, existing.items[id]!]));
+  const reservedIds = new Set([...retainedIds, ...Object.keys(incoming.items)]);
+  for (const [id, item] of Object.entries(incoming.items)) {
+    let targetId = remappedIds.get(id);
+    if (!targetId && retainedIds.has(id)) {
+      targetId = `${id}_imported`;
+      while (reservedIds.has(targetId)) targetId += '_imported';
+      reservedIds.add(targetId);
+      remappedIds.set(id, targetId);
+    }
+    targetId ??= id;
+    items[targetId] = targetId === id ? item : { ...item, id: targetId };
+  }
+
+  const remapSlots = <Slots extends Record<string, string | undefined>>(slots: Slots): Slots =>
+    Object.fromEntries(Object.entries(slots).map(([slot, id]) => [slot, id && (remappedIds.get(id) ?? id)])) as Slots;
+  const remapTree = (spec: Build['tree']): Build['tree'] => spec.socketedJewels
+    ? { ...spec, socketedJewels: remapSlots(spec.socketedJewels) } : spec;
+  const remapSkills = (skills: SkillGroup[]) => skills.map(group => {
+    const id = group.sourceItemId && remappedIds.get(group.sourceItemId);
+    return id ? { ...group, sourceItemId: id } : group;
+  });
+
+  const equipped = remapSlots(incoming.equipped);
+  const tree = remapTree(incoming.tree);
+  const importedSet = incoming.itemSets?.[incoming.activeItemSetIndex ?? 0];
+  return {
+    ...incoming,
+    items,
+    equipped,
+    itemSets: existingSets.map((set, index) => index === activeItemSetIndex ? {
+      ...set,
+      equipped,
+      activeFlaskSlots: incoming.activeFlaskSlots,
+      weaponSet: incoming.activeWeaponSet,
+      rawWeaponSet: importedSet?.rawWeaponSet,
+    } : set),
+    activeItemSetIndex,
+    tree,
+    ...(existingTrees && existingTrees.length > 1 ? {
+      treeSpecs: existingTrees.map((spec, index) => index === activeTreeSpecIndex ? tree : spec),
+      activeTreeSpecIndex,
+    } : { treeSpecs: incoming.treeSpecs?.map(remapTree) }),
+    skills: remapSkills(incoming.skills),
+    skillSets: incoming.skillSets?.map(set => ({ ...set, skills: remapSkills(set.skills) })),
+  };
+}
+
 function readJson<T>(input: string | T | undefined): T | undefined {
   return typeof input === 'string' ? (input.trim() ? JSON.parse(input) as T : undefined) : input;
 }
@@ -1562,12 +1649,18 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     const lines = game === 'poe2' ? stats.flatMap(splitCleanModLines).map(cleanGggName).filter(Boolean) : stats;
     if (game !== 'poe2' || (node?.kind !== 'notable' && node?.kind !== 'keystone')) {
       const choices = [
-        ['str', 'grantedStrength', 'Strength'], ['dex', 'grantedDexterity', 'Dexterity'],
-        ['int', 'grantedIntelligence', 'Intelligence'],
+        ['str', 'grantedStrength', 'Strength', '力量'], ['dex', 'grantedDexterity', 'Dexterity', '敏捷'],
+        ['int', 'grantedIntelligence', 'Intelligence', '智慧'],
       ] as const;
+      const isSelectableAttribute = game === 'poe2' && node?.kind === 'small' && (
+        /^attribute$/i.test(node.name.en.trim()) ||
+        node.stats.some(line => /^\+\d+\s+to\s+any\s+Attribute$/i.test(line.replace(/\{[^}]*\}/g, '').trim()))
+      );
       const choice = choices.find(([, field, stat]) => (override[field] ?? 0) > 0 ||
         String(override.id ?? '').toLowerCase().includes('generic_attribute_' + stat.toLowerCase())) ??
-        choices.find(([, , stat]) => lines.some(line => new RegExp('^\\+\\d+ to ' + stat + '$', 'i').test(line)));
+        choices.find(([, , stat]) => lines.some(line => new RegExp('^\\+\\d+ to ' + stat + '$', 'i').test(line))) ??
+        (isSelectableAttribute ? choices.find(([, , stat, zh]) =>
+          displayName.toLowerCase() === stat.toLowerCase() || displayName === zh) : undefined);
       if (choice) attributeOverrides[nodeId] = choice[0];
     }
     if (game === 'poe2' && node?.kind === 'notable' && lines.length) {
@@ -1735,18 +1828,26 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
   const itemTriggeredGrants = game === 'poe2' && oauthCharacter ? collectItemTriggeredGrants(items, equipped) : undefined;
   const variants = game === 'poe2' ? equipmentSkillVariants(items, equipped) : [];
   const matches = new Map<GggRawItem, EquipmentSkillVariant>();
-  const takeVariant = (rawSkill: GggRawItem, required?: string) => {
+  const takeVariant = (rawSkill: GggRawItem, accepts: (variant: EquipmentSkillVariant) => boolean = () => true) => {
     const name = cleanGggName(rawSkill.typeLine || rawSkill.baseType);
-    const index = variants.findIndex(v => v.name.toLowerCase() === name.toLowerCase() && (!required || (() => {
-      const base = getBaseItemStats(v.item.baseName, 0, 'poe2', v.item);
-      return base?.itemType?.toLowerCase() === required || base?.craftTags?.includes(required) ||
-        (['buckler', 'targe', 'tower shield', 'crest shield'].includes(required) && v.item.baseName.toLowerCase().includes(required));
-    })()));
+    const index = variants.findIndex(v => v.name.toLowerCase() === name.toLowerCase() && accepts(v));
     if (index >= 0) matches.set(rawSkill, variants.splice(index, 1)[0]!);
   };
+  // Only this panel uses its column as a weapon set index. Reserve those matches first.
   for (const rawSkill of rawSkills) {
+    if (rawSkill?.inventoryId === 'DefaultAttackSkills' && typeof rawSkill.x === 'number') {
+      const weaponSet = rawSkill.x + 1;
+      takeVariant(rawSkill, variant => variant.weaponSet === weaponSet);
+    }
+  }
+  for (const rawSkill of rawSkills) {
+    if (matches.has(rawSkill)) continue;
     const requirement = cleanGggName(rawSkill?.weaponRequirements?.[0]?.values?.[0]?.[0]).toLowerCase();
-    if (requirement) takeVariant(rawSkill, requirement);
+    if (requirement) takeVariant(rawSkill, v => {
+      const base = getBaseItemStats(v.item.baseName, 0, 'poe2', v.item);
+      return base?.itemType?.toLowerCase() === requirement || base?.craftTags?.includes(requirement) ||
+        (['buckler', 'targe', 'tower shield', 'crest shield'].includes(requirement) && v.item.baseName.toLowerCase().includes(requirement));
+    });
   }
   for (const rawSkill of rawSkills) if (rawSkill && !matches.has(rawSkill)) takeVariant(rawSkill);
   const groupOrder: Array<{ rawSkill: GggRawItem } | ItemGrantGroup> = [];

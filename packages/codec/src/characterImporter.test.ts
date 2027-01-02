@@ -10,8 +10,46 @@ import {
   importBuildFromCode,
   parseCharacterJsonToBuild,
   parseCharacterJsonToBuildWithDiagnostics,
+  reconcileCharacterImportEquipment,
+  type GggRawItem,
   xmlToBuild,
 } from './index.js';
+
+describe('same-character equipment reconciliation', () => {
+  it('updates shared equipment and retains referenced items when the active set changes gear', () => {
+    const character = (items: GggRawItem[]) => parseCharacterJsonToBuild({ game: 'poe2', itemsJson: { items } });
+    const belt = { name: 'Synthetic Harness', baseType: 'Leather Belt', inventoryId: 'Belt', frameType: 2 };
+    const existing = character([
+      { ...belt, id: 'old-belt', explicitMods: ['+25 to maximum Life'] },
+      { id: 'plan-ring', inventoryId: 'Ring', baseType: 'Gold Ring' },
+      { id: 'retired', inventoryId: 'Amulet', baseType: 'Amber Amulet' },
+    ]);
+    existing.itemSets = [
+      { id: 'plan', title: 'Planned', equipped: { Belt: 'ggg_old-belt', 'Ring 2': 'ggg_plan-ring' }, weaponSet: 3 },
+      { id: 'live', title: 'Live', equipped: existing.equipped, weaponSet: 2 },
+    ];
+    existing.activeItemSetIndex = 1;
+    const incoming = character([
+      { ...belt, id: 'new-belt', explicitMods: ['+50 to maximum Life'] },
+      { id: 'new-flask', inventoryId: 'Flask', x: 0, baseType: 'Life Flask' },
+      { id: 'plan-ring', inventoryId: 'Ring', baseType: 'Ruby Ring' },
+    ]);
+    const result = reconcileCharacterImportEquipment(incoming, existing);
+
+    expect(result.activeItemSetIndex).toBe(1);
+    expect(result.itemSets![0]).toEqual(existing.itemSets[0]);
+    expect(result.itemSets![1]).toMatchObject({ id: 'live', title: 'Live', weaponSet: 1, activeFlaskSlots: { 'Flask 1': true } });
+    expect(result.equipped).toBe(result.itemSets![1]!.equipped);
+    expect(result.equipped.Belt).toBe('ggg_old-belt');
+    expect(result.items['ggg_old-belt']?.explicits).toEqual(['+50 to maximum Life']);
+    expect(result.items['ggg_plan-ring']?.baseName).toBe('Gold Ring');
+    const replacementRing = result.equipped['Ring 1']!;
+    expect(replacementRing).not.toBe('ggg_plan-ring');
+    expect(result.items[replacementRing]).toMatchObject({ id: replacementRing, baseName: 'Ruby Ring' });
+    expect(Object.keys(result.items).sort()).toEqual(['ggg_old-belt', 'ggg_new-flask', 'ggg_plan-ring', replacementRing].sort());
+    expect(existing.items['ggg_old-belt']?.explicits).toEqual(['+25 to maximum Life']);
+  });
+});
 
 describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
   it('imports and round-trips Transcendent Limb implicit tags from official character data', () => {

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { Poe2TimelessTreeHandoff } from '../utils/poe2/poe2TimelessCanvasPreview';
-import { reconcileCharacterImportSkills } from '@webpob/codec';
+import { reconcileCharacterImportEquipment, reconcileCharacterImportSkills } from '@webpob/codec';
 import {
   POE2_PLANNER_MAX_META_LENGTH,
   POE2_PLANNER_MAX_SLOT_TEXT_LENGTH,
@@ -2341,15 +2341,17 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       if (
         options?.reconcileCharacterSkills &&
         existingBuild.game === nextBuild.game &&
-        existingBuild.skills.length > 0 &&
         existingBuild.name.trim().length > 0 &&
         existingBuild.name.trim().toLowerCase() === nextBuild.name.trim().toLowerCase()
       ) {
-        effectiveBuild = reconcileCharacterImportSkills(nextBuild, existingBuild);
-        preservedMainSkill = Boolean(
-          existingBuild.mainSkillGroupId &&
-            effectiveBuild.skills.some((group) => group.id === existingBuild.mainSkillGroupId),
-        );
+        effectiveBuild = reconcileCharacterImportEquipment(nextBuild, existingBuild);
+        if (existingBuild.skills.length > 0) {
+          effectiveBuild = reconcileCharacterImportSkills(effectiveBuild, existingBuild);
+          preservedMainSkill = Boolean(
+            existingBuild.mainSkillGroupId &&
+              effectiveBuild.skills.some((group) => group.id === existingBuild.mainSkillGroupId),
+          );
+        }
       }
       set((state) => ({
         treePaintMode: 'shared',
@@ -3109,8 +3111,11 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const gem = getGemsForGame(cur.game).find((entry) => entry.id === gemId);
       if (!gem || gem.category === 'support') return;
       const clampedLevel = Math.min(40, Math.max(1, Number.isFinite(level) ? level : 20));
+      const fromItemSource = /^Item:/i.test(source);
       const resolvedSourceItemId =
-        sourceItemId ?? (slot && /^Item:/i.test(source) ? cur.equipped[slot] : undefined);
+        sourceItemId ?? (slot && fromItemSource ? cur.equipped[slot] : undefined);
+      const clampedQuality = fromItemSource && resolvedSourceItemId
+        ? Math.max(0, Math.round(cur.items[resolvedSourceItemId]?.quality || 0)) : 0;
       const existing = cur.skills.find(
         (group) =>
           group.source === source &&
@@ -3121,7 +3126,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       );
       if (existing) {
         const primary = existing.gems.find((entry) => entry.gemId === gemId);
-        if ((primary && primary.level !== clampedLevel) || (!existing.sourceItemId && resolvedSourceItemId)) {
+        const qualityChanged = primary?.fromItem && primary.quality !== clampedQuality;
+        if (qualityChanged || (primary && primary.level !== clampedLevel) || (!existing.sourceItemId && resolvedSourceItemId)) {
           commitBuild({
             ...cur,
             skills: cur.skills.map((group) =>
@@ -3131,7 +3137,9 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
                     ...(resolvedSourceItemId ? { sourceItemId: resolvedSourceItemId } : {}),
                     gems: primary
                       ? group.gems.map((entry) =>
-                          entry.instanceId === primary.instanceId ? { ...entry, level: clampedLevel } : entry,
+                          entry.instanceId === primary.instanceId
+                            ? { ...entry, level: clampedLevel, ...(qualityChanged ? { quality: clampedQuality } : {}) }
+                            : entry,
                         )
                       : group.gems,
                   }
@@ -3163,7 +3171,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
                 instanceId: `g_grant_${now}`,
                 gemId,
                 level: clampedLevel,
-                quality: 0,
+                quality: clampedQuality,
                 enabled: true,
                 fromItem: true,
               },
