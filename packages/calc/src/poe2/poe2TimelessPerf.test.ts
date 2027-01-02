@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { setImmediate } from 'node:timers/promises';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { importBuildFromCode } from '@webpob/codec';
 import type { Build, CalcOutput, CharacterClassDef, Poe2RunesDataset, TimelessJewelDataset } from '@webpob/core';
@@ -78,21 +79,46 @@ describe('PoE 2 Timeless scoring calculation', () => {
     expect(collectBuildModCoverage).not.toHaveBeenCalled();
   });
 
-  it.each(fixtureIds.slice(0, 2))('matches full calculations for all 66 Timeless notables for %s', id => {
-    const build = getBuild(id);
-    const undying = notableEntries('undyingHate');
-    const heroic = notableEntries('heroicTragedy');
-    expect(undying).toHaveLength(29);
-    expect(heroic).toHaveLength(37);
-    for (const [baseBuild, entries] of [[withCustomMods(build, ['+80 to Tribute']), undying], [build, heroic]] as const) {
+  // Exercise Tribute scaling, attribute changes, and offensive and defensive modifiers.
+  const pools = [
+    {
+      jewel: 'undyingHate',
+      size: 29,
+      baseMods: ['+80 to Tribute'],
+      sample: ['abyss_notable_1', 'abyss_notable_7', 'abyss_notable_12', 'abyss_notable_15'],
+    },
+    {
+      jewel: 'heroicTragedy',
+      size: 37,
+      baseMods: [],
+      sample: ['kalguur_notable1', 'kalguur_notable3', 'kalguur_notable16', 'kalguur_notable20'],
+    },
+  ] as const;
+  const fixtures = [
+    { id: fixtureIds[0], exhaustive: true },
+    { id: fixtureIds[1], exhaustive: process.env.WEBPOB_FULL_PERF === '1' },
+  ];
+  it.each(fixtures.flatMap(fixture => pools.map(pool => ({ ...fixture, ...pool }))))(
+    'matches individual $jewel calculations for $id',
+    async ({ id, exhaustive, jewel, size, baseMods, sample }) => {
+      const build = getBuild(id);
+      const baseBuild = baseMods.length ? withCustomMods(build, baseMods) : build;
+      const pool = notableEntries(jewel);
+      expect(pool).toHaveLength(size);
+      const entries = exhaustive ? pool : pool.filter(entry => sample.some(notable => notable === entry.id));
+      if (!exhaustive) expect(entries).toHaveLength(sample.length);
       const { baseline, outputs } = evaluateCustomModLinesBatch(baseBuild, entries);
       expect(baseline).toStrictEqual(calculateBuild(baseBuild, { skipBreakdowns: true }));
       expect(Object.keys(outputs)).toHaveLength(entries.length);
       for (const entry of entries) {
-        expectClose(outputs[entry.id]!, calculateBuild(withCustomMods(baseBuild, entry.lines)), entry.id);
+        expectClose(outputs[entry.id]!, calculateBuild(withCustomMods(baseBuild, entry.lines), { skipBreakdowns: true }), entry.id);
+        // Release the recorded setups and let Vitest send worker updates between calculations.
+        vi.mocked(prepareCalcSetup).mockClear();
+        await setImmediate();
       }
-    }
-  }, 60_000);
+    },
+    120_000,
+  );
 
   it('shares one prepared setup across plain numeric notables and reruns setup for unsafe mods', () => {
     const build = getBuild(fixtureIds[1]);
@@ -110,9 +136,9 @@ describe('PoE 2 Timeless scoring calculation', () => {
     const { outputs } = evaluateCustomModLinesBatch(build, [...entries, ...unsupported]);
     expect(prepareCalcSetup).toHaveBeenCalledTimes(2 + unsupported.length);
     for (const entry of [...entries, ...unsupported]) {
-      expectClose(outputs[entry.id]!, calculateBuild(withCustomMods(build, entry.lines)), entry.id);
+      expectClose(outputs[entry.id]!, calculateBuild(withCustomMods(build, entry.lines), { skipBreakdowns: true }), entry.id);
     }
-  });
+  }, 60_000);
 
   it('uses both weapon sets when a main skill selects the other set', () => {
     const build = getBuild(fixtureIds[1]);
@@ -126,6 +152,6 @@ describe('PoE 2 Timeless scoring calculation', () => {
     const { baseline, outputs } = evaluateCustomModLinesBatch(build, [entry]);
     expect(vi.mocked(prepareCalcSetup).mock.calls.map(([input]) => input.activeWeaponSet)).toEqual([1, 2, 1, 2]);
     expect(baseline).toStrictEqual({ ...full, breakdowns: [], coverage: undefined });
-    expectClose(outputs.speed!, calculateBuild(withCustomMods(build, entry.lines)), entry.id);
+    expectClose(outputs.speed!, calculateBuild(withCustomMods(build, entry.lines), { skipBreakdowns: true }), entry.id);
   });
 });

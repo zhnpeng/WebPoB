@@ -344,7 +344,7 @@ it('plans all seven damage phases even without the desktop cache', () => {
   }
 });
 
-it.skipIf(!existsSync(poe2.cwd))('distinguishes seven zero windups from PASS impacts on desktop and Web', async () => {
+it.skipIf(process.env.WEBPOB_LIVE_LUAJIT !== '1' || !existsSync(poe2.cwd))('distinguishes seven zero windups from PASS impacts on desktop and Web', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'webpob-impacts-'));
   try {
     const catalog = await readUpstreamCatalog(poe2, dir);

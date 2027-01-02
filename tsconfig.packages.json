@@ -1,0 +1,23 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "./packages/core/tsconfig.build.json"
+    },
+    {
+      "path": "./packages/i18n/tsconfig.build.json"
+    },
+    {
+      "path": "./packages/data/tsconfig.build.json"
+    },
+    {
+      "path": "./packages/codec/tsconfig.build.json"
+    },
+    {
+      "path": "./packages/calc/tsconfig.build.json"
+    },
+    {
+      "path": "./packages/craft/tsconfig.build.json"
+    }
+  ]
+}

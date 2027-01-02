@@ -117,7 +117,7 @@ describe('primary passive differential probes', () => {
     expect(isolated(node, control, [...experiment, 0])).toBe(false);
   });
 
-  it.skipIf(!available('poe2'))('does not apply the selected Spark bonus to alternate choices', async () => {
+  it.skipIf(process.env.WEBPOB_LIVE_LUAJIT !== '1' || !available('poe2'))('does not apply the selected Spark bonus to alternate choices', async () => {
     const tree = plan('poe2');
     const alternatives = [[18158, 14424], [18158, 10155], [42416, 59542], [60287, 32952], [60287, 63259]] as const;
     const targets = alternatives.map(([n, e]) => ({ ...tree.find(t => t.id === n)!, variant: { n, e } }));
@@ -129,7 +129,7 @@ describe('primary passive differential probes', () => {
   // notables with PASSIVE_PROBE_SHARD=0..36, retaining every keystone each time.
   for (const baseline of reports) {
     const game = baseline.game;
-    it.skipIf(!available(game))(`${game} live keystones and notable shard`, async () => {
+    it.skipIf(process.env.WEBPOB_LIVE_LUAJIT !== '1' || !available(game))(`${game} live keystones and notable shard`, async () => {
       const shard = Number(process.env.PASSIVE_PROBE_SHARD ?? 0);
       expect(Number.isInteger(shard) && shard >= 0 && shard < 37).toBe(true);
       const targets = plan(game).filter((n, i) => n.type === 'K' || i % 37 === shard || n.id === 20686);

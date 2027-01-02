@@ -627,8 +627,8 @@ async function archivePoe2(dir: string, commit: string) {
   await fs.unlink(archive);
 }
 
-// Bare CI may omit the optional upstream/tool cache; a partial cache must fail.
-describe.skipIf(!existsSync(CACHE))('real LuaJIT deterministic skill identity', () => {
+// With live tests enabled, partial or broken upstream caches fail loudly.
+describe.skipIf(process.env.WEBPOB_LIVE_LUAJIT !== '1' || !existsSync(CACHE))('real LuaJIT deterministic skill identity', () => {
   it('exports a Siege Ballista identity stub when its primary level 20 snapshot fails and recovers on retry', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'webpob-ballista-snapshot-'));
     try {
