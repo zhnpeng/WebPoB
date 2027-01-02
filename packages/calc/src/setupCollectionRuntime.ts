@@ -62,7 +62,7 @@ import { ModDB, evaluateAttributesTwoPass } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import { publishCombinedAttributes } from './setupConfigAndCharges.js';
 import { resolvePoe2HighestLifeFlaskRecovery } from './poe2/poe2GuardAndFlasks.js';
-import { getActivePoe2ItemAffixes } from './poe2/poe2Sync2854Affinity.js';
+import { countAffinityTags, getActivePoe2ItemAffixes } from './poe2/poe2Sync2854Affinity.js';
 import { evaluatePoe2UnbakedSocketedRunes } from './timelessAndTattooRuntime.js';
 import {
   evaluateIngenuityAndRingBonuses,
@@ -129,6 +129,32 @@ export interface SetupEquipmentCollectionResult {
   preUniqueRes: PreStatUniqueResult;
   nightgripWardChaosPct: number;
 }
+
+function getEquippedPoe2AffinityTags(item: Item): Iterable<string> {
+  const structured = Boolean(item.modLines?.length);
+  const rawTaggedLines = structured ? [] : (item.rawText ?? '').split(/\r?\n/).filter(line => /\{tags:/i.test(line));
+  const affixes = getActivePoe2ItemAffixes(rawTaggedLines.length
+    ? { ...item, explicits: [...item.explicits, ...rawTaggedLines] }
+    : item);
+  const tags = new Set<string>();
+  for (const { line, mod } of affixes) {
+    const lineTags = structured
+      ? mod?.modTags ?? []
+      : [...line.matchAll(/\{tags:([^}]+)\}/gi)].flatMap(match => match[1]!.match(/[a-z_]+/gi) ?? []);
+    for (const tag of lineTags) {
+      const key = tag.trim().toLowerCase();
+      if (key) tags.add(key);
+    }
+  }
+  // Share links and older imports can omit all affix tags. Retain the
+  // established inference for those items.
+  if (tags.size === 0 && !item.modLines?.some(mod => mod.modTags?.length) &&
+      ![...item.implicits, ...item.explicits, ...rawTaggedLines].some(line => /\{tags:/i.test(line))) {
+    return countAffinityTags([item]).keys();
+  }
+  return tags;
+}
+
 export function collectSetupEquipment(input: SetupEquipmentCollectionInput): SetupEquipmentCollectionResult {
   const {
     build, allAllocatedNodeDefs, cantUseBodyArmour, cantUseHelmet = false, offWeaponSlot,
@@ -207,6 +233,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   let beltEmittedCharmSlotsMod = false;
   let corruptedEquippedCount = 0;
   let nonCorruptedEquippedCount = 0;
+  const affinityTagCounts = new Map<string, number>();
   const rarityCounts = { UNIQUE: 0, RARE: 0, MAGIC: 0, NORMAL: 0 };
   let usingShield = false;
   let shieldBaseBlock = 0;
@@ -289,6 +316,11 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     const countsAsEquipment = !isJewelSlot && !isPoe1NonEquipmentCounterItem;
     const isCorrupted = (build.game === 'poe2' ? item : rawItem).corrupted;
     if (countsAsEquipment) {
+      if (build.game === 'poe2') {
+        for (const tag of getEquippedPoe2AffinityTags(item)) {
+          affinityTagCounts.set(tag, (affinityTagCounts.get(tag) ?? 0) + 1);
+        }
+      }
       if (isCorrupted) corruptedEquippedCount++;
       else nonCorruptedEquippedCount++;
       const rarityKey = (rawItem.rarity ?? 'NORMAL').toUpperCase() as keyof typeof rarityCounts;
@@ -1117,6 +1149,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   db.setMultiplier('NormalItem', rarityCounts.NORMAL);
   db.setMultiplier('CorruptedItem', corruptedEquippedCount);
   db.setMultiplier('NonCorruptedItem', nonCorruptedEquippedCount);
+  for (const [tag, count] of affinityTagCounts) db.setMultiplier(`AffinityItem${tag}`, count);
 
   // Count PoE 2 Idols / Non-Idol Augments AFTER disabled slots and Charms have been filtered out
   if (build.game === 'poe2') {
@@ -1406,6 +1439,16 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     game: build.game,
     deferOmniscience: true,
   });
+
+  if (build.game === 'poe2') {
+    // The standalone unique evaluator also counts tags for its direct callers.
+    // Restore the equipment totals, including an amulet routed to minions by Necromantic Talisman.
+    for (const name of Object.keys(db.getEvalContext().multipliers)) {
+      if (name.startsWith('AffinityItem')) {
+        db.setMultiplier(name, affinityTagCounts.get(name.slice('AffinityItem'.length)) ?? 0);
+      }
+    }
+  }
 
   evaluateAttributesTwoPass(db);
   publishCombinedAttributes(db);

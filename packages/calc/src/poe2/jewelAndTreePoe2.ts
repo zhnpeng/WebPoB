@@ -595,6 +595,7 @@ export function filterPoe2LimitedJewels<T extends { nodeId: number; jewel: Item 
     /^(?:From Nothing|无根之源|無根之源|从无到有|從無到有|无中生有|無中生有)$/i, /^(?:Prism of Belief|信念的棱镜|信念的稜鏡|信仰棱鏡|信仰棱镜)$/i,
     /^(?:Megalomaniac|妄想症)$/i, /^(?:Flesh Crucible|血肉玄炉|血肉玄爐|血肉熔炉|血肉熔爐|血肉坩堝|血肉坩埚)$/i, /^(?:Heart of the Well|泉井之心|深井之心|水井之心)$/i,
     /^(?:Grand Spectrum|聚光之石|巨光譜|巨光谱)$/i,
+    /^(?:Pale Sovereign's Demand|Conqueror's Demand|苍白王谕|蒼白君主的號令|苍白君主的号令|蒼白王諭|苍白君王的苛求|蒼白君王的苛求)$/i,
   ];
   const counts = new Map<string, number>();
   return [...entries].sort((a, b) => a.nodeId - b.nodeId).filter(({ jewel }) => {

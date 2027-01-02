@@ -1,6 +1,7 @@
 import { getPassiveMods, getTreeForGame, type PassiveStructuredModsPayload } from '@webpob/data';
 import { getStructuredPassiveMods } from '../statMatcher.js';
 import { KeywordFlag, ModFlag, type Mod, type ModTag, type ModType } from '@webpob/core';
+import { isPoe2AffinityGrantLine, lookupPoe2Affinity } from '@webpob/i18n';
 import { parseModCompositional } from '../compositionalModParser.js';
 import { parseModLine, type ParseModOptions } from '../modParser.js';
 import { parseConditionalSuffix } from '../modTagEval.js';
@@ -347,6 +348,67 @@ export function normalizePoe2ItemCritical(line: string): string {
 }
 
 const rules: readonly Poe2ParserRule[] = [
+  {
+    pattern: /^((?:Grants\s+|赋予|賦予|获得|獲得).+?)(?:\(\.\.\.\))?$/i,
+    build: (match, source) => {
+      const line = match[1]!;
+      const affinity = isPoe2AffinityGrantLine(line) ? lookupPoe2Affinity(line) : undefined;
+      if (!affinity) return [];
+      return affinity.bonusesEn.flatMap((bonus, index) => {
+        const bonusLine = bonus.trim();
+        // Upstream leaves "which use Attacks" unparsed and skips this entire tier.
+        if (!bonusLine || /^\+\d+ to maximum number of Summoned Totems which use Attacks$/i.test(bonusLine)) return [];
+        const threshold: ModTag = { type: 'MultiplierThreshold', var: `AffinityItem${affinity.tag}`, threshold: index + 1 };
+        return parseModLine(bonusLine, source, { game: 'poe2' }).map(mod => ({
+          ...mod,
+          tags: [...(mod.tags ?? []), threshold],
+        }));
+      });
+    },
+  },
+  {
+    pattern: /^Hits Ignore enemy (Fire|Cold|Lightning) Resistance$/i,
+    build: (m, src) => [mkMod(`Ignore${capFirst(m[1]!)}Resistance`, 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Allies in your Presence have \+(\d+)% to maximum Elemental Resistances$/i,
+    build: (m, src) => [mkMod('ExtraAura', 'LIST', JSON.stringify({
+      mod: mkMod('ElementalResistMax', 'BASE', Number(m[1]), src),
+      onlyAllies: true,
+    }), src)],
+  },
+  {
+    pattern: /^(\d+)% chance to Recover all Life when you Kill an Enemy$/i,
+    build: (m, src) => [
+      { percent: Number(m[1]), condition: 'AverageResourceGain' },
+      { percent: 100, condition: 'MaxResourceGain' },
+    ].map(({ percent, condition }) => ({
+      ...mkMod('LifeOnKill', 'BASE', 1, src),
+      tags: [
+        { type: 'PercentStat', stat: 'Life', percent },
+        { type: 'Condition', var: condition },
+      ],
+    })),
+  },
+  {
+    pattern: /^Enemies permanently take (\d+)% increased Damage for each second they've ever been Chilled by you, up to a maximum of (\d+)%$/i,
+    build: (m, src) => [{
+      ...mkMod('DamageTaken', 'INC', Number(m[1]), src),
+      target: 'enemy',
+      tags: [
+        { type: 'Condition', var: 'ChilledByYou' },
+        { type: 'Multiplier', var: 'ChilledByYouSeconds', limit: Math.floor(Number(m[2]) / Number(m[1])) },
+      ],
+    }],
+  },
+  {
+    pattern: /^Enemies Ignited by you have (-\d+)% to Fire Resistance$/i,
+    build: (m, src) => [{
+      ...mkMod('FireResist', 'BASE', Number(m[1]), src),
+      target: 'enemy',
+      tags: [{ type: 'Condition', var: 'Ignited' }],
+    }],
+  },
   { pattern: /^Base Spell Critical (?:Strike|Hit) Chance of Spells is equal to that of Main Hand Weapon$/i,
     build: (_, src) => [mkMod('SpellCritChanceFromMainHandWeapon', 'FLAG', true, src)] },
   { pattern: /^Minions have (\d+)% increased Critical (?:Strike|Hit) Chance$/i,
