@@ -709,4 +709,53 @@ describe('jewelSocketDiscovery & itemBuildTransition shared contracts', () => {
     const bothHeaderless = allocateAndSocketJewelInBuild(headerlessBuild, 25970, headerless2, poe2Tree);
     expect(bothHeaderless.tree.socketedJewels).toEqual({ 28544: 'h1', 25970: 'h2' });
   });
+
+  it('never returns stale sockets across Zarokh equip, in-place tree mutations, weapon-set pushes, or caller mutations', () => {
+    const poe2Tree = getTreeForGame('poe2', '1_0');
+    const build = createEmptyBuild('poe2');
+    build.tree.treeVersion = '1_0';
+    build.classId = 'Witch';
+    build.tree.allocatedNodeIds = [poe2Tree.classStartNodeIds.Witch!, 344];
+
+    const initial = listDiscoverableJewelSockets(build, poe2Tree, 'en', { includeUnallocated: true, maxUnallocated: 12 });
+    expect(initial.some(opt => opt.nodeId === 11184)).toBe(false);
+
+    // Mutating returned option objects and allocationPath must not leak into subsequent calls.
+    const unallocatedOpt = initial.find(opt => !opt.allocated && opt.allocationPath.length > 0)!;
+    const savedNodeId = unallocatedOpt.nodeId;
+    const savedPath = [...unallocatedOpt.allocationPath];
+    unallocatedOpt.label = 'MUTATED';
+    unallocatedOpt.allocationPath.push(999999);
+    const freshAfterCallerMut = listDiscoverableJewelSockets(build, poe2Tree, 'en', { includeUnallocated: true, maxUnallocated: 12 });
+    const freshOpt = freshAfterCallerMut.find(opt => opt.nodeId === savedNodeId)!;
+    expect(freshOpt.label).not.toBe('MUTATED');
+    expect(freshOpt.allocationPath).toEqual(savedPath);
+
+    // Immutable equip of a Zarokh's Gift amulet keeping build.tree reference identical must reveal socket #11184.
+    const zarokhAmulet = parseItemText([
+      'Rarity: RARE', 'Zarokh Charm', 'Gold Amulet', 'Implicits: 0', "Allocates Zarokh's Gift",
+    ].join('\n'), 'zarokh_amulet', 'poe2')!;
+    const withZarokh = {
+      ...build,
+      items: { ...build.items, [zarokhAmulet.id]: zarokhAmulet },
+      equipped: { ...build.equipped, Amulet: zarokhAmulet.id },
+    };
+    const afterZarokh = listDiscoverableJewelSockets(withZarokh, poe2Tree, 'en', { includeUnallocated: true, maxUnallocated: 12 });
+    expect(afterZarokh.some(opt => opt.nodeId === 11184)).toBe(true);
+
+    // In-place replacement of allocatedNodeIds entry (344 -> 2491) must reflect immediately.
+    build.tree.allocatedNodeIds[1] = 2491;
+    const afterInPlaceSwap = listDiscoverableJewelSockets(build, poe2Tree, 'en', { includeUnallocated: true, maxUnallocated: 12 });
+    expect(afterInPlaceSwap.some(opt => opt.nodeId === 344 && opt.allocated)).toBe(false);
+    expect(afterInPlaceSwap.find(opt => opt.nodeId === 2491)?.allocated).toBe(true);
+
+    // In-place push onto weaponSet1NodeIds must reflect immediately.
+    build.activeWeaponSet = 1;
+    build.tree.weaponSet1NodeIds = [];
+    const beforeWsPush = listDiscoverableJewelSockets(build, poe2Tree, 'en', { includeUnallocated: false });
+    expect(beforeWsPush.some(opt => opt.nodeId === 344 && opt.allocated)).toBe(false);
+    build.tree.weaponSet1NodeIds.push(344);
+    const afterWsPush = listDiscoverableJewelSockets(build, poe2Tree, 'en', { includeUnallocated: false });
+    expect(afterWsPush.some(opt => opt.nodeId === 344 && opt.allocated)).toBe(true);
+  });
 });

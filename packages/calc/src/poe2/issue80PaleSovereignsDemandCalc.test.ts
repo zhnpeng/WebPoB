@@ -3,7 +3,7 @@ import { parseItemText } from '@webpob/codec';
 import type { Item } from '@webpob/core';
 import { createEmptyBuild, registerTreeData } from '@webpob/data';
 import { POE2_AFFINITIES } from '@webpob/i18n';
-import { runCalcSetup } from '../calcSetup.js';
+import { countBuildEquippedPoe2AffinityTags, runCalcSetup } from '../calcSetup.js';
 import { ModDB } from '../modDb.js';
 import { parseModLine } from '../modParser.js';
 import { filterPoe2LimitedJewels } from './jewelAndTreePoe2.js';
@@ -317,5 +317,52 @@ describe("Pale Sovereign's Demand", () => {
       expect(filteredDb.getEvalContext().multipliers.AffinityItemattack ?? 0).toBe(0);
       expect(filteredDb.sum('INC', 'Damage', 1 /* ModFlag.Attack */)).toBe(0);
     }
+  });
+
+  it('recomputes countBuildEquippedPoe2AffinityTags freshly across in-place Kalandra swaps and Prospero unlocks via nodeOverrides or weapon-set node 1053', () => {
+    const version = 'issue80-affinity-count-freshness';
+    registerTreeData({
+      game: 'poe2',
+      version,
+      classStartNodeIds: { Sorceress: 1 },
+      nodes: {
+        1: { id: 1, x: 0, y: 0, kind: 'start', name: { en: 'Sorceress', zh: '女巫' }, adjacent: [2, 1053], stats: [] },
+        2: { id: 2, x: 1, y: 0, kind: 'notable', name: { en: 'Override Host', zh: '覆写点' }, adjacent: [1], stats: [] },
+        1053: { id: 1053, x: 2, y: 0, kind: 'notable', name: { en: "Prospero's Blade", zh: '普罗斯佩罗之刃' }, adjacent: [1], stats: ["You can equip up to 2 Prospero's Coins"] },
+      },
+    });
+    const kalandra = parseItemText([
+      'Rarity: UNIQUE', "Kalandra's Touch", 'Ring', 'Implicits: 0', 'Reflects your other Ring',
+    ].join('\n'), 'kalandra', 'poe2')!;
+    const fireRing = item('ring_slot', 'Gold Ring', '{tags:fire}+12% to Fire Resistance');
+    const coldRing = item('ring_slot', 'Sapphire Ring', '{tags:cold}+12% to Cold Resistance');
+    const fireCoin = parseItemText([
+      'Rarity: UNIQUE', 'Coin', "Prospero's Coin", 'Implicits: 0', '{tags:fire}+10% to Fire Resistance',
+    ].join('\n'), 'fire_coin', 'poe2')!;
+
+    const build = createEmptyBuild('poe2');
+    build.activeWeaponSet = 1;
+    build.tree = { ...build.tree, treeVersion: version, allocatedNodeIds: [1, 2], weaponSet1NodeIds: [] };
+    build.items = { [kalandra.id]: kalandra, [fireRing.id]: fireRing, [fireCoin.id]: fireCoin };
+    build.equipped = { 'Ring 1': fireRing.id, 'Ring 2': kalandra.id, "Prospero's Coin 1": fireCoin.id };
+
+    expect(countBuildEquippedPoe2AffinityTags(build).fire).toBe(2);
+    expect(countBuildEquippedPoe2AffinityTags(build).cold ?? 0).toBe(0);
+
+    // Replace the mirrored ring in-place inside build.items (keeping build.equipped & build.items refs).
+    build.items[fireRing.id] = coldRing;
+    const afterSwap = countBuildEquippedPoe2AffinityTags(build);
+    expect(afterSwap.fire ?? 0).toBe(0);
+    expect(afterSwap.cold).toBe(2);
+
+    // Unlock Prospero's Coin semantically via build.tree.nodeOverrides in-place.
+    build.tree.nodeOverrides = { 2: { stats: ["You can equip up to 2 Prospero's Coins"] } };
+    expect(countBuildEquippedPoe2AffinityTags(build).fire).toBe(1);
+
+    // Clear nodeOverrides and unlock via active weapon-set node 1053 in-place.
+    delete build.tree.nodeOverrides;
+    expect(countBuildEquippedPoe2AffinityTags(build).fire ?? 0).toBe(0);
+    build.tree.weaponSet1NodeIds!.push(1053);
+    expect(countBuildEquippedPoe2AffinityTags(build).fire).toBe(1);
   });
 });

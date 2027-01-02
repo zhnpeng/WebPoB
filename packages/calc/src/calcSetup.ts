@@ -2378,41 +2378,10 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
  * semantic Prospero's Coin unlocks, retired two-handed bows/off-hands, Bringer of Rain, Dance with Death,
  * Giant's Blood / Zarokh's Gift, Kalandra's Touch, Necromantic Talisman, and active Weapon Sets.
  */
-interface Poe2AffinityTagCountCacheEntry {
-  items: Build['items'];
-  tree: Build['tree'];
-  allocated: Build['tree']['allocatedNodeIds'];
-  socketedJewels: Build['tree']['socketedJewels'];
-  weaponSet: number;
-  ascendancyId: Build['ascendancyId'];
-  config: Build['config'];
-  equippedSig: string;
-  counts: Record<string, number>;
-}
-const poe2AffinityTagCountCache = new WeakMap<Build['equipped'], Poe2AffinityTagCountCacheEntry>();
-
 export function countBuildEquippedPoe2AffinityTags(build: Build): Record<string, number> {
   if (build.game !== 'poe2') return {};
-  const equippedEntriesRaw = Object.entries(build.equipped);
-  if (!equippedEntriesRaw.some(([, id]) => Boolean(id && build.items[id]))) return {};
-  const weaponSet = build.activeWeaponSet ?? 1;
-  const equippedSig = equippedEntriesRaw.map(([s, id]) => `${s}=${id ?? ''}`).join('|');
-  const cached = poe2AffinityTagCountCache.get(build.equipped);
-  if (
-    cached &&
-    cached.items === build.items &&
-    cached.tree === build.tree &&
-    cached.allocated === build.tree.allocatedNodeIds &&
-    cached.socketedJewels === build.tree.socketedJewels &&
-    cached.weaponSet === weaponSet &&
-    cached.ascendancyId === build.ascendancyId &&
-    cached.config === build.config &&
-    cached.equippedSig === equippedSig
-  ) {
-    return { ...cached.counts };
-  }
+  if (!Object.values(build.equipped).some(id => Boolean(id && build.items[id]))) return {};
   const normalizedBuild: Build = build.activeWeaponSet ? build : { ...build, activeWeaponSet: 1 };
-  let result: Record<string, number>;
   try {
     const { multipliers } = runCalcSetup(normalizedBuild).db.getEvalContext();
     const counts: Record<string, number> = {};
@@ -2421,7 +2390,7 @@ export function countBuildEquippedPoe2AffinityTags(build: Build): Record<string,
         counts[key.slice('AffinityItem'.length)] = value;
       }
     }
-    result = counts;
+    return counts;
   } catch {
     const counts = new Map<string, number>();
     const equippedEntries = getActiveEquippedItems(normalizedBuild);
@@ -2444,18 +2413,6 @@ export function countBuildEquippedPoe2AffinityTags(build: Build): Record<string,
         counts.set(tag, (counts.get(tag) ?? 0) + 1);
       }
     }
-    result = Object.fromEntries(counts);
+    return Object.fromEntries(counts);
   }
-  poe2AffinityTagCountCache.set(build.equipped, {
-    items: build.items,
-    tree: build.tree,
-    allocated: build.tree.allocatedNodeIds,
-    socketedJewels: build.tree.socketedJewels,
-    weaponSet,
-    ascendancyId: build.ascendancyId,
-    config: build.config,
-    equippedSig,
-    counts: result,
-  });
-  return { ...result };
 }

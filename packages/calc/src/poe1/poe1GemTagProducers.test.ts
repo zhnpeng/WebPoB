@@ -281,7 +281,7 @@ describe('PoE 1 skill multipliers', () => {
   });
 });
 
-const cache = process.env.WEBPOB_POE1_ORACLE_CACHE ?? resolve(root, '.cache');
+const cache = process.env.WEBPOB_POE1_ORACLE_CACHE ?? resolve(process.env.WEBPOB_ORACLE_ROOT || root, '.cache');
 const upstream = resolve(cache, 'upstream-pob');
 const lua = process.env.LUAJIT_BIN ?? resolve(cache, 'luajit-src/src/luajit');
 

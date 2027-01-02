@@ -271,12 +271,12 @@ describe('PoB2 1c42e596 combat sync', () => {
 });
 
 const oracleCommit = '1c42e596f2306aa6a456bae393bdf51070f0472b';
-const oracleCache = process.env.WEBPOB_POE2_ORACLE_CACHE ?? path.join(rootDir, '.cache');
+const oracleCache = process.env.WEBPOB_POE2_ORACLE_CACHE ?? path.join(process.env.WEBPOB_ORACLE_ROOT || rootDir, '.cache');
 const upstream = path.join(oracleCache, 'upstream-pob2');
 const luaJit = process.env.LUAJIT_BIN ?? path.join(oracleCache, 'luajit-src/src/luajit');
 
-// The source checkout and LuaJIT are optional for ordinary TypeScript test runs.
-it.skipIf((process.env.WEBPOB_LIVE_LUAJIT !== '1' && !process.env.WEBPOB_POE2_ORACLE_CACHE) || !existsSync(upstream) || !existsSync(luaJit))(
+// The source checkout and LuaJIT are optional and require explicit opt-in via WEBPOB_LIVE_LUAJIT=1.
+it.skipIf(process.env.WEBPOB_LIVE_LUAJIT !== '1' || !existsSync(upstream) || !existsSync(luaJit))(
   'matches the pinned headless PoB2 oracle within 0.5%', { timeout: 45_000 }, () => {
     expect(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: upstream, encoding: 'utf8' }).trim()).toBe(oracleCommit);
     const script = String.raw`

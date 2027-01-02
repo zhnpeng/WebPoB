@@ -2,6 +2,7 @@ import { getAllWeaponSetNodeIds, POE1_NESTED_EXPANSION_SOCKET_IDS } from '@webpo
 import type { Build, EquipmentSlotId, GameId, Item, PassiveTreeData, TimelessJewelDataset } from '@webpob/core';
 import {
   areNodeUnlockConstraintsMet,
+  createShortestPathFinder,
   findMutuallyExclusiveMultipleChoiceOptionIds,
   findShortestPathToNode,
   getAscendancyStartNodeId,
@@ -592,6 +593,102 @@ export function allocateJewelSocketInBuild(
 }
 
 /**
+ * Creates a single-call, stateless resolver that reuses one ordered multi-source BFS and one
+ * baseline passive-point count across all socket candidates in a `listDiscoverableJewelSockets` scan.
+ */
+export function createJewelSocketPointCostResolver(
+  build: Build,
+  tree: PassiveTreeData,
+): (socketNodeId: number) => { points: number | null; path: number[] } {
+  const canonical = (id: number) => resolveCanonicalPassiveNodeId(tree, id);
+  const sharedAllocated = new Set<number>(
+    build.game === 'poe2'
+      ? build.tree.allocatedNodeIds.map(canonical)
+      : [...build.tree.allocatedNodeIds.map(canonical), ...(build.tree.clusterNodeIds ?? [])],
+  );
+  const activeAsc = normalizeAscendancyTreeKey(build.ascendancyId);
+  const secondaryAsc = normalizeAscendancyTreeKey(build.tree.secondaryAscendancyId ?? build.secondaryAscendancyId);
+  const isNodeEligible = (pid: number): boolean => {
+    const node = tree.nodes[pid];
+    if (!node || node.isOnlyWeaponSet) return false;
+    if (node.classStartId && node.classStartId !== build.classId) return false;
+    if (!node.ascendancyId) return true;
+    if (build.game === 'poe1' && isBloodlineAscendancyId(node.ascendancyId)) {
+      return Boolean(secondaryAsc) && normalizeAscendancyTreeKey(node.ascendancyId) === secondaryAsc;
+    }
+    return Boolean(activeAsc) && normalizeAscendancyTreeKey(node.ascendancyId) === activeAsc;
+  };
+  const classStart = tree.classStartNodeIds[build.classId];
+  const altStarts = resolveActiveAlternateClassStartIds(build, tree, {
+    mode: build.game === 'poe2' ? 0 : 'all',
+  });
+  const ascStart = getAscendancyStartNodeId(tree, build.ascendancyId);
+  const secondaryAscStart =
+    build.game === 'poe1' ? getAscendancyStartNodeId(tree, build.secondaryAscendancyId) : undefined;
+  const seed = new Set<number>([
+    ...sharedAllocated,
+    ...(classStart !== undefined ? [classStart] : []),
+    ...altStarts,
+    ...(ascStart !== undefined ? [ascStart] : []),
+    ...(secondaryAscStart !== undefined ? [secondaryAscStart] : []),
+  ]);
+  const unlocked = new Set<number>(resolvePassiveUnlockSet(tree, seed, build.tree.masteryEffects, build.ascendancyId));
+  const effectiveAllocSet =
+    build.game === 'poe2'
+      ? new Set<number>([...sharedAllocated, ...getAllWeaponSetNodeIds(build.tree).map(canonical)])
+      : sharedAllocated;
+  const findPath = createShortestPathFinder(tree, unlocked);
+  const beforeNormal =
+    build.game === 'poe2' && tree.isOfficialFull ? computePoe2PassivePoints(build, tree).normalUsed : undefined;
+
+  return (socketNodeId: number): { points: number | null; path: number[] } => {
+    const targetId = canonical(socketNodeId);
+    if (sharedAllocated.has(targetId) || sharedAllocated.has(socketNodeId)) {
+      return { points: 0, path: [] };
+    }
+    const socketNode = tree.nodes[targetId];
+    if (!socketNode) return { points: null, path: [] };
+    const isJewelNode = socketNode.kind === 'jewel' || (build.game === 'poe2' && targetId === 17788);
+    if (!isJewelNode) return { points: null, path: [] };
+    if (build.game === 'poe1' && isPoe1InvalidHistoricJewelSocket(socketNodeId)) {
+      return { points: null, path: [] };
+    }
+    if (!isNodeEligible(targetId)) return { points: null, path: [] };
+
+    let rawPath: number[];
+    if (canAllocateDisconnectedNode(build, tree, targetId, effectiveAllocSet)) {
+      rawPath = [targetId];
+    } else {
+      rawPath = findPath(targetId).map(canonical);
+      if (!rawPath.length && canAllocateDisconnectedNode(build, tree, targetId, effectiveAllocSet, { graphUnreachable: true })) {
+        rawPath = [targetId];
+      }
+    }
+    if (!rawPath.length) return { points: null, path: [] };
+
+    const addPath: number[] = [];
+    const seen = new Set<number>();
+    for (const pid of rawPath) {
+      if (sharedAllocated.has(pid) || tree.nodes[pid]?.kind === 'start' || seen.has(pid)) continue;
+      if (!isNodeEligible(pid) || !areNodeUnlockConstraintsMet(tree.nodes[pid], unlocked, build.ascendancyId)) {
+        return { points: null, path: [] };
+      }
+      seen.add(pid);
+      addPath.push(pid);
+    }
+    if (addPath.length === 0) return { points: 0, path: [] };
+    if (beforeNormal !== undefined) {
+      const afterBuild = [62152, 26178, 23960, 39087, 11184, 3367].includes(socketNodeId)
+        ? build
+        : applyJewelSocketAllocationPath(build, addPath, tree);
+      const afterNormal = computePoe2PassivePoints(afterBuild, tree).normalUsed;
+      return { points: Math.max(1, afterNormal - beforeNormal), path: addPath };
+    }
+    return { points: addPath.length, path: addPath };
+  };
+}
+
+/**
  * Returns both the shared allocation path (`[]` if already shared-allocated) and the exact net
  * normal passive point delta committed by `allocateJewelSocketInBuild` (`null` if unreachable).
  */
@@ -599,13 +696,12 @@ export function computeJewelSocketPointCost(
   build: Build,
   socketNodeId: number,
   tree: PassiveTreeData,
-  precomputedBeforeNormal?: number,
 ): { points: number | null; path: number[] } {
   const path = computeJewelSocketAllocationPath(build, socketNodeId, tree);
   if (path === null) return { points: null, path: [] };
   if (path.length === 0) return { points: 0, path: [] };
   if (build.game === 'poe2' && tree.isOfficialFull) {
-    const beforeNormal = precomputedBeforeNormal ?? computePoe2PassivePoints(build, tree).normalUsed;
+    const beforeNormal = computePoe2PassivePoints(build, tree).normalUsed;
     const afterBuild = [62152, 26178, 23960, 39087, 11184, 3367].includes(socketNodeId)
       ? build
       : applyJewelSocketAllocationPath(build, path, tree);

@@ -26,7 +26,16 @@ vi.mock('react', async original => ({
       hooks.slots[index] = typeof value === 'function' ? value(hooks.slots[index]) : value;
     }];
   },
-  useMemo: (factory: () => unknown) => factory(),
+  useMemo: (factory: () => unknown, deps?: unknown[]) => {
+    const index = hooks.cursor++;
+    const prev = hooks.slots[index] as { value: unknown; deps?: unknown[] } | undefined;
+    if (prev && deps && prev.deps && deps.length === prev.deps.length && deps.every((dep, i) => Object.is(dep, prev.deps![i]))) {
+      return prev.value;
+    }
+    const value = factory();
+    hooks.slots[index] = { value, deps };
+    return value;
+  },
   useRef: (current: unknown) => ({ current }),
   useEffect: (run: () => void, deps: unknown[]) => hooks.effects.push({ run, deps }),
 }));
@@ -44,7 +53,14 @@ vi.mock('../../workers/calcWorkerClient', () => ({
     return { before: output, after: output };
   },
 }));
-const readData = (file: string) => JSON.parse(readFileSync(new URL(`../../../public/data/${file}`, import.meta.url), 'utf8'));
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const rawDataCache = new Map<string, any>();
+const readData = (file: string) => {
+  if (!rawDataCache.has(file)) {
+    rawDataCache.set(file, JSON.parse(readFileSync(new URL(`../../../public/data/${file}`, import.meta.url), 'utf8')));
+  }
+  return rawDataCache.get(file);
+};
 vi.mock('@webpob/data', async original => ({
   ...await original<typeof import('@webpob/data')>(),
   loadOfficialTimelessJewels: async () => readData('poe2-timeless-jewels.json'),
@@ -93,10 +109,13 @@ it.each([
     const old = parseItemText('Rarity: UNIQUE\n蒼白君主的號令\n寶鑽\nImplicits: 0', 'old', 'poe2')!;
     const armour = parseItemText('Rarity: RARE\nArmour\nIron Cuirass\nImplicits: 0\n{tags:fire,attack}+12% to Fire Resistance', 'armour', 'poe2')!;
     const helmet = parseItemText('Rarity: RARE\nHelmet\nIron Hat\nImplicits: 0\n{tags:fire,attack}+12% to Fire Resistance', 'helmet', 'poe2')!;
-    build.equipped = { 'Body Armour': 'armour', Helmet: 'helmet' };
-    build.items = { armour, helmet, old };
     const otherSocket = 17820;
-    build.tree.socketedJewels = { [otherSocket]: old.id };
+    build = {
+      ...build,
+      equipped: { 'Body Armour': 'armour', Helmet: 'helmet' },
+      items: { armour, helmet, old },
+      tree: { ...build.tree, socketedJewels: { [otherSocket]: old.id } },
+    };
 
     const options = (id: string) => workshopElements(render()(id)).filter(el => el.type === 'option');
     const change = (id: string, value: string) => render()(id)!.props.onChange({ target: { value } });
@@ -139,7 +158,7 @@ it.each([
       expect(preview).not.toMatch(/[A-Za-z]/);
     }
 
-    build.equipped = { 'Body Armour': 'armour' };
+    build = { ...build, equipped: { 'Body Armour': 'armour' } };
     const updated = workshopElements(render()('affinity-breakdown')).filter(el => el.type === 'ol');
     expect(thresholds(updated[0]!)).toEqual([[1, true], [2, false], [3, false]]);
   } finally {
