@@ -113,7 +113,7 @@ it.each([
   ["Winter's Bite", 'Freezes targets with Opening Blows, no more than once per enemy', 'elemental,cold,ailment'],
   ['Cradle of Blood', 'Cannot be used more than once per second', 'flask'],
 ] as const)('retains ranged and localized modifiers on %s', (name, line, tags) => {
-  expect(uniques).toHaveLength(509);
+  expect(uniques).toHaveLength(510);
   const item = uniques.find(u => u.en === name)!;
   expect(item.e).toContain(line);
   expect(item.er).toContain(line);

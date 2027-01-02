@@ -25,7 +25,7 @@ describe('PoE 2 simulator material browser', () => {
     const bases = indexCraftBases(ctx, locale).map(row => row.result);
     const uniques = searchCraftUniques(ctx, locale, '');
     expect(bases).toHaveLength(1866);
-    expect(uniques).toHaveLength(509);
+    expect(uniques).toHaveLength(510);
     const leaks = [...bases, ...uniques].filter(({ displayName, itemClassLabel }) =>
       !displayName || !itemClassLabel || /[a-z]|\[|\|/i.test(displayName + itemClassLabel));
     expect(leaks.map(({ enName, displayName, itemClassLabel }) => [enName, displayName, itemClassLabel])).toEqual([]);
