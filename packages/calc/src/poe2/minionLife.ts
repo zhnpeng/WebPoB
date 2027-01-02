@@ -25,6 +25,7 @@ const summons: Readonly<Record<string, readonly [life: number, es?: number]>> = 
   poe2_azmerianwolf: [2.7],
   poe2_ascendancycorpsebeetles: [0.4],
   poe2_wildprotector: [1.5],
+  poe2_summonsquire: [0.6213],
   poe2_skyfall: [1.2, 0],
   poe2_wardboundminions: [1, 0.15],
 };
@@ -44,7 +45,8 @@ export function poe2MinionLife(
     + db.sum('BASE', 'Life', 0, KeywordFlag.Minion);
   const esFraction = (monster?.es ?? entry?.energyShieldMult ?? es) + db.sum('BASE', 'LifeConvertToEnergyShield') / 100;
   const converted = Math.min(1, esFraction + db.sum('BASE', ['LifeConvertToArmour', 'LifeConvertToEvasion']) / 100);
-  const scale = (1 + db.sum('INC', 'Life', 0, KeywordFlag.Minion) / 100) * db.more('Life', 0, KeywordFlag.Minion);
+  const lifeInc = db.flag('SquireLifeAppliesToToughness') ? 0 : db.sum('INC', 'Life', 0, KeywordFlag.Minion);
+  const scale = (1 + lifeInc / 100) * db.more('Life', 0, KeywordFlag.Minion);
   const override = db.override('Life') ?? (id === 'poe2_manifestweapon' || id === 'poe2_azmerianswarm' ? 1 : undefined);
   return {
     life: override ?? Math.max(1, Math.round((base * (1 - converted) + db.sum('BASE', 'ExtraLife')) * scale + db.sum('BASE', 'LifeTotal'))),

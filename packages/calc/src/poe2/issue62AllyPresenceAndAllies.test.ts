@@ -674,6 +674,12 @@ describe('Issue #62 — PoE 2 Smart Auto-Default Ally in Presence & CalcOutput.a
       kind: 'companion',
       sourceKind: 'ascendancy',
       activeCount: 1,
+      actorLevel: 89,
+      str: 114,
+      dex: 114,
+      int: 114,
+      fireResist: 30,
+      damageTakenModPct: -80,
     });
     expect(squire.monsterPickerKind).toBeUndefined();
     expect(squire.sourceLabel?.en).toBe('Esteemed Mentor');
@@ -683,5 +689,62 @@ describe('Issue #62 — PoE 2 Smart Auto-Default Ally in Presence & CalcOutput.a
       hasCompanion: true,
       companionInPresence: true,
     });
+  });
+
+  it('keeps the Sceptre Presence aura and the selected Squire payload in both offence summaries', () => {
+    const baseline = makePoe2Build();
+    const build = makePoe2Build({
+      classId: 'Duelist', ascendancyId: 'Knight',
+      tree: { ...baseline.tree, allocatedNodeIds: [52006] },
+      config: { ...baseline.config, usePowerCharges: true, powerCharges: 4 },
+      items: {
+        sceptre: {
+          id: 'sceptre', name: 'Omen Sceptre', baseName: 'Omen Sceptre', slotType: 'Weapon 1',
+          rarity: 'RARE', quality: 0, implicits: [],
+          explicits: ['Allies in your Presence deal 40% increased Damage', 'Allies in your Presence Regenerate 2% of their Maximum Life per second'],
+        },
+        staff: {
+          id: 'staff', name: 'Long Quarterstaff', baseName: 'Long Quarterstaff', slotType: 'Squire Weapon 1',
+          rarity: 'RARE', quality: 0, implicits: [], explicits: [],
+        },
+      },
+      equipped: { 'Weapon 1': 'sceptre', 'Squire Weapon 1': 'staff' },
+      skills: [{
+        id: 'squire', label: 'Summon Squire', enabled: true, mainActiveSkillIndex: 2,
+        gems: [
+          { instanceId: 'summon', gemId: 'poe2_summonsquire', level: 20, quality: 0, enabled: true },
+          { instanceId: 'whirling', gemId: 'poe2_whirlingassault', level: 20, quality: 0, enabled: true },
+          { instanceId: 'thunder', gemId: 'poe2_fallingthunder', level: 21, quality: 20, enabled: true, skillPart: 2 },
+        ],
+      }],
+      mainSkillGroupId: 'squire',
+    });
+    const { offence, allies } = calculateBuild(build);
+    const squire = allies!.find(ally => ally.gemInstanceId === 'summon')!;
+    expect(offence.averageHit).toBeGreaterThan(0);
+    expect(offence.offenceSummary?.dominantIncDamagePct).toBe(40);
+    expect(squire).toMatchObject({
+      isMainSkill: true,
+      mountedSkillName: offence.mainSkillName,
+      mountedSkillGemId: 'poe2_fallingthunder',
+      mountedSkillGemInstanceId: 'thunder',
+      mountedSkillPartIndex: 2,
+      mountedSkillParts: [
+        { index: 1, label: { en: 'Melee', zh: '近战', zhTw: '近戰' } },
+        { index: 2, label: { en: 'Projectile', zh: '投射物', zhTw: '投射物' } },
+      ],
+      perUnitDps: offence.totalDps,
+      totalDps: offence.totalDps,
+      hitDps: offence.hitDps,
+      averageHit: offence.averageHit,
+      speed: offence.speed,
+      critChance: offence.critChance,
+      critMultiplier: offence.critMultiplier,
+      damageByType: offence.damageByType,
+      lifeRegen: Math.round(squire.life * 22) / 100,
+    });
+    build.config.rawInputs = { ...build.config.rawInputs, minionInPresence: false };
+    const distant = calculateBuild(build).allies!.find(ally => ally.gemInstanceId === 'summon')!;
+    expect(distant.lifeRegen).toBeCloseTo(distant.life * 0.2, 2);
   });
 });

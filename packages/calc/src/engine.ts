@@ -5,6 +5,7 @@ import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 // ally signature restarts from the same immutable weapon-set seed.
 import {
   getWeaponSlotsForSet,
+  isPoe2SquireGem,
   isShieldItemType,
   ALL_WEAPON_SETS,
   ModFlag,
@@ -27,7 +28,7 @@ import { isAllySummonGem, needsActiveGrant } from './skillGroupEligibility.js';
 import { applyAllyPresenceOverrides, computeAllySummariesAndAggregates, summarizeAllyPresence } from './allySummary.js';
 import { assembleCalcOutput, computeNodePowerWithRunner, isSkillRecoveryRow } from './calcBreakdown.js';
 import { runCalcDefence, type CalcDefenceResult } from './calcDefence.js';
-import { computeOffence, prepareTriggerActivation } from './calcOffence.js';
+import { computeOffence, getMainSkillMinionBreakdownMeta, prepareTriggerActivation } from './calcOffence.js';
 import { prepareCalcSetup, runCalcSetup, type CalcSetupResult } from './calcSetup.js';
 import { normalizeApostrophes } from './calcSharedHelpers.js';
 import { parseModLines } from './modParser.js';
@@ -63,6 +64,7 @@ function resolveBuildWeaponSet(inputBuild: Build, initialMainGroup = getMainSkil
     inputBuild.game === 'poe2' &&
     resolvedWeaponSet === inputBuild.activeWeaponSet &&
     initialMainGroup &&
+    !initialMainGroup.gems.some(gem => gem.enabled && isPoe2SquireGem(gem)) &&
     !initialMainGroup.slot &&
     (!initialMainGroup.weaponSets || initialMainGroup.weaponSets.length !== 1)
   ) {
@@ -373,6 +375,15 @@ function finishPreparedCalculation(build: Build, setup: CalcSetupResult, def: Ca
     setup.expandPoe2LocalRunes,
     setup.activation,
   );
+  const minion = build.game === 'poe2' ? getMainSkillMinionBreakdownMeta(offence) : undefined;
+  if (minion?.minionDb.getEvalContext().stats.SquireGemLevel && (minion.flags & ModFlag.Projectile)) {
+    const { minionDb, flags, kwFlags } = minion;
+    const names = ['ProjectileCount', `ProjectileCount:${offence.mainSkillName.en.toLowerCase()}`];
+    const extra = minionDb.sum('BASE', names, flags, kwFlags) +
+      minionDb.sum('BASE', 'ExtraProjectileChance', flags, kwFlags) / 100;
+    offence.projectileCount = minionDb.flag(['NoAdditionalProjectiles', 'SingleProjectile', 'AdditionalProjectilesAddChainsInstead'], flags, kwFlags)
+      ? 1 : Math.max(1, Math.floor((1 + Math.max(0, extra)) * minionDb.more('ProjectileCount', flags, kwFlags)));
+  }
   return assembleCalcOutput(build, setup, def, offence, coverage, allyBundle.allies, {
     alliesFullDps: allyBundle.alliesFullDps,
     alliesArmyDps: allyBundle.alliesArmyDps,

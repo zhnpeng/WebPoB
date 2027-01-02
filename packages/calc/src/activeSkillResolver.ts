@@ -50,7 +50,7 @@ import {
 import { enduringLegacy, supportsBanner, POE2_GEM_LEVEL_REQS } from './poe2/bannerSupports.js';
 import { enumerateGroupActiveSkills, type GroupActiveSkill } from './poe2/poe2SupportGrantedSkills.js';
 import { poe1CostMultiplier } from './poe1/gemTagProducersPoe1.js';
-import { resolveSquireAttack } from './poe2/squireRuntime.js';
+import { resolveSquireAttack, resolveSquireEquipment } from './poe2/squireRuntime.js';
 
 const DYNAMIC_INHERIT_SKILL_TYPE_RE = /^(?:DynamicDamageTag|InheritDamageTag)$/i;
 const DYNAMIC_INHERIT_STAT_RE =
@@ -913,6 +913,18 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       activeDef.id === 'poe2_bloodbarrierplayer' ? [] : scopedSupportCandidates,
       { activeInstance: chosen.inst },
     );
+    const squireMeta = poe2MetaResolution?.isSquireMeta ? poe2MetaResolution : undefined;
+    const isSquirePayload = squireMeta?.payloadActives.some(({ inst }) => inst.instanceId === chosen.inst.instanceId);
+    const isSquireSummon = squireMeta?.metaGem?.instanceId === chosen.inst.instanceId;
+    if (isSquirePayload && squireMeta?.metaDef) {
+      // Supports that modify the summon (such as Feeding Frenzy) also affect its attacks.
+      const summonSupports = scopedSupportCandidates.filter(entry =>
+        !supportResolution.compatible.includes(entry) &&
+        entry.gem.requireSkillTypes?.some(type => /^(?:CreatesMinion|CreatesCompanion)$/i.test(type)));
+      supportResolution.compatible.push(...resolveCompatibleSupports(squireMeta.metaDef, summonSupports, {
+        activeInstance: squireMeta.metaGem,
+      }).compatible);
+    }
     if (build.game === 'poe2') {
       for (const [semantic, stat, color] of [
         ['SkillDamageIncreasedPerRedSupport', 'Damage', 'red'],
@@ -1789,7 +1801,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       (chosen.def.id.startsWith('poe1_triggeredsupport') ||
         chosen.def.id === 'poe1_supportbluntweaponshockwave');
     const activeSock =
-      chosen.inst.fromItem || isSupportGrantedActive
+      chosen.inst.fromItem || isSupportGrantedActive || isSquirePayload
         ? { qualBonus: 0, diallaLevelBonus: 0, diallaQualBonus: 0 }
         : consumeMatchingSocketBonus(chosen.def, chosen.inst.instanceId);
     const boundPoe2SummonId =
@@ -1815,13 +1827,18 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
               (build.game === 'poe1' &&
                 socketedRules.some((r) => r.filterKey.split('+').includes('corrupted'))),
           );
-    const activeBonus = resolveGemBonuses(defForBonus, baseBuses.playerDb, socketedRules, {
+    const squireEquipment = isSquirePayload || isSquireSummon ? resolveSquireEquipment(build) : undefined;
+    const squireBonusDb = isSquirePayload && squireEquipment ? new ModDB() : undefined;
+    if (squireEquipment && squireBonusDb) {
+      squireBonusDb.addMods(squireEquipment.mods.filter(({ name }) => /^Gem(?:Level|Quality):/.test(name)));
+    }
+    const activeBonus = resolveGemBonuses(defForBonus, squireBonusDb ?? baseBuses.playerDb, isSquirePayload ? [] : socketedRules, {
       isCorrupted: activeIsCorrupted,
       ...(build.game === 'poe2' && /\b(?:acidic|poisonous|shattering) concoction\b/i.test(activeDef.name.en)
         ? { excludedLevelSource: `Item (${getWeaponSlotsForSet(build.activeWeaponSet).off}):` }
         : {}),
     });
-    const prismBonus =
+    const prismBonus = isSquirePayload ? 0 :
       uniqueGearResult?.skillSpecificGemLevels[chosen.def.name.en.trim().toLowerCase()] ?? 0;
     // PoE 1: global `+N to Level of all Skill Gems` excludes item-granted skills (`fromItem`).
     // PoE 2: global `+N to Level of all ... Skills` applies to item-granted skills (e.g. Raise Shield,
@@ -1968,24 +1985,33 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     if (activeCmods && activeCmods.length > 0) {
       const sourceId = grantSourceId(chosen.inst, chosen.grant?.slot);
       const dedupedActiveCmods = subtractInjectedEnemyMods(activeCmods, sourceId,
-        groupEnemyDb.entriesByPrefix('').flatMap(([, mods]) => mods)).map((cm) => {
-        // The compact gem lacks this quality stat. PoB2 act_int.lua (1c42e596)
-        // adds 1.5 per quality to the projectile's per-charge modifier in 1.0.
-        if (
-          build.game === 'poe2' &&
-          chosen.def.id === 'poe2_fallingthunder' &&
-          cm.name === 'Damage' &&
-          cm.type === 'MORE' &&
-          typeof cm.value === 'number' &&
-          cm.tags?.some((t) => t.type === 'Multiplier' && t.var === 'RemovablePowerCharge')
-        ) {
-          const consumedEffect = Math.max(0, 1 + (skillDb.sum('INC', 'ConsumedPowerChargeEffect') +
-            skillDb.sum('BASE', 'Multiplier:ConsumedPowerChargeEffect')) / 100);
-          const perQuality = /^0[._]/.test(build.tree.treeVersion) ? 1 : 1.5;
-          return { ...cm, value: (cm.value + Math.max(0, activeQuality) * perQuality) * consumedEffect };
+        groupEnemyDb.entriesByPrefix('').flatMap(([, mods]) => mods));
+      if (build.game === 'poe2' && chosen.def.id === 'poe2_fallingthunder') {
+        const chargeModIndex = dedupedActiveCmods.findIndex((cm) =>
+          cm.name === 'Damage' && cm.type === 'MORE' && typeof cm.value === 'number' &&
+          cm.tags?.some((t) => t.type === 'Multiplier' && t.var === 'RemovablePowerCharge'));
+        const chargeMod = dedupedActiveCmods[chargeModIndex];
+        const chargeDb = isSquirePayload ? groupMinionDb.createChild() : skillDb;
+        if (isSquirePayload && squireEquipment) {
+          for (const name of ['ConsumedPowerChargeEffect', 'Multiplier:ConsumedPowerChargeEffect']) {
+            chargeDb.addMods(squireEquipment.mods.filter(mod => mod.name === name));
+            chargeDb.addMods(skillDb.rawMods(name).filter(mod => mod.source.startsWith('Support: ') &&
+              !groupMinionDb.rawMods(name).includes(mod)));
+          }
         }
-        return cm;
-      });
+        const consumedEffect = Math.max(0, 1 + (chargeDb.sum('INC', 'ConsumedPowerChargeEffect') +
+          chargeDb.sum('BASE', 'Multiplier:ConsumedPowerChargeEffect')) / 100);
+        const qualityDamage = Math.max(0, activeQuality) * (/^0[._]/.test(build.tree.treeVersion) ? 1 : 1.5);
+        // Merge the quality bonus with the projectile's base per-charge modifier.
+        if (chargeMod && typeof chargeMod.value === 'number') {
+          dedupedActiveCmods[chargeModIndex] = { ...chargeMod, value: (chargeMod.value + qualityDamage) * consumedEffect };
+        } else if (isSquirePayload && resolvedPartStats.melee && qualityDamage > 0) {
+          dedupedActiveCmods.push({
+            name: 'Damage', type: 'MORE', value: qualityDamage * consumedEffect,
+            flags: ModFlag.Melee, keywordFlags: 0, tags: [{ type: 'Multiplier', var: 'RemovablePowerCharge' }],
+          });
+        }
+      }
       injectCompiledGemMods(skillDb, groupEnemyDb, groupMinionDb, dedupedActiveCmods, skillSrc, {
         game: build.game, sourceId,
       });
@@ -2054,11 +2080,12 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       (c) => c.inst !== chosen.inst && (c.def.modFlags & ModFlag.Attack) !== 0,
     );
     triggerAttackDef = companionAtk?.def;
-    if (poe2MetaResolution?.isSquireMeta && poe2MetaResolution.metaDef && poe2MetaResolution.metaGem &&
-        poe2MetaResolution.payloadActives.some(({ inst }) => inst.instanceId === chosen.inst.instanceId)) {
-      const bonus = resolveGemBonuses(poe2MetaResolution.metaDef, baseBuses.playerDb, socketedRules);
+    if (squireEquipment && squireMeta?.metaDef && squireMeta.metaGem) {
+      const bonus = resolveGemBonuses(squireMeta.metaDef, baseBuses.playerDb, socketedRules);
       const minionBase = resolveSquireAttack({
-        build, meta: poe2MetaResolution, level: Math.max(1, poe2MetaResolution.metaGem.level + bonus.levelBonus),
+        build, meta: squireMeta, equipment: squireEquipment,
+        level: Math.min(40, Math.max(1, squireMeta.metaGem.level + bonus.levelBonus)),
+        quality: Math.max(0, squireMeta.metaGem.quality + bonus.qualityBonus),
         active: activeDef, activeLevel, part: resolvedPartStats, player: _defence,
         playerDb: baseBuses.playerDb, skillDb, minionDb: groupMinionDb,
       });
