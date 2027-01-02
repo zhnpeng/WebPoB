@@ -53,6 +53,7 @@ import { getWeaponSlotsForSet, KeywordFlag, ModFlag, type Build, type Item, type
 import { buildToPobXml, parseItemText, xmlToBuild } from '@webpob/codec';
 import { localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { runCalcSetup } from './calcSetup.js';
+import { resolveAuraQuality } from './auraAndBuffRuntime.js';
 import { primePoe1GemTags, poe1RepeatPlan } from './poe1/gemTagProducersPoe1.js';
 import { primePoe2GemTags } from './poe2/gemTagProducersPoe2.js';
 import { ModDB, evaluateAttributesTwoPass } from './modDb.js';
@@ -76,6 +77,29 @@ import { buildPoe2TimelessJewelItemText } from './poe2/poe2TimelessJewelFinder.j
 
 beforeEach(async () => {
   await setImmediate();
+});
+
+describe('Leylines level and quality stat merging', () => {
+  function damageMods(levelValue: number, qualityValue: number, qualityFlags = 0) {
+    const damage: CompiledGemMod = { name: 'Damage', type: 'MORE', value: levelValue, target: 'player',
+      flags: 0, keywordFlags: 0, tags: [{ type: 'Condition', var: 'OnLeyline' }] };
+    const def: GemDefinition = { id: 'leyline_probe', game: 'poe2', name: { en: 'Leylines', zh: '地脉' },
+      category: 'active', color: 'white', tags: ['buff'], stats: [], modFlags: 0, keywordFlags: 0, compiledMods: [damage],
+      qualityCompiledMods: [{ ...damage, value: qualityValue, flags: qualityFlags }] };
+    return resolveAuraQuality({ def, effLevel: 20, effQuality: 20, isCurseOrMark: false,
+      isMark: false, isGolemBuff: false }, new ModDB()).rawCombinedMods?.map(mod => mod.value);
+  }
+
+  it('adds matching level and quality contributions before applying MORE once', () => {
+    expect(damageMods(29, 0.5)).toEqual([39]);
+    expect(damageMods(29, 0.5, ModFlag.Spell)).toEqual([29, 10]);
+  });
+
+  it('keeps separate modifiers if the base or merged multiplier would be non-positive', () => {
+    expect(damageMods(-100, 0.5)).toEqual([-100, 10]);
+    expect(damageMods(-90, -0.5)).toEqual([-90, -10]);
+    expect(damageMods(-89, -0.5)).toEqual([-99]);
+  });
 });
 
 describe('PoE 1 Juggernaut defensive layers (#69–71)', () => {

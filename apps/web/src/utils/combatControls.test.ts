@@ -92,6 +92,77 @@ describe('Spirit skill budget rows', () => {
     expect(buildSpiritSkillRows(build)).toEqual([]);
   }));
 
+  it('does not fabricate a duplicate 30 Spirit row for a Banner absorbed by Enduring Legacy', () => {
+    const original = getGemsForGame('poe2');
+    const bannerDef: GemDefinition = {
+      ...def,
+      id: 'poe2_defiancebanner',
+      game: 'poe2',
+      name: { en: 'Defiance Banner', zh: '抗争战旗' },
+      tags: ['aura', 'banner', 'persistent'],
+      skillTypes: ['Aura', 'Banner', 'Persistent', 'HasReservation'],
+      spiritReservation: 30,
+    };
+    const legacyDef: GemDefinition = {
+      ...def,
+      id: 'poe2_enduringlegacy',
+      game: 'poe2',
+      name: { en: 'Enduring Legacy', zh: '恒久传承' },
+      tags: ['meta', 'persistent'],
+      skillTypes: ['Meta', 'Persistent', 'HasReservation'],
+      skillData: { enduringLegacyReservationFlatSpirit: 60 },
+    };
+    setRegisteredGems('poe2', [bannerDef, legacyDef]);
+    try {
+      const build = createSamplePoe2Build();
+      build.activeWeaponSet = 3;
+      build.skills = [{
+        id: 'sg-banner',
+        label: 'Banner',
+        enabled: true,
+        weaponSets: [3],
+        gems: [
+          { ...gem, instanceId: 'g-banner', gemId: 'poe2_defiancebanner' },
+          { ...gem, instanceId: 'g-legacy', gemId: 'poe2_enduringlegacy' },
+        ],
+      }];
+      const legacyEntry: SpiritReservationEntry = {
+        groupId: 'sg-banner',
+        instanceId: 'g-legacy',
+        gemId: 'poe2_enduringlegacy',
+        skillName: legacyDef.name,
+        enabled: true,
+        activeInWeaponSet: true,
+        baseFlat: 60,
+        count: 1,
+        reserved: 60,
+      };
+      const calc = { defence: { spirit: 200, spiritReserved: 60, spiritUnreserved: 140, spiritReservations: [legacyEntry] } } as unknown as CalcOutput;
+      const rows = buildSpiritSkillRows(build, calc);
+      expect(rows.find((r) => r.gemId === 'poe2_enduringlegacy')).toMatchObject({ reserved: 60, activeInWeaponSet: true });
+      expect(rows.find((r) => r.gemId === 'poe2_defiancebanner')).toMatchObject({ reserved: 0, estimatedSpirit: 0, activeInWeaponSet: true });
+      expect(rows.reduce((sum, r) => sum + r.reserved, 0)).toBe(60);
+
+      // Pre-calc fallback also reports 60 on Enduring Legacy and 0 on the absorbed Banner
+      const preCalcRows = buildSpiritSkillRows(build);
+      expect(preCalcRows.reduce((sum, r) => sum + r.reserved, 0)).toBe(60);
+
+      // Saved enableGlobal1=false on Banner or Legacy keeps pre-calc estimate aligned with engine (60 per Banner)
+      build.skills[0]!.gems = [
+        { ...gem, instanceId: 'g-banner-1', gemId: 'poe2_defiancebanner', enableGlobal1: false },
+        { ...gem, instanceId: 'g-banner-2', gemId: 'poe2_defiancebanner' },
+        { ...gem, instanceId: 'g-legacy-1', gemId: 'poe2_enduringlegacy', enableGlobal1: false },
+        { ...gem, instanceId: 'g-legacy-2', gemId: 'poe2_enduringlegacy' },
+      ];
+      const dupAndFlagRows = buildSpiritSkillRows(build);
+      expect(dupAndFlagRows.find((r) => r.instanceId === 'g-legacy-1')?.reserved).toBe(120);
+      expect(dupAndFlagRows.find((r) => r.instanceId === 'g-legacy-2')?.reserved).toBe(0);
+      expect(dupAndFlagRows.reduce((sum, r) => sum + r.reserved, 0)).toBe(120);
+    } finally {
+      setRegisteredGems('poe2', original);
+    }
+  });
+
   it('discovers official gem aliases retained under legacy catalog ids', () => fixture(build => {
     build.skills[0]!.gems = [{ ...gem, gemId: 'GhostDancePlayer' }];
     expect(buildSpiritSkillRows(build)).toMatchObject([{ gemId: 'GhostDancePlayer', reserved: 30 }]);

@@ -9,6 +9,7 @@ import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
 import { refreshPoe2ItemRunesFromDataset } from './poe2/poe2RuneRuntime.js';
 /** Aura candidate discovery, equipped-item hooks and pre-pass buff activation. */
 import {
+  ALL_WEAPON_SETS,
   isProsperoCoinSlot,
   isPoe2SquireSlot,
   POE2_EXTRA_RING_SLOT,
@@ -30,14 +31,26 @@ import {
   type SkillGroup,
   type WeaponSetId,
 } from '@webpob/core';
-import { getGemById, getPoe2RunesData, getTreeForGame, resolveGemFromPobRef } from '@webpob/data';
+import {
+  getGemById,
+  getPoe2RunesData,
+  getSelectedPassiveVariantEffect,
+  getTreeForGame,
+  resolveCanonicalPassiveNodeId,
+  resolveGemFromPobRef,
+} from '@webpob/data';
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
+import { resolveGroupActiveCandidates } from './activeSkillResolver.js';
+import { computeSmallPassiveEffectMultiplier, scaleSmallPassiveMods } from './ascendancyMods.js';
 import { canWieldTwoHandedMartialInOneHand, getActiveEquippedItems, normalizeApostrophes, resolveItemWeaponHandedness } from './calcSharedHelpers.js';
+import { prunePoe2OrphanAllocations } from './jewelAndTreeSetup.js';
+import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
 import {
   collectExtraSocketedEquipment,
   poe2MagebloodLegacyMods,
   resolveActiveFlaskSlots,
   parseScaledItemMods,
+  scaleModNumericValue,
 } from './equipmentAndFlasks.js';
 import { isSingleLevelSkill, parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
@@ -56,7 +69,7 @@ import {
 import { resolvePoe2ActiveUndeadMinionCount, resolvePoe2PersistentUndeadMinionTypes } from './minionOffenceEngine.js';
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 import { canSupportActiveSkill, parseSupportFamily } from './supportCompatibility.js';
-import { meetsPoe2SkillWeaponRequirement, spiritSkillAvailability } from './poe2/spiritReservation.js';
+import { getReservationDefaultWeaponSet, meetsPoe2SkillWeaponRequirement, spiritSkillAvailability } from './poe2/spiritReservation.js';
 
 export const WATCHERS_EYE_AURAS: readonly string[] = [
   'Purity of Lightning',
@@ -625,7 +638,10 @@ export function publishGrantedAura(grant: GrantV1 | undefined, recipient: ModDB)
 }
 
 /** Resolve level and quality once per comparison using the same stat buckets as injection. */
-export function resolveAuraQuality(cand: CandidateAura, playerDb: ModDB) {
+export function resolveAuraQuality(
+  cand: Pick<CandidateAura, 'def' | 'effLevel' | 'effQuality' | 'isCurseOrMark' | 'isMark' | 'isGolemBuff'>,
+  playerDb: ModDB,
+) {
   const { def, effLevel, effQuality, isCurseOrMark, isMark, isGolemBuff } = cand;
   const lowerAuraName = def.name.en.trim().toLowerCase();
   const baseCompiledMods = resolveAuraLevelCompiledMods(def, effLevel);
@@ -701,15 +717,19 @@ export function resolveAuraQuality(cand: CandidateAura, playerDb: ModDB) {
     const idxByKey = new Map<string, number>();
     for (let i = 0; i < merged.length; i++) {
       const m = merged[i]!;
-      if ((m.type === 'BASE' || m.type === 'INC') && typeof m.value === 'number') {
+      if ((m.type === 'BASE' || m.type === 'INC' || m.type === 'MORE') && typeof m.value === 'number') {
         idxByKey.set(modKey(m), i);
       }
     }
     for (const qm of scaledQualityMods) {
-      if ((qm.type === 'BASE' || qm.type === 'INC') && typeof qm.value === 'number') {
+      if (typeof qm.value === 'number') {
         const hit = idxByKey.get(modKey(qm));
-        if (hit !== undefined && typeof merged[hit]!.value === 'number') {
-          merged[hit] = { ...merged[hit]!, value: (merged[hit]!.value as number) + qm.value };
+        const baseVal = hit === undefined ? undefined : merged[hit]!.value;
+        // One stat produces one multiplier (Leylines Q20 gives 29 + 10% more).
+        // Preserve separate modifiers when either multiplier would be non-positive.
+        if (hit !== undefined && typeof baseVal === 'number' &&
+            (qm.type !== 'MORE' || (100 + baseVal > 0 && 100 + baseVal + qm.value > 0))) {
+          merged[hit] = { ...merged[hit]!, value: baseVal + qm.value };
           continue;
         }
       }
@@ -767,6 +787,217 @@ export interface CandidateAura {
   socketIndex: number;
   isAuraCurse: boolean;
   ignoresCurseLimit?: boolean;
+  /** Snapshot delta for a PoE 2 planted Banner evaluated from an inactive weapon set (e.g. Set III). */
+  inactiveBannerEffect?: InactiveBannerEffectSnapshot;
+  /** All deduplicated PoE 2 Banner candidates for this skill ID so application-time re-ranking reflects live Herald/buff conditions. */
+  poe2BannerAlternates?: CandidateAura[];
+}
+
+export interface InactiveBannerEffectSnapshot {
+  sourceWeaponSet: WeaponSetId;
+  bannerAuraEffDelta: number;
+  auraEffectDelta: number;
+  selfOnlyAuraEffectDelta: number;
+  perSkillEffectDelta: ReadonlyMap<string, number>;
+  dbPerSkillEffectDelta: ReadonlyMap<string, number>;
+}
+
+const PER_SKILL_AURA_EFFECT_RE = /^([A-Za-z' ]+?) has (\d+)% increased (?:Aura|Buff) Effect$/i;
+const AURA_EFFECT_QUERY_FLAGS = ModFlag.Spell | ModFlag.Area;
+const AURA_EFFECT_QUERY_KW = KeywordFlag.Aura;
+
+function buildAuraEffectEvalContext(
+  baseCtx: ReturnType<ModDB['getEvalContext']>,
+  isBanner: boolean,
+  bannerPlanted = isBanner,
+): ReturnType<ModDB['getEvalContext']> {
+  return {
+    ...baseCtx,
+    ...(bannerPlanted
+      ? { conditions: { ...baseCtx.conditions, BannerPlanted: true } }
+      : {}),
+    skillTypes: {
+      ...(baseCtx.skillTypes ?? {}),
+      Aura: true,
+      aura: true,
+      ...(isBanner ? { Banner: true, banner: true } : {}),
+      Spell: true,
+      spell: true,
+      Area: true,
+      area: true,
+      Buff: true,
+      buff: true,
+      HasReservation: true,
+      hasreservation: true,
+    },
+  };
+}
+
+export function queryBannerAuraEffectPct(playerDb: ModDB, bannerPlanted = true): number {
+  const savedCtx = playerDb.getEvalContext();
+  playerDb.setEvalContext(buildAuraEffectEvalContext(savedCtx, true, bannerPlanted));
+  try {
+    return playerDb.sum('INC', 'BannerAuraEffect', AURA_EFFECT_QUERY_FLAGS, AURA_EFFECT_QUERY_KW);
+  } finally {
+    playerDb.setEvalContext(savedCtx);
+  }
+}
+
+export function selectBestPoe2BannerCandidate(
+  candidates: readonly CandidateAura[],
+  build: Build,
+  playerDb: ModDB,
+  baseAuraEffectPct: number,
+  selfOnlyAuraEffectPct: number,
+  perSkillEffectPct: ReadonlyMap<string, number>,
+  perSkillEffectScannedSources: ReadonlySet<string>,
+): { best: CandidateAura; liveBannerSnap?: InactiveBannerEffectSnapshot } {
+  const bannerPlanted = build.config.rawInputs?.bannerPlanted;
+  const globalBannerPlanted = playerDb.getEvalContext().conditions.BannerPlanted;
+  const isBannerPlantedExplicit = Boolean(bannerPlanted === true || globalBannerPlanted);
+  const baseBannerEff = baseAuraEffectPct + selfOnlyAuraEffectPct + queryBannerAuraEffectPct(playerDb, true);
+  const liveSnapBySourceSet = new Map<WeaponSetId, InactiveBannerEffectSnapshot>();
+
+  const resolveLiveSnap = (aura: CandidateAura): InactiveBannerEffectSnapshot | undefined => {
+    const saved = aura.inactiveBannerEffect;
+    if (!saved) return undefined;
+    let live = liveSnapBySourceSet.get(saved.sourceWeaponSet);
+    if (!live) {
+      live = buildInactiveWeaponSetBannerEffectSnapshot(
+        build,
+        playerDb,
+        saved.sourceWeaponSet,
+        perSkillEffectScannedSources,
+      );
+      liveSnapBySourceSet.set(saved.sourceWeaponSet, live);
+    }
+    return {
+      ...live,
+      auraEffectDelta: saved.auraEffectDelta,
+      selfOnlyAuraEffectDelta: saved.selfOnlyAuraEffectDelta,
+    };
+  };
+
+  const evaluate = (aura: CandidateAura) => {
+    const active = aura.inactiveBannerEffect
+      ? isBannerPlantedExplicit
+      : isPoe2BannerActive(aura.enduringLegacyAuraMore, bannerPlanted, globalBannerPlanted);
+    if (!active) return { strength: 0, liveSnap: undefined as InactiveBannerEffectSnapshot | undefined };
+    const liveSnap = resolveLiveSnap(aura);
+    const skillSpecificPct = resolveAuraSkillSpecificEffectPct(
+      playerDb,
+      aura.def,
+      aura.canonicalAuraName,
+      perSkillEffectPct,
+      perSkillEffectScannedSources,
+      liveSnap,
+    );
+    const inc =
+      baseBannerEff +
+      skillSpecificPct +
+      (liveSnap ? liveSnap.bannerAuraEffDelta + liveSnap.auraEffectDelta + liveSnap.selfOnlyAuraEffectDelta : 0);
+    const legacyMore = aura.enduringLegacyAuraMore ?? 0;
+    return {
+      strength: ((100 + inc) * (100 + legacyMore)) / 100,
+      liveSnap,
+    };
+  };
+
+  let best = candidates[0]!;
+  let bestEval = evaluate(best);
+  for (let i = 1; i < candidates.length; i++) {
+    const cand = candidates[i]!;
+    const candEval = evaluate(cand);
+    const candMult = cand.zeroSocketedReservation ? 0 : cand.enlightenMult;
+    const bestMult = best.zeroSocketedReservation ? 0 : best.enlightenMult;
+    const diff =
+      candEval.strength - bestEval.strength ||
+      cand.effLevel - best.effLevel ||
+      bestMult - candMult ||
+      cand.extraSpiritReservation - best.extraSpiritReservation;
+    if (diff > 0) {
+      best = cand;
+      bestEval = candEval;
+    }
+  }
+  return { best, liveBannerSnap: bestEval.liveSnap };
+}
+
+export function buildAuraEffectDbKeys(auraLabelForKey: string | undefined): string[] {
+  const auraEffectDbKeys: string[] = [];
+  if (!auraLabelForKey) return auraEffectDbKeys;
+  auraEffectDbKeys.push(`AuraEffect:${auraLabelForKey}`);
+  const noSpaceAura = auraLabelForKey.replace(/\s+/g, '');
+  if (noSpaceAura !== auraLabelForKey) {
+    auraEffectDbKeys.push(`AuraEffect:${noSpaceAura}`);
+  }
+  auraEffectDbKeys.push(`${noSpaceAura}AuraEffect`);
+  if (/^vaal\s+/i.test(auraLabelForKey)) {
+    const baseLabel = auraLabelForKey.replace(/^vaal\s+/i, '');
+    const baseNoSpace = baseLabel.replace(/\s+/g, '');
+    auraEffectDbKeys.push(`AuraEffect:${baseLabel}`);
+    if (baseNoSpace !== baseLabel) {
+      auraEffectDbKeys.push(`AuraEffect:${baseNoSpace}`);
+    }
+    auraEffectDbKeys.push(`${baseNoSpace}AuraEffect`);
+  }
+  return [...new Set(auraEffectDbKeys)];
+}
+
+/**
+ * Resolves the combined skill-specific Aura/Buff effect percentage for an aura candidate
+ * (both scanned item lines and ModDB `AuraEffect:<Name>` / `<Name>AuraEffect` entries),
+ * applying any inactive weapon-set Banner snapshot deltas with identical query flags and
+ * aura/banner evaluation context so deduplication, subtraction, and application agree.
+ */
+export function resolveAuraSkillSpecificEffectPct(
+  playerDb: ModDB,
+  def: GemDefinition,
+  canonicalAuraName: string | null,
+  perSkillEffectPct: ReadonlyMap<string, number>,
+  perSkillEffectScannedSources: ReadonlySet<string>,
+  inactiveBannerSnap?: InactiveBannerEffectSnapshot,
+): number {
+  const lowerAuraName = def.name.en.trim().toLowerCase();
+  const baseAuraNameLower = lowerAuraName.replace(/^vaal\s+/, '');
+  const auraEffectDbKeys = buildAuraEffectDbKeys(canonicalAuraName ?? def.name.en);
+  const isBannerAura =
+    lowerAuraName === 'war banner' ||
+    lowerAuraName === 'dread banner' ||
+    lowerAuraName === 'defiance banner' ||
+    supportsBanner(def);
+
+  let dbPerAuraEffectPct = 0;
+  const savedCtx = playerDb.getEvalContext();
+  playerDb.setEvalContext(buildAuraEffectEvalContext(savedCtx, isBannerAura));
+  try {
+    for (const statKey of auraEffectDbKeys) {
+      const statRes = playerDb.calcStat(statKey, AURA_EFFECT_QUERY_FLAGS, AURA_EFFECT_QUERY_KW);
+      for (const s of statRes.sources) {
+        if (s.type !== 'INC' || typeof s.value !== 'number') continue;
+        const normSrc = s.source.replace(/\s*\[Implicit\]$/i, '');
+        if (
+          perSkillEffectScannedSources.has(`${lowerAuraName}|${normSrc}`) ||
+          (baseAuraNameLower !== lowerAuraName &&
+            perSkillEffectScannedSources.has(`${baseAuraNameLower}|${normSrc}`))
+        ) {
+          continue;
+        }
+        dbPerAuraEffectPct += s.value;
+      }
+      dbPerAuraEffectPct += inactiveBannerSnap?.dbPerSkillEffectDelta.get(statKey) ?? 0;
+    }
+  } finally {
+    playerDb.setEvalContext(savedCtx);
+  }
+
+  const itemSkillSpecificEffectPct =
+    (perSkillEffectPct.get(lowerAuraName) ?? 0) +
+    (baseAuraNameLower !== lowerAuraName ? (perSkillEffectPct.get(baseAuraNameLower) ?? 0) : 0) +
+    (inactiveBannerSnap?.perSkillEffectDelta.get(lowerAuraName) ?? 0) +
+    (baseAuraNameLower !== lowerAuraName ? (inactiveBannerSnap?.perSkillEffectDelta.get(baseAuraNameLower) ?? 0) : 0);
+
+  return itemSkillSpecificEffectPct + dbPerAuraEffectPct;
 }
 
 /**
@@ -806,63 +1037,51 @@ export function resolvePoe2SkillGroupSourceWeaponSet(
   return activeWeaponSet;
 }
 
-function isGemLevelOrQualityMod(mod: Mod): boolean {
-  return (
-    mod.name.startsWith('GemLevel:') ||
-    mod.name.startsWith('GemQuality:') ||
-    mod.name === 'AllSkillGemLevel' ||
-    mod.name === 'SpellSkillGemLevel'
+/**
+ * Resolves the source weapon set for a PoE 2 Banner group while enforcing
+ * Set III unlock gating (`hasPoe2AdditionalWeaponSet`) and upstream PoB 2's
+ * deterministic lowest-set selection (`SkillsTab:GetSocketGroupWeaponSet`).
+ */
+export function resolvePoe2BannerSourceWeaponSet(
+  build: Build,
+  group: SkillGroup,
+): WeaponSetId | null {
+  const thirdSetAllowed = build.activeWeaponSet === 3 || hasPoe2AdditionalWeaponSet(build);
+  const slotSet = getWeaponSetForSlot(group.slot);
+  if (slotSet !== null) {
+    return slotSet === 3 && !thirdSetAllowed ? null : slotSet;
+  }
+  const preferred = getReservationDefaultWeaponSet(build);
+  const allowedSets = ALL_WEAPON_SETS.filter(
+    (set) =>
+      (set !== 3 || thirdSetAllowed) &&
+      (!group.weaponSets?.length || group.weaponSets.includes(set)),
   );
+  if (allowedSets.includes(preferred)) return preferred;
+  if (allowedSets.includes(build.activeWeaponSet)) return build.activeWeaponSet;
+  return allowedSets[0] ?? null;
 }
 
-/**
- * Builds a scoped ModDB containing gem level & quality modifiers as seen when casting
- * from an inactive weapon set (e.g. Weapon Set 2 `Chiming Staff` casting `Sigil of Power`
- * while Weapon Set 1 is active): preserves all non-weapon gear/tree gem level bonuses,
- * excludes all active-weapon-slot sources (items, uniques, PoE 2 runes, extra weapon sockets,
- * and Focus/Quiver effect scaling), and evaluates the inactive weapon set's items, unbaked
- * PoE 2 runes, Mageblood Legacies, extra weapon sockets, and off-hand exceptions.
- */
-export function buildInactiveWeaponSetGemBonusDb(
-  build: Build,
-  playerDb: ModDB,
-  sourceWeaponSet: WeaponSetId,
-): ModDB {
-  if (sourceWeaponSet === build.activeWeaponSet) {
-    return playerDb;
-  }
-
-  const scopedDb = new ModDB();
-  const activeWeaponSlots: readonly EquipmentSlotId[] =
-    Object.values(getWeaponSlotsForSet(build.activeWeaponSet));
-  const isFromActiveWeaponSlot = (source: string): boolean =>
+function isFromWeaponSetSlots(source: string, slots: readonly EquipmentSlotId[]): boolean {
+  return (
     source.startsWith('Focus Effect (') ||
     source.startsWith('Quiver Effect (') ||
-    activeWeaponSlots.some(
+    slots.some(
       (slot) =>
         source.startsWith(`Item (${slot}):`) ||
         source.startsWith(`Unique (${slot}):`) ||
         source.startsWith(`PoE 2 Rune (${slot}):`) ||
         source.startsWith(`Socketed (${slot} `) ||
         source.startsWith(`Socketed (${slot}):`),
-    );
+    )
+  );
+}
 
-  for (const prefix of ['GemLevel:', 'GemQuality:', 'AllSkillGemLevel', 'SpellSkillGemLevel'] as const) {
-    for (const [key, mods] of playerDb.entriesByPrefix(prefix)) {
-      if (
-        (prefix === 'AllSkillGemLevel' || prefix === 'SpellSkillGemLevel') &&
-        key !== prefix
-      ) {
-        continue;
-      }
-      for (const mod of mods) {
-        if (!isFromActiveWeaponSlot(mod.source)) {
-          scopedDb.addMod(mod);
-        }
-      }
-    }
-  }
-
+function collectInactiveWeaponSetEquipped(
+  build: Build,
+  playerDb: ModDB,
+  sourceWeaponSet: WeaponSetId,
+): { sourceEquipped: Array<{ slot: EquipmentSlotId; item: Item }>; offSlot: EquipmentSlotId } {
   const sourceSlots: readonly EquipmentSlotId[] =
     Object.values(getWeaponSlotsForSet(sourceWeaponSet));
   const mainSlot = sourceSlots[0]!;
@@ -942,10 +1161,568 @@ export function buildInactiveWeaponSetGemBonusDb(
   if (offSourceItem && allowOffHandWithTwoHander) {
     sourceEquipped.push({ slot: offSlot, item: offSourceItem });
   }
-
   if (build.game === 'poe2') {
     for (const entry of sourceEquipped) entry.item = refreshPoe2ItemRunesFromDataset(entry.item, getPoe2RunesData());
   }
+  return { sourceEquipped, offSlot };
+}
+
+function buildWeaponSetExclusivePassiveDb(build: Build, weaponSet: WeaponSetId): ModDB {
+  const passiveDb = new ModDB();
+  if (build.game !== 'poe2') return passiveDb;
+  const tree = getTreeForGame('poe2', build.tree.treeVersion);
+  const canon = (id: number) => resolveCanonicalPassiveNodeId(tree, id);
+  const shared = new Set(build.tree.allocatedNodeIds.map(canon));
+  const wsIds = [...new Set(getWeaponSetNodeIds(build.tree, weaponSet).map(canon))];
+  if (wsIds.length === 0) return passiveDb;
+
+  const reachable = new Set<number>([...shared, ...wsIds]);
+  if (Object.keys(tree.nodes).length > 50) {
+    const canonicalIds = (ids: number[]) => [...new Set(ids.map(canon))];
+    prunePoe2OrphanAllocations(
+      {
+        ...build,
+        activeWeaponSet: weaponSet,
+        tree: {
+          ...build.tree,
+          allocatedNodeIds: canonicalIds(build.tree.allocatedNodeIds),
+          weaponSet1NodeIds: canonicalIds(build.tree.weaponSet1NodeIds),
+          weaponSet2NodeIds: canonicalIds(build.tree.weaponSet2NodeIds),
+          ...(build.tree.weaponSet3NodeIds ? { weaponSet3NodeIds: canonicalIds(build.tree.weaponSet3NodeIds) } : {}),
+        },
+      },
+      tree,
+      reachable,
+    );
+  }
+  const reachableDefs = [...reachable]
+    .map((id) => tree.nodes[id])
+    .filter((n): n is NonNullable<typeof n> => Boolean(n && !n.isQuestReward));
+  const smallPassiveMult = computeSmallPassiveEffectMultiplier(reachableDefs);
+
+  for (const id of wsIds) {
+    if (shared.has(id) || !reachable.has(id)) continue;
+    const node = tree.nodes[id];
+    if (!node) continue;
+    const override = build.tree.nodeOverrides?.[id];
+    const variant = getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[id]);
+    const classOpt = node.classOptions
+      ? ((build.ascendancyId ? node.classOptions[build.ascendancyId] : undefined) ??
+          (build.classId ? node.classOptions[build.classId] : undefined))
+      : undefined;
+    const rawStats = override?.stats ?? variant?.stats ?? classOpt?.stats ?? node.stats;
+    const parsed = parseModLines(rawStats, `Tree: ${override?.name ?? node.name.en}`, { game: 'poe2' });
+    const scaled =
+      node.kind === 'small' && !node.ascendancyId
+        ? scaleSmallPassiveMods(parsed, smallPassiveMult)
+        : parsed;
+    passiveDb.addMods(scaled.map((mod) => ({ ...mod, sourceNodeId: id })));
+  }
+  return passiveDb;
+}
+
+function getModNodeId(mod: Mod): number | undefined {
+  if (typeof mod.sourceNodeId === 'number') return mod.sourceNodeId;
+  const legacyNodeId = (mod as Mod & { nodeId?: unknown }).nodeId;
+  return typeof legacyNodeId === 'number' ? legacyNodeId : undefined;
+}
+
+function isSkillSpecificAuraEffectKey(name: string): boolean {
+  return (
+    name.startsWith('AuraEffect:') ||
+    (name.endsWith('AuraEffect') && name !== 'AuraEffect' && name !== 'BannerAuraEffect')
+  );
+}
+
+function isBannerOrAuraScaleMod(name: string): boolean {
+  return (
+    name === 'BannerAuraEffect' ||
+    name === 'AuraEffect' ||
+    name === 'AuraEffectOnSelf' ||
+    isSkillSpecificAuraEffectKey(name)
+  );
+}
+
+function isFocusOrQuiverScaleMod(name: string): boolean {
+  return (
+    name === 'FocusEffect' ||
+    name === 'EffectOfBonusesFromFocus' ||
+    name === 'QuiverEffect' ||
+    name === 'EffectOfBonusesFromQuiver'
+  );
+}
+
+function modIdentityKey(mod: Mod): string {
+  return `${mod.name}|${mod.type}|${String(mod.value)}|${mod.flags ?? 0}|${mod.keywordFlags ?? 0}|${mod.source}|${getModNodeId(mod) ?? ''}`;
+}
+
+function modAnonIdentityKey(mod: Mod): string {
+  return `${mod.name}|${mod.type}|${String(mod.value)}|${mod.flags ?? 0}|${mod.keywordFlags ?? 0}|${mod.source}|`;
+}
+
+function modShapeKey(mod: Mod): string {
+  return `${mod.name}|${mod.type}|${String(mod.value)}|${mod.flags ?? 0}|${mod.keywordFlags ?? 0}`;
+}
+
+function extractSkillKeyNoSpaceFromAuraStatKey(statKey: string): string {
+  const raw = statKey.startsWith('AuraEffect:')
+    ? statKey.slice('AuraEffect:'.length)
+    : statKey.replace(/AuraEffect$/, '');
+  return raw.replace(/\s+/g, '').toLowerCase();
+}
+
+/**
+ * Computes the Banner/Aura effect scaling delta when a planted PoE 2 Banner is bound
+ * to an inactive weapon set (`sourceWeaponSet !== build.activeWeaponSet`), matching
+ * upstream PoB 2's per-weapon-set `skillModList` snapshot (`CalcSetup.lua` + `CalcPerform.lua`).
+ */
+export function buildInactiveWeaponSetBannerEffectSnapshot(
+  build: Build,
+  playerDb: ModDB,
+  sourceWeaponSet: WeaponSetId,
+  perSkillEffectScannedSources: ReadonlySet<string> = new Set(),
+  genericAuraBaselineDb?: ModDB,
+): InactiveBannerEffectSnapshot {
+  const emptyDelta = new Map<string, number>();
+  if (build.game !== 'poe2' || sourceWeaponSet === build.activeWeaponSet) {
+    return {
+      sourceWeaponSet,
+      bannerAuraEffDelta: 0,
+      auraEffectDelta: 0,
+      selfOnlyAuraEffectDelta: 0,
+      perSkillEffectDelta: emptyDelta,
+      dbPerSkillEffectDelta: emptyDelta,
+    };
+  }
+
+  const activeWeaponSlots: readonly EquipmentSlotId[] = Object.values(getWeaponSlotsForSet(build.activeWeaponSet));
+  const rawActiveWsPassiveDb = buildWeaponSetExclusivePassiveDb(build, build.activeWeaponSet);
+  const sourceWsPassiveDb = buildWeaponSetExclusivePassiveDb(build, sourceWeaponSet);
+
+  // Match active-set passive mods 1-for-1 against `Tree:` mods actually present in `playerDb`.
+  // Node-tagged entries (`sourceNodeId` / `nodeId`) ONLY match the same node ID so an
+  // identical shared passive (e.g. shared 6623 vs absent WS1 65439) can never be misattributed.
+  // Anonymous `Tree:` entries (no node ID) retain exact-source then shape matching
+  // for direct/synthetic `ModDB` callers.
+  const isDynamicContextKey = (key: string) => key.startsWith('Condition:') || key.startsWith('Multiplier:');
+  const playerTreeByNodeId = new Map<number, Mod[]>();
+  const playerTreeAnonExactCounts = new Map<string, number>();
+  const playerTreeAnonByShape = new Map<string, Mod[]>();
+  for (const [key, mods] of playerDb.entriesByPrefix('')) {
+    if (!isBannerOrAuraScaleMod(key) && !isFocusOrQuiverScaleMod(key) && !isDynamicContextKey(key)) continue;
+    for (const mod of mods) {
+      if (!mod.source.startsWith('Tree:')) continue;
+      const modNodeId = getModNodeId(mod);
+      if (typeof modNodeId === 'number') {
+        const nodeBucket = playerTreeByNodeId.get(modNodeId);
+        if (nodeBucket) nodeBucket.push(mod);
+        else playerTreeByNodeId.set(modNodeId, [mod]);
+        continue;
+      }
+      const exactKey = modAnonIdentityKey(mod);
+      playerTreeAnonExactCounts.set(exactKey, (playerTreeAnonExactCounts.get(exactKey) ?? 0) + 1);
+      const shape = modShapeKey(mod);
+      const bucket = playerTreeAnonByShape.get(shape);
+      if (bucket) bucket.push(mod);
+      else playerTreeAnonByShape.set(shape, [mod]);
+    }
+  }
+  const matchedActiveAuraPassiveCounts = new Map<string, number>();
+  const matchedActiveSlotEffectPassiveCounts = new Map<string, number>();
+  const matchedActiveDynamicPassiveRefs = new Set<Mod>();
+  const consumePlayerTreeMatch = (mod: Mod): Mod | null => {
+    const shape = modShapeKey(mod);
+    const modNodeId = getModNodeId(mod);
+    if (typeof modNodeId === 'number') {
+      const nodeBucket = playerTreeByNodeId.get(modNodeId);
+      if (nodeBucket && nodeBucket.length > 0) {
+        const idx = nodeBucket.findIndex((candidate) => modShapeKey(candidate) === shape);
+        if (idx >= 0) {
+          return nodeBucket.splice(idx, 1)[0]!;
+        }
+      }
+    }
+    const anonExactKey = modAnonIdentityKey(mod);
+    const exactRemaining = playerTreeAnonExactCounts.get(anonExactKey) ?? 0;
+    if (exactRemaining > 0) {
+      playerTreeAnonExactCounts.set(anonExactKey, exactRemaining - 1);
+      const bucket = playerTreeAnonByShape.get(shape);
+      if (bucket) {
+        const idx = bucket.findIndex((candidate) => modAnonIdentityKey(candidate) === anonExactKey);
+        if (idx >= 0) return bucket.splice(idx, 1)[0]!;
+      }
+      return { ...mod, sourceNodeId: undefined };
+    }
+    const bucket = playerTreeAnonByShape.get(shape);
+    if (bucket && bucket.length > 0) {
+      const matched = bucket.shift()!;
+      const matchedExact = modAnonIdentityKey(matched);
+      playerTreeAnonExactCounts.set(matchedExact, Math.max(0, (playerTreeAnonExactCounts.get(matchedExact) ?? 0) - 1));
+      return matched;
+    }
+    return null;
+  };
+  for (const [key, mods] of rawActiveWsPassiveDb.entriesByPrefix('')) {
+    if (!isBannerOrAuraScaleMod(key) && !isFocusOrQuiverScaleMod(key) && !isDynamicContextKey(key)) continue;
+    for (const mod of mods) {
+      const matched = consumePlayerTreeMatch(mod);
+      if (!matched) continue;
+      const sig = modIdentityKey(matched);
+      if (isBannerOrAuraScaleMod(key)) {
+        matchedActiveAuraPassiveCounts.set(sig, (matchedActiveAuraPassiveCounts.get(sig) ?? 0) + 1);
+      }
+      if (isFocusOrQuiverScaleMod(key)) {
+        matchedActiveSlotEffectPassiveCounts.set(sig, (matchedActiveSlotEffectPassiveCounts.get(sig) ?? 0) + 1);
+      }
+      if (isDynamicContextKey(key)) {
+        matchedActiveDynamicPassiveRefs.add(matched);
+      }
+    }
+  }
+
+  const sourceWsDb = new ModDB();
+  const sourceDynamicMods: Mod[] = [];
+  for (const [key, mods] of sourceWsPassiveDb.entriesByPrefix('')) {
+    if (isBannerOrAuraScaleMod(key)) {
+      sourceWsDb.addMods(mods);
+    } else if (key.startsWith('Condition:') || key.startsWith('Multiplier:')) {
+      sourceDynamicMods.push(...mods);
+    }
+  }
+
+  // Normalized lookup for item-scanned per-skill sources already excluded by `reservationRuntime.ts`
+  // (so we neither double-subtract active lines nor leave non-scanned ModDB active-weapon mods behind).
+  const scannedPerSkillPairs = new Set<string>();
+  for (const entry of perSkillEffectScannedSources) {
+    const sep = entry.indexOf('|');
+    if (sep <= 0) continue;
+    const skillNoSpace = entry.slice(0, sep).replace(/\s+/g, '').toLowerCase();
+    const src = entry.slice(sep + 1);
+    scannedPerSkillPairs.add(`${skillNoSpace}|${src}`);
+  }
+
+  const { sourceEquipped, offSlot } = collectInactiveWeaponSetEquipped(build, playerDb, sourceWeaponSet);
+  const allowBonded =
+    build.ascendancyId.toLowerCase().includes('shaman') || playerDb.flag('WisdomOfTheMaji');
+  const modOpts = { game: 'poe2' as const, allowBonded, playerLevel: build.level };
+
+  // Build source-weapon-set FocusEffect and QuiverEffect ModDBs cleanly from shared playerDb mods
+  // (excluding active-weapon slots and active-WS-exclusive passives) plus source-WS passives/gear/runes/sockets.
+  const excludeActiveWeaponAndPassiveDynamic = {
+    excludeSource: (source: string) => isFromWeaponSetSlots(source, activeWeaponSlots),
+    excludeMod: (mod: Mod) => matchedActiveDynamicPassiveRefs.has(mod),
+  };
+  const sourceSlotEffectDb = playerDb.cloneDynamicContext(excludeActiveWeaponAndPassiveDynamic);
+  const skipPassiveCounts = new Map(matchedActiveSlotEffectPassiveCounts);
+  for (const [key, mods] of playerDb.entriesByPrefix('')) {
+    if (!isFocusOrQuiverScaleMod(key)) continue;
+    for (const mod of mods) {
+      if (isFromWeaponSetSlots(mod.source, activeWeaponSlots)) continue;
+      if (mod.source.startsWith('Tree:')) {
+        const sig = modIdentityKey(mod);
+        const toSkip = skipPassiveCounts.get(sig) ?? 0;
+        if (toSkip > 0) {
+          skipPassiveCounts.set(sig, toSkip - 1);
+          continue;
+        }
+      }
+      sourceSlotEffectDb.addMod(mod);
+    }
+  }
+  for (const [key, mods] of sourceWsPassiveDb.entriesByPrefix('')) {
+    if (!isFocusOrQuiverScaleMod(key)) continue;
+    for (const mod of mods) {
+      sourceSlotEffectDb.addMod(mod);
+    }
+  }
+
+  const addSourceMods = (mods: readonly Mod[], skipSkillSpecific = false) => {
+    for (const mod of mods) {
+      if (isBannerOrAuraScaleMod(mod.name)) {
+        if (skipSkillSpecific && isSkillSpecificAuraEffectKey(mod.name)) continue;
+        sourceWsDb.addMod(mod);
+      }
+      if (isFocusOrQuiverScaleMod(mod.name)) {
+        sourceSlotEffectDb.addMod(mod);
+      }
+      if (mod.name.startsWith('Condition:') || mod.name.startsWith('Multiplier:')) {
+        sourceDynamicMods.push(mod);
+      }
+    }
+  };
+
+  const perSkillEffectDelta = new Map<string, number>();
+  const addPerSkillValue = (skillLower: string, delta: number) => {
+    if (delta === 0) return;
+    perSkillEffectDelta.set(skillLower, (perSkillEffectDelta.get(skillLower) ?? 0) + delta);
+  };
+  const recordPerSkillLines = (lines: readonly string[], sign: 1 | -1, effectMult = 1) => {
+    for (const line of lines) {
+      const mSkillEff = line.match(PER_SKILL_AURA_EFFECT_RE);
+      if (mSkillEff) {
+        addPerSkillValue(mSkillEff[1]!.trim().toLowerCase(), sign * scaleModNumericValue('AuraEffect', 'INC', Number(mSkillEff[2]), effectMult));
+      }
+    }
+  };
+
+  for (const slot of activeWeaponSlots) {
+    const item = build.equipped[slot] ? build.items[build.equipped[slot]!] : undefined;
+    if (item) recordPerSkillLines(collectCleanItemLines(item), -1);
+  }
+
+  for (const { slot, item } of sourceEquipped) {
+    const src = `Item (${slot}): ${item.name}`;
+    const lines = collectCleanItemLines(item);
+    recordPerSkillLines(lines, 1);
+    for (const line of lines) {
+      const isRawPerSkill = PER_SKILL_AURA_EFFECT_RE.test(line);
+      addSourceMods(parseModLines([line], src, modOpts), isRawPerSkill);
+    }
+    addSourceMods(poe2MagebloodLegacyMods(item, `${src} [Mage's Legacy]`));
+  }
+
+  if (sourceEquipped.length > 0) {
+    const poe2RunesEval = evaluatePoe2UnbakedSocketedRunes(sourceEquipped, 'poe2', {
+      datasetRunes: getPoe2RunesData(),
+      allowBonded,
+    });
+    for (const entry of poe2RunesEval.addedStatLines) {
+      recordPerSkillLines(entry.lines, 1);
+      for (const line of entry.lines) {
+        const isRawPerSkill = PER_SKILL_AURA_EFFECT_RE.test(line);
+        addSourceMods(parseModLines([line], entry.source, modOpts), isRawPerSkill);
+      }
+    }
+    if (poe2RunesEval.addedMods.length > 0) {
+      addSourceMods(poe2RunesEval.addedMods);
+    }
+  }
+
+  for (const { slot, item: extraItem, effectMult } of collectExtraSocketedEquipment(build)) {
+    if (getWeaponSetForSlot(slot) !== sourceWeaponSet) continue;
+    const src = `Socketed (${slot}): ${extraItem.name}`;
+    const lines = [...extraItem.implicits, ...extraItem.explicits];
+    recordPerSkillLines(lines, 1, effectMult);
+    for (const line of lines) {
+      const isRawPerSkill = PER_SKILL_AURA_EFFECT_RE.test(line);
+      addSourceMods(parseScaledItemMods([line], src, modOpts, effectMult), isRawPerSkill);
+    }
+  }
+
+  const baseCtx = playerDb.getEvalContext();
+  const effectiveSlotEffectDb =
+    sourceDynamicMods.length > 0 ? sourceSlotEffectDb.createChild() : sourceSlotEffectDb;
+  if (sourceDynamicMods.length > 0) {
+    effectiveSlotEffectDb.addMods(sourceDynamicMods);
+  }
+  effectiveSlotEffectDb.setEvalContext(baseCtx);
+
+  const applySourceOffHandScaling = (
+    item: Item | undefined,
+    statNames: [string, string],
+    label: 'Focus' | 'Quiver',
+  ) => {
+    if (!item) return;
+    const bonusPct = effectiveSlotEffectDb.sum('INC', statNames);
+    const bonusMore = effectiveSlotEffectDb.more(statNames);
+    const mult = Math.max(0, (1 + bonusPct / 100) * bonusMore);
+    const scale = mult - 1;
+    if (Math.abs(scale) <= 1e-9) return;
+    const effPct = Math.round(scale * 100);
+    const signLabel = effPct >= 0 ? `+${effPct}%` : `${effPct}%`;
+    const slotSrc = `${label} Effect (${signLabel} ${label}: ${item.name})`;
+    for (const line of collectCleanItemLines(item)) {
+      const mSkillEff = line.match(PER_SKILL_AURA_EFFECT_RE);
+      if (mSkillEff) {
+        const delta = Math.trunc(Math.round(Number(mSkillEff[2]) * scale * 100) / 100);
+        addPerSkillValue(mSkillEff[1]!.trim().toLowerCase(), delta);
+        continue;
+      }
+      for (const mod of parseModLines([line], slotSrc, modOpts)) {
+        if (isBannerOrAuraScaleMod(mod.name) && mod.type === 'INC' && typeof mod.value === 'number') {
+          const delta = Math.trunc(Math.round(mod.value * scale * 100) / 100);
+          if (delta !== 0) {
+            sourceWsDb.addMod({ ...mod, value: delta, source: slotSrc });
+          }
+        }
+      }
+    }
+  };
+
+  if (sourceEquipped.length > 0) {
+    const offFocus = sourceEquipped.find(
+      ({ slot, item }) => slot === offSlot && /\bfocus\b/i.test(item.baseName),
+    )?.item;
+    applySourceOffHandScaling(offFocus, ['FocusEffect', 'EffectOfBonusesFromFocus'], 'Focus');
+
+    const offQuiver = sourceEquipped.find(
+      ({ slot, item }) => slot === offSlot && /\bquiver\b/i.test(item.baseName),
+    )?.item;
+    applySourceOffHandScaling(offQuiver, ['QuiverEffect', 'EffectOfBonusesFromQuiver'], 'Quiver');
+  }
+
+  // Evaluate full active-set vs full source-set aura totals (including shared aura modifiers in
+  // both DBs) so shared modifiers whose Condition:*/Multiplier:* providers differ across weapon
+  // sets re-evaluate cleanly in the source-set context. Preserve dynamic providers and parent/child
+  // OVERRIDE precedence via `cloneDynamicContext`.
+  const baselineDb = genericAuraBaselineDb ?? playerDb;
+  const activeWsBannerDb = playerDb.cloneDynamicContext();
+  const baseSourceBannerDb = playerDb.cloneDynamicContext(excludeActiveWeaponAndPassiveDynamic);
+  const sourceWsBannerDb = sourceDynamicMods.length > 0 ? baseSourceBannerDb.createChild() : baseSourceBannerDb;
+  const activeWsGenericDb = baselineDb.cloneDynamicContext();
+  const baseSourceGenericDb = baselineDb.cloneDynamicContext(excludeActiveWeaponAndPassiveDynamic);
+  const sourceWsGenericDb = sourceDynamicMods.length > 0 ? baseSourceGenericDb.createChild() : baseSourceGenericDb;
+  if (sourceDynamicMods.length > 0) {
+    sourceWsBannerDb.addMods(sourceDynamicMods);
+    sourceWsGenericDb.addMods(sourceDynamicMods);
+  }
+
+  const skipBannerAuraPassives = new Map(matchedActiveAuraPassiveCounts);
+  for (const [key, mods] of playerDb.entriesByPrefix('')) {
+    if (key !== 'BannerAuraEffect' && !isSkillSpecificAuraEffectKey(key)) continue;
+    const isSkillSpecific = isSkillSpecificAuraEffectKey(key);
+    const keySkillNoSpace = isSkillSpecific ? extractSkillKeyNoSpaceFromAuraStatKey(key) : '';
+    for (const mod of mods) {
+      if (isSkillSpecific) {
+        const normSrc = mod.source.replace(/\s*\[Implicit\]$/i, '');
+        if (scannedPerSkillPairs.has(`${keySkillNoSpace}|${normSrc}`)) {
+          continue;
+        }
+      }
+      activeWsBannerDb.addMod(mod);
+      if (isFromWeaponSetSlots(mod.source, activeWeaponSlots)) continue;
+      if (mod.source.startsWith('Tree:')) {
+        const sig = modIdentityKey(mod);
+        const toSkip = skipBannerAuraPassives.get(sig) ?? 0;
+        if (toSkip > 0) {
+          skipBannerAuraPassives.set(sig, toSkip - 1);
+          continue;
+        }
+      }
+      sourceWsBannerDb.addMod(mod);
+    }
+  }
+
+  const skipGenericAuraPassives = new Map(matchedActiveAuraPassiveCounts);
+  for (const key of ['AuraEffect', 'AuraEffectOnSelf'] as const) {
+    for (const [, mods] of baselineDb.entriesByPrefix(key)) {
+      for (const mod of mods) {
+        if (mod.name !== key) continue;
+        activeWsGenericDb.addMod(mod);
+        if (isFromWeaponSetSlots(mod.source, activeWeaponSlots)) continue;
+        if (mod.source.startsWith('Tree:')) {
+          const sig = modIdentityKey(mod);
+          const toSkip = skipGenericAuraPassives.get(sig) ?? 0;
+          if (toSkip > 0) {
+            skipGenericAuraPassives.set(sig, toSkip - 1);
+            continue;
+          }
+        }
+        sourceWsGenericDb.addMod(mod);
+      }
+    }
+  }
+
+  for (const [key, mods] of sourceWsDb.entriesByPrefix('')) {
+    if (key === 'AuraEffect' || key === 'AuraEffectOnSelf') {
+      sourceWsGenericDb.addMods(mods);
+    } else {
+      sourceWsBannerDb.addMods(mods);
+    }
+  }
+  const bannerAuraCtx = buildAuraEffectEvalContext(baseCtx, true, true);
+  activeWsBannerDb.setEvalContext(bannerAuraCtx);
+  sourceWsBannerDb.setEvalContext(bannerAuraCtx);
+
+  const skillSpecificKeys = new Set<string>();
+  for (const [key] of sourceWsBannerDb.entriesByPrefix('')) {
+    if (isSkillSpecificAuraEffectKey(key)) skillSpecificKeys.add(key);
+  }
+  for (const [key] of activeWsBannerDb.entriesByPrefix('')) {
+    if (isSkillSpecificAuraEffectKey(key)) skillSpecificKeys.add(key);
+  }
+  const dbPerSkillEffectDelta = new Map<string, number>();
+  for (const key of skillSpecificKeys) {
+    const delta =
+      sourceWsBannerDb.sum('INC', key, AURA_EFFECT_QUERY_FLAGS, AURA_EFFECT_QUERY_KW) -
+      activeWsBannerDb.sum('INC', key, AURA_EFFECT_QUERY_FLAGS, AURA_EFFECT_QUERY_KW);
+    if (delta !== 0) {
+      dbPerSkillEffectDelta.set(key, delta);
+    }
+  }
+
+  const bannerAuraEffDelta =
+    sourceWsBannerDb.sum('INC', 'BannerAuraEffect', AURA_EFFECT_QUERY_FLAGS, AURA_EFFECT_QUERY_KW) -
+    activeWsBannerDb.sum('INC', 'BannerAuraEffect', AURA_EFFECT_QUERY_FLAGS, AURA_EFFECT_QUERY_KW);
+
+  // Match `baseAuraEffectPct` / `selfOnlyAuraEffectPct` query context and dynamic Condition/Multiplier
+  // providers exactly so generic `AuraEffect` / `AuraEffectOnSelf` terms are subtracted iff they
+  // entered the active baseline sum.
+  const plainAuraCtx = buildAuraEffectEvalContext(baselineDb.getEvalContext(), false, false);
+  activeWsGenericDb.setEvalContext(plainAuraCtx);
+  sourceWsGenericDb.setEvalContext(plainAuraCtx);
+
+  return {
+    sourceWeaponSet,
+    bannerAuraEffDelta,
+    auraEffectDelta:
+      sourceWsGenericDb.sum('INC', 'AuraEffect', AURA_EFFECT_QUERY_FLAGS, AURA_EFFECT_QUERY_KW) -
+      activeWsGenericDb.sum('INC', 'AuraEffect', AURA_EFFECT_QUERY_FLAGS, AURA_EFFECT_QUERY_KW),
+    selfOnlyAuraEffectDelta:
+      sourceWsGenericDb.sum('INC', 'AuraEffectOnSelf', AURA_EFFECT_QUERY_FLAGS, AURA_EFFECT_QUERY_KW) -
+      activeWsGenericDb.sum('INC', 'AuraEffectOnSelf', AURA_EFFECT_QUERY_FLAGS, AURA_EFFECT_QUERY_KW),
+    perSkillEffectDelta,
+    dbPerSkillEffectDelta,
+  };
+}
+
+function isGemLevelOrQualityMod(mod: Mod): boolean {
+  return (
+    mod.name.startsWith('GemLevel:') ||
+    mod.name.startsWith('GemQuality:') ||
+    mod.name === 'AllSkillGemLevel' ||
+    mod.name === 'SpellSkillGemLevel'
+  );
+}
+
+/**
+ * Builds a scoped ModDB containing gem level & quality modifiers as seen when casting
+ * from an inactive weapon set (e.g. Weapon Set 2 `Chiming Staff` casting `Sigil of Power`
+ * while Weapon Set 1 is active): preserves all non-weapon gear/tree gem level bonuses,
+ * excludes all active-weapon-slot sources (items, uniques, PoE 2 runes, extra weapon sockets,
+ * and Focus/Quiver effect scaling), and evaluates the inactive weapon set's items, unbaked
+ * PoE 2 runes, Mageblood Legacies, extra weapon sockets, and off-hand exceptions.
+ */
+export function buildInactiveWeaponSetGemBonusDb(
+  build: Build,
+  playerDb: ModDB,
+  sourceWeaponSet: WeaponSetId,
+): ModDB {
+  if (sourceWeaponSet === build.activeWeaponSet) {
+    return playerDb;
+  }
+
+  const scopedDb = new ModDB();
+  const activeWeaponSlots: readonly EquipmentSlotId[] =
+    Object.values(getWeaponSlotsForSet(build.activeWeaponSet));
+
+  for (const prefix of ['GemLevel:', 'GemQuality:', 'AllSkillGemLevel', 'SpellSkillGemLevel'] as const) {
+    for (const [key, mods] of playerDb.entriesByPrefix(prefix)) {
+      if (
+        (prefix === 'AllSkillGemLevel' || prefix === 'SpellSkillGemLevel') &&
+        key !== prefix
+      ) {
+        continue;
+      }
+      for (const mod of mods) {
+        if (!isFromWeaponSetSlots(mod.source, activeWeaponSlots)) {
+          scopedDb.addMod(mod);
+        }
+      }
+    }
+  }
+
+  const { sourceEquipped, offSlot } = collectInactiveWeaponSetEquipped(build, playerDb, sourceWeaponSet);
 
   const allowBonded =
     build.game === 'poe2' &&
@@ -1251,6 +2028,47 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   // so `Dying Breath` (+18% Curse Effect on Nearby Enemies) scales Hexes & Marks automatically.
   applyPoe1AnimateGuardianBuffs({ build, playerDb, minionDb, enemyDb });
 
+  // Derive `UsedMinionSkillRecently` from the selected main active skill (honoring
+  // `mainActiveSkillIndex` identically to `resolveActiveSkill`) BEFORE generic aura/curse
+  // baseline queries so `baseAuraEffectPct` / `selfOnlyAuraEffectPct` and inactive Banner
+  // snapshots observe identical conditions for temporary minion skills (e.g. PoE 2 Unearth).
+  const resolvedMainIdx = build.skills.findIndex((g) => g.id === build.mainSkillGroupId);
+  const firstEnabledIdx = resolvedMainIdx >= 0 ? resolvedMainIdx : build.skills.findIndex((g) => g.enabled);
+  const mainGroupIndex = firstEnabledIdx >= 0 ? firstEnabledIdx : 0;
+  const mainGroup = build.skills[mainGroupIndex];
+  const mainDef = (() => {
+    if (!mainGroup) return undefined;
+    const resolved = resolveGroupActiveCandidates(build, mainGroup).primary?.def;
+    if (resolved) return resolved;
+    const fallbackActives = mainGroup.gems
+      .filter((gem) => gem.enabled)
+      .map((gem) => lookupGem(build.game, gem.gemId))
+      .filter((gem): gem is GemDefinition => Boolean(gem && gem.category === 'active'));
+    if (fallbackActives.length === 0) return undefined;
+    const pickIdx = Math.max(
+      0,
+      Math.min(fallbackActives.length - 1, (mainGroup.mainActiveSkillIndex ?? 1) - 1),
+    );
+    return fallbackActives[pickIdx];
+  })();
+  const mainTypes = new Set(mainDef?.skillTypes?.map((type) => type.toLowerCase()));
+  const mainTags = new Set(mainDef?.tags.map((tag) => tag.toLowerCase()));
+  const usedTemporaryMinionSkill =
+    (mainTags.has('minion') || mainTypes.has('minion') || mainTypes.has('createsminion')) &&
+    (mainTypes.has('duration') || (build.game === 'poe2' && mainTags.has('duration'))) &&
+    !['triggered', 'trapped', 'triggeredbytrap', 'remotemined', 'summonstotem', 'permanentminion', 'persistent', 'hasreservation'].some(
+      (type) => mainTypes.has(type),
+    ) &&
+    !['herald', 'aura', 'persistent', 'totem', 'trap', 'mine', 'trigger'].some((tag) => mainTags.has(tag));
+  if (
+    (usedTemporaryMinionSkill && build.config.rawInputs?.conditionUsedMinionSkillRecently !== false) ||
+    playerDb.getEvalContext().conditions.UsedMinionSkillRecently
+  ) {
+    playerDb.setCondition('UsedMinionSkillRecently', true);
+    minionDb.setCondition('UsedMinionSkillRecently', true);
+  }
+
+  const genericAuraBaselineDb = playerDb.clone();
   const savedPlayerCtx = playerDb.getEvalContext();
   playerDb.setEvalContext({
     ...savedPlayerCtx,
@@ -1331,28 +2149,6 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     effQuality: number;
     groupCdrInc: number;
   }> = [];
-  const resolvedMainIdx = build.skills.findIndex((g) => g.id === build.mainSkillGroupId);
-  const mainGroupIndex = resolvedMainIdx >= 0 ? resolvedMainIdx : 0;
-  const mainDef = build.skills[mainGroupIndex]?.gems
-    .filter((gem) => gem.enabled)
-    .map((gem) => lookupGem(build.game, gem.gemId))
-    .find((gem) => gem?.category === 'active');
-  const mainTypes = new Set(mainDef?.skillTypes?.map((type) => type.toLowerCase()));
-  const mainTags = new Set(mainDef?.tags.map((tag) => tag.toLowerCase()));
-  const usedTemporaryMinionSkill =
-    (mainTags.has('minion') || mainTypes.has('minion') || mainTypes.has('createsminion')) &&
-    (mainTypes.has('duration') || (build.game === 'poe2' && mainTags.has('duration'))) &&
-    !['triggered', 'trapped', 'triggeredbytrap', 'remotemined', 'summonstotem', 'permanentminion', 'persistent', 'hasreservation'].some(
-      (type) => mainTypes.has(type),
-    ) &&
-    !['herald', 'aura', 'persistent', 'totem', 'trap', 'mine', 'trigger'].some((tag) => mainTags.has(tag));
-  if (
-    (usedTemporaryMinionSkill && build.config.rawInputs?.conditionUsedMinionSkillRecently !== false) ||
-    playerDb.getEvalContext().conditions.UsedMinionSkillRecently
-  ) {
-    playerDb.setCondition('UsedMinionSkillRecently', true);
-    minionDb.setCondition('UsedMinionSkillRecently', true);
-  }
   // PoE 2 `Ice Bite I/II` GlobalEffect support buff:
   // Only applies when linked to an Attack/Warcry active skill (never spells like Orb of Storms / Ice Nova),
   // never stacks across multiple skill groups (keep single highest tier), and must NOT re-inject into
@@ -1504,6 +2300,24 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     }
     return cached;
   };
+  const inactiveWeaponSetBannerEffectCache = new Map<WeaponSetId, InactiveBannerEffectSnapshot>();
+  const getInactiveWeaponSetBannerEffect = (sourceWeaponSet: WeaponSetId): InactiveBannerEffectSnapshot => {
+    let cached = inactiveWeaponSetBannerEffectCache.get(sourceWeaponSet);
+    if (!cached) {
+      cached = buildInactiveWeaponSetBannerEffectSnapshot(
+        build,
+        playerDb,
+        sourceWeaponSet,
+        perSkillEffectScannedSources,
+        genericAuraBaselineDb,
+      );
+      inactiveWeaponSetBannerEffectCache.set(sourceWeaponSet, cached);
+    }
+    return cached;
+  };
+  const isPoe2BannerPlantedExplicit =
+    build.game === 'poe2' &&
+    Boolean(build.config.rawInputs?.bannerPlanted === true || playerDb.getEvalContext().conditions.BannerPlanted);
   for (let groupIdx = 0; groupIdx < auraSkillGroups.length; groupIdx++) {
     const group = auraSkillGroups[groupIdx]!;
     if (!group.enabled) continue;
@@ -1546,13 +2360,40 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         const gd = enabledGem('poe2', gm);
         return gd?.name.en.trim().toLowerCase() === 'sigil of power';
       });
-    if (isInactiveWeaponContext && !inactiveSigilOnlyMode) {
+    // PoE 2 planted Banners (Defiance / War / Dread Banner) can be planted from an alternate
+    // weapon set (e.g. Master at Arms Weapon Set III with Banner Aura Magnitude passives) and
+    // remain active on the ground after swapping back to Weapon Set I, snapshotting their source
+    // weapon set's Banner/Aura effect without reserving Spirit in the active weapon set.
+    const inactiveBannerSourceSet =
+      build.game === 'poe2' && isPoe2BannerPlantedExplicit
+        ? resolvePoe2BannerSourceWeaponSet(build, group)
+        : null;
+    const isBannerEvaluatedFromOtherWeaponSet =
+      inactiveBannerSourceSet !== null && inactiveBannerSourceSet !== build.activeWeaponSet;
+    const hasInactivePlantedBannerInGroup =
+      isBannerEvaluatedFromOtherWeaponSet &&
+      group.gems.some((gm) => {
+        if (!gm.enabled || gm.enableGlobal1 === false) return false;
+        const gd = lookupGem('poe2', gm.gemId);
+        return Boolean(
+          gd &&
+            supportsBanner(gd) &&
+            meetsPoe2SkillWeaponRequirement(build, group, gm, gd, inactiveBannerSourceSet, playerDb),
+        );
+      });
+    const inactivePlantedBannerOnlyMode = isInactiveWeaponContext && hasInactivePlantedBannerInGroup;
+    // Also suppress persistent/on-hit supports when a shared [1,2,3] Banner group is evaluated
+    // from another default weapon set during engine weapon-fallback (e.g. Set III -> Set I).
+    const skipGroupPersistentSupports = inactiveSigilOnlyMode || hasInactivePlantedBannerInGroup;
+    if (isInactiveWeaponContext && !inactiveSigilOnlyMode && !inactivePlantedBannerOnlyMode) {
       continue;
     }
     const groupGemBonusDb =
-      inactiveSigilOnlyMode
+      inactiveSigilOnlyMode || inactivePlantedBannerOnlyMode
         ? getInactiveWeaponSetGemBonusDb(
-            resolvePoe2SkillGroupSourceWeaponSet(group, build.activeWeaponSet),
+            inactivePlantedBannerOnlyMode && inactiveBannerSourceSet !== null
+              ? inactiveBannerSourceSet
+              : resolvePoe2SkillGroupSourceWeaponSet(group, build.activeWeaponSet),
           )
         : playerDb;
 
@@ -1707,13 +2548,13 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     };
 
     // Item-granted supports in the skill group's slot
-    if (!inactiveSigilOnlyMode) {
+    if (!skipGroupPersistentSupports) {
       for (const itemSup of slotAuraInfo.itemGrantedSupports) {
         applySupportByName(itemSup.name, itemSup.level, 0);
       }
     }
 
-    if (build.game === 'poe2' && !inactiveSigilOnlyMode) {
+    if (build.game === 'poe2' && !skipGroupPersistentSupports) {
       const inputs = build.config.rawInputs;
       const explicitCommanded = inputs?.conditionUsedCommandSkillRecently ?? inputs?.conditionCommand ?? inputs?.commandActive;
       // Upstream #2888 applies Kurgal's Leash Unholy Might on commandable minion groups by default unless explicitly disabled.
@@ -1765,8 +2606,10 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     const poe2LinkedBonuses = (def: GemDefinition, gem: GemInstance) =>
       resolvePoe2LinkedGemBonuses(def, gem, group, poe2LinkedSupports, groupGemBonusDb, groupSocketedRules);
     for (const { instance: supInst, def: supDef, level, quality } of supportGems) {
-      // Inactive Sigil of Power only inherits the direct gem bonuses calculated below.
-      if (inactiveSigilOnlyMode) continue;
+      // Inactive Sigil of Power and inactive planted Banners only inherit the direct gem/linked bonuses
+      // calculated via `groupGemBonusDb` and `poe2LinkedSupports`; persistent/on-hit supports (e.g. Vitality I,
+      // Precision I, Ice Bite) must NOT leak global player buffs or Spirit reservation into the active weapon set.
+      if (skipGroupPersistentSupports) continue;
       if (build.game === 'poe2') {
         const supSpirit = supInst.spiritReservationOverride ?? supDef.spiritReservation ?? 0;
         if (supSpirit > 0) {
@@ -1983,10 +2826,14 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     }
 
     // Evaluate active auras / buffs / curses in this skill group
-    const legacy = build.game === 'poe2' && !inactiveSigilOnlyMode
-      ? enduringLegacy(group, playerDb, groupSocketedRules, lookupGem) : undefined;
+    const bannerGemBonusDb =
+      isBannerEvaluatedFromOtherWeaponSet && inactiveBannerSourceSet !== null
+        ? getInactiveWeaponSetGemBonusDb(inactiveBannerSourceSet)
+        : groupGemBonusDb;
+    const legacy = build.game === 'poe2' && (!isInactiveWeaponContext || inactivePlantedBannerOnlyMode)
+      ? enduringLegacy(group, bannerGemBonusDb, groupSocketedRules, lookupGem) : undefined;
     const chayulaInstance =
-      build.game === 'poe2' && !inactiveSigilOnlyMode
+      build.game === 'poe2' && !isInactiveWeaponContext
         ? group.gems.find(
             (gem) => gem.enabled && lookupGem('poe2', gem.gemId)?.id === 'poe2_handofchayula',
           )
@@ -2001,13 +2848,13 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       // SupportHandOfChayulaPlayer: 20..39% MarkEffect, plus 0.5% per quality.
       chayulaMarkEffect = 20 + Math.floor((level - 1) / 2) + Math.trunc(quality * 0.5);
     }
-    const standard = build.game === 'poe2' && !inactiveSigilOnlyMode
+    const standard = build.game === 'poe2' && !isInactiveWeaponContext
       ? group.gems.find(gem => gem.enabled && gem.gemId === 'poe2_ezomytestandard') : undefined;
     const standardDef = standard && lookupGem('poe2', standard.gemId);
     const standardBonus = standardDef && resolveGemBonuses(standardDef, playerDb, groupSocketedRules);
     const standardLinked = standard && standardDef && poe2LinkedBonuses(standardDef, standard);
     const groupHasBlasphemy =
-      !inactiveSigilOnlyMode &&
+      !isInactiveWeaponContext &&
       group.gems.some((gm) => {
         if (!gm.enabled) return false;
         const gd = lookupGem(build.game, gm.gemId);
@@ -2095,8 +2942,16 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         const socketColor = socketColorByGem?.get(gemInst.instanceId);
         const diallaLevelBonus = socketColor === 'R' ? diallaRedLevels : 0;
         const diallaQualityBonus = socketColor === 'G' ? diallaGreenQuality : 0;
-        if (inactiveSigilOnlyMode && lowerGemName !== 'sigil of power') {
-          continue;
+        if (isInactiveWeaponContext) {
+          const allowSigil = inactiveSigilOnlyMode && lowerGemName === 'sigil of power';
+          const allowBanner =
+            inactivePlantedBannerOnlyMode &&
+            inactiveBannerSourceSet !== null &&
+            supportsBanner(def) &&
+            meetsPoe2SkillWeaponRequirement(build, group, gemInst, def, inactiveBannerSourceSet, playerDb);
+          if (!allowSigil && !allowBanner) {
+            continue;
+          }
         }
 
         // PoE 1 Exposure utility skills & Pacts (even when not isGlobalBuff)
@@ -2319,9 +3174,12 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           fromVaalGem && !tags.has('vaal')
             ? { ...def, tags: [...def.tags, 'vaal'] }
             : def;
-        const gemBon = resolveGemBonuses(defForBonus, groupGemBonusDb, groupSocketedRules);
+        const defGemBonusDb = supportsBanner(def) ? bannerGemBonusDb : groupGemBonusDb;
+        const gemBon = resolveGemBonuses(defForBonus, defGemBonusDb, groupSocketedRules);
         const awakenedBonus = isAura && !isEnemyOnlyAura && !gemInst.fromItem ? groupAwakenedGenAuraLevelBonus : 0;
-        const linked = poe2LinkedSupports.length > 0 ? poe2LinkedBonuses(defForBonus, gemInst) : undefined;
+        const linked = poe2LinkedSupports.length > 0
+          ? resolvePoe2LinkedGemBonuses(defForBonus, gemInst, group, poe2LinkedSupports, defGemBonusDb, groupSocketedRules)
+          : undefined;
         const effLevel = gemInst.fromItem && (build.game === 'poe1' || isSingleLevelSkill(def))
           ? gemInst.level
           : Math.min(
@@ -2408,6 +3266,12 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           isAuraCurse: groupHasBlasphemy || tags.has('aura') ||
             Boolean(standard && ezomyteCurseMultiplier(def, standard.level, standard.quality)),
           ignoresCurseLimit: groupCursesIgnoreLimit,
+          ...(isBannerEvaluatedFromOtherWeaponSet &&
+          inactiveBannerSourceSet !== null &&
+          supportsBanner(def) &&
+          meetsPoe2SkillWeaponRequirement(build, group, gemInst, def, inactiveBannerSourceSet, playerDb)
+            ? { inactiveBannerEffect: getInactiveWeaponSetBannerEffect(inactiveBannerSourceSet) }
+            : {}),
         };
 
         const family = isReaperBuff ? 'ReaperPenalty' : grant?.familyId ?? grant?.effectId ?? def.id;
@@ -2416,13 +3280,28 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         // Mines from different instances contribute independent stacks to one cap.
         const key = JSON.stringify([build.game, effectType, family,
           def.id === 'poe1_stormblastmine' ? candidate.sourceId : undefined]);
+        const prev = deduped.get(key);
+        if (build.game === 'poe2' && supportsBanner(def)) {
+          if (!prev) {
+            deduped.set(key, candidate);
+            continue;
+          }
+          const allForId = [...(prev.poe2BannerAlternates ?? [prev]), candidate];
+          const { best } = selectBestPoe2BannerCandidate(
+            allForId,
+            build,
+            playerDb,
+            baseAuraEffectPct,
+            selfOnlyAuraEffectPct,
+            perSkillEffectPct,
+            perSkillEffectScannedSources,
+          );
+          deduped.set(key, { ...best, poe2BannerAlternates: allForId });
+          continue;
+        }
         const compete = (winners: Map<string, CandidateAura>) => {
           const prev = winners.get(key);
           const strength = (aura: CandidateAura, qualityEffect: number) => {
-            if (build.game === 'poe2' && supportsBanner(def)) {
-              return isPoe2BannerActive(aura.enduringLegacyAuraMore, build.config.rawInputs?.bannerPlanted,
-                playerDb.getEvalContext().conditions.BannerPlanted) ? 100 + (aura.enduringLegacyAuraMore ?? 0) : 0;
-            }
             if (isCurseOrMark) return (100 + aura.groupCurseEffectInc + aura.groupMarkEffectInc + qualityEffect) * (aura.isMark ? 1 : aura.groupCurseEffectMoreMult);
             return qualityEffect + aura.arroganceEffectPct + aura.blessingEffectPct + (winners === minionWinners ? aura.generosityEffectPct : 0);
           };
@@ -2436,7 +3315,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
               m.target === (isCurseOrMark || isEnemyOnlyAura ? 'enemy' : 'player') &&
               typeof m.value === 'number' && m.value !== 0 && m.type !== 'FLAG');
             const amount = typeof mod?.value === 'number' ? Math.abs(mod.value) : aura.effLevel;
-            return amount * (strength(aura, qualityEffect) + (isCurseOrMark || (build.game === 'poe2' && supportsBanner(def)) ? 0 : 100));
+            return amount * (strength(aura, qualityEffect) + (isCurseOrMark ? 0 : 100));
           };
           if (!prev || (scaled(candidate) - scaled(prev) || candidate.effLevel - prev.effLevel ||
               candidate.effQuality - prev.effQuality) > 0) winners.set(key, candidate);

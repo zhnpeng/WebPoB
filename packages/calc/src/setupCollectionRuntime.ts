@@ -536,14 +536,39 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       : /buckler|^(?:Rune(?:forged|mastered) )?Garment$|Golden Mantle|Runefather's Grasping Mail/i.test(item.baseName);
     if (!penaltyFreeBase && ((slot === 'Body Armour' && (resolved.armourStats ||
         (build.game === 'poe1' && getBaseItemStats(item.baseName, 0, build.game)))) || isShield)) {
+      const baseItemStats = getBaseItemStats(item.baseName, 0, build.game, {
+        baseTypeId: item.baseTypeId,
+        implicits: item.implicits,
+      });
+      const resolvedBaseTypeId = item.baseTypeId ?? baseItemStats?.baseTypeId;
       const heavy = slot === 'Body Armour' && effArmour > 0 && effEvasion === 0 &&
         !/\bplate vest\b/i.test(item.baseName);
+      const poe2BodyPenalty =
+        build.game === 'poe2' && slot === 'Body Armour' && !/\bplate vest\b/i.test(item.baseName)
+          ? /(?:^|\/)FourBodyStrDexInt3Verisium[26]$/i.test(resolvedBaseTypeId ?? '')
+            ? -3
+            : /^(?:(?:Runeforged|Runemastered) )?(?:Grand Regalia|Grasping Mail)$/i.test(item.baseName)
+              ? -4
+              : /^Golden Plate$/i.test(item.baseName)
+                ? -5
+                : baseItemStats?.subType === 'Armour'
+                  ? -5
+                  : baseItemStats?.subType === 'Armour/Evasion' || baseItemStats?.subType === 'Armour/Energy Shield'
+                    ? -4
+                    : baseItemStats?.subType
+                      ? -3
+                      : heavy
+                        ? -5
+                        : -3
+          : heavy
+            ? -5
+            : -3;
       const ignoresPenalty = allAllocatedNodeDefs.some(node =>
         node.name.en === 'Art of the Gladiator' ||
         (node.stats ?? []).some(line => /ignore all movement penalties from armour/i.test(line)));
       if (!ignoresPenalty) {
         armourMovementPenalties.push({ name: 'MovementSpeed', type: build.game === 'poe2' ? 'BASE' : 'INC',
-          value: heavy ? -5 : -3, flags: 0, keywordFlags: 0, source: `${src} (Movement Penalty)`,
+          value: poe2BodyPenalty, flags: 0, keywordFlags: 0, source: `${src} (Movement Penalty)`,
           condition: { type: 'Condition', var: 'IgnoreMovementPenalties', neg: true } });
       }
     }

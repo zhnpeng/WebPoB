@@ -32,6 +32,9 @@ const reservationDefaultSets = new WeakMap<Build, WeaponSetId>();
 export function setReservationDefaultWeaponSet(build: Build, set: WeaponSetId): void {
   reservationDefaultSets.set(build, set);
 }
+export function getReservationDefaultWeaponSet(build: Build): WeaponSetId {
+  return reservationDefaultSets.get(build) ?? build.activeWeaponSet;
+}
 
 function resolvePoe2MonsterReservation(
   skillMinion: string | null | undefined,
@@ -137,7 +140,7 @@ function selectedWeaponSet(build: Build, group: SkillGroup, gem: GemInstance, de
     (!group.weaponSets?.length || group.weaponSets.includes(set)),
   );
   if (availableSets.includes(preferred) && compatible(preferred)) return preferred;
-  return availableSets.find(compatible) ?? availableSets[0] ?? preferred;
+  return availableSets.find(compatible) ?? (availableSets.includes(preferred) ? preferred : availableSets[0] ?? preferred);
 }
 
 /** Item source groups follow their granting weapon, regardless of saved set checkboxes. */
@@ -228,10 +231,7 @@ export function spiritSkillAvailability(build: Build, group: SkillGroup, gem: Ge
     }
   }
   if (/^Cast on (Ignite|Freeze|Shock)$/i.test(gem.nameSpec ?? '')) return 'weapon_requirement';
-  const mainGroup = build.skills.find(g => g.id === build.mainSkillGroupId);
-  const mainGem = mainGroup?.gems.filter(g => g.enabled && getGemById('poe2', g.gemId)?.category === 'active')[(mainGroup.mainActiveSkillIndex ?? 1) - 1];
-  const mainDef = mainGem ? getGemById('poe2', mainGem.gemId) : undefined;
-  if (mainGroup && mainGem && mainDef && selectedWeaponSet(build, group, gem, def) !== selectedWeaponSet(build, mainGroup, mainGem, mainDef)) return 'inactive_weapon_set';
+  if (selectedWeaponSet(build, group, gem, def) !== build.activeWeaponSet) return 'inactive_weapon_set';
   const slotSet = getWeaponSetForSlot(group.slot);
   if (slotSet !== null && slotSet !== build.activeWeaponSet) return 'inactive_weapon_set';
   if (group.weaponSets?.length && !group.weaponSets.includes(build.activeWeaponSet)) return 'inactive_weapon_set';
@@ -307,6 +307,13 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
     const item = group.slot ? build.items[build.equipped[group.slot] ?? ''] : undefined;
     const rules = item ? parseSocketedGemBonuses([...item.implicits, ...item.explicits]) : [];
     const legacy = enduringLegacy(group, db, rules);
+    const primaryLegacyGem = legacy
+      ? group.gems.find((g) => {
+          if (!g.enabled) return false;
+          const d = getGemById('poe2', g.gemId);
+          return Boolean(d && isEnduringLegacy(d));
+        })
+      : undefined;
     const supports = group.gems.flatMap(instance => {
       const gem = instance.enabled && getGemById('poe2', instance.gemId);
       return gem && gem.category === 'support' ? [{ gem, instance }] : [];
@@ -317,6 +324,7 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       const def = getGemById('poe2', effectiveGemId) ?? getGemById('poe2', gem.gemId);
       if (!def || def.category !== 'active' || !reservationEnabled(def, gem)) continue;
       if (legacy && supportsBanner(def)) continue;
+      if (primaryLegacyGem && isEnduringLegacy(def) && gem !== primaryLegacyGem) continue;
       const types = new Set(def.skillTypes ?? []);
       // The gem catalog encodes Remnant skills as GeneratesRemnants and a remnant tag.
       if (types.has('GeneratesRemnants') || def.tags.includes('remnant')) types.add('Remnant');

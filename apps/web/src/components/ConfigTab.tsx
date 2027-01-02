@@ -1940,6 +1940,13 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words">{controlLabel('Unbound')}</span>
               </label>
             )}
+            {build.game === 'poe2' && isVisible('onLeyline') && (
+              <label className="flex min-w-0 items-center gap-2 cursor-pointer">
+                <input type="checkbox" data-testid="config-onLeyline" checked={Boolean(raw.onLeyline)}
+                  onChange={e => setRawBool('onLeyline', e.target.checked)} className="accent-purple-400 shrink-0" />
+                <span className="min-w-0 break-words">{controlLabel('onLeyline')}</span>
+              </label>
+            )}
             {build.game === 'poe2' && isVisible('multiplierPoisonsConverted') && (
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{controlLabel('multiplierPoisonsConverted')}</span>

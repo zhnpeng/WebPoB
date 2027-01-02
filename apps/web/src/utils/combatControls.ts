@@ -29,44 +29,79 @@ export function buildSpiritSkillRows(build: Build, calc?: CalcOutput | null): Sp
   const byAlias = new Map(definitions.flatMap(def => (def.altIds ?? []).map(id => [id.toLowerCase(), def] as const)));
   const definition = (gem: GemInstance) => byId.get(gem.gemId) ?? byAlias.get(gem.gemId.toLowerCase()) ?? definitions.find(def => def.name.en === gem.nameSpec);
   const entries = calc?.defence?.spiritReservations;
-  return build.skills.flatMap(group => group.gems.flatMap(gem => {
-    const def = definition(gem);
-    if (def?.category === 'support') return [];
-    const specialKey = (Object.keys(spiritSkills) as SpiritBuffKey[]).find(key => matchesSpiritSkill(gem, key));
-    const exact = entries?.find(entry => entry.groupId === group.id && entry.gemId === gem.gemId && entry.instanceId === gem.instanceId)
-      ?? entries?.find(entry => entry.groupId === group.id && entry.gemId === gem.gemId && entry.instanceId === undefined && group.gems.filter(other => other.gemId === gem.gemId).length === 1);
-    const baseFlat = gem.spiritReservationOverride ?? def?.spiritReservation ?? 0;
-    const types = [...(def?.tags ?? []), ...(def?.skillTypes ?? [])].join(' ').toLowerCase();
-    const persistent = /persistent|herald|companion/.test(types);
-    const itemGranted = gem.fromItem || gem.spiritReservationOverride === 0 || /^Item:/i.test(group.source ?? '');
-    const supportSpirit = def ? group.gems.reduce((sum, support) => {
-      const supportDef = definition(support);
-      return support.enabled && supportDef?.category === 'support' && (supportDef.spiritReservation ?? 0) > 0 &&
-        canSupportActiveSkill(supportDef, def, { activeIsFromItem: Boolean(gem.fromItem) })
-        ? sum + supportDef.spiritReservation! : sum;
-    }, 0) : 0;
-    const spiritSkill = def?.category === 'active' && (baseFlat > 0 || persistent ||
-      ((/aura/.test(types) || def.isAuraOrBuff) && itemGranted) || (supportSpirit > 0 && (def.isAuraOrBuff || /meta|minion|spectre/.test(types))));
-    if (!specialKey && !spiritSkill && !exact) return [];
-    const count = def?.minionBase ? Math.max(1, Math.floor(gem.count ?? 1)) : 1;
-    const estimatedSpirit = Math.max(0, (baseFlat + supportSpirit) * count);
-    const slotSet = getWeaponSetForSlot(group.slot);
-    const activeInWeaponSet = isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game) &&
-      (!group.weaponSets || group.weaponSets.includes(build.activeWeaponSet));
-    const enabled = group.enabled && gem.enabled;
-    const active = specialKey === 'fallingthunder' ? resolveEffectiveSkillPart(gem, group) === 2 : enabled &&
-      (specialKey !== 'chargedstaff' || (build.config.usePowerCharges && build.config.powerCharges > 0)) &&
-      (specialKey !== 'demonform' || build.config.rawInputs?.inDemonForm !== false);
-    return [{ groupId: group.id, instanceId: gem.instanceId, gemId: gem.gemId,
-      skillName: def?.name ?? exact?.skillName ?? { en: gem.nameSpec || gem.gemId, zh: gem.nameSpec || gem.gemId },
-      enabled, active, baseFlat, count, supportSpirit, estimatedSpirit, specialKey, isSpiritSkill: Boolean(spiritSkill || exact),
-      weaponSet: slotSet ?? group.weaponSets?.[0] ?? build.activeWeaponSet,
-      activeInWeaponSet: exact?.activeInWeaponSet ?? activeInWeaponSet,
-      inactiveReason: exact ? exact.inactiveReason : activeInWeaponSet ? undefined : 'inactive_weapon_set',
-      reserved: enabled ? exact?.reserved ?? (activeInWeaponSet ? estimatedSpirit : 0) : 0,
-      ...(exact ? { baseFlat: exact.baseFlat, basePercent: exact.basePercent, count: exact.count, freeCount: exact.freeCount } : {}),
-    }];
-  }));
+  return build.skills.flatMap(group => {
+    const isEnduringLegacyDef = (d: GemDefinition | undefined) =>
+      Boolean(d && (d.id === 'poe2_enduringlegacy' || d.name.en === 'Enduring Legacy'));
+    const isBannerDef = (d: GemDefinition | undefined) =>
+      Boolean(
+        d?.category === 'active' &&
+          (d.tags.some(tag => tag.toLowerCase() === 'banner') ||
+            d.skillTypes?.includes('Banner') ||
+            d.gemType === 'Banner'),
+      );
+    const activeLegacyGem = group.gems.find(other =>
+      other.enabled && isEnduringLegacyDef(definition(other)),
+    );
+    const activeLegacyBannerCount = activeLegacyGem
+      ? group.gems.filter(other => other.enabled && isBannerDef(definition(other))).length
+      : 0;
+    const legacyExact = activeLegacyGem
+      ? entries?.find(entry => entry.groupId === group.id && entry.gemId === activeLegacyGem.gemId && entry.instanceId === activeLegacyGem.instanceId)
+        ?? entries?.find(entry => entry.groupId === group.id && entry.gemId === activeLegacyGem.gemId)
+      : undefined;
+
+    return group.gems.flatMap(gem => {
+      const def = definition(gem);
+      if (def?.category === 'support') return [];
+      const specialKey = (Object.keys(spiritSkills) as SpiritBuffKey[]).find(key => matchesSpiritSkill(gem, key));
+      const exact = entries?.find(entry => entry.groupId === group.id && entry.gemId === gem.gemId && entry.instanceId === gem.instanceId)
+        ?? entries?.find(entry => entry.groupId === group.id && entry.gemId === gem.gemId && entry.instanceId === undefined && group.gems.filter(other => other.gemId === gem.gemId).length === 1);
+      const isDuplicateLegacyGem = Boolean(
+        activeLegacyGem && isEnduringLegacyDef(def) && gem !== activeLegacyGem && !exact,
+      );
+      const absorbedByEnduringLegacy = Boolean(
+        (activeLegacyGem && isBannerDef(def) && !exact) || isDuplicateLegacyGem,
+      );
+      const legacyBaseFlat =
+        isEnduringLegacyDef(def) && gem === activeLegacyGem && activeLegacyBannerCount > 0
+          ? Number(def?.skillData?.enduringLegacyReservationFlatSpirit ?? 60) * activeLegacyBannerCount
+          : 0;
+      const baseFlat = absorbedByEnduringLegacy
+        ? 0
+        : (gem.spiritReservationOverride ?? def?.spiritReservation ?? legacyBaseFlat);
+      const types = [...(def?.tags ?? []), ...(def?.skillTypes ?? [])].join(' ').toLowerCase();
+      const persistent = /persistent|herald|companion/.test(types);
+      const itemGranted = gem.fromItem || gem.spiritReservationOverride === 0 || /^Item:/i.test(group.source ?? '');
+      const supportSpirit = !absorbedByEnduringLegacy && def ? group.gems.reduce((sum, support) => {
+        const supportDef = definition(support);
+        return support.enabled && supportDef?.category === 'support' && (supportDef.spiritReservation ?? 0) > 0 &&
+          canSupportActiveSkill(supportDef, def, { activeIsFromItem: Boolean(gem.fromItem) })
+          ? sum + supportDef.spiritReservation! : sum;
+      }, 0) : 0;
+      const spiritSkill = def?.category === 'active' && (baseFlat > 0 || persistent ||
+        ((/aura/.test(types) || def.isAuraOrBuff) && itemGranted) || (supportSpirit > 0 && (def.isAuraOrBuff || /meta|minion|spectre/.test(types))));
+      if (!specialKey && !spiritSkill && !exact) return [];
+      const count = def?.minionBase ? Math.max(1, Math.floor(gem.count ?? 1)) : 1;
+      const estimatedSpirit = absorbedByEnduringLegacy ? 0 : Math.max(0, (baseFlat + supportSpirit) * count);
+      const slotSet = getWeaponSetForSlot(group.slot);
+      const activeInWeaponSet = isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game) &&
+        (!group.weaponSets || group.weaponSets.includes(build.activeWeaponSet));
+      const enabled = group.enabled && gem.enabled;
+      const active = specialKey === 'fallingthunder' ? resolveEffectiveSkillPart(gem, group) === 2 : enabled &&
+        (specialKey !== 'chargedstaff' || (build.config.usePowerCharges && build.config.powerCharges > 0)) &&
+        (specialKey !== 'demonform' || build.config.rawInputs?.inDemonForm !== false);
+      const effectiveExact = exact ?? (absorbedByEnduringLegacy ? legacyExact : undefined);
+      return [{ groupId: group.id, instanceId: gem.instanceId, gemId: gem.gemId,
+        skillName: def?.name ?? exact?.skillName ?? { en: gem.nameSpec || gem.gemId, zh: gem.nameSpec || gem.gemId },
+        enabled, active, baseFlat, count, supportSpirit, estimatedSpirit, specialKey, isSpiritSkill: Boolean(spiritSkill || exact),
+        weaponSet: slotSet ?? group.weaponSets?.[0] ?? build.activeWeaponSet,
+        activeInWeaponSet: effectiveExact?.activeInWeaponSet ?? activeInWeaponSet,
+        inactiveReason: effectiveExact ? effectiveExact.inactiveReason : activeInWeaponSet ? undefined : 'inactive_weapon_set',
+        reserved: absorbedByEnduringLegacy ? 0 : (enabled ? exact?.reserved ?? (activeInWeaponSet ? estimatedSpirit : 0) : 0),
+        ...(exact ? { baseFlat: exact.baseFlat, basePercent: exact.basePercent, count: exact.count, freeCount: exact.freeCount } : {}),
+      }];
+    });
+  });
 }
 
 export function spiritSkillStatus(row: SpiritSkillRow, locale: Locale): string {

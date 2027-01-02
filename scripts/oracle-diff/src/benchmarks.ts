@@ -13307,6 +13307,51 @@ Grants Level 21 Despair Curse Aura during Effect
     xml: issue74GasGrenadePoisonCloudXml('\n40% more Magnitude of Poison you inflict'),
   },
   {
+    id: 'poe2_1_0_issue3_ws3_defiance_banner_snapshot',
+    title: 'PoE 2 1.0 — Master at Arms WS1 with planted WS3 Defiance Banner, WS3 weapon+passive magnitude & WS1 exclusion',
+    game: 'poe2',
+    xml: issue3MasterAtArmsDefianceBannerXml({
+      activeSet: 1,
+      mainSets: 'set1="true" set2="false" set3="false"',
+      ws1: [65439],
+      ws3: [6623],
+      extraShared: [4661],
+      ws3BannerMod: true,
+    }),
+  },
+  {
+    id: 'poe2_1_0_issue3_ws3_defiance_banner_active_ws3',
+    title: 'PoE 2 1.0 — Master at Arms active WS3 with Defiance Banner, WS3 Inspiring Leader & 30 Spirit reserved',
+    game: 'poe2',
+    xml: issue3MasterAtArmsDefianceBannerXml({
+      activeSet: 3,
+      mainSets: 'set1="true" set2="true" set3="true"',
+      ws3: [6623, 4661],
+    }),
+  },
+  {
+    id: 'poe2_1_0_issue3_ws3_defiance_enduring_legacy',
+    title: 'PoE 2 1.0 — Master at Arms WS1 with planted WS3 Defiance Banner + Enduring Legacy (-50% MORE)',
+    game: 'poe2',
+    xml: issue3MasterAtArmsDefianceBannerXml({
+      activeSet: 1,
+      mainSets: 'set1="true" set2="false" set3="false"',
+      ws3: [6623],
+      enduringLegacy: true,
+    }),
+  },
+  {
+    id: 'poe2_1_0_issue3_ws3_defiance_second_active_skill',
+    title: 'PoE 2 1.0 — Master at Arms WS1 two-active group (Unearth #1, Eviscerate #2 selected) keeps UsedMinionSkillRecently false',
+    game: 'poe2',
+    xml: issue3MasterAtArmsDefianceBannerXml({
+      activeSet: 1,
+      mainSets: 'set1="true" set2="false" set3="false"',
+      prependUnearthAndSelectSecond: true,
+      customMods: "50% increased Armour if you've used a Minion Skill Recently",
+    }),
+  },
+  {
     id: 'poe2_1_0_issue75_skyfall_comet_hit_lv21',
     title: 'PoE 2 1.0 — Skyfall Comet hit + Lich Necromantic Conduit & Blackened Heart + Chaos & Cold Attunement',
     game: 'poe2',
@@ -13713,6 +13758,74 @@ Your Hits can Penetrate Elemental Resistances down to a minimum of -50%
 </PathOfBuilding2>`;
 }
 
+function issue3MasterAtArmsDefianceBannerXml(opts: {
+  activeSet: 1 | 3;
+  mainSets: string;
+  ws1?: number[];
+  ws3?: number[];
+  extraShared?: number[];
+  ws3BannerMod?: boolean;
+  enduringLegacy?: boolean;
+  prependUnearthAndSelectSecond?: boolean;
+  customMods?: string;
+}): string {
+  const ws1 = opts.ws1 ?? [];
+  const ws3 = opts.ws3 ?? [];
+  const mainIdx = opts.prependUnearthAndSelectSecond ? '2' : '1';
+  const bannerSharedPath = '59779,42350,61438,28510,45969,25374,53589,48670,51299,35265,31903,37258,28304,21762,28175,48026,20842';
+  const nodes = [50986, 62386, 34463, 50042, campaignNodes, bannerSharedPath, ...(opts.extraShared ?? []), ...ws1, ...ws3].join(',');
+  return `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Duelist" ascendClassName="Master at Arms" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="1_0" classId="4" classInternalId="3" ascendClassId="1" nodes="${nodes}">
+      ${ws1.length ? `<WeaponSet1 nodes="${ws1.join(',')}"/>` : ''}
+      ${ws3.length ? `<WeaponSet3 nodes="${ws3.join(',')}"/>` : ''}
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="${mainIdx}" mainActiveSkillCalcs="${mainIdx}" ${opts.mainSets}>${opts.prependUnearthAndSelectSecond ? '\n      <Gem gemId="Metadata/Items/Gems/SkillGemUnearth" skillId="UnearthPlayer" nameSpec="Unearth" level="20" quality="0" enabled="true"/>' : ''}
+      <Gem gemId="Metadata/Items/Gems/SkillGemEviscerate" skillId="EvisceratePlayer" nameSpec="Eviscerate" level="20" quality="0" enabled="true"/>
+    </Skill>
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="false" set2="false" set3="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemDefianceBanner" skillId="DefianceBannerPlayer" nameSpec="Defiance Banner" level="20" quality="0" enabled="true"/>
+      ${opts.enduringLegacy ? '<Gem gemId="Metadata/Items/Gems/SkillGemEnduringLegacyReservation" skillId="EnduringLegacyReservationPlayer" nameSpec="Enduring Legacy" level="20" quality="0" enabled="true"/>' : ''}
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1" weaponSet="${opts.activeSet}" useSecondWeaponSet="false">
+    <Item id="1">
+Rarity: RARE
+Test Plate
+Champion Cuirass
+Implicits: 0
++1000 to Armour
++1000 to Evasion Rating
++100 to Spirit
+    </Item>
+    <Item id="2">
+Rarity: RARE
+WS1 Blade
+Twilight Longsword
+Implicits: 0
+    </Item>
+    <Item id="3">
+Rarity: RARE
+WS3 Banner Blade
+Twilight Longsword
+Implicits: 0
+${opts.ws3BannerMod ? 'Banner Skills have 50% increased Aura Magnitudes' : ''}
+    </Item>
+    <ItemSet id="1" weaponSet="${opts.activeSet}" useSecondWeaponSet="false">
+      <Slot name="Body Armour" itemId="1"/>
+      <Slot name="Weapon 1" itemId="2"/>
+      <Slot name="Weapon 1 Set 3" itemId="3"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="bannerPlanted" boolean="true"/>${opts.customMods ? `\n    <Input name="customMods" string="${opts.customMods}"/>` : ''}
+  </ConfigSet></Config>
+</PathOfBuilding2>`;
+}
+
 function issue74GasGrenadePoisonCloudXml(extraCustomMods = ''): string {
   return `<PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Mercenary" ascendClassName="None" mainSocketGroup="1"/>
@@ -13894,6 +14007,34 @@ Implicits: 0
   ...POE1_ROUND4_BENCHMARKS,
   ...POE2_ROUND4_BENCHMARKS,
 );
+
+function leylinesSpark(onLeyline: boolean, quality: number): OracleBenchmarkCase {
+  return {
+    id: `poe2_1_0_leylines_spark_${onLeyline ? 'on' : 'off'}_q${quality}`,
+    title: `PoE 2 1.0 — Spark with Leylines ${onLeyline ? 'active' : 'inactive'} at level 20 Q${quality}`,
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="60398"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" level="20" quality="0" enabled="true"/>
+    </Skill>
+    <Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemLeylines" skillId="LeylinesPlayer" nameSpec="Leylines" level="20" quality="${quality}" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: NORMAL
+Rusted Greathammer
+Implicits: 0
+  </Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="onLeyline" boolean="${onLeyline}"/></ConfigSet></Config>
+</PathOfBuilding2>`,
+  };
+}
+
+ORACLE_BENCHMARKS.push(leylinesSpark(false, 0), leylinesSpark(true, 0), leylinesSpark(true, 20));
 
 for (const [index, bench] of ORACLE_BENCHMARKS.entries()) {
   if (bench.game === 'poe2') {

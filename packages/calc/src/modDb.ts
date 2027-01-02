@@ -445,6 +445,57 @@ export class ModDB {
     return copy;
   }
 
+  /**
+   * Returns a lightweight ModDB containing only this DB's `Condition:*` and `Multiplier:*`
+   * providers (preserving parent-to-child OVERRIDE precedence via `overridePriorities`) and
+   * its current `evalContext`.
+   */
+  cloneDynamicContext(
+    exclude?: ((source: string) => boolean) | { excludeSource?: (source: string) => boolean; excludeMod?: (mod: Mod) => boolean },
+  ): ModDB {
+    const isExcluded =
+      typeof exclude === 'function'
+        ? (mod: Mod) => exclude(mod.source)
+        : exclude
+          ? (mod: Mod) => Boolean(exclude.excludeSource?.(mod.source) || exclude.excludeMod?.(mod))
+          : undefined;
+    const copy = new ModDB();
+    const chain: ModDB[] = [];
+    for (let db: ModDB | undefined = this; db; db = db.parent) chain.push(db);
+    for (let i = chain.length - 1; i >= 0; i--) {
+      for (const [key, list] of chain[i]!.store) {
+        if (!key.startsWith('Condition:') && !key.startsWith('Multiplier:')) continue;
+        const filtered = isExcluded ? list.filter((mod) => !isExcluded(mod)) : list;
+        if (filtered.length > 0) copy.addMods(filtered);
+      }
+    }
+    if (chain.length > 1 || this.overridePriorities) {
+      const priorities = new Map<Mod, number>();
+      let nextPriority = 0;
+      for (const db of chain) {
+        const overrides: Mod[] = [];
+        for (const [key, list] of db.store) {
+          if (!key.startsWith('Condition:') && !key.startsWith('Multiplier:')) continue;
+          for (const mod of list) {
+            if (mod.type === 'OVERRIDE' && (!isExcluded || !isExcluded(mod))) {
+              overrides.push(mod);
+            }
+          }
+        }
+        const ranks = [...new Set(overrides.map((mod) => db.overridePriorities?.get(mod) ?? 0))].sort((a, b) => a - b);
+        for (const rank of ranks) {
+          for (const mod of overrides) {
+            if ((db.overridePriorities?.get(mod) ?? 0) === rank) priorities.set(mod, nextPriority);
+          }
+          nextPriority++;
+        }
+      }
+      copy.overridePriorities = priorities.size ? priorities : null;
+    }
+    copy.setEvalContext(this.evalContext);
+    return copy;
+  }
+
   entriesByPrefix(prefix: string): Array<[string, Mod[]]> {
     const out: Array<[string, Mod[]]> = [];
     if (!this.parent) {

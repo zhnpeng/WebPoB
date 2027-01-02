@@ -10,8 +10,11 @@ import {
   getSampleBuild,
   getTreeForGame,
   hydrateCompactTree,
+  registerGemsData,
   registerPoe2RunesData,
   registerTreeData,
+  type CompactGemsPayload,
+  type CompactTreePayload,
 } from '@webpob/data';
 import { calculateBuild } from '@webpob/calc';
 import { ConfigTab } from '../components/ConfigTab';
@@ -47,6 +50,57 @@ function findInputByTestId(node: ReactNode, testId: string): Record<string, unkn
 }
 
 describe('Smart Config combat signals', () => {
+  it('shows Leylines only for an enabled gem, the selected Forge grant, or a saved override', () => {
+    const build = createEmptyBuild('poe2');
+    const control = () => analyzeConfigRelevance(build, null, { relevantOnly: true }).byId.onLeyline;
+    expect(control()).toMatchObject({ relevant: false, visible: false, labelEn: 'Are you on a Leyline?',
+      labelZhCn: '是否站在地脉上', labelZhTw: '是否站在地脈上' });
+    expect(analyzeConfigRelevance(createEmptyBuild('poe1')).byId.onLeyline).toBeUndefined();
+    const group = { id: 'ley', label: '', enabled: true, gems: [
+      { instanceId: 'gem', gemId: 'poe2_leylines', level: 20, quality: 0, enabled: true },
+    ] };
+    build.skills = [group];
+    for (const gemId of ['poe2_leylines', 'LeylinesPlayer', 'SkillGemLeylines']) {
+      group.gems[0]!.gemId = gemId;
+      expect(control()).toMatchObject({ mechanicallyRelevant: true, visible: true });
+    }
+    Object.assign(group.gems[0]!, { gemId: '', nameSpec: 'Leylines' });
+    expect(control()?.visible).toBe(true);
+    group.gems[0]!.enabled = false;
+    expect(control()?.visible).toBe(false);
+    group.gems[0]!.enabled = true;
+    group.enabled = false;
+    expect(control()?.visible).toBe(false);
+    build.tree.masteryEffects[15622] = '53147';
+    expect(control()?.visible).toBe(false);
+    build.tree.allocatedNodeIds = [15622];
+    expect(control()).toMatchObject({ mechanicallyRelevant: true, visible: true });
+    build.tree.allocatedNodeIds = [];
+    build.tree.weaponSet3NodeIds = [15622];
+    expect(control()).toMatchObject({ mechanicallyRelevant: true, visible: true });
+    build.tree.masteryEffects[15622] = '51605';
+    expect(control()?.visible).toBe(false);
+    build.config.rawInputs = { onLeyline: true };
+    expect(control()).toMatchObject({ mechanicallyRelevant: false, isCustomized: true, visible: true });
+  });
+
+  it.each([['en', 'Are you on a Leyline?'], ['zh-CN', '是否站在地脉上'], ['zh-TW', '是否站在地脈上']] as const)(
+    'renders and updates the %s Leylines checkbox', (locale, label) => {
+      const build = createEmptyBuild('poe2');
+      build.config.rawInputs = { onLeyline: true, enemyDistance: 15 };
+      mockStore.build = build;
+      mockStore.locale = locale;
+      mockStore.calc = calculateBuild(build);
+      let rendered: ReactNode;
+      function Probe() { rendered = ConfigTab(); return rendered; }
+      expect(renderToStaticMarkup(createElement(Probe))).toContain(label);
+      const checkbox = findInputByTestId(rendered, 'config-onLeyline')!;
+      expect(checkbox.checked).toBe(true);
+      (checkbox.onChange as (event: unknown) => void)({ target: { checked: false } });
+      const transform = mockStore.transformBuild.mock.lastCall![0] as (cur: Build) => Build;
+      expect(transform(build).config.rawInputs).toEqual({ onLeyline: false, enemyDistance: 15 });
+    });
+
   it('detects Sacrifice of Blood on an allocated keystone conquered by a raw-only Tecrod jewel', () => {
     const tree = hydrateCompactTree(JSON.parse(readFileSync(new URL('../../public/data/poe2-tree-1_0.json', import.meta.url), 'utf8')));
     const previousTree = getTreeForGame('poe2', tree.version);
@@ -1958,5 +2012,64 @@ describe('Ally in Presence and Companion in Presence config relevance (#62)', ()
       expect(html).toContain(compLabel);
       expect(html).toContain(autoPill);
     }
+  });
+
+  it('gates PoE 2 bannerPlanted relevance on Weapon Set III unlock while keeping unlocked WS3 Banners visible on Set I', () => {
+    const poe2Tree10 = JSON.parse(
+      readFileSync(new URL('../../public/data/poe2-tree-1_0.json', import.meta.url), 'utf8'),
+    ) as CompactTreePayload;
+    const poe2Gems = JSON.parse(
+      readFileSync(new URL('../../public/data/poe2-gems.json', import.meta.url), 'utf8'),
+    ) as CompactGemsPayload;
+    registerTreeData(hydrateCompactTree(poe2Tree10));
+    registerGemsData('poe2', poe2Gems);
+
+    const base = createEmptyBuild('poe2');
+    base.classId = 'Duelist';
+    base.ascendancyId = 'Master at Arms';
+    base.activeWeaponSet = 1;
+    base.tree.treeVersion = '1_0';
+    base.tree.allocatedNodeIds = [50986];
+    base.tree.weaponSet3NodeIds = [6623];
+    base.skills = [{
+      id: 'sg-banner',
+      label: 'Defiance Banner',
+      enabled: true,
+      weaponSets: [3],
+      gems: [{ instanceId: 'g-banner', gemId: 'poe2_defiancebanner', level: 20, quality: 0, enabled: true }],
+    }];
+
+    const lockedAnalysis = analyzeConfigRelevance(base, calculateBuild(base));
+    expect(lockedAnalysis.byId.bannerPlanted).toMatchObject({
+      mechanicallyRelevant: false,
+      relevant: false,
+      visible: false,
+      isCustomized: false,
+    });
+
+    // Customized bannerPlanted remains surfaced so the user can inspect or uncheck it, while
+    // mechanicallyRelevant explicitly stays false for a locked Set III-only Banner.
+    const lockedCustomized = structuredClone(base);
+    lockedCustomized.config.rawInputs = { bannerPlanted: true };
+    expect(analyzeConfigRelevance(lockedCustomized, calculateBuild(lockedCustomized)).byId.bannerPlanted)
+      .toMatchObject({ mechanicallyRelevant: false, relevant: true, visible: true, isCustomized: true });
+
+    // Unlocked via Manifold Master (50042) keeps bannerPlanted mechanically relevant & visible on Set I.
+    const unlocked = structuredClone(base);
+    unlocked.tree.allocatedNodeIds = [50986, 62386, 34463, 50042];
+    expect(analyzeConfigRelevance(unlocked, calculateBuild(unlocked)).byId.bannerPlanted)
+      .toMatchObject({ mechanicallyRelevant: true, relevant: true, visible: true });
+
+    // A locked Set III Banner alongside an active Set I Banner keeps bannerPlanted mechanically relevant.
+    const mixed = structuredClone(base);
+    mixed.skills.push({
+      id: 'sg-banner-ws1',
+      label: 'War Banner',
+      enabled: true,
+      weaponSets: [1],
+      gems: [{ instanceId: 'g-banner-ws1', gemId: 'poe2_warbanner', level: 20, quality: 0, enabled: true }],
+    });
+    expect(analyzeConfigRelevance(mixed, calculateBuild(mixed)).byId.bannerPlanted)
+      .toMatchObject({ mechanicallyRelevant: true, relevant: true, visible: true });
   });
 });

@@ -20,6 +20,7 @@ import {
 } from '@webpob/data';
 import { injectCompiledGemMods, isReaperMinionPenalty } from './actorBusRuntime.js';
 import {
+  buildInactiveWeaponSetBannerEffectSnapshot,
   collectModsFromDb,
   computeReservationAmounts,
   hasSocketedNoReservation,
@@ -31,6 +32,9 @@ import {
   resolveAuraLevelCompiledMods,
   resolveAuraLevelStats,
   resolveAuraQuality,
+  queryBannerAuraEffectPct,
+  resolveAuraSkillSpecificEffectPct,
+  selectBestPoe2BannerCandidate,
   stripSupportSuffix,
   WATCHERS_EYE_AURA_BY_LOWER,
   type AuraAndWatchersEyeContext,
@@ -38,6 +42,7 @@ import {
   type AuraReservationEntry,
   type CandidateAura,
   type EvaluatedAuraEntry,
+  type InactiveBannerEffectSnapshot,
   type WatchersEyeEvaluatedLine,
 } from './auraAndBuffRuntime.js';
 import { calcActionSpeedMod, resolveGemLevelEntry } from './calcSharedHelpers.js';
@@ -205,7 +210,22 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
   let curseLimit = 1;
 
   let remainingStormblastEffect = 150;
-  const evaluateCandidate = (cand: CandidateAura) => {
+  const evaluateCandidate = (rawCand: CandidateAura) => {
+    let cand = rawCand;
+    let precomputedLiveBannerSnap: InactiveBannerEffectSnapshot | undefined;
+    if (build.game === 'poe2' && rawCand.poe2BannerAlternates && rawCand.poe2BannerAlternates.length > 1) {
+      const selected = selectBestPoe2BannerCandidate(
+        rawCand.poe2BannerAlternates,
+        build,
+        playerDb,
+        baseAuraEffectPct,
+        selfOnlyAuraEffectPct,
+        perSkillEffectPct,
+        perSkillEffectScannedSources,
+      );
+      cand = selected.best;
+      precomputedLiveBannerSnap = selected.liveBannerSnap;
+    }
     const {
       def,
       gemInst,
@@ -227,8 +247,12 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     // PoE 2 War Banner is also collected as a global buff because its mods target the player.
     const isAura = candidateIsAura || isBannerAura;
     const isPoe2Banner = build.game === 'poe2' && isBannerAura;
-    const bannerActive = isPoe2Banner && isPoe2BannerActive(
-      cand.enduringLegacyAuraMore, build.config.rawInputs?.bannerPlanted, playerDb.getEvalContext().conditions.BannerPlanted,
+    const bannerActive = isPoe2Banner && (
+      cand.inactiveBannerEffect
+        ? Boolean(build.config.rawInputs?.bannerPlanted === true || playerDb.getEvalContext().conditions.BannerPlanted)
+        : isPoe2BannerActive(
+            cand.enduringLegacyAuraMore, build.config.rawInputs?.bannerPlanted, playerDb.getEvalContext().conditions.BannerPlanted,
+          )
     );
     const isStormblastMine = build.game === 'poe1' && lowerAuraName === 'stormblast mine';
     const critMine = build.game === 'poe1' && def.skillTypes?.includes('RemoteMined') &&
@@ -771,43 +795,36 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     }
     const offeringEffectMult = Math.max(0, 1 + (qualOfferingBuffEffInc + playerDb.sum('INC', offeringEffectKeys)) / 100);
 
-    const bannerAuraEffInc = isBannerAura ? playerDb.sum('INC', 'BannerAuraEffect') : 0;
+    // Re-evaluate Banner-specific (`BannerAuraEffect` / skill-specific) source-set deltas against
+    // the live `playerDb` at Banner application time (e.g., after an earlier Herald sets
+    // `AffectedByHerald`), while preserving the early-captured generic `AuraEffect` /
+    // `AuraEffectOnSelf` deltas that match `baseAuraEffectPct` / `selfOnlyAuraEffectPct`.
+    const savedBannerSnap = isPoe2Banner ? cand.inactiveBannerEffect : undefined;
+    const inactiveBannerSnap =
+      savedBannerSnap && bannerActive
+        ? (precomputedLiveBannerSnap ?? (() => {
+            const liveSnap = buildInactiveWeaponSetBannerEffectSnapshot(
+              build,
+              playerDb,
+              savedBannerSnap.sourceWeaponSet,
+              perSkillEffectScannedSources,
+            );
+            return {
+              ...liveSnap,
+              auraEffectDelta: savedBannerSnap.auraEffectDelta,
+              selfOnlyAuraEffectDelta: savedBannerSnap.selfOnlyAuraEffectDelta,
+            };
+          })())
+        : savedBannerSnap;
+    const bannerAuraEffInc = isBannerAura
+      ? queryBannerAuraEffectPct(
+          playerDb,
+          isPoe2Banner
+            ? bannerActive
+            : Boolean(build.config.rawInputs?.bannerPlanted || playerDb.getEvalContext().conditions.BannerPlanted),
+        ) + (inactiveBannerSnap?.bannerAuraEffDelta ?? 0)
+      : 0;
 
-    const auraEffectDbKeys: string[] = [];
-    const auraLabelForKey = cand.canonicalAuraName ?? def.name.en;
-    if (auraLabelForKey) {
-      auraEffectDbKeys.push(`AuraEffect:${auraLabelForKey}`);
-      const noSpaceAura = auraLabelForKey.replace(/\s+/g, '');
-      if (noSpaceAura !== auraLabelForKey) {
-        auraEffectDbKeys.push(`AuraEffect:${noSpaceAura}`);
-      }
-      auraEffectDbKeys.push(`${noSpaceAura}AuraEffect`);
-      if (/^vaal\s+/i.test(auraLabelForKey)) {
-        const baseLabel = auraLabelForKey.replace(/^vaal\s+/i, '');
-        const baseNoSpace = baseLabel.replace(/\s+/g, '');
-        auraEffectDbKeys.push(`AuraEffect:${baseLabel}`);
-        if (baseNoSpace !== baseLabel) {
-          auraEffectDbKeys.push(`AuraEffect:${baseNoSpace}`);
-        }
-        auraEffectDbKeys.push(`${baseNoSpace}AuraEffect`);
-      }
-    }
-    let dbPerAuraEffectPct = 0;
-    for (const statKey of new Set(auraEffectDbKeys)) {
-      const statRes = playerDb.calcStat(statKey);
-      for (const s of statRes.sources) {
-        if (s.type !== 'INC' || typeof s.value !== 'number') continue;
-        const normSrc = s.source.replace(/\s*\[Implicit\]$/i, '');
-        if (
-          perSkillEffectScannedSources.has(`${lowerAuraName}|${normSrc}`) ||
-          (baseAuraNameLower !== lowerAuraName &&
-            perSkillEffectScannedSources.has(`${baseAuraNameLower}|${normSrc}`))
-        ) {
-          continue;
-        }
-        dbPerAuraEffectPct += s.value;
-      }
-    }
     const skillSpecificCurseEffectPct = (() => {
       if (!isCurseOrMark) return 0;
       const curseKeys: string[] = [];
@@ -839,22 +856,28 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       }
       return (perSkillEffectPct.get(lowerAuraName) ?? 0) + dbCurseEff;
     })();
-    const itemSkillSpecificEffectPct =
-      (perSkillEffectPct.get(lowerAuraName) ?? 0) +
-      (baseAuraNameLower !== lowerAuraName ? (perSkillEffectPct.get(baseAuraNameLower) ?? 0) : 0);
-    const skillSpecificEffectPct = itemSkillSpecificEffectPct + dbPerAuraEffectPct;
+    const skillSpecificEffectPct = resolveAuraSkillSpecificEffectPct(
+      playerDb,
+      def,
+      cand.canonicalAuraName,
+      perSkillEffectPct,
+      perSkillEffectScannedSources,
+      inactiveBannerSnap,
+    );
     const legacyAuraMore = cand.enduringLegacyAuraMore;
     const auraEffect = (inc: number) => legacyAuraMore === undefined ? inc : (100 + inc) * (100 + legacyAuraMore) / 100 - 100;
+    const effBaseAuraEffectPct = baseAuraEffectPct + (inactiveBannerSnap?.auraEffectDelta ?? 0);
+    const effSelfOnlyAuraEffectPct = selfOnlyAuraEffectPct + (inactiveBannerSnap?.selfOnlyAuraEffectDelta ?? 0);
     const auraEffectPctForPlayer = isAura
-      ? auraEffect(baseAuraEffectPct +
-        selfOnlyAuraEffectPct +
+      ? auraEffect(effBaseAuraEffectPct +
+        effSelfOnlyAuraEffectPct +
         cand.arroganceEffectPct +
         cand.blessingEffectPct +
         bannerAuraEffInc +
         skillSpecificEffectPct)
       : 0;
     const auraEffectPctForMinions = isAura
-      ? auraEffect(baseAuraEffectPct +
+      ? auraEffect(effBaseAuraEffectPct +
         cand.generosityEffectPct +
         cand.arroganceEffectPct +
         cand.blessingEffectPct +

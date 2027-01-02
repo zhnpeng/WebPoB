@@ -47,6 +47,7 @@ import {
   buildInactiveWeaponSetGemBonusDb,
   inspectSlotItemAuraModifiers,
   resolveConfiguredSigilOfPowerStages,
+  resolvePoe2BannerSourceWeaponSet,
   resolvePoe2SkillGroupSourceWeaponSet,
 } from './auraAndBuffRuntime.js';
 import { applyPoolZeroingAndKeystoneRules, evaluateAurasAndWatchersEye } from './clusterAndReservation.js';
@@ -63,7 +64,13 @@ import {
 import { computePoe2BlasphemyCurseMultiplier } from './offenceUpgrade.js';
 import { injectCompiledGemMods } from './skillActorRuntime.js';
 import { canSupportActiveSkill } from './supportCompatibility.js';
-import { spiritSkillAvailability } from './poe2/spiritReservation.js';
+import { isEnduringLegacy, supportsBanner } from './poe2/bannerSupports.js';
+import {
+  getReservationDefaultWeaponSet,
+  meetsPoe2SkillWeaponRequirement,
+  setReservationDefaultWeaponSet,
+  spiritSkillAvailability,
+} from './poe2/spiritReservation.js';
 import { evaluateTimelessJewels, resolvePoe2ItemLocalRuneLines } from './timelessAndTattooRuntime.js';
 import {
   resolveCrystallisedOmniscience,
@@ -1358,23 +1365,56 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
   }
 
   // Compete only after socket and support bonuses in the aura collector.
-  const normalizedSkillsForAuras = build.skills.map((grp) => ({
-    ...grp,
-    gems: grp.gems.map((gm) => {
-      let nextGm = gm;
-      if (gm.enabled) {
-        const gd = getGemById(build.game, gm.gemId);
-        if (gd && gd.category === 'active') {
-          // The legacy aura collector defaults Wave to Fire even when no exposure is selected.
-          if (gd.id === 'poe1_waveofconviction' && !waveExposure(cfg.rawInputs)) {
-            nextGm = { ...nextGm, enabled: false };
+  const isBannerPlantedExplicit =
+    build.game === 'poe2' &&
+    Boolean(cfg.rawInputs?.bannerPlanted === true || db.getEvalContext().conditions.BannerPlanted);
+  const normalizedSkillsForAuras = build.skills.map((grp) => {
+    const inactiveBannerSourceSet =
+      isBannerPlantedExplicit && grp.enabled
+        ? resolvePoe2BannerSourceWeaponSet(build, grp)
+        : null;
+    const groupHasInactivePlantedBanner =
+      inactiveBannerSourceSet !== null &&
+      inactiveBannerSourceSet !== build.activeWeaponSet &&
+      grp.gems.some((gm) => {
+        if (!gm.enabled || gm.enableGlobal1 === false) return false;
+        const gd = getGemById('poe2', gm.gemId);
+        return Boolean(
+          gd &&
+            supportsBanner(gd) &&
+            spiritSkillAvailability(build, grp, gm, gd, db) === 'inactive_weapon_set' &&
+            meetsPoe2SkillWeaponRequirement(build, grp, gm, gd, inactiveBannerSourceSet, db),
+        );
+      });
+    return {
+      ...grp,
+      gems: grp.gems.map((gm) => {
+        let nextGm = gm;
+        if (gm.enabled) {
+          const gd = getGemById(build.game, gm.gemId);
+          if (gd && gd.category === 'active') {
+            if (gd.id === 'poe1_waveofconviction' && !waveExposure(cfg.rawInputs)) {
+              nextGm = { ...nextGm, enabled: false };
+            }
+            if (build.game === 'poe2' && (gd.skillTypes?.includes('HasReservation') || gd.skillTypes?.includes('Persistent'))) {
+              const unavailableReason = spiritSkillAvailability(build, grp, gm, gd, db);
+              const allowInactivePlantedBanner =
+                unavailableReason === 'inactive_weapon_set' &&
+                groupHasInactivePlantedBanner &&
+                ((supportsBanner(gd) &&
+                  inactiveBannerSourceSet !== null &&
+                  meetsPoe2SkillWeaponRequirement(build, grp, gm, gd, inactiveBannerSourceSet, db)) ||
+                  isEnduringLegacy(gd));
+              if (unavailableReason && !allowInactivePlantedBanner) {
+                nextGm = { ...nextGm, enabled: false };
+              }
+            }
           }
-          if (build.game === 'poe2' && (gd.skillTypes?.includes('HasReservation') || gd.skillTypes?.includes('Persistent')) && spiritSkillAvailability(build, grp, gm, gd, db)) nextGm = { ...nextGm, enabled: false };
         }
-      }
-      return nextGm;
-    }),
-  }));
+        return nextGm;
+      }),
+    };
+  });
   // Mount passive grants only for the buff/curse pass. A saved group owns its
   // enable state. These grants must not displace the selected damage skill.
   if (build.game === 'poe1') {
@@ -1500,10 +1540,17 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
   if (build.game === 'poe2' && auraInputs.elementalConfluxElement !== undefined) {
     auraInputs.elementalConfluxElement = confluxOption(auraInputs);
   }
+  const auraBuild: Build = {
+    ...build,
+    config: { ...cfg, rawInputs: auraInputs },
+    skills: attackAuraSkills.filter((g) => g.source !== 'Mercenary'),
+  };
+  if (build.game === 'poe2') {
+    setReservationDefaultWeaponSet(auraBuild, getReservationDefaultWeaponSet(build));
+  }
   const auraEval = evaluateAurasAndWatchersEye({
     refreshChargeLimits,
-    build: { ...build, skills: attackAuraSkills.filter((g) => g.source !== 'Mercenary'),
-      config: { ...cfg, rawInputs: auraInputs } },
+    build: auraBuild,
     activeFlaskSlots: flaskEval.activeSlots,
     companionPresenceGroups: build.game === 'poe2' ? build.skills : undefined,
     playerDb: db,

@@ -1,7 +1,7 @@
 import {
   CONFIG_FIELDS, type ConfigNumericFieldSpec,
   FESTERING_WOUNDS_CONFIG_SPEC, POE2_TRINITY_RESONANCE_CONFIG_SPEC,
-  getAllWeaponSetNodeIds, getWeaponSetNodeIds,
+  getAllWeaponSetNodeIds, getWeaponSetForSlot, getWeaponSetNodeIds,
 } from '@webpob/core';
 import {
   KeywordFlag,
@@ -20,7 +20,7 @@ import {
   resolveDefaultEnemyDefences,
   resolvePassiveNodeForClass,
 } from '@webpob/data';
-import { collectAllocatedAnointNodes } from '@webpob/calc';
+import { collectAllocatedAnointNodes, hasPoe2AdditionalWeaponSet } from '@webpob/calc';
 import { t, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 import { buildTimelessNodeAnnotations } from './timelessNodeTooltip';
 import { POE2_MARTYR_MIN_LEVEL } from './poe2/poe2PassivePoints';
@@ -48,6 +48,9 @@ export interface ConfigControlDescriptor {
   labelZhCn: string;
   labelZhTw: string;
   keywords: readonly string[];
+  /** True when the control's underlying build mechanic is active/usable, independent of saved customization. */
+  mechanicallyRelevant: boolean;
+  /** True when surfaced in Relevant-Only view (`mechanicallyRelevant || isCustomized`). */
   relevant: boolean;
   isCustomized: boolean;
   matchesSearch: boolean;
@@ -536,7 +539,18 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
         hasBrand = true;
       }
       if (tagsLower.has('banner') || nameLower.includes('banner')) {
-        hasBanner = true;
+        const canUseBannerGroup =
+          build.game !== 'poe2' ||
+          (() => {
+            const thirdSetUnlocked = build.activeWeaponSet === 3 || hasPoe2AdditionalWeaponSet(build);
+            const slotSet = getWeaponSetForSlot(grp.slot);
+            if (slotSet !== null) return slotSet !== 3 || thirdSetUnlocked;
+            if (!grp.weaponSets?.length) return true;
+            return grp.weaponSets.some((set) => set !== 3 || thirdSetUnlocked);
+          })();
+        if (canUseBannerGroup) {
+          hasBanner = true;
+        }
       }
       if (
         tagsLower.has('guard') ||
@@ -709,6 +723,7 @@ export function analyzeConfigRelevance(
       labelZhCn: def.labelZhCn,
       labelZhTw: def.labelZhTw,
       keywords,
+      mechanicallyRelevant: def.mechanicallyRelevant,
       relevant,
       isCustomized: def.isCustomized,
       matchesSearch,
@@ -1620,6 +1635,15 @@ export function analyzeConfigRelevance(
     mechanicallyRelevant: sig.corpusNodeIds.has(64031) ||
       hasAscendancySkill('poe2_ascendancyunboundavatar', 'Unbound Avatar'),
     isCustomized: Boolean(raw.Unbound),
+  });
+  pushControl({
+    id: 'onLeyline', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: 'Are you on a Leyline?', labelZhCn: '是否站在地脉上', labelZhTw: '是否站在地脈上',
+    keywords: ['Leylines', 'onLeyline', 'OnLeyline', 'Runic Ward', "Cadigan's Forge", '地脉', '地脈', '符文结界', '符文保護', '符文結界'],
+    mechanicallyRelevant: build.skills.some(group => group.enabled && group.gems.some(gem => gem.enabled &&
+      (gem.gemId === 'poe2_leylines' || gem.gemId === 'LeylinesPlayer' || gem.gemId === 'SkillGemLeylines' || gem.nameSpec === 'Leylines'))) ||
+      (sig.corpusNodeIds.has(15622) && String(build.tree.masteryEffects?.[15622]) === '53147'),
+    isCustomized: Boolean(raw.onLeyline),
   });
   pushControl({
     id: 'multiplierPoisonsConverted', section: 'buffsAndAilments', game: 'poe2',

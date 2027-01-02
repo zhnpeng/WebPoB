@@ -233,6 +233,23 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
       }
       const out = calculateBuild(build);
       const o = snap.oracle;
+      // The c4404986 LuaJIT probes captured only these three Spark metrics.
+      // Use the unrounded single-hit value and cast rate before display rounding.
+      if (snap.id.startsWith('poe2_1_0_leylines_spark_') && o.Life === undefined) {
+        expect(snap.pobCommit).toBe('c44049862d8f0de19fe9e32f665bc098a0c2cfc4');
+        const setup = runCalcSetup(build);
+        const def = runCalcDefence(build, setup);
+        const result = computeGroupOffence(build, {
+          playerDb: setup.db, minionDb: setup.auraMinionDb, enemyDb: setup.auraEnemyDb,
+        }, def.defence, build.skills[0], setup.uniqueGearResult, setup.activePower, [], setup.preUniqueRes,
+        def.postUniqueRes, setup.expandPoe2LocalRunes);
+        expect(out.offence.averageBurstHits).toBe(1);
+        expect(out.offence.averageBurstDamage).toBeCloseTo(o.AverageDamage!, 6);
+        expect(out.offence.averageBurstDamage! * result.triggerSourceRates!.useRate).toBeCloseTo(o.TotalDPS!, 6);
+        expect(out.offence.hitDps).toBe(Math.round(o.TotalDPS! * 100) / 100);
+        expect(out.offence.totalDps).toBe(Math.round(o.CombinedDPS! * 100) / 100);
+        return;
+      }
       if (snap.id === 'poe2_agnar_weapon_set2_eviscerate') {
         expect(build.activeWeaponSet).toBe(2);
         // Direct LuaJIT mainOutput.LifeLeechGainRate (4ca8cb20), outside the runner's standard fields.
@@ -474,7 +491,11 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
         (snap.id === 'poe1_winterweave_self_chill' ||
           snap.id === 'poe2_self_chill_move_speed' ||
           snap.id === 'poe2_1_0_issue77_onslaught_110_movement_and_attack_speed' ||
-          snap.id === 'poe1_overcapped_suppression_chill_avoid') &&
+          snap.id === 'poe1_overcapped_suppression_chill_avoid' ||
+          snap.id === 'poe2_1_0_issue3_ws3_defiance_banner_snapshot' ||
+          snap.id === 'poe2_1_0_issue3_ws3_defiance_banner_active_ws3' ||
+          snap.id === 'poe2_1_0_issue3_ws3_defiance_enduring_legacy' ||
+          snap.id === 'poe2_1_0_issue3_ws3_defiance_second_active_skill') &&
         o.EffectiveMovementSpeedMod !== undefined
       ) {
         expectWithinPct(

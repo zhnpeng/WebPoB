@@ -86,7 +86,7 @@ export function enduringLegacy(
   group: SkillGroup, db: ModDB, rules: SocketedBonuses = [], lookupGem = getGemById,
 ) {
   for (const gem of group.gems) {
-    if (!gem.enabled || gem.enableGlobal1 === false) continue;
+    if (!gem.enabled) continue;
     const def = lookupGem('poe2', gem.gemId);
     if (!def || !isEnduringLegacy(def)) continue;
     const supports = group.gems.flatMap(instance => {
