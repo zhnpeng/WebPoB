@@ -4,6 +4,7 @@ import { toTraditionalZh } from './traditional.js';
 export * from './clientItemFormat.js';
 export * from './messages.js';
 export * from './normalizer.js';
+export * from './poe2/poe2Affinities.js';
 export {
   POE2_TIMELESS_DESECRATED_OVERRIDES,
   POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS,
