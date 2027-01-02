@@ -292,11 +292,13 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
   const hitsPerUse = Math.max(singlePreview ? 0 : 1, input.hitsPerUse ?? 1);
   const effectiveHitRate = speed * hitChanceFrac * hitsPerUse;
 
-  const critFrac = clamp(input.critChancePct ?? 0, 0, 100) / 100;
+  const hitCritFrac = clamp(input.critChancePct ?? 0, 0, 100) / 100;
   const noCritAilments =
     skillDb.flag('NoCritAilments', flags, kwFlags) ||
     skillDb.flag('AilmentsAreNeverFromCrit', flags, kwFlags) ||
     skillDb.flag('ElementalOverload', flags, kwFlags);
+  const critFrac = game === 'poe2' && noCritAilments ? 0 : hitCritFrac;
+  const poe2HitCritEffect = 1 - hitCritFrac + hitCritFrac * Math.max(1, (input.critMultiplierPct ?? 200) / 100);
   const dealNoPhys = skillDb.flag('DealNoPhysical', flags, kwFlags);
   const dealNoFire = skillDb.flag('DealNoFire', flags, kwFlags);
   const dealNoCold = skillDb.flag('DealNoCold', flags, kwFlags);
@@ -526,6 +528,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
     if (!cannotPoison && enemyAvoidPoisonMult > 0) {
       const evalPoisonChance = (isCrit: boolean): number =>
         withTemporaryCondition(skillDb, 'CriticalStrike', isCrit, () => {
+          if (game === 'poe2' && skillDb.flag('CannotPoison', flags, poisonKw)) return 0;
           const chanceStats =
             game === 'poe2'
               ? ['PoisonChance', 'EnemyPoisonChance', 'AilmentChance']
@@ -776,7 +779,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
               ? (rMin + (rMax - rMin) * rollAvgFrac) / rAvg
               : 1;
           const baseCritMult = noCritAilments ? 1 : Math.max(1, (input.critMultiplierPct ?? 200) / 100);
-          const baseCritEff = 1 - critFrac + critFrac * baseCritMult;
+          const baseCritEff = poe2HitCritEffect;
           const nonCritPre = baseCritEff > 0 ? preTotal / baseCritEff : preTotal;
           const overCritFrac =
             critFrac > 0 && critFrac < 1 && stackPotential > 1
@@ -920,6 +923,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
     if (!cannotBleed && enemyAvoidBleedMult > 0) {
       const evalBleedChance = (isCrit: boolean): number =>
         withTemporaryCondition(skillDb, 'CriticalStrike', isCrit, () => {
+          if (game === 'poe2' && skillDb.flag('CannotBleed', flags, bleedKw)) return 0;
           const chanceStats =
             game === 'poe2'
               ? ['BleedChance', 'EnemyBleedChance', 'AilmentChance']
@@ -1133,7 +1137,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
               ? (rMin + (rMax - rMin) * bleedRollFrac) / rAvg
               : 1;
           const baseCritMult = noCritAilments ? 1 : Math.max(1, (input.critMultiplierPct ?? 200) / 100);
-          const baseCritEff = 1 - critFrac + critFrac * baseCritMult;
+          const baseCritEff = poe2HitCritEffect;
           const nonCritPre = baseCritEff > 0 ? preBleedTotal / baseCritEff : preBleedTotal;
           const evalBleedMagMult = (isCrit: boolean): number =>
             withTemporaryCondition(skillDb, 'CriticalStrike', isCrit, () => {
@@ -1280,26 +1284,22 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
     let igniteChanceOnCritPct = 0;
     if (!cannotIgnite && enemyAvoidIgniteMult > 0) {
       if (game === 'poe2') {
-        const baseChance =
-          skillDb.sum('BASE', ['IgniteChance', 'EnemyIgniteChance', 'AilmentChance'], flags, igniteKw) +
-          enemyDb.sum('BASE', 'SelfIgniteChance');
-        const incChance =
-          skillDb.sum('INC', ['IgniteChance', 'EnemyIgniteChance', 'AilmentChance'], flags, igniteKw) +
-          enemyDb.sum('INC', 'SelfIgniteChance');
-        const moreChance =
-          skillDb.more(['IgniteChance', 'EnemyIgniteChance', 'AilmentChance'], flags, igniteKw) *
-          enemyDb.more('SelfIgniteChance');
+        const chanceStats = ['IgniteChance', 'EnemyIgniteChance', 'AilmentChance'];
         const useThresholdChance = Boolean(enemyConfig) && poe2IgnitePreTotal > 0;
-        const baseCritMult = noCritAilments ? 1 : Math.max(1, (input.critMultiplierPct ?? 200) / 100);
-        const baseCritEff = 1 - critFrac + critFrac * baseCritMult;
-        const nonCritHitAvg = baseCritEff > 0 ? poe2IgnitePreTotal / baseCritEff : poe2IgnitePreTotal;
-        const critHitAvg = nonCritHitAvg * baseCritMult;
+        const baseCritMult = Math.max(1, (input.critMultiplierPct ?? 200) / 100);
+        const nonCritHitAvg = poe2IgnitePreTotal / poe2HitCritEffect;
         const enemyThreshold = getPoe2EnemyAilmentThreshold(enemyConfig?.enemyLevel ?? 82, enemyDb);
-        const threshHitPct = useThresholdChance ? (nonCritHitAvg / enemyThreshold) * 20 : 0;
-        const threshCritPct = useThresholdChance ? (critHitAvg / enemyThreshold) * 20 : 0;
-        const chanceMult = Math.max(0, 1 + incChance / 100) * moreChance;
-        const hitFlammability = (threshHitPct + baseChance) * chanceMult;
-        const critFlammability = (threshCritPct + baseChance) * chanceMult;
+        const flammability = (critical: boolean) => withTemporaryCondition(skillDb, 'CriticalStrike', critical, () => {
+          if (skillDb.flag('CannotIgnite', flags, igniteKw)) return 0;
+          const baseChance = skillDb.sum('BASE', chanceStats, flags, igniteKw) + enemyDb.sum('BASE', 'SelfIgniteChance');
+          const incChance = skillDb.sum('INC', chanceStats, flags, igniteKw) + enemyDb.sum('INC', 'SelfIgniteChance');
+          const moreChance = skillDb.more(chanceStats, flags, igniteKw) * enemyDb.more('SelfIgniteChance');
+          const damageChance = useThresholdChance ? nonCritHitAvg * (critical ? baseCritMult : 1) * 20 / enemyThreshold : 0;
+          return skillDb.override('IgniteChance', flags, igniteKw) ??
+            (baseChance + damageChance) * Math.max(0, 1 + incChance / 100) * moreChance;
+        });
+        const hitFlammability = flammability(false);
+        const critFlammability = noCritAilments ? hitFlammability : flammability(true);
         // PoB2 CalcOffence.lua:5981-5992. Previous hits contribute their average
         // Flammability to either roll. The current hit already contributes once.
         const duration = Number(skillData?.baseFlammabilityDuration ?? 0);
@@ -1462,7 +1462,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
               ? (rMin + (rMax - rMin) * igniteRollFrac) / rMid
               : 1;
           const baseCritMult = noCritAilments ? 1 : Math.max(1, (input.critMultiplierPct ?? 200) / 100);
-          const baseCritEff = 1 - critFrac + critFrac * baseCritMult;
+          const baseCritEff = poe2HitCritEffect;
           const nonCritPre = baseCritEff > 0 ? poe2IgnitePreTotal / baseCritEff : poe2IgnitePreTotal;
           const evalIgniteMagMult = (isCrit: boolean): number =>
             withTemporaryCondition(skillDb, 'CriticalStrike', isCrit, () => {

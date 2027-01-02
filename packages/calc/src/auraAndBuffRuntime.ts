@@ -6,6 +6,7 @@ import {
   enduringLegacy, ezomyteCurseMultiplier, isPoe2BannerActive, resolvePoe2LinkedGemBonuses, supportsBanner,
 } from './poe2/bannerSupports.js';
 import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
+import { itemGrantedSkillQuality, resolvePoe2GrantSourceItem } from './grantedSkills.js';
 import { refreshPoe2ItemRunesFromDataset } from './poe2/poe2RuneRuntime.js';
 /** Aura candidate discovery, equipped-item hooks and pre-pass buff activation. */
 import {
@@ -2202,11 +2203,15 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         if (!grant) continue;
         const def = resolveGemFromPobRef('poe2', { nameSpec: grant[2]! });
         if (!def || !def.tags.some(tag => tag.toLowerCase() === 'aura')) continue;
-        if (build.skills.some(group => group.slot === slot && group.gems.some(g => g.gemId === def.id))) continue;
+        if (build.skills.some(group =>
+          (resolvePoe2GrantSourceItem(build, group)?.id === item.id ||
+            (group.slot === slot && !group.sourceItemId && !group.source)) &&
+          group.gems.some(g => g.gemId === def.id))) continue;
         const id = `sceptre-${slot}-${def.id}`;
         const group: SkillGroup = {
           id, label: def.name.en, enabled: true, slot, source: `Item:${slot}:${item.name}`,
-          gems: [{ instanceId: id, gemId: def.id, level: Number(grant[1]), quality: 0, enabled: true, fromItem: true }],
+          sourceItemId: item.id,
+          gems: [{ instanceId: id, gemId: def.id, level: Number(grant[1]), quality: itemGrantedSkillQuality(item), enabled: true, fromItem: true }],
         };
         if (meetsPoe2SkillWeaponRequirement(build, group, group.gems[0]!, def, build.activeWeaponSet, playerDb)) {
           auraSkillGroups.push(group);
@@ -3202,7 +3207,9 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           ((Boolean(socketColor) && alwaysSocketColorQuality) || socketColor === buffColor)
             ? 10
             : 0;
-        const effQuality = gemInst.fromItem
+        const effQuality = build.game === 'poe2' && (gemInst.fromItem || /^Item:/i.test(group.source ?? ''))
+          ? itemGrantedSkillQuality(resolvePoe2GrantSourceItem(build, group))
+          : gemInst.fromItem
           ? (gemInst.quality ?? 0)
           : Math.max(0, (gemInst.quality ?? 0) + gemBon.qualityBonus + groupEnhanceQualityBonus + (linked?.qualityBonus ?? 0) + matchingSocketQuality + diallaQualityBonus);
 

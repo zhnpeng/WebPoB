@@ -41,6 +41,21 @@ export interface OffenceScalingInput {
 export interface OffenceScalingResult {
   noSpaceSkill: string;
 }
+
+export function applyPoe2SkillShockMagnitude(build: Build, skillDb: ModDB, enemyDb: ModDB, magnitude: number): number {
+  const stacks = Math.max(1, Number(build.config.rawInputs?.ShockStacks ?? 1));
+  const chance = Math.max(0, Math.min(100, Math.max(build.config.shockValue, Math.floor(20 * magnitude + 1e-9)) * stacks));
+  const previous = enemyDb.getEvalContext().multipliers.ShockEffect ?? 0;
+  const delta = Math.max(0, chance - previous);
+  if (delta > 0) {
+    enemyDb.addMod({ name: 'DamageTaken', type: 'INC', value: delta, flags: 0, keywordFlags: 0,
+      source: 'Shock (Skill Magnitude Delta)' });
+    enemyDb.setMultiplier('ShockEffect', chance);
+    skillDb.setMultiplier('EnemyShockEffect', chance);
+    skillDb.setMultiplier('ShockEffect', chance / 5);
+  }
+  return delta;
+}
 export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingResult {
   const { activeDef, skillDb, _defence, build, flags, kwFlags, groupEnemyDb, activeNameLower, effectiveSkillTypeSet, compatibleSupportNames, isAttack, activePowerCharges } = input;
   const noSpaceSkill = activeDef.name.en.replace(/\s+/g, '');
@@ -272,26 +287,7 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
         ) *
         skillDb.more(shockStatNames, flags, shockKwFlags) *
         groupEnemyDb.more(enemyShockStatNames, flags, shockKwFlags);
-      const shockStacksLocal = Math.max(1, Number(build.config.rawInputs?.ShockStacks ?? 1));
-      const baseShockVal = Math.max(build.config.shockValue, Math.floor(20 * skillShockEffMult + 1e-9));
-      const skillShockPct = Math.max(
-        0,
-        Math.min(100, baseShockVal * shockStacksLocal),
-      );
-      const prevShockPct = groupEnemyDb.getEvalContext().multipliers.ShockEffect ?? 0;
-      if (skillShockPct > prevShockPct) {
-        groupEnemyDb.addMod({
-          name: 'DamageTaken',
-          type: 'INC',
-          value: skillShockPct - prevShockPct,
-          flags: 0,
-          keywordFlags: 0,
-          source: 'Shock (Skill Magnitude Delta)',
-        });
-        groupEnemyDb.setMultiplier('ShockEffect', skillShockPct);
-        skillDb.setMultiplier('EnemyShockEffect', skillShockPct);
-        skillDb.setMultiplier('ShockEffect', skillShockPct / 5);
-      }
+      applyPoe2SkillShockMagnitude(build, skillDb, groupEnemyDb, skillShockEffMult);
     }
 
   }

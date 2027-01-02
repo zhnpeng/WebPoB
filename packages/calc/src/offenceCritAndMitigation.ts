@@ -112,6 +112,7 @@ export interface OffenceCriticalHitResult {
   noCritExtra: boolean;
   critMultiplier: number;
   damageByType: Record<DamageType, DamageRange>;
+  ailmentHitAverages?: { hit: Partial<Record<DamageType, number>>; crit: Partial<Record<DamageType, number>> };
   leechRanges?: Partial<Record<DamageType, { min: number; max: number; critMin: number; critMax: number }>>;
   rawPoe1CritMulti: number;
   isPoe1PerfectAgony: boolean;
@@ -562,6 +563,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
 
   const damageByType: Record<DamageType, DamageRange> = { ...emptyRanges };
   const leechRanges: OffenceCriticalHitResult['leechRanges'] = build.game === 'poe2' ? {} : undefined;
+  const ailmentHitAverages: OffenceCriticalHitResult['ailmentHitAverages'] = build.game === 'poe2' ? { hit: {}, crit: {} } : undefined;
   const preMitigationHitByType: Record<DamageType, number> = {
     Physical: 0,
     Lightning: 0,
@@ -1093,6 +1095,16 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         min: Math.round(rawMin) * normal, max: Math.round(rawMax) * normal,
         critMin: Math.round(rawMin) * critical, critMax: Math.round(rawMax) * critical,
       };
+      if (ailmentHitAverages) {
+        const range = leechRanges[dt]!;
+        const roll = (min: number, max: number, passLucky: boolean) => {
+          if (hasUnluckyHits && typeLuckyChance === 0 && !passLucky) return (2 * min + max) / 3;
+          const lucky = hasUnluckyHits ? 0 : passLucky ? 1 : typeLuckyChance;
+          return (min + max) / 2 + (max - min) * lucky / 6;
+        };
+        ailmentHitAverages.hit[dt] = roll(range.min, range.max, dt === 'Lightning' && hasLightningNoCritLucky);
+        ailmentHitAverages.crit[dt] = roll(range.critMin, range.critMax, hasCritLucky);
+      }
     }
     const min = (input.separateWeaponHit ? Math.round(rawMin) : rawMin) * finalMult;
     const max = (input.separateWeaponHit ? Math.round(rawMax) : rawMax) * finalMult;
@@ -1139,7 +1151,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     doubleDamageChance: Math.round(effDoubleDamagePct * 10) / 10,
     tripleDamageChance: Math.round(tripleDamagePct * 10) / 10,
     preEffectiveCritChance, critChance, preMitigationHitByType,
-    noCritExtra, critMultiplier, damageByType, leechRanges, rawPoe1CritMulti,
+    noCritExtra, critMultiplier, damageByType, leechRanges, ailmentHitAverages, rawPoe1CritMulti,
     isPoe1PerfectAgony,
     ...(dominantDamageType ? { dominantDamageType } : {}),
     dominantPacketStatNames,

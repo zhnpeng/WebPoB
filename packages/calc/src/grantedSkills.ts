@@ -8,7 +8,7 @@ import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
 import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
 import { POE2_GEM_LEVEL_REQS } from './poe2/bannerSupports.js';
 import { isShieldItemType, isVariantActiveForItem, isProsperoCoinSlot, POE2_EXTRA_RING_SLOT, hasPoe2ExtraRingSlotUnlock, getAllWeaponSetNodeIds, getWeaponSetNodeIds, isSlotActiveForWeaponSet, getWeaponSetForSlot, ALL_WEAPON_SETS } from '@webpob/core';
-import type { Build, EquipmentSlotId, GemDefinition, LocalizedText, SkillGroup, WeaponSetId } from '@webpob/core';
+import type { Build, EquipmentSlotId, GemDefinition, Item, LocalizedText, SkillGroup, WeaponSetId } from '@webpob/core';
 import { normalizeAscendancyTreeKey, getAscendancyStartNodeId, areNodeUnlockConstraintsMet, findPoe2ItemTriggeredSkill, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getBaseItemStats, getGemById, getGemsForGame, getTreeForGame, resolveGemFromPobRef, resolveCanonicalPassiveNodeId, resolvePassiveNodeForClass } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { isPoe2Pre1Tree } from '@webpob/data';
@@ -38,12 +38,31 @@ export interface GrantedSkillCandidate {
   skillNameLocalized?: LocalizedText;
   /** Granted skill level (defaults to 20 when omitted on the mod line). */
   level: number;
+  /** Base quality inherited from the PoE 2 item that grants this skill. */
+  quality: number;
   /** Resolved gem definition from the game's gem catalog, if already present. */
   gem?: GemDefinition;
   /** Exact upstream granted effect, including same-name weapon variants. */
   skillIdAttr?: string;
   /** Existing SkillGroup ID if this granted skill is already mounted in `build.skills`. */
   alreadyLinkedGroupId?: string;
+}
+
+export function itemGrantedSkillQuality(item: Item | undefined): number {
+  return Math.max(0, Math.round(item?.quality || 0));
+}
+
+export function resolvePoe2GrantSourceItem(build: Build, group: SkillGroup): Item | undefined {
+  const source = group.source?.match(/^Item:([^:]+)/i)?.[1];
+  if (!source) return undefined;
+  const slot = group.slot ?? (source in build.equipped ? source as EquipmentSlotId : undefined);
+  const sourceId = group.sourceItemId ?? (build.items[source] ? source :
+    build.items[`imp_item_${source}`] ? `imp_item_${source}` : undefined);
+  if (slot) {
+    const equippedId = build.equipped[slot];
+    return equippedId && (!sourceId || sourceId === equippedId) ? build.items[equippedId] : undefined;
+  }
+  return sourceId && Object.values(build.equipped).includes(sourceId) ? build.items[sourceId] : undefined;
 }
 
 const brewNodeId = 57141;
@@ -354,6 +373,7 @@ export function discoverGrantedSkills(
       ...(skillNameLocalized ? { skillNameLocalized } : {}),
       level: sourceNodeId !== undefined && gem?.id === 'poe2_ezomytestandard'
         ? Math.max(1, POE2_GEM_LEVEL_REQS.filter(required => required <= build.level).length) : level,
+      quality: build.game === 'poe2' && sourceKind === 'item' ? itemGrantedSkillQuality(sourceItem) : 0,
       ...(gem ? { gem } : {}),
       ...(skillIdAttr ? { skillIdAttr } : {}),
       ...(alreadyLinkedGroupId ? { alreadyLinkedGroupId } : {}),
@@ -837,13 +857,14 @@ export function reconcileGrantedSkillGroups(build: Build): Build {
       return [];
     }
     const clampedLevel = Math.min(40, Math.max(1, Number.isFinite(active.level) ? active.level : 20));
-    if (primary.level === clampedLevel && primary.skillIdAttr === active.skillIdAttr) return [group];
+    const quality = build.game === 'poe2' ? active.quality : primary.quality;
+    if (primary.level === clampedLevel && primary.quality === quality && primary.skillIdAttr === active.skillIdAttr) return [group];
     changed = true;
     return [
       {
         ...group,
         gems: group.gems.map((gem) =>
-          gem.instanceId === primary.instanceId ? { ...gem, level: clampedLevel, ...(active.skillIdAttr ? { skillIdAttr: active.skillIdAttr } : {}) } : gem,
+          gem.instanceId === primary.instanceId ? { ...gem, level: clampedLevel, quality, ...(active.skillIdAttr ? { skillIdAttr: active.skillIdAttr } : {}) } : gem,
         ),
       },
     ];

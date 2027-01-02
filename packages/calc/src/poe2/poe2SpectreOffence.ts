@@ -181,7 +181,8 @@ export function selectPoe2SpectreSkill(
 export function selectedPoe2MinionAction(gem?: Poe2MinionGemHint): Poe2MinionAction | undefined {
   if (!gem?.gemId) return undefined;
   if (!isPoe2SpectreOrCompanionGemId(gem.gemId)) {
-    return selectedSummonAction(gem.gemId, gem.skillMinionSkill);
+    return selectedSummonAction(gem.gemId, gem.skillMinionSkill,
+      gem.level === undefined ? undefined : clamp(Math.floor(gem.level) * 2, 1, 100));
   }
   const monster = findSpectreCompanionEntry('poe2', gem.skillMinion, gem.nameSpec);
   const skill = monster && selectPoe2SpectreSkill(monster, gem.skillMinionSkill);

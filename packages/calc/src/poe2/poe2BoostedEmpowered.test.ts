@@ -239,7 +239,8 @@ describe('PoE 2 1.0 Boosted Skills & Empowered Attacks (Issues #37 & #38)', () =
         expect.objectContaining({ name: 'HolyflameBoostCooldown', type: 'BASE', value: 5, tags: [{ type: 'SkillType', skillType: 'Strike' }] }),
       ]);
       expect(parseModLine('Ambushing Strikes are Lunaris Boosted', 'Base: Moon Dagger', { game: 'poe2' })).toEqual([
-        expect.objectContaining({ name: 'Condition:LunarisBoosted', type: 'FLAG', value: true, tags: [{ type: 'SkillType', skillType: 'Strike' }] }),
+        expect.objectContaining({ name: 'Condition:LunarisBoosted', type: 'FLAG', value: true,
+          tags: [{ type: 'SkillType', skillType: 'Strike' }, { type: 'Condition', var: 'InStealth' }] }),
       ]);
     });
 

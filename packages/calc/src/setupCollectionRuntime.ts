@@ -46,6 +46,7 @@ import {
 } from './calcSharedHelpers.js';
 import {
   applyEquippedGlovesBootsBonusEffect,
+  collectEquippedPoe2Charms,
   collectExtraSocketedEquipment,
   evaluateActiveCharms,
   evaluateActiveFlasks,
@@ -123,7 +124,6 @@ export interface SetupEquipmentCollectionResult {
   bootsLocalEs: number;
   shieldLocalEs: number;
   slotAttrReqs: Record<string, { str: number; dex: number; int: number; }>;
-  beltCharmSlots: number;
   corruptedEquippedCount: number;
   uniqueGearResult: SpecialUniqueGearResult;
   preUniqueRes: PreStatUniqueResult;
@@ -1623,6 +1623,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   // Evaluate PoE 2 Active Charms AFTER tree, equipment, ascendancy, and customMods (so CharmEffect / CharmLimit apply)
   let charmEval: ActiveCharmEvaluation | undefined;
   if (build.game === 'poe2') {
+    db.setEvalContext({ ...db.getEvalContext(), actor: 'player' });
     db.setStat('Tribute', Math.floor(db.calcStat('Tribute').total));
     const maxCharmCap = /^0[_.]/.test(build.tree.treeVersion || '') ? 3 : 6;
     const cannotUseCharms =
@@ -1651,14 +1652,15 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       hasQuestCharms ||
       dbCharmSlots > 0 ||
       hasConqueredCharmPassive;
-    const effectiveCharmLimit = cannotUseCharms
-      ? 0
-      : hasExplicitSlotConstraint
-        ? Math.min(maxCharmCap, Math.max(0, explicitCharmOverride !== null ? explicitCharmOverride : resolvedCharmSlots))
-        : maxCharmCap;
+    const charmLimit = Math.min(maxCharmCap, Math.max(0, explicitCharmOverride ?? resolvedCharmSlots));
+    const emptyCharms = Math.max(0, charmLimit - collectEquippedPoe2Charms(build).length);
+    db.setStat('CharmLimit', charmLimit);
+    db.setStat('EmptyCharms', emptyCharms);
+    db.setMultiplier('EmptyCharmSlot', emptyCharms);
+    db.setMultiplier('EmptyCharms', emptyCharms);
     charmEval = evaluateActiveCharms(
       build,
-      effectiveCharmLimit,
+      cannotUseCharms ? 0 : hasExplicitSlotConstraint ? charmLimit : maxCharmCap,
       db.sum('INC', 'CharmEffect'),
       db.sum('INC', 'MagicCharmEffect'),
     );
@@ -1692,7 +1694,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     bodyLocalEs, bodyLocalEvasion, bodyLocalArmour, helmetLocalEs,
     helmetLocalArmour, helmetLocalEvasion, glovesLocalArmour, glovesLocalEvasion,
     glovesLocalEs, bootsLocalArmour, bootsLocalEvasion, bootsLocalEs,
-    shieldLocalEs, slotAttrReqs, beltCharmSlots, corruptedEquippedCount,
+    shieldLocalEs, slotAttrReqs, corruptedEquippedCount,
     uniqueGearResult, preUniqueRes, nightgripWardChaosPct,
   };
 }
