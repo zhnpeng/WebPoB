@@ -7,6 +7,8 @@ import {
   simulateCraftRouteTrials, solveCraftingRoutes,
   type CraftDataContext, type CraftRouteGoal, type CraftRouteSolution,
 } from '../index.js';
+import { previewRecombine } from '../endgameOps.js';
+import { resolveAllEssenceConcreteMods } from '../operations.js';
 
 let ctx: CraftDataContext;
 const prices = DEFAULT_CRAFT_PRICES;
@@ -370,6 +372,35 @@ describe('PoE 2 goal analysis and policy state', () => {
       expect(recomb, essId).toBeDefined();
       expect(recomb!.steps.at(-1)!.stepProgressProb, essId).toBeGreaterThan(0.7);
     }
+  });
+
+  it('keeps percentage Attribute Essence rolls in their individual exclusion families', () => {
+    const itemA = createBlankCraftingItem(base.baseName, ctx, { ...base, rarity: 'RARE' });
+    const itemB = createBlankCraftingItem(base.baseName, ctx, { ...base, rarity: 'RARE' });
+    const essence = ctx.essenceById.get('CurrencyPerfectEssenceAttribute')!;
+    const outcomes = resolveAllEssenceConcreteMods(essence, itemA, ctx);
+    const roll = (group: string) => instantiateRolledMod(outcomes.find(({ mod }) => mod.g === group)!.mod, 'S', () => 0.5);
+    const strength = roll('PercentageStrength');
+    const dexterity = roll('PercentageDexterity');
+    itemA.suffixes.push(strength);
+    expect(resolveAllEssenceConcreteMods(essence, itemA, ctx).map(({ mod, probability }) => [mod.g, probability]))
+      .toEqual([['PercentageDexterity', 0.5], ['PercentageIntelligence', 0.5]]);
+    itemB.suffixes.push(dexterity);
+    const input = { itemA, itemB, selectedAUids: [strength.uid], selectedBUids: [dexterity.uid] };
+    expect(previewRecombine(input, ctx).valid).toBe(true);
+    const duplicate = roll('PercentageStrength');
+    itemB.suffixes = [duplicate];
+    expect(previewRecombine({ ...input, selectedBUids: [duplicate.uid] }, ctx)).toMatchObject({
+      valid: false, reasonEn: 'Selected modifiers share a family.',
+    });
+  });
+
+  it('rejects amulet skill-level targets whose different groups share a family', () => {
+    const goal = { ...base, targets: [
+      suffix('GlobalIncreaseSpellSkillGemLevel'),
+      suffix('GlobalIncreaseProjectileSkillGemLevel'),
+    ] };
+    expect(solveCraftingRoutes(goal, ctx, prices)).toMatchObject({ feasible: false, routes: [] });
   });
 
   it('matches concrete sibling-attribute odds (50% Dex, 0% Str) and expected cost on a Magic Gold Ring with natural T1 Strength', () => {

@@ -304,9 +304,19 @@ export function getExistingModExclusions(
   const exclusions = new Set<string>();
   for (const aff of [...state.prefixes, ...state.suffixes]) {
     if (aff.uid === excludeUid || aff.forgemark && aff.forgemark.kind !== 'upgrading_forgemark') continue;
-    addModExclusions(exclusions, aff.group, ctx.modById.get(aff.modId)?.families);
+    addModExclusions(exclusions, aff.group, resolveAffixFamilies(ctx, aff.modId, aff.group));
   }
   return exclusions;
+}
+
+/** Attribute Essences share a catalog ID across distinct rolled groups. */
+export function resolveAffixFamilies(ctx: CraftDataContext, modId: string, group: string): string[] | undefined {
+  const rawMod = ctx.modById.get(modId);
+  if (group && group !== rawMod?.g &&
+    (rawMod?.g === 'EssenceDisplayAttributes' || rawMod?.g === 'EssenceDisplayAttributesIncrease')) {
+    return [group];
+  }
+  return rawMod?.families;
 }
 
 /** Collects all `modTags` across existing explicit modifiers (for Homogenising Omen matching). */

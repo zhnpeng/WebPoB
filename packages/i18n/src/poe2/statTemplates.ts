@@ -892,6 +892,47 @@ for (const { stats, statsZh, statsZhTw } of POE2_TIMELESS_DESECRATED_OVERRIDES) 
 }
 
 export const POE2_CATALOG_TEMPLATES: readonly StatTemplate[] = [
+  // Grip of Kulemak uses both complete client descriptions and PoB's wrapped lines.
+  ["Targets affected by Abyssal Wasting in your Presence have double Power", "你在场范围内受到深渊耗散的目标拥有双倍威力值", "你存在範圍中受深淵耗損影響的目標擁有兩倍強度"],
+  ["Targets affected by Abyssal Wasting you inflict are Hindered", "受到你施加的深渊损耗影响的目标陷入缓速状态", "受你施加的深淵耗損影響的目標被阻礙"],
+  ["Abyssal Wasting you inflict has Infinite Duration", "你施加的深渊损耗具有无限持续时间", "你所造成的深淵耗損有無限的持續時間"],
+  ["{0}% chance to gain Onslaught for {1} seconds when you kill an enemy affected by Abyssal Wasting", "击败受到深渊耗散影响的敌人时，有 {0}% 的几率获得猛攻，持续 {1} 秒", "你擊殺受深淵耗損影響的目標時，有{0}%機率獲得猛攻，持續{1}秒"],
+  ["{0}% chance to gain Onslaught for {1} seconds when you kill an", "有 {0}% 的几率获得猛攻，持续 {1} 秒，条件是击败", "有{0}%機率獲得猛攻，持續{1}秒，條件是擊殺"],
+  ["enemy affected by Abyssal Wasting", "受到深渊耗散影响的敌人", "受深淵耗損影響的目標"],
+  ["Abyssal Wasting you inflict also prevents targets from dealing Critical Hits", "你施加的深渊损耗同样使目标无法造成暴击", "受你施加的深淵耗損影響的目標無法造成暴擊"],
+  ["Gain {0} Rage when you kill an enemy affected by Abyssal Wasting", "击败受到深渊耗散影响的敌人时获得 {0} 点怒火", "你擊殺受深淵耗損影響的目標時獲得{0}盛怒"],
+  ["Abyssal Wasting you inflict also gives targets {0}% chance to explode on death, dealing a tenth of their life as Physical Damage", "你施加的深渊耗散同样使目标有 {0}% 的几率在死亡时爆炸，造成相当于生命值十分之一的物理伤害", "你施加的深淵耗損同時會使目標有{0}%機率於死亡時爆炸，造成等同於其十分之一生命的物理傷害"],
+  ["Abyssal Wasting you inflict also prevents targets from inflicting Elemental Ailments", "你施加的深渊损耗同样使目标无法施加元素异常状态", "受你施加的深淵耗損影響的目標無法施加元素異常狀態"],
+  ["{0}% increased Thorns damage if you've consumed an Endurance Charge Recently", "若你近期消耗过耐力球，荆棘伤害提高 {0}%", "若你近期消耗過一顆耐力球，增加{0}%荊棘傷害"],
+  ["Targets affected by Abyssal Wasting you inflict are Debilitated", "受到你施加的深渊损耗影响的目标陷入疲惫状态", "受你施加的深淵耗損影響的目標被虛弱"],
+  ["{0}% chance to revive one of your Persistent Minions when you kill an enemy affected by Abyssal Wasting", "击败受到深渊耗散影响的敌人时，有 {0}% 的几率复活一名永久性召唤生物", "你擊殺受深淵耗損影響的目標時，有{0}%機率使你的其中一名持續召喚物復甦"],
+  ["{0}% chance to revive one of your Persistent Minions when you kill an", "有 {0}% 的几率复活一名永久性召唤生物，条件是击败", "有{0}%機率使你的其中一名持續召喚物復甦，條件是擊殺"],
+  ["{0}% chance to inflict Withered with Hits against targets affected by Abyssal Wasting", "击中受到深渊耗散影响的敌人时，有 {0}% 的几率施加死亡凋零", "擊中受深淵耗損影響的目標時有{0}%機率施加凋零"],
+  ["{0}% increased Cast Speed per {1} Spirit", "每 {1} 点精魂，施法速度提高 {0}%", "每{1}精魂增加{0}%施法速度"],
+  ["{0}% increased Cost Efficiency of Skills if you've consumed a Power Charge Recently", "若你近期消耗过暴击球，技能消耗效能提高 {0}%", "若你近期有消耗一顆暴擊球，技能消耗效用增加{0}%"],
+  ["{0}% increased chance to inflict Ailments against Enemies affected by Abyssal Wasting", "对受到深渊损耗影响的敌人施加异常状态的几率提高 {0}%", "增加{0}%對於受深淵耗損影響的敵人施加異常狀態的機率"],
+  ["Targets affected by Abyssal Wasting you inflict are Blinded", "受到你施加的深渊损耗影响的目标陷入致盲状态", "受你施加的深淵耗損影響的目標被致盲"],
+  ["Enemies you kill while they are affected by Abyssal Wasting grant {0}% increased Flask Charges", "击败受到深渊耗散影响的敌人时，获得的药剂充能提高 {0}%", "增加{0}%你擊殺受深淵耗損影響的目標時獲得的藥劑充能"],
+  ["Enemies you kill while they are affected by Abyssal Wasting", "击败受到深渊耗散影响的敌人时", "你擊殺受深淵耗損影響的目標時"],
+  ["grant {0}% increased Flask Charges", "获得的药剂充能提高 {0}%", "獲得的藥劑充能增加{0}%"],
+  ["{0}% increased Immobilisation buildup against targets affected by Abyssal Wasting", "受到深渊耗散影响的敌人的不可移动积蓄提高 {0}%", "增加{0}%對受深淵耗損影響的目標的禁錮累積"],
+  ["Gain Onslaught for {0} seconds when a Minion Dies", "当召唤生物被击败时，获得猛攻，持续 {0} 秒", "召喚物死亡時獲得猛攻，持續{0}秒"],
+  ["You and Allies in your Presence have {0}% increased Cast Speed", "你和在场的友军的施法速度提高 {0}%", "你與處於你存在範圍中的友方增加{0}%施法速度"],
+  ["You and Allies in your Presence have {0}% increased Attack Speed", "你和在场的友军攻击速度提高 {0}%", "你與處於你存在範圍中的友方增加{0}%攻擊速度"],
+  ["{0}% increased amount of Life Leeched if you've consumed a Frenzy Charge Recently", "若你近期消耗了狂怒球，生命偷取数量提高 {0}%", "若你近期有消耗一顆狂怒球，增加{0}%生命偷取量"],
+  ["{0}% increased Attack Speed per {1} Spirit", "每 {1} 点精魂，攻击速度提高 {0}%", "每{1}精魂增加{0}%攻擊速度"],
+  ...elements.map(([en, cn, tw]): StatTemplate => [
+    `Abyssal Wasting also applies {0}% to ${en} Resistance`,
+    `深渊损耗同时作用于 {0}% ${cn}抗性`,
+    `深淵耗損也附加{0}%${tw}抗性`,
+  ]),
+  ...[['Strength', '力量'], ['Dexterity', '敏捷'], ['Intelligence', '智慧']].map(([en, zh]): StatTemplate => [
+    `+{0} to Spirit while you have at least {1} ${en}`,
+    `当你至少有 {1} ${zh}时，精魂 +{0}`,
+    `當你擁有至少{1}${zh}時，+{0}精魂`,
+  ]),
+
+  ["{0}% chance to Recover all Life when you Kill an Enemy", "当你消灭敌人时有 {0}% 的几率恢复全部生命", "當你擊殺敵人時，有{0}%機率恢復全部生命"],
   // Timeless passives. Both Chinese clients put the Tribute threshold before the roll.
   ...desecratedOverrideTemplates.values(),
   ...POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS.map(({ en, zhCn, zhTw }): StatTemplate => [en, zhCn, zhTw]),

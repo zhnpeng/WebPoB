@@ -129,6 +129,15 @@ describe('PoE 2 alternate equipment descriptions', () => {
   });
 
   it.each([
+    '2% chance to Recover all Life when you Kill an Enemy',
+    'Abyssal Wasting also applies -12% to Cold Resistance',
+    '+22 to Spirit while you have at least 200 Dexterity',
+    '15% chance to gain Onslaught for 3 seconds when you kill an enemy affected by Abyssal Wasting',
+    '10% chance to revive one of your Persistent Minions when you kill an enemy affected by Abyssal Wasting',
+    'Enemies you kill while they are affected by Abyssal Wasting grant 100% increased Flask Charges',
+  ])('restores signed and reordered rolls for %s', en => { roundTrip(en, 'poe2'); });
+
+  it.each([
     ['Granite', '花岗岩', '花崗岩'], ['Ruby', '红玉', '紅玉'], ['Sapphire', '蓝玉', '藍玉'],
     ['Stibnite', '迷雾', '迷霧'], ['Topaz', '黄玉', '黃玉'],
   ])('names the %s flask in context', (name, cn, tw) => {

@@ -4,6 +4,7 @@ import { applyCraftAction, validateCraftAction } from './operations.js';
 import {
   computePoolProbabilities,
   getAffixCapacities,
+  resolveAffixFamilies,
   resolveCalibratedWeight,
   resolveDesecrationTargetGroup,
   resolveRecombBaseCategory,
@@ -230,7 +231,7 @@ export function convertElementalAffixesForAldurRune(
     const rank = aff.tierRank ?? tiers.find((t) => t.mod.id === aff.modId)?.tierRank;
     const exclusions = new Set<string>();
     for (const other of allAffixes(next)) {
-      if (other !== aff) addModExclusions(exclusions, other.group, ctx.modById.get(other.modId)?.families);
+      if (other !== aff) addModExclusions(exclusions, other.group, resolveAffixFamilies(ctx, other.modId, other.group));
     }
     const candidates = tiers.filter(({ mod }) => !hasModExclusion(exclusions, mod.g, mod.families) &&
       ((group !== aff.group && mod.g === group) || (aff.modId.includes(source) && mod.id.replace(/_$/, '') === id)));
@@ -569,7 +570,7 @@ function recombinePlan(input: RecombineInput, ctx: CraftDataContext) {
     return invalid('Select at least one distinct modifier from each item.', '请从每件物品上各选至少一个不同的词缀。', '請從每件物品上各選至少一個不同的詞綴。');
   const exclusions = new Set<string>();
   for (const affix of selected) {
-    const families = ctx.modById.get(affix.modId)?.families;
+    const families = resolveAffixFamilies(ctx, affix.modId, affix.group);
     if (hasModExclusion(exclusions, affix.group, families))
       return invalid('Selected modifiers share a family.', '所选词缀属于同一词缀组。', '所選詞綴屬於同一詞綴組。');
     addModExclusions(exclusions, affix.group, families);
