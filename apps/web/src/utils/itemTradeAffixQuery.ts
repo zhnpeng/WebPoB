@@ -1,6 +1,5 @@
 import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
 import type { GameId, Item, ItemModLine, Locale } from '@webpob/core';
-import { getBaseItemStats, resolveBaseItemName } from '@webpob/data';
 import { normalizePoe2MinionLife, recoverItemModSourceTagQueues } from '@webpob/codec';
 import {
   inspectModProvenanceTags,
@@ -16,7 +15,10 @@ import {
   type TradeStatusOption,
 } from './itemDisplayName';
 import { isValidTradeMinimum } from './tradeCandidateSearch';
-import { inferWeaponTradeCategory, slotTradeCategory, type TradeSlot } from './tradeWeightedSum';
+import {
+  DEFENSIVE_OFFHAND_CATEGORIES, getTradeBaseStats, inferOffhandTradeCategory,
+  inferWeaponTradeCategory, slotTradeCategory, type TradeSlot,
+} from './tradeWeightedSum';
 import { matchPoe2AllocatesNotable, matchPoe2TradeSiteStat } from './poe2/poe2TradeSiteStats';
 
 export type AffixOrigin = 'implicit' | 'explicit' | 'crafted' | 'enchant' | 'desecrated' | 'fractured';
@@ -61,8 +63,6 @@ interface TradeAffixRule {
   /** True when the stat is a pseudo aggregate (valid across implicit/explicit/crafted). */
   isPseudo?: boolean;
 }
-
-const HAS_CJK_RE = /[\u3400-\u9fff]/;
 
 /**
  * Verified official Trade API stat IDs cross-checked against live Tencent CN
@@ -859,8 +859,6 @@ function stripAffixMetadataTags(raw: string, game: GameId): { cleaned: string; o
 const POE2_JEWEL_EXACT_BASE_RE =
   /^(?:(?:time-lost\s+)?(?:ruby|sapphire|emerald|diamond)|(?:失落)?(?:红玉|紅玉|蓝玉|藍玉|翡翠|宝钻|寶鑽))$/i;
 
-const SHIELD_OR_FOCUS_RE = /\b(?:shield|buckler|targe|focus)\b|盾|法器/i;
-const QUIVER_RE = /\bquiver\b|箭袋/i;
 const WEAPON_BASE_RE =
   /\b(?:wand|staff|quarterstaff|bow|crossbow|sword|foil|rapier|axe|chopper|cleaver|hatchet|mace|maul|club|hammer|sceptre|claw|dagger|kris|sai|spear|flail|talisman)\b|\btrap$|陷阱$|魔符$|法杖|长杖|長杖|细杖|細杖|长矛|長矛|弓|弩|剑|劍|斧|锤|錘|爪|匕首|短杖|连枷|連枷/i;
 const ARMOUR_BASE_RE =
@@ -903,29 +901,23 @@ function classifyItemScope(
         ? item.slotType
         : undefined;
   const baseText = [item.baseName, item.baseNameZh, item.baseNameZhTw].filter(Boolean).join(' ');
-  const isQuiver = QUIVER_RE.test(baseText);
-  const isShieldOrFocus = SHIELD_OR_FOCUS_RE.test(baseText);
-
-  const resolvedEnBase = HAS_CJK_RE.test(item.baseName)
-    ? (resolveBaseItemName(item.baseName, game) ?? item.baseName)
-    : item.baseName;
-  const baseStats = resolvedEnBase ? getBaseItemStats(resolvedEnBase, 0, game) : undefined;
-  const isShield = /\b(?:shield|buckler|targe)\b|盾/i.test(baseText) || Boolean(baseStats?.armour?.blockChance);
-
-  if (isQuiver) {
-    return { isJewel: false, isWeapon: false, isArmour: false, isShield: false };
+  const offhand = inferOffhandTradeCategory(item, game, baseText);
+  if (offhand) {
+    const isArmour = offhand !== 'armour.quiver';
+    return { isJewel: false, isWeapon: false, isArmour, isShield: isArmour && offhand !== 'armour.focus' };
   }
 
+  const baseStats = getTradeBaseStats(item, game);
   const isWeaponSlot =
     isMainHandWeaponSlot(slot) ||
-    ((isOffHandWeaponSlot(slot)) && !isShieldOrFocus && !baseStats?.armour);
+    (isOffHandWeaponSlot(slot) && !baseStats?.armour);
 
   const isWeapon =
     Boolean(item.weaponStats) ||
     Boolean(baseStats?.weapon) ||
     Boolean(inferWeaponTradeCategory(item, game)) ||
     isWeaponSlot ||
-    (!isShieldOrFocus && !baseStats?.armour && WEAPON_BASE_RE.test(baseText));
+    (!baseStats?.armour && WEAPON_BASE_RE.test(baseText));
 
   if (isWeapon) {
     return { isJewel: false, isWeapon: true, isArmour: false, isShield: false };
@@ -935,8 +927,7 @@ function classifyItemScope(
     slot === 'Helmet' ||
     slot === 'Body Armour' ||
     slot === 'Gloves' ||
-    slot === 'Boots' ||
-    ((isOffHandWeaponSlot(slot)) && (isShieldOrFocus || Boolean(baseStats?.armour)));
+    slot === 'Boots';
 
   const isArmour =
     Boolean(item.armourStats) ||
@@ -944,7 +935,7 @@ function classifyItemScope(
     isArmourSlot ||
     ARMOUR_BASE_RE.test(baseText);
 
-  return { isJewel: false, isWeapon: false, isArmour, isShield };
+  return { isJewel: false, isWeapon: false, isArmour, isShield: Boolean(baseStats?.armour?.blockChance) };
 }
 
 /**
@@ -1138,10 +1129,8 @@ export function inferItemTradeCategory(
     return slotTradeCategory(slot, item, game);
   }
   if (/\bflask\b|药剂|藥劑/i.test(hint)) return flaskCategory();
-  if (QUIVER_RE.test(hint)) return 'armour.quiver';
-  if (/\bfocus\b|法器/i.test(hint)) return game === 'poe2' ? 'armour.focus' : undefined;
-  if (/\bbuckler\b|轻盾|輕盾/i.test(hint)) return game === 'poe2' ? 'armour.buckler' : 'armour.shield';
-  if (/\b(?:shield|buckler|targe)\b|盾/i.test(hint)) return 'armour.shield';
+  const offhand = inferOffhandTradeCategory(item, game, hint);
+  if (offhand) return game === 'poe1' && offhand === 'armour.focus' ? undefined : offhand;
   if (/\bring\b|戒指|指环/i.test(hint)) return 'accessory.ring';
   if (/\bamulet\b|项链|項鍊|護身符|护身符/i.test(hint)) return 'accessory.amulet';
   if (/\bbelt\b|vise\b|腰带|腰帶/i.test(hint)) return 'accessory.belt';
@@ -1193,6 +1182,9 @@ const TRADE_CATEGORY_LABELS: Readonly<
   'armour.gloves': { en: 'Gloves', zhCn: '手套', zhTw: '手套' },
   'armour.boots': { en: 'Boots', zhCn: '鞋子', zhTw: '鞋子' },
   'armour.shield': { en: 'Shield', zhCn: '盾牌', zhTw: '盾牌' },
+  'armour.towershield': { en: 'Tower Shield', zhCn: '塔盾', zhTw: '塔盾' },
+  'armour.targe': { en: 'Targe', zhCn: '圆盾', zhTw: '圓盾' },
+  'armour.crestshield': { en: 'Crest Shield', zhCn: '纹章盾', zhTw: '紋章盾' },
   'armour.buckler': { en: 'Buckler', zhCn: '轻盾', zhTw: '輕盾' },
   'armour.focus': { en: 'Focus', zhCn: '法器', zhTw: '法器' },
   'armour.quiver': { en: 'Quiver', zhCn: '箭袋', zhTw: '箭袋' },
@@ -1230,7 +1222,7 @@ export function formatTradeCategoryLabel(
 }
 
 const WARD_CATEGORIES = new Set([
-  'armour.helmet', 'armour.chest', 'armour.gloves', 'armour.boots', 'armour.shield', 'armour.focus',
+  'armour.helmet', 'armour.chest', 'armour.gloves', 'armour.boots', ...DEFENSIVE_OFFHAND_CATEGORIES,
 ]);
 
 export function supportsRunicWard(game: GameId, category: string | undefined): boolean {

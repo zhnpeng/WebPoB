@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { createEmptyBuild, registerBaseItems } from '@webpob/data';
+import { createEmptyBuild, registerBaseItems, type CompactBaseItemsPayload } from '@webpob/data';
+import { importBuildFromCode } from '@webpob/codec';
 import type { Build, Item } from '@webpob/core';
 import { calculateBuild, collectExtraSocketedEquipment } from '@webpob/calc';
 import { detectParentItemSubSockets } from './itemSubSockets';
@@ -9,15 +10,18 @@ import { createEmptyCalcOutput } from './emptyCalcOutput';
 import {
   buildWeightedSumTradeQuery,
   computeSlotStatWeights,
+  equippedTradeItem,
   inferWeaponTradeCategory,
+  OFFHAND_TRADE_CATEGORIES,
   slotTradeCategory,
   TRADE_SLOTS,
 } from './tradeWeightedSum';
 
+const readBases = (game: 'poe1' | 'poe2'): CompactBaseItemsPayload =>
+  JSON.parse(fs.readFileSync(new URL(`../../public/data/${game}-bases.json`, import.meta.url), 'utf8'));
+const catalogs = [readBases('poe1'), readBases('poe2')];
 beforeAll(() => {
-  for (const game of ['poe1', 'poe2']) {
-    registerBaseItems(JSON.parse(fs.readFileSync(new URL(`../../public/data/${game}-bases.json`, import.meta.url), 'utf8')));
-  }
+  for (const catalog of catalogs) registerBaseItems(catalog);
 });
 
 const weaponItem = (baseName: string): Item => ({
@@ -91,6 +95,116 @@ describe('equipment jewel trade searches (#2987)', () => {
   });
 });
 
+describe('offhand and quarterstaff trade categories (#3108)', () => {
+  it('agrees on every shield, focus, quiver and quarterstaff in the base catalogs', () => {
+    const shieldByDefence: Record<string, string> = {
+      Armour: 'armour.towershield', Evasion: 'armour.buckler',
+      'Armour/Evasion': 'armour.targe', 'Armour/Energy Shield': 'armour.crestshield',
+    };
+    const counts: Record<string, number> = {};
+    for (const { game, bases } of catalogs) {
+      for (const [name, base] of Object.entries(bases)) {
+        if (base.t !== 'Shield' && (game === 'poe1' || !['Focus', 'Quarterstaff', 'Quiver'].includes(base.t ?? ''))) continue;
+        const expected = game === 'poe1' || name === 'Golden Flame' ? 'armour.shield'
+          : base.t === 'Focus' ? 'armour.focus' : base.t === 'Quiver' ? 'armour.quiver'
+          : base.t === 'Quarterstaff' ? 'weapon.warstaff' : shieldByDefence[base.st!]!;
+        const slot = base.t === 'Quarterstaff' ? 'Weapon 1 Swap' : 'Weapon 2';
+        const item: Item = { ...weaponItem(name), slotType: 'Any', baseNameZh: base.zh, baseNameZhTw: base.zhTw };
+        const category = slotTradeCategory(slot, item, game);
+        expect(category, name).toBe(expected);
+        expect(inferItemTradeCategory(item, game), name).toBe(expected);
+        if (game === 'poe2') counts[category] = (counts[category] ?? 0) + 1;
+      }
+    }
+    expect(counts).toEqual({
+      'armour.buckler': 50, 'armour.towershield': 55, 'armour.targe': 43, 'armour.crestshield': 46,
+      'armour.shield': 1, 'armour.focus': 51, 'armour.quiver': 11, 'weapon.warstaff': 37,
+    });
+  });
+
+  it('keeps the dedicated offhand options exclusive to Trade2', () => {
+    const options = (game: 'poe1' | 'poe2') =>
+      OFFHAND_TRADE_CATEGORIES.filter(c => !c.game || c.game === game).map(c => c.value);
+    expect(options('poe1')).toEqual(['weapon', 'armour.shield', 'armour.quiver']);
+    expect(options('poe2')).toEqual([
+      'weapon', 'armour.shield', 'armour.towershield', 'armour.targe', 'armour.crestshield',
+      'armour.buckler', 'armour.focus', 'armour.quiver',
+    ]);
+  });
+
+  const traderCode = 'eNqNUl9PwjAQf2af4tJnZTAeNGTDqFFDAqhs6qOp2w0ulnaux9Bvb7tpDCEa3-56d79_aXz2vlHQYG3J6EQM-wMBqHNTkF4l4iG7Pj4VZ5MgvpO8vi0vtqT8JJoEvbhtQGGDKhEn7o5lvUJ-_MYaPA8F5Epau5AbTMTc6FcB0uaoi8uf54XRKGAjSacmf0W-qc22ckoENIS7uSnczjS7mqci9KxTxo0FmTM16OsU2S-7UTcDKtp-KWvijzEsbpfz81lwVZa0IqkgMzusIV0TqiJoD2bewRhOBnHo-32k6ADpck0WFRaQebv_gBgdQtToU2C438qaXV4sy_JvJGfzyxkwsXKZZLUsnBNGy637Xpwqw6DbUJ9QVkZDJIDc8bQ9DH_bGkK6k9XP6qhb7RQ4Yh97W1tfLYyjnGSOFl7aH1Aap2KN0Aka7yUM-LalqsLiaM8rkIZdR26dseioC9M_eyQvBBRZ7sdhRxfE4cEP_ARPm90s';
+
+  it('decodes the equipped, spare and swap items from the #3102 Trader test', () => {
+    const { build } = importBuildFromCode(traderCode);
+    expect(build.game).toBe('poe2');
+    const tower = equippedTradeItem(build, 'Weapon 2')!;
+    const staff = equippedTradeItem(build, 'Weapon 1 Swap')!;
+    const targe = Object.values(build.items).find(item => item.baseName === 'Chiseled Targe')!;
+    expect(tower.baseName).toBe('Effigial Tower Shield');
+    expect(staff.baseName).toBe('Crescent Quarterstaff');
+    expect(Object.values(build.equipped)).not.toContain(targe.id);
+    for (const [item, slot, category] of [
+      [tower, 'Weapon 2', 'armour.towershield'], [targe, 'Weapon 2', 'armour.targe'],
+      [staff, 'Weapon 1 Swap', 'weapon.warstaff'],
+    ] as const) {
+      expect(inferItemTradeCategory(item, build.game)).toBe(category);
+      expect(inferItemTradeCategory({ ...item, slotType: 'Any' }, build.game)).toBe(category);
+      expect(slotTradeCategory(slot, item, build.game)).toBe(category);
+    }
+  });
+
+  it.each([
+    ['Effigial Tower Shield', 'armour.towershield'], ['Chiseled Targe', 'armour.targe'],
+    ['Blacksteel Crest Shield', 'armour.crestshield'], ['Leather Buckler', 'armour.buckler'],
+    ['Crystal Focus', 'armour.focus'], ['Golden Flame', 'armour.shield'],
+    ['Crescent Quarterstaff', 'weapon.warstaff'],
+  ])('scores %s and serializes the eligible probes on both realms', async (name, category) => {
+    const { build } = importBuildFromCode(traderCode);
+    const martialWeapon = category === 'weapon.warstaff';
+    const slot = martialWeapon ? 'Weapon 1 Swap' : 'Weapon 2';
+    const item: Item = Object.values(build.items).find(entry => entry.baseName === name) ??
+      { ...weaponItem(name), slotType: slot };
+    build.items[item.id] = item;
+    build.equipped[slot] = item.id;
+    if (martialWeapon) {
+      // The original issue build has no skills. Activate its swap set and give the staff an attack.
+      build.activeWeaponSet = 2;
+      build.mainSkillGroupId = 'ice';
+      build.skills = [{
+        id: 'ice', label: 'Ice Strike', enabled: true, weaponSets: [2],
+        gems: [{ instanceId: 'ice', gemId: 'poe2_ice_strike', level: 1, quality: 0, enabled: true }],
+      }];
+    }
+    const baseline = calculateBuild(build);
+    const mods: string[] = [];
+    const weights = await computeSlotStatWeights(build, slot, baseline, 'balanced', async probe => {
+      mods.push(equippedTradeItem(probe, slot)!.explicits.at(-1)!);
+      return calculateBuild(probe);
+    });
+    if (martialWeapon) {
+      expect(weights.some(w => w.en === 'Attack Speed' && w.dpsPct > 0)).toBe(true);
+      expect(mods).not.toContain('1% increased Spell Damage');
+    } else {
+      expect(weights.some(w => w.en === 'Maximum Life' && w.ehpPct > 0)).toBe(true);
+      const defensive = ['+1 to maximum Life', '+1 to maximum Energy Shield', '+1 to Armour', '+1 to Evasion Rating',
+        '+1% to all Elemental Resistances', '+1% to Chaos Resistance', '+1 to Strength', '+1 to Dexterity', '+1 to Intelligence'];
+      if (category === 'armour.focus' || category === 'armour.shield') {
+        expect(mods).toEqual(expect.arrayContaining([...defensive, '1% increased Spell Damage', '1% increased Cast Speed']));
+      } else {
+        expect(mods.sort()).toEqual(defensive.sort());
+      }
+    }
+    for (const realm of ['intl', 'tencent'] as const) {
+      const result = buildWeightedSumTradeQuery({ game: build.game, realm, slot, weights, minSum: 1, equippedItem: item });
+      const url = new URL(result.tradeUrl);
+      expect(url.host).toBe(realm === 'intl' ? 'www.pathofexile.com' : 'poe.game.qq.com');
+      const { query } = JSON.parse(url.searchParams.get('q')!);
+      expect(query.filters.type_filters.filters.category.option).toBe(category);
+      expect(query.stats[0].filters).toEqual(weights.map(({ statId, weight }) => ({ id: statId, value: { weight } })));
+    }
+  });
+});
+
 describe('refined weapon trade categories', () => {
   it.each([
     ['Basket Trap', 'weapon.trap'], ['Kopis', 'weapon.onesword'],
@@ -101,6 +215,7 @@ describe('refined weapon trade categories', () => {
     ['Synthetic Bow', 'weapon.bow'], ['Synthetic Crossbow', 'weapon.crossbow'],
     ['Synthetic Wand', 'weapon.wand'], ['Synthetic Quarterstaff', 'weapon.warstaff'],
     ['Synthetic Warstaff', 'weapon.warstaff'], ['Synthetic Staff', 'weapon.staff'],
+    ['未知节杖', 'weapon.warstaff'], ['未知细杖', 'weapon.warstaff'], ['未知細杖', 'weapon.warstaff'],
     ['Synthetic Sceptre', 'weapon.sceptre'], ['Synthetic Spear', 'weapon.spear'],
     ['Synthetic Flail', 'weapon.flail'], ['Synthetic Talisman', 'weapon.talisman'],
     ['篮式陷阱', 'weapon.trap'], ['籃式陷阱', 'weapon.trap'], ['未知魔符', 'weapon.talisman'],
@@ -113,8 +228,8 @@ describe('refined weapon trade categories', () => {
 
   it.each(['Hardwood Targe', 'Baroque Targe'])('treats unequipped English %s as armour (#2844)', baseName => {
     const item: Item = { ...weaponItem(baseName), slotType: 'Any', explicits: ['72% increased Armour and Evasion'] };
-    expect(inferItemTradeCategory(item, 'poe2')).toBe('armour.shield');
-    expect(slotTradeCategory('Weapon 2', item, 'poe2')).toBe('armour.shield');
+    expect(inferItemTradeCategory(item, 'poe2')).toBe('armour.targe');
+    expect(slotTradeCategory('Weapon 2', item, 'poe2')).toBe('armour.targe');
     expect(extractItemTradeAffixes(item, 'poe2', '80')).toMatchObject([{ matched: true, statId: 'explicit.stat_2451402625' }]);
     expect(inferItemTradeCategory({ ...item, baseName: 'Leather Buckler' }, 'poe2')).toBe('armour.buckler');
   });

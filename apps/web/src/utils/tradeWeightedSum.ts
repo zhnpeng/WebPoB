@@ -32,8 +32,10 @@ interface Candidate {
   units?: number;
 }
 const weapons = ['weapon'];
-const offhandDef = ['armour.shield', 'armour.buckler', 'armour.focus'];
-const armour = ['armour.chest', 'armour.helmet', 'armour.gloves', 'armour.boots', ...offhandDef];
+export const DEFENSIVE_OFFHAND_CATEGORIES = [
+  'armour.shield', 'armour.towershield', 'armour.targe', 'armour.crestshield', 'armour.buckler', 'armour.focus',
+] as const;
+const armour = ['armour.chest', 'armour.helmet', 'armour.gloves', 'armour.boots', ...DEFENSIVE_OFFHAND_CATEGORIES];
 const jewels = ['jewel', 'jewel.abyss'];
 const defensiveSlots = [...jewels, ...armour, 'armour.quiver', 'accessory.amulet', 'accessory.ring', 'accessory.belt'];
 const casterOffhands = ['armour.shield', 'armour.focus'];
@@ -212,6 +214,9 @@ export const OFFHAND_TRADE_CATEGORIES: ReadonlyArray<{
 }> = [
   { value: 'weapon', en: 'Weapon (Offhand)', zh: '副手武器' },
   { value: 'armour.shield', en: 'Shield', zh: '盾牌' },
+  { value: 'armour.towershield', en: 'Tower Shield', zh: '塔盾', game: 'poe2' },
+  { value: 'armour.targe', en: 'Targe', zh: '圆盾', game: 'poe2' },
+  { value: 'armour.crestshield', en: 'Crest Shield', zh: '纹章盾', game: 'poe2' },
   { value: 'armour.buckler', en: 'Buckler', zh: '轻盾', game: 'poe2' },
   { value: 'armour.focus', en: 'Focus', zh: '法器', game: 'poe2' },
   { value: 'armour.quiver', en: 'Quiver', zh: '箭袋' },
@@ -220,10 +225,53 @@ export const OFFHAND_TRADE_CATEGORIES: ReadonlyArray<{
 type WeaponCategoryItem = Pick<Item, 'baseName'> &
   Partial<Pick<Item, 'baseNameZh' | 'baseNameZhTw' | 'weaponStats'>>;
 
+export function getTradeBaseStats(item: WeaponCategoryItem, game: GameId) {
+  for (const name of [item.baseName, item.baseNameZh, item.baseNameZhTw]) {
+    if (!name) continue;
+    const direct = getBaseItemStats(name, 0, game);
+    if (direct) return direct;
+    const resolved = resolveBaseItemName(name, game);
+    const stats = resolved && getBaseItemStats(resolved, 0, game);
+    if (stats) return stats;
+  }
+}
+
+/** Both equipped and loose offhands can have bases with no shield keyword. */
+export function inferOffhandTradeCategory(
+  item: WeaponCategoryItem,
+  game: GameId,
+  hint = [item.baseName, item.baseNameZh, item.baseNameZhTw].filter(Boolean).join(' '),
+): string | undefined {
+  const base = getTradeBaseStats(item, game);
+  const tags = new Set([...(base?.tags ?? []), ...(base?.craftTags ?? [])]);
+  if (base?.itemType === 'Quiver' || tags.has('quiver')) return 'armour.quiver';
+  // PoE 1 Spirit Shields also carry the focus tag.
+  if (game === 'poe2' && (base?.itemType === 'Focus' || tags.has('focus'))) return 'armour.focus';
+  if (base?.itemType === 'Shield' || tags.has('shield')) {
+    if (game === 'poe1') return 'armour.shield';
+    if (tags.has('buckler') || tags.has('dex_shield') || base?.subType === 'Evasion') return 'armour.buckler';
+    if (tags.has('targe') || tags.has('str_dex_shield') || base?.subType === 'Armour/Evasion') return 'armour.targe';
+    if (tags.has('crest') || tags.has('str_int_shield') || base?.subType === 'Armour/Energy Shield') return 'armour.crestshield';
+    if (tags.has('str_shield') || base?.subType === 'Armour') return 'armour.towershield';
+    return 'armour.shield';
+  }
+  // A known non-shield can include 盾 in its localized name (e.g. Aegis Quarterstaff).
+  if (base?.itemType) return undefined;
+
+  if (/\bquiver\b|箭袋/i.test(hint)) return 'armour.quiver';
+  if (/\bfocus\b|法器/i.test(hint)) return 'armour.focus';
+  if (game === 'poe2') {
+    if (/\bbuckler\b|轻盾|輕盾/i.test(hint)) return 'armour.buckler';
+    if (/\btarge\b|圆盾|圓盾/i.test(hint)) return 'armour.targe';
+    if (/\bcrest\s*shield\b|纹章盾|紋章盾/i.test(hint)) return 'armour.crestshield';
+    if (/\btower\s*shield\b|塔盾/i.test(hint)) return 'armour.towershield';
+  }
+  if (/\b(?:shield|buckler|targe)\b|盾/i.test(hint)) return 'armour.shield';
+}
+
 /** Resolve weapon identity before handedness: PoE 2 Traps have used both hand flags. */
 export function inferWeaponTradeCategory(item: WeaponCategoryItem, game: GameId): string | undefined {
-  const baseStats = getBaseItemStats(item.baseName, 0, game) ??
-    getBaseItemStats(resolveBaseItemName(item.baseName, game) ?? item.baseName, 0, game);
+  const baseStats = getTradeBaseStats(item, game);
   const names = [item.baseName, item.baseNameZh, item.baseNameZhTw].filter(
     (name): name is string => Boolean(name),
   );
@@ -256,12 +304,15 @@ export function inferWeaponTradeCategory(item: WeaponCategoryItem, game: GameId)
   // Staff base types can carry a more precise Quarterstaff weapon header.
   const weapon = item.weaponStats ?? baseStats?.weapon;
   if (weapon?.weaponType === 'Quarterstaff') return categoryForType(weapon.weaponType);
+  const quarterstaff = /\b(?:quarterstaff|warstaff)\b|节杖|细杖|細杖/i;
+  if (game === 'poe2' && !baseStats?.itemType && weapon?.weaponType === 'Staff' &&
+    names.some(name => quarterstaff.test(name))) return 'weapon.warstaff';
   const fromType = categoryForType(baseStats?.itemType, baseStats?.weapon?.twoHanded) ??
     categoryForType(weapon?.weaponType, weapon?.twoHanded);
   if (fromType) return fromType;
 
   const patterns: [RegExp, string][] = [
-    [/\b(?:quarterstaff|warstaff)\b|细杖|細杖/i, game === 'poe2' ? 'warstaff' : 'staff'],
+    [quarterstaff, game === 'poe2' ? 'warstaff' : 'staff'],
     [/\bcrossbow\b|弩/i, 'crossbow'],
     [/\bbow\b|弓/i, 'bow'],
     [/\bwand\b|法杖/i, 'wand'],
@@ -295,12 +346,9 @@ export function slotTradeCategory(
   if (slot === 'Jewel' || /\bJewel Socket \d+$/i.test(slot)) return 'jewel';
   if (isOffHandWeaponSlot(slot)) {
     if (equippedItem) {
-      const hint = `${equippedItem.baseName ?? ''} ${equippedItem.baseNameZh ?? ''} ${equippedItem.baseNameZhTw ?? ''}`;
-      if (/\bquiver\b|箭袋/i.test(hint)) return 'armour.quiver';
-      if (/\bfocus\b|法器/i.test(hint)) return 'armour.focus';
-      if (/\bbuckler\b|轻盾|輕盾/i.test(hint)) return game === 'poe2' ? 'armour.buckler' : 'armour.shield';
+      const offhand = inferOffhandTradeCategory(equippedItem, game ?? 'poe1');
+      if (offhand) return offhand;
       if (
-        /\b(?:shield|buckler|targe)\b|盾/i.test(hint) ||
         equippedItem.armourStats?.blockChance !== undefined ||
         (!equippedItem.weaponStats && Boolean(equippedItem.armourStats))
       ) {

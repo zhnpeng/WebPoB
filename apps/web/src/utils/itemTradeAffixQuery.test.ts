@@ -223,6 +223,69 @@ describe('itemTradeAffixQuery (Rare/Magic item affix-based Trade search)', () =>
   });
 
   it.each([
+    ['Glacial Fortress', 'armour.towershield', '15% increased Block Chance', 'explicit.stat_2481353198'],
+    ['Chiseled Targe', 'armour.targe', '15% increased Armour and Evasion', 'explicit.stat_2451402625'],
+    ['Blacksteel Crest Shield', 'armour.crestshield', '15% increased Block Chance', 'explicit.stat_2481353198'],
+    ['Leather Buckler', 'armour.buckler', '15% increased Block Chance', 'explicit.stat_2481353198'],
+    ['Crystal Focus', 'armour.focus', '15% increased Spell Damage', 'explicit.stat_2974417149'],
+    ['Crescent Quarterstaff', 'weapon.warstaff', '15% increased Attack Speed', 'explicit.stat_210067635'],
+  ])('keeps verified Trade2 implicit and explicit IDs and skips runes on %s', (base, category, mod, statId) => {
+    const weapon = category === 'weapon.warstaff';
+    const item = categoryItem(base, {
+      implicits: [weapon ? '+12% to Critical Damage Bonus' : '+12 to maximum Runic Ward'],
+      explicits: [mod, '{rune}+20 to maximum Life'],
+    });
+    const implicitId = weapon ? 'implicit.stat_2694482655' : 'implicit.stat_3336230913';
+    const affixes = extractItemTradeAffixes(item, 'poe2', '100');
+    expect(affixes).toMatchObject([
+      { origin: 'implicit', statId: implicitId, matched: true },
+      { origin: 'explicit', statId, matched: true },
+    ]);
+    for (const realm of ['intl', 'tencent'] as const) {
+      const { payload } = buildRareItemTradeQuery({ item, game: 'poe2', realm, affixes, restrictBaseType: false });
+      expect(payload.query.filters?.type_filters?.filters.category.option).toBe(category);
+      expect(payload.query.stats?.[0]?.filters).toEqual([
+        { id: implicitId, value: { min: 12 } }, { id: statId, value: { min: 15 } },
+      ]);
+    }
+  });
+
+  it.each([
+    [{ baseNameZh: '冰川要塞' }, 'armour.towershield'],
+    [{ baseNameZhTw: '冰川堡壘' }, 'armour.towershield'],
+    [{ baseNameZh: '庄严护卫' }, 'armour.targe'],
+    [{ baseNameZhTw: '古老護衛盾' }, 'armour.targe'],
+    [{ baseNameZhTw: '黃金聖炎' }, 'armour.shield'],
+  ] as const)('resolves localized offhand metadata from %o before applying name hints', (names, category) => {
+    for (const base of ['', '自訂名稱']) {
+      const item = categoryItem(base, names);
+      expect(inferItemTradeCategory(item, 'poe2')).toBe(category);
+      expect(inferItemTradeCategory(item, 'poe2', 'Weapon 2 Swap')).toBe(category);
+      expect(extractItemTradeAffixes({ ...item, explicits: ['15% increased Block Chance'] }, 'poe2')[0]?.statId)
+        .toBe('explicit.stat_2481353198');
+    }
+  });
+
+  it.each([
+    ['Synthetic Tower Shield', '塔盾', '塔盾', 'armour.towershield'],
+    ['Synthetic Targe', '圆盾', '圓盾', 'armour.targe'],
+    ['Synthetic Crest Shield', '纹章盾', '紋章盾', 'armour.crestshield'],
+    ['Synthetic Buckler', '轻盾', '輕盾', 'armour.buckler'],
+    ['Synthetic Shield', '盾牌', '盾牌', 'armour.shield'],
+  ])('uses localized fallback hints for %s while preserving PoE 1 shields', (en, cn, tw, category) => {
+    for (const name of [en, '虚构' + cn, '虛構' + tw]) {
+      const item = categoryItem(name);
+      for (const slot of [undefined, 'Weapon 2'] as const) {
+        expect(inferItemTradeCategory(item, 'poe2', slot)).toBe(category);
+        expect(inferItemTradeCategory(item, 'poe1', slot)).toBe('armour.shield');
+      }
+    }
+    expect(formatTradeCategoryLabel(category, 'en')).toBe(en.replace('Synthetic ', ''));
+    expect(formatTradeCategoryLabel(category, 'zh-CN')).toBe(cn);
+    expect(formatTradeCategoryLabel(category, 'zh-TW')).toBe(tw);
+  });
+
+  it.each([
     ['poe1', '瓦爾法衣', 'Vaal Regalia', '瓦尔法衣', 'Body Armour'],
     ['poe2', '符鍛短劍', 'Runeforged Shortsword', '符文短剑', 'Weapon 1'],
   ] as const)('uses the %s realm type when only the traditional base field identifies the base', (game, baseNameZhTw, en, cn, slotType) => {
@@ -248,7 +311,7 @@ describe('itemTradeAffixQuery (Rare/Magic item affix-based Trade search)', () =>
   it.each([
     ['poe1', '虛構法衣', 'Body Armour', 'armour.chest'],
     ['poe2', '虛構法器', 'Any', 'armour.focus'],
-    ['poe2', '帝王塔盾', 'Any', 'armour.shield'],
+    ['poe2', '帝王塔盾', 'Any', 'armour.towershield'],
     ['poe2', '虛構長矛', 'Weapon 1', 'weapon.spear'],
     ['poe2', 'Custom Item', 'Helmet', 'armour.helmet'],
     ['poe1', 'New Item', 'Boots', 'armour.boots'],
@@ -738,11 +801,15 @@ describe('itemTradeAffixQuery (Rare/Magic item affix-based Trade search)', () =>
       'weapon',
       'weapon.bow',
       'weapon.wand',
+      'weapon.warstaff',
       'armour.chest',
       'armour.helmet',
       'armour.gloves',
       'armour.boots',
       'armour.shield',
+      'armour.towershield',
+      'armour.targe',
+      'armour.crestshield',
       'armour.buckler',
       'armour.focus',
       'armour.quiver',
