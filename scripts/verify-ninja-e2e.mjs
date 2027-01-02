@@ -55,13 +55,15 @@ async function withClipboardLock(cdp, fn) {
 }
 
 const TASK_WEIGHTS = {
+  'fn-trade-weighted-sum': 105,
   'fn-trilingual-ui-and-calc-parity': 95,
   'fn-skills-dps-sort-and-spectre': 85,
-  'fn-trade-weighted-sum': 50,
-  'fn-config-filter-and-endgame-jewels': 35,
+  'fn-issue69-70-71-eternal-damnation-and-penetration-ui': 60,
+  'fn-config-filter-and-endgame-jewels': 40,
+  'fn-jewel-radius-poe2-workshop': 32,
   'fn-poe1-timeless-trade-e2e': 25,
-  'fn-poe1-timeless-jewel-finder': 22,
-  'fn-poe2-timeless-jewel-finder': 20,
+  'fn-poe1-timeless-jewel-finder': 24,
+  'fn-poe2-timeless-jewel-finder': 22,
   'fn-issue9-offence-projectiles-gloves': 19,
   'fn-passive-tree-dealloc-undo': 18,
   'fn-rare-trade-and-timeless-tooltip': 18,
@@ -1747,8 +1749,8 @@ async function waitForBrowser(cdp, expression, description, timeoutMs = BUILD_TI
 
 // Real input must reach the same visible target that a user can reach. In particular,
 // DOM click() bypasses disabled controls, hit testing, drawers and modal backdrops.
-async function cdpClick(cdp, viewport, locatorJs, description, offset = { x: 0, y: 0 }) {
-  const { x: offX = 0, y: offY = 0, modifiers = 0 } = offset ?? {};
+async function cdpClick(cdp, viewport, locatorJs, description, options) {
+  const { x: offX = 0, y: offY = 0, modifiers = 0, settleMs = 45 } = options ?? {};
   const point = await cdp.evaluate(`(async () => {
     const el = (${locatorJs});
     const description = ${JSON.stringify(description)};
@@ -1787,7 +1789,7 @@ async function cdpClick(cdp, viewport, locatorJs, description, offset = { x: 0, 
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, modifiers });
   for (const type of ['mousePressed', 'mouseReleased'])
     await cdp.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1, modifiers });
-  await sleep(45);
+  if (settleMs > 0) await sleep(settleMs);
 }
 
 async function cdpUnallocateCanvasNode(cdp, viewport, locatorJs, description, offset = { x: 0, y: 0 }) {
@@ -1833,7 +1835,7 @@ async function setTreeToolsOpen(cdp, viewport, open) {
   await waitForBrowser(cdp, `(${trigger})?.getAttribute('aria-expanded') === '${open}'`, 'Tree tools menu state');
 }
 
-async function fillControl(cdp, locator, value) {
+async function fillControl(cdp, locator, value, settleMs = 60) {
   await cdp.evaluate(`(() => {
     const el = (${locator});
     if (!el) throw new Error('Missing input: ' + ${JSON.stringify(locator)});
@@ -1841,7 +1843,7 @@ async function fillControl(cdp, locator, value) {
     Object.getOwnPropertyDescriptor(prototype, 'value').set.call(el, ${JSON.stringify(value)});
     el.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  await sleep(60);
+  if (settleMs > 0) await sleep(settleMs);
 }
 
 async function unequipChest(cdp, viewport) {
@@ -2003,14 +2005,18 @@ async function verifyTraditionalItemPaste(port, viewport) {
 
 const PARITY_STATS = ['totalDps', 'effectiveHitPool', 'life', 'energyShield', 'mana', 'spirit', 'spiritUnreserved'];
 
-async function settledCalcSnapshot(cdp) {
-  let previous = '';
-  let stable = 0;
+function readyCalcSnapshot(cdp) {
   return waitForBrowser(cdp, `(() => {
     const s = window.__WEBPOB_STATE__?.();
     return s && !s.dataLoading && s.calcReady === true && (s.calc.life > 0 || s.calc.energyShield > 0) &&
       Number.isFinite(s.calc.totalDps) ? s.calc : null;
-  })()`, 'worker calculation').then(async first => {
+  })()`, 'worker calculation');
+}
+
+async function settledCalcSnapshot(cdp) {
+  let previous = '';
+  let stable = 0;
+  return readyCalcSnapshot(cdp).then(async first => {
     let snapshot = first;
     const deadline = Date.now() + BUILD_TIMEOUT_MS;
     while (Date.now() < deadline) {
@@ -3268,6 +3274,16 @@ async function verifyExperimentalTreeCompare(port, viewport, builds) {
 
 async function verifyTradeWeightedSum(port, viewport, builds, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
+    const click = (locator, description) => cdpClick(cdp, viewport, locator, description, { settleMs: 0 });
+    const resultSelector = '[data-testid="trade-weighted-results"]';
+    const weightedResultsReady = mode => `(() => {
+      const results = document.querySelector('${resultSelector}');
+      const status = document.querySelector('[data-testid="trade-weighted-sum-modal"] [role="status"]');
+      const modeButton = document.querySelector('[data-testid="trade-weighted-mode-${mode}"]');
+      const copy = document.querySelector('[data-testid="trade-weighted-copy-btn"]');
+      return Boolean(results && results !== window.__WEBPOB_E2E_PREVIOUS_WEIGHTED_RESULTS__ &&
+        !status && modeButton?.getAttribute('aria-pressed') === 'true' && copy && !copy.disabled);
+    })()`;
     await cdp.send('Browser.grantPermissions', { origin: BASE_URL, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
     const results = [];
     for (const game of gamesForFilter(gameFilter)) {
@@ -3276,32 +3292,22 @@ async function verifyTradeWeightedSum(port, viewport, builds, gameFilter) {
         await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
         await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}#pob=${entry.pobCode.trim()}` });
         await waitForBrowser(cdp, `document.documentElement?.lang === ${JSON.stringify(locale)} && window.__WEBPOB_STATE__?.().build.game === '${game}' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__?.().dataLoading && !['sample-poe1-arc', 'sample-poe2-spark'].includes(window.__WEBPOB_STATE__?.().build.id)`, `${game} ${locale} weighted fixture`);
-        await settledCalcSnapshot(cdp);
-        await cdpClick(cdp, viewport, navButton(locale === 'en' ? 'Items' : locale === 'zh-TW' ? '裝備' : '装备'), 'Weighted Items tab');
+        await readyCalcSnapshot(cdp);
+        await click(navButton(locale === 'en' ? 'Items' : locale === 'zh-TW' ? '裝備' : '装备'), 'Weighted Items tab');
         await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="open-trade-weighted-btn"]'))`, 'Lazy Items tab');
-        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="open-trade-weighted-btn"]')`, 'Open weighted trade');
-        const weightedResultsReady = mode => `(() => {
-          const results = document.querySelector('[data-testid="trade-weighted-results"]');
-          const status = document.querySelector('[data-testid="trade-weighted-sum-modal"] [role="status"]');
-          const modeButton = document.querySelector('[data-testid="trade-weighted-mode-${mode}"]');
-          const copy = document.querySelector('[data-testid="trade-weighted-copy-btn"]');
-          return Boolean(results && !status && modeButton?.getAttribute('aria-pressed') === 'true' && copy && !copy.disabled);
-        })()`;
-        await waitForBrowser(cdp, weightedResultsReady('dps'), 'Initial marginal weights', 60_000);
+        await click(`document.querySelector('[data-testid="open-trade-weighted-btn"]')`, 'Open weighted trade');
         for (const mode of ['dps', 'ehp', 'balanced']) {
-          const alreadySelected = await cdp.evaluate(`document.querySelector('[data-testid="trade-weighted-mode-${mode}"]')?.getAttribute('aria-pressed') === 'true'`);
-          if (!alreadySelected) {
-            await cdpClick(cdp, viewport, `document.querySelector('[data-testid="trade-weighted-mode-${mode}"]')`, `Weight mode ${mode}`);
-            // Let React commit the mode change before polling the result. The modal
-            // removes the result container while the worker calculation is pending.
-            await cdp.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+          if (mode !== 'dps') {
+            // The modal replaces the result container during each worker calculation.
+            await cdp.evaluate(`window.__WEBPOB_E2E_PREVIOUS_WEIGHTED_RESULTS__ = document.querySelector('${resultSelector}'); true`);
+            await click(`document.querySelector('[data-testid="trade-weighted-mode-${mode}"]')`, `Weight mode ${mode}`);
           }
           await waitForBrowser(cdp, weightedResultsReady(mode), `${mode} marginal weights`, 60_000);
           await inspectFunctionalTab(cdp, `${game} ${locale} weighted ${mode} ${viewport.name}`, issues);
         }
         const query = await withClipboardLock(cdp, async () => {
           await cdp.evaluate(`navigator.clipboard.writeText('weighted-query-sentinel')`);
-          await cdpClick(cdp, viewport, `document.querySelector('[data-testid="trade-weighted-copy-btn"]')`, 'Copy weighted query');
+          await click(`document.querySelector('[data-testid="trade-weighted-copy-btn"]')`, 'Copy weighted query');
           await waitForBrowser(cdp, `/Copied|已复制|已複製/.test(document.querySelector('[data-testid="trade-weighted-copy-btn"]').textContent)`, 'Weighted copy feedback');
           return JSON.parse(await cdp.evaluate('navigator.clipboard.readText()'));
         });
@@ -4490,6 +4496,10 @@ async function verifyConfigFilterAndEndgameJewels(port, viewport, builds, gameFi
 
 async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
+    const click = (locator, description) => cdpClick(cdp, viewport, locator, description, { settleMs: 0 });
+    const spectreSearch = `document.querySelector('[data-testid="spectre-search-input"]')`;
+    const filteredMonster = id => `Boolean(${spectreSearch}?.parentElement.querySelector('button') &&
+      document.querySelector('[data-testid="spectre-option"][data-monster-id="${id}"]'))`;
     const poe1Xml = `<PathOfBuilding><Build level="90" className="Witch" ascendClassName="Necromancer" ascendancyName="Necromancer" mainSocketGroup="1" activeWeaponSet="1"/><Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="3" nodes="54447"/></Tree><Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" slot="Body Armour" mainActiveSkill="1" label="Main Arc"><Gem nameSpec="Arc" level="20" quality="0" enabled="true"/><Gem nameSpec="Controlled Destruction" level="20" quality="0" enabled="true"/></Skill><Skill enabled="true" slot="Helmet" mainActiveSkill="1" label="Support Spectres"><Gem nameSpec="Raise Spectre" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills><Items activeItemSet="1"><ItemSet id="1"/></Items><Config activeConfigSet="1"><ConfigSet id="1"/></Config><Notes/></PathOfBuilding>`;
     const poe2Xml = `<PathOfBuilding2><Build level="90" className="Sorceress" ascendClassName="Stormweaver" ascendancyName="Stormweaver" mainSocketGroup="1" activeWeaponSet="1"/><Tree activeSpec="1"><Spec title="Default" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="1" nodes="54447"/></Tree><Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" set1="true" set2="true" mainActiveSkill="1" label="Main Spark"><Gem nameSpec="Spark" skillId="SparkPlayer" level="20" quality="0" enabled="true"/><Gem nameSpec="Controlled Destruction" level="1" quality="0" enabled="true"/></Skill><Skill enabled="true" set1="true" set2="true" mainActiveSkill="1" label="Beast Companion"><Gem gemId="poe2_tamebeast" nameSpec="Tame Beast" level="20" quality="0" enabled="true"/></Skill><Skill enabled="true" set1="true" set2="true" mainActiveSkill="1" label="Bound Spectre"><Gem gemId="poe2_summonspectre" nameSpec="Summon Spectre" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills><Items activeItemSet="1"><ItemSet id="1"/></Items><Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="+200 to Spirit"/></ConfigSet></Config><Notes/></PathOfBuilding2>`;
 
@@ -4513,11 +4523,14 @@ async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
     const triggerUndo = async () => {
       if (viewport.mobile) {
         const menuBtn = `Array.from(document.querySelectorAll('header button[aria-expanded]')).find(b => b.getAttribute('data-testid') !== 'mobile-lang-btn')`;
-        await cdpClick(cdp, viewport, menuBtn, 'Open mobile menu for Undo');
-        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="mobile-undo-btn"]')`, 'Mobile Undo');
-        await cdpClick(cdp, viewport, menuBtn, 'Close mobile menu after Undo');
+        const undoBtn = `document.querySelector('[data-testid="mobile-undo-btn"]')`;
+        await click(menuBtn, 'Open mobile menu for Undo');
+        await waitForBrowser(cdp, `Boolean(${undoBtn})`, 'Mobile Undo button');
+        await click(undoBtn, 'Mobile Undo');
+        await click(menuBtn, 'Close mobile menu after Undo');
+        await waitForBrowser(cdp, `!${undoBtn}`, 'Mobile menu closed after Undo');
       } else {
-        await cdpClick(cdp, viewport, `document.querySelector('button[title*="Ctrl/Cmd+Z"]')`, 'Desktop Undo');
+        await click(`document.querySelector('button[title*="Ctrl/Cmd+Z"]')`, 'Desktop Undo');
       }
     };
 
@@ -4536,7 +4549,7 @@ async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
         );
         const skillsTabLabel = locale === 'en' ? 'Skills' : '技能';
         const skillsHeading = locale === 'en' ? 'Skill Socket Groups' : locale === 'zh-TW' ? '技能串連組' : '技能连接组';
-        await cdpClick(cdp, viewport, navButton(skillsTabLabel), `${fx.game} ${locale} Skills tab`);
+        await click(navButton(skillsTabLabel), `${fx.game} ${locale} Skills tab`);
         await waitForBrowser(
           cdp,
           `window.__WEBPOB_STATE__().activeTab === 'skills' && Array.from(document.querySelectorAll('main h2')).some(el => el.textContent.trim() === ${JSON.stringify(skillsHeading)})`,
@@ -4544,10 +4557,10 @@ async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
         );
         await inspectFunctionalTab(cdp, `${fx.game} ${locale} Skills initial ${viewport.name}`, issues);
 
-        const initialCalc = await settledCalcSnapshot(cdp);
+        const initialCalc = await readyCalcSnapshot(cdp);
 
         // Top search must open the official catalog in every game, locale and viewport.
-        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="skills-top-gem-search-input"]')`, `${fx.game} ${locale} open skill catalog`);
+        await click(`document.querySelector('[data-testid="skills-top-gem-search-input"]')`, `${fx.game} ${locale} open skill catalog`);
         await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="gem-engraving-panel"]') && document.querySelector('[data-testid="engraving-detail-card"]'))`, `${fx.game} ${locale} engraving catalog and initial detail`);
         const engravingAudit = await cdp.evaluate(`(() => {
           const panel = document.querySelector('[data-testid="gem-engraving-panel"]');
@@ -4568,7 +4581,7 @@ async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
         }
         const secondEngravingGemId = await cdp.evaluate(`document.querySelectorAll('[data-testid="engraving-gem-tile"]')[1]?.getAttribute('data-gem-id')`);
         if (!secondEngravingGemId) throw new Error(`${fx.game} ${locale}: second engraving tile has no gem identity`);
-        await cdpClick(cdp, viewport, `document.querySelectorAll('[data-testid="engraving-gem-tile"]')[1]`, `${fx.game} ${locale} inspect second catalog gem`);
+        await click(`document.querySelectorAll('[data-testid="engraving-gem-tile"]')[1]`, `${fx.game} ${locale} inspect second catalog gem`);
         await waitForBrowser(cdp, `document.querySelector('[data-testid="engraving-detail-card"]')?.getAttribute('data-gem-id') === ${JSON.stringify(secondEngravingGemId)} && Boolean(document.querySelector('[data-testid="engraving-detail-stats"]'))`, `${fx.game} ${locale} selected catalog gem details`);
         const engravingDetail = await cdp.evaluate(`(() => {
           const detail = document.querySelector('[data-testid="engraving-detail-card"]');
@@ -4584,14 +4597,12 @@ async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
           issues.push(`${fx.game} ${locale}: engraving description missing localized CJK text`);
         }
         await inspectFunctionalTab(cdp, `${fx.game} ${locale} engraving ${viewport.name}`, issues);
-        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="close-gem-engraving-btn"]')`, `${fx.game} ${locale} close skill catalog`);
+        await click(`document.querySelector('[data-testid="close-gem-engraving-btn"]')`, `${fx.game} ${locale} close skill catalog`);
         await waitForBrowser(cdp, `!document.querySelector('[data-testid="gem-engraving-panel"]')`, `${fx.game} ${locale} engraving catalog closed`);
 
         // 1. Open Group 1 gem picker & toggle "Sort by DPS / 按 DPS 排序" ON via real cdpClick
         const group1Card = `document.querySelectorAll('[data-testid="skill-group-card"]')[0]`;
-        await cdpClick(
-          cdp,
-          viewport,
+        await click(
           `(${group1Card}).querySelector('[data-testid="gem-picker-toggle-btn"]')`,
           `${fx.game} ${locale} open gem picker`,
         );
@@ -4628,9 +4639,7 @@ async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
           issues.push(`${fx.game} ${locale} ${viewport.name}: unexpected class filter bar ${JSON.stringify(initialClassBarAudit)}`);
         }
 
-        await cdpClick(
-          cdp,
-          viewport,
+        await click(
           `(${group1Card}).querySelector('[data-testid="gem-picker-class-${expectedCurrentClass}"]')`,
           `${fx.game} ${locale} filter by current class ${expectedCurrentClass}`,
         );
@@ -4651,9 +4660,7 @@ async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
         if (fx.game === 'poe2' && (!classFilteredAudit.badges.some((b) => /^T\d+/.test(b)) || classFilteredAudit.badges.some((b) => /\[[^\]]+\|[^\]]+\]/.test(b)))) {
           issues.push(`${fx.game} ${locale}: unexpected PoE 2 archetype badges ${JSON.stringify(classFilteredAudit.badges.slice(0, 5))}`);
         }
-        await cdpClick(
-          cdp,
-          viewport,
+        await click(
           `(${group1Card}).querySelector('[data-testid="gem-picker-class-${expectedCurrentClass}"]')`,
           `${fx.game} ${locale} toggle class filter back to All`,
         );
@@ -4672,9 +4679,7 @@ async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
           issues.push(`${fx.game} ${locale}: unexpected initial sort toggle state ${JSON.stringify(sortBtnState)}`);
         }
 
-        await cdpClick(
-          cdp,
-          viewport,
+        await click(
           `(${group1Card}).querySelector('[data-testid="gem-picker-sort-dps-toggle"]')`,
           `${fx.game} ${locale} toggle Sort by DPS ON`,
         );
@@ -4729,9 +4734,7 @@ async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
         await inspectFunctionalTab(cdp, `${fx.game} ${locale} picker sorted ${viewport.name}`, issues);
 
         // One-click Add top ranked support from picker & verify live DPS increase
-        await cdpClick(
-          cdp,
-          viewport,
+        await click(
           `(${group1Card}).querySelectorAll('[data-testid="gem-picker-option"]')[0]`,
           `${fx.game} ${locale} add top DPS support`,
         );
@@ -4740,15 +4743,13 @@ async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
           `!(${group1Card}).querySelector('[data-testid="gem-picker-dropdown"]') && window.__WEBPOB_STATE__().calcReady`,
           `${fx.game} ${locale} picker closes & recalculates`,
         );
-        const afterAddCalc = await settledCalcSnapshot(cdp);
+        const afterAddCalc = await readyCalcSnapshot(cdp);
         if (!(afterAddCalc.totalDps > initialCalc.totalDps)) {
           issues.push(`${fx.game} ${locale}: adding top ranked support did not increase DPS (${initialCalc.totalDps} -> ${afterAddCalc.totalDps})`);
         }
 
         // 2. Exercise Quick Compare / One-Click Replace Drawer (`quick-replace-support-btn`)
-        await cdpClick(
-          cdp,
-          viewport,
+        await click(
           `(${group1Card}).querySelector('[data-testid="quick-replace-support-btn"]')`,
           `${fx.game} ${locale} open Quick Replace support drawer`,
         );
@@ -4764,9 +4765,7 @@ async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
           30_000,
         );
         await inspectFunctionalTab(cdp, `${fx.game} ${locale} replace drawer ${viewport.name}`, issues);
-        await cdpClick(
-          cdp,
-          viewport,
+        await click(
           `(${group1Card}).querySelector('[data-testid="rank-supports-toggle-btn"]')`,
           `${fx.game} ${locale} close Quick Replace drawer`,
         );
@@ -4785,9 +4784,7 @@ async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
           issues.push(`${fx.game} ${locale}: expected selector title "${fx.expectedSelectorTitle[locale]}", got "${triggerTitle}"`);
         }
 
-        await cdpClick(
-          cdp,
-          viewport,
+        await click(
           `(${group2Card}).querySelector('[data-testid="spectre-selector-trigger"]')`,
           `${fx.game} ${locale} open Spectre/Companion selector`,
         );
@@ -4831,18 +4828,17 @@ async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
 
         await fillControl(
           cdp,
-          `document.querySelector('[data-testid="spectre-search-input"]')`,
+          spectreSearch,
           fx.monsterQueryByLocale[locale],
+          0,
         );
         await waitForBrowser(
           cdp,
-          `Boolean(document.querySelector('[data-testid="spectre-option"][data-monster-id="${fx.expectedMonsterId}"]'))`,
+          filteredMonster(fx.expectedMonsterId),
           `${fx.game} ${locale} filtered monster option`,
         );
-        const beforeSpectreCalc = await settledCalcSnapshot(cdp);
-        await cdpClick(
-          cdp,
-          viewport,
+        const beforeSpectreCalc = await readyCalcSnapshot(cdp);
+        await click(
           `document.querySelector('[data-testid="spectre-option"][data-monster-id="${fx.expectedMonsterId}"]')`,
           `${fx.game} ${locale} select Spectre/Companion`,
         );
@@ -4851,7 +4847,7 @@ async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
           `!document.querySelector('[data-testid="spectre-selector-panel"]') && !document.querySelector('[data-testid="poe2-spectre-picker-modal"]') && window.__WEBPOB_STATE__().calcReady`,
           `${fx.game} ${locale} Spectre/Companion applied`,
         );
-        const afterSpectreCalc = await settledCalcSnapshot(cdp);
+        const afterSpectreCalc = await readyCalcSnapshot(cdp);
         if (fx.game === 'poe1' && !(afterSpectreCalc.totalDps > beforeSpectreCalc.totalDps)) {
           issues.push(`${fx.game} ${locale}: selecting ${fx.expectedMonsterId} did not increase DPS (${beforeSpectreCalc.totalDps} -> ${afterSpectreCalc.totalDps})`);
         }
@@ -4873,7 +4869,7 @@ async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
         // Undo restores prior Spectre/Companion selection & DPS
         await triggerUndo();
         await waitForBrowser(cdp, `window.__WEBPOB_STATE__().calcReady`, `${fx.game} ${locale} Undo Spectre/Companion`);
-        const undoneCalc = await settledCalcSnapshot(cdp);
+        const undoneCalc = await readyCalcSnapshot(cdp);
         const undoneMinion = await cdp.evaluate(
           `JSON.parse(localStorage.getItem('webpob_state_v1')).build.skills[1].gems[0].skillMinion ?? null`,
         );
@@ -4887,9 +4883,7 @@ async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
           const spectreQueryByLocale = { en: 'Vaal Guard', 'zh-CN': '瓦尔守卫', 'zh-TW': '瓦爾守衛' };
           const expectedSpectreId = 'Metadata/Monsters/VaalMonsters/Living/VaalGuardMortarLiving';
 
-          await cdpClick(
-            cdp,
-            viewport,
+          await click(
             `(${group3Card}).querySelector('[data-testid="spectre-selector-trigger"]')`,
             `poe2 ${locale} open Bound Spectre modal`,
           );
@@ -4915,17 +4909,16 @@ async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
 
           await fillControl(
             cdp,
-            `document.querySelector('[data-testid="spectre-search-input"]')`,
+            spectreSearch,
             spectreQueryByLocale[locale],
+            0,
           );
           await waitForBrowser(
             cdp,
-            `Boolean(document.querySelector('[data-testid="spectre-option"][data-monster-id="${expectedSpectreId}"]'))`,
+            filteredMonster(expectedSpectreId),
             `poe2 ${locale} filtered Bound Spectre option`,
           );
-          await cdpClick(
-            cdp,
-            viewport,
+          await click(
             `document.querySelector('[data-testid="spectre-option"][data-monster-id="${expectedSpectreId}"]')`,
             `poe2 ${locale} select Bound Spectre`,
           );

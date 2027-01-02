@@ -33,10 +33,11 @@ Game-specific modules and tests are physically isolated into symmetric `poe1/` a
   - `packages/calc/src/poe2/uniqueMechanicsPoe2.ts`
   - `packages/calc/src/poe2/jewelAndTreePoe2.ts`
   - `apps/web/src/utils/poe2/poe2JewelSockets.ts` (routed via `apps/web/src/utils/jewelSockets.ts`)
-- **Single-Game Verification Commands**:
-  - `pnpm test:poe1` / `pnpm test:poe2` run the selected game's Vitest suites with the domain boundary and no-auto-reload AST guards.
+- **Single-Game & Live-Lua Verification Commands**
+  - `pnpm test:poe1` / `pnpm test:poe2` run the selected game's Vitest suites with the domain boundary, no-auto-reload, and parser scoping AST guards.
   - `pnpm test:poe1:full` / `pnpm test:poe2:full` also run shared Vitest suites.
-  - `pnpm test:auto` selects verification from changes since the merge base with `main` and working tree changes. Use `pnpm test:auto --base <ref>` (without a preceding `--`) to choose a different comparison ref; Vitest flags (such as `--reporter=dot`) can be passed directly or after `--`, and positional file filters are strictly intersected with the active game scope. Docs-only changes run changelog hygiene when `apps/web/changelog.json` changes. A single-game change runs that game's suites and the two guards. Shared changes, changes to both games, and an empty change list run full Vitest.
+  - `pnpm test:auto` selects verification from changes since the merge base with `main` and working tree changes. Use `pnpm test:auto --base <ref>` to choose a different comparison ref. Vitest flags such as `--reporter=dot` can be passed directly or after `--`, and positional file filters are strictly intersected with the active game scope. Docs-only changes run changelog hygiene when `apps/web/changelog.json` changes. A single-game change runs that game's suites and the mandatory guards. Shared changes, changes to both games, and an empty change list run full Vitest.
+  - `pnpm test` runs the full offline unit, golden-snapshot, and contract suites without spawning live LuaJIT subprocesses. Run `pnpm test:live-lua` (`WEBPOB_LIVE_LUAJIT=1 vitest run scripts/oracle-diff scripts/sync-data`) when modifying `scripts/sync-data/`, `scripts/oracle-diff/`, or upstream PoB export or oracle harnesses, and when generating new LuaJIT goldens.
   - `pnpm test:e2e:ninja:poe1` / `pnpm test:e2e:ninja:poe2` run the full Ninja E2E checks for the selected game. The `pnpm test:e2e:ninja -- --game poe1` / `pnpm test:e2e:ninja -- --game poe2` forms remain available.
   - `pnpm test:e2e:ninja:smoke:poe1` / `pnpm test:e2e:ninja:smoke:poe2` run the smoke tier for the selected game.
   - `pnpm test:e2e:experience:poe1` / `pnpm test:e2e:experience:poe2` run the build experience checks for the selected game.
@@ -56,7 +57,9 @@ To maximize delivery speed on multi-module features, dual-game work, and complex
 
 1. **Fan Out Multiple `codex` Workers by Default**: Whenever a task naturally decomposes into 2 or more independent tracks (e.g., data pipeline/loaders, localization, frontend layout, calculation logic, or test suites), proactively dispatch multiple concurrent `codex` workers in parallel (in isolated child worktrees for write tracks) rather than executing sequentially in a single agent loop.
 2. **Enforce Disjoint File Ownership & Explicit Contracts**: Before dispatching write workers, lock shared TypeScript types, JSON schemas, and `data-testid`/API contracts up front, and assign strictly non-overlapping file paths to each worker so merges stay conflict-free.
-3. **Parallelize Research, Verification & Independent Review**: Use parallel read-only subagents/workers for upstream PoB data auditing and codebase exploration, and always run an independent read-only `codex` review worker before release sign-off.
+3. **Parallelize Research and Reuse Independent Reviews by Commit SHA.** Use parallel read-only workers for upstream PoB data auditing and codebase exploration.
+   - Get one independent read-only `codex` approval per code change. Reuse an `APPROVED (0 P0 / 0 P1)` review on the handed-off branch's tip SHA when the branch merges cleanly into `main` and any additional edits are confined to `apps/web/changelog.json` and verified by `changelogHygiene.test.ts`.
+   - When conflict resolution or post-merge fixes change code, review only the new merge or fix diff. Complete every code review before deploying to Staging.
 4. **Single-Point Integration & Full Gate**: The lead coordinating agent integrates all worker branches/patches, resolves cross-module edges, runs the full Verification Matrix (§3), enforces the Privacy Gate (§2), and keeps git history clean.
 
 ---
@@ -75,7 +78,7 @@ git var GIT_COMMITTER_IDENT
 
 ### 2.2 Zero-Tolerance Prohibited Content
 Across **all** tracked code, test fixtures, docs, commit messages, release `--notes`, and rollback `--reason`:
-- Local filesystem paths (`/Users/...`, `/home/...`, `C:\Users\...`), machine hostnames (`.local`), or personal usernames/emails.
+- Local filesystem paths, machine hostnames (`.local`), or personal usernames/emails.
 - Real cloud account IDs (e.g., 32-hex Cloudflare Account IDs), API tokens, OAuth tokens, cookies, `.env*` / `.dev.vars*`, `.npmrc`, or private keys. Tests and docs MUST use synthetic placeholders (`00000000000000000000000000000001`, `11111111-1111-4111-8111-111111111111`, `example.test`).
 - Private repository names, internal staging/ops URLs, or hardcoded sibling paths (log mirroring is strictly opt-in via `WEBPOB_RELEASE_MIRROR_DOCS_DIR`).
 - Unredacted screenshots, recordings, or browser dumps containing personal bookmarks, emails, or accounts.
@@ -99,19 +102,22 @@ If personal metadata or a secret is ever committed to a public branch or tag:
 
 ---
 
-## 3. Verification Matrix (Mandatory Before Commit / Release)
+## 3. Verification Matrix (Mandatory Before Merge / Release)
 
 | Change Scope | Required Checks |
 | :--- | :--- |
-| **Game-isolated PoE 1 change (before commit)** | `pnpm typecheck && pnpm test:poe1:full && pnpm build` + (`pnpm test:e2e:ninja:smoke:poe1 -- --include <impacted-fn-checks>` or `pnpm test:e2e:ninja:poe1`) + `pnpm test:e2e:experience:poe1` |
-| **Game-isolated PoE 2 change (before commit)** | `pnpm typecheck && pnpm test:poe2:full && pnpm build` + (`pnpm test:e2e:ninja:smoke:poe2 -- --include <impacted-fn-checks>` or `pnpm test:e2e:ninja:poe2`) + `pnpm test:e2e:experience:poe2` |
-| **Shared-core or dual-game change (before commit), or any major/minor release** | `pnpm typecheck && pnpm test && pnpm build` (100% pass across `calc`, `oracle`, `ninjaRegression`, `codec`, `manifest`, and `release` suites) + `pnpm test:e2e:ninja` + `pnpm test:e2e:experience` |
-| **ANY release to Production (code, UI, or data)** | Applicable checks above **+** **mandatory Staging deploy & QA release gate (`READY TO RELEASE`)** via maintainer runbook **before** proposing or running `pnpm release:deploy` (no exceptions unless user explicitly approves emergency bypass) |
+| **Game-isolated PoE 1 change (local, before merge)** | `pnpm typecheck && pnpm test:poe1:full && pnpm build` + `pnpm test:e2e:ninja:smoke:poe1 -- --include <impacted-fn-checks>` + `pnpm test:e2e:experience:poe1` |
+| **Game-isolated PoE 2 change (local, before merge)** | `pnpm typecheck && pnpm test:poe2:full && pnpm build` + `pnpm test:e2e:ninja:smoke:poe2 -- --include <impacted-fn-checks>` + `pnpm test:e2e:experience:poe2` |
+| **Shared-core or dual-game change (local, before merge)** | `pnpm typecheck && pnpm test && pnpm build` + the targeted Ninja smoke and scoped Experience commands above for both games |
+| **Conflict-free merge of an already-verified branch with edits confined to `apps/web/changelog.json`** | Run `changelogHygiene.test.ts` and `pnpm build` locally before Staging. |
+| **ANY release to Production (code, UI, or data)** | Applicable local checks and a **mandatory deploy to Staging via the maintainer runbook**. Staging QA runs the authoritative full Ninja and Experience E2E suites once per commit and must report `READY TO RELEASE` before proposing or running `pnpm release:deploy` (unless the user explicitly approves an emergency bypass). |
 | **Docs-only (`*.md`)** | Verify relative Markdown links + Privacy Gate (§2) |
 
 The game-isolated gate relies on `packages/calc/src/domainBoundary.test.ts` to enforce game boundaries. Each `:full` script runs the selected game's suites and all shared suites. During iteration, `pnpm test:poe1` or `pnpm test:poe2` can be paired with `pnpm test:changed` for the files under development.
 
-Run E2E checks against the local preview at `BASE_URL=http://127.0.0.1:4173`. The Ninja E2E gate verifies Desktop `1440×860` and Mobile `390×844` with zero console/page errors and zero horizontal overflow.
+Major and minor releases require full typecheck, Vitest, and build results. See §4.1 for reuse of verification on the same commit.
+
+Use `BASE_URL=http://127.0.0.1:4173` for local E2E. Reserve the full `pnpm test:e2e:ninja` and `pnpm test:e2e:experience` runs for Staging QA. The Ninja E2E gate verifies Desktop `1440×860` and Mobile `390×844` with zero console/page errors and zero horizontal overflow.
 
 ### 3.1 Mechanism-Layer & Bug-to-Regression Standard (Binding)
 
@@ -143,6 +149,11 @@ Modeled on upstream PathOfBuilding's `spec/System/` architecture plus WebPoB's r
    ```bash
    # Use --bump patch | minor | major
    pnpm release:deploy -- --bump patch --notes "<concise public release notes>" --auto-rollback
+   ```
+   When `HEAD` on `main` is the exact commit SHA that passed full `pnpm typecheck && pnpm test` and Staging QA (`READY TO RELEASE`), you may reuse those results during tag and deploy with the command below. The release CLI still builds the app.
+
+   ```bash
+   pnpm release:deploy -- --bump patch --skip-tests --notes "<concise public release notes>" --auto-rollback
    ```
 5. **Verify & Push**: Confirm post-deploy smoke checks pass (`4/4 PASS`), review generated `releases.json`, `docs/DEPLOY_LOG.md`, and `docs/deploys/<record>.md`, commit if needed, and push:
    ```bash

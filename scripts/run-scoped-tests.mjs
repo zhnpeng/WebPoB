@@ -20,15 +20,22 @@ const POE1_TEST_FILES = new Set([
   'packages/data/src/timelessLutTimeout.test.ts',
 ]);
 
-// Dual-game suites stored under `poe2/` that also carry PoE 1 regression coverage.
+// These suites exercise both games despite their directory or filename.
 const SHARED_TEST_FILES = new Set([
+  'apps/web/src/utils/poe2FullyBrokenArmourUi.test.tsx',
   'apps/web/src/utils/poe2/poe2TreeInteractions.test.ts',
   'apps/web/src/utils/poe2/itemVariantSwitch.test.ts',
+  'packages/calc/src/poe1AuditHardeningRegression.test.ts',
+  'packages/data/src/poe1TreeAndLocaleParity.test.ts',
+  'packages/data/src/poe2BaseAndUniqueReverse.test.ts',
+  'packages/data/src/poe2ClassOptions.test.ts',
+  'packages/data/src/poe2V1ContentContract.test.ts',
+  'packages/i18n/src/poe2ItemNormalizer.test.ts',
+  'packages/i18n/src/poe2Patch101UniquesI18n.test.ts',
 ]);
 
 // Source files stored under `poe2/` or `packages/craft/` that are consumed by shared/PoE 1 code.
 const SHARED_SOURCE_FILES = new Set([
-  ...SHARED_TEST_FILES,
   'apps/web/src/utils/poe2/poe2TreeInteractions.ts',
   'packages/craft/src/itemBridge.ts',
   'packages/craft/src/index.ts',
@@ -59,15 +66,15 @@ const CHANGELOG = 'apps/web/changelog.json';
 const CHANGELOG_TEST = 'apps/web/src/utils/changelogHygiene.test.ts';
 const TEST_ROOTS = ['packages', 'apps', 'scripts'];
 const IGNORED_DIRECTORIES = new Set(['node_modules', 'dist', '.git']);
+const TEST_FILE_SUFFIX = /\.test\.tsx?$/;
 
 function normalizePath(relPath) {
   return path.posix.normalize(relPath.replaceAll('\\', '/'));
 }
 
 function gameMarker(name) {
-  const lowerName = name.toLowerCase();
-  const poe1 = lowerName.includes('poe1');
-  const poe2 = lowerName.includes('poe2');
+  const poe1 = /poe1(?!\d)/i.test(name);
+  const poe2 = /poe2(?!\d)/i.test(name);
   if (poe1 === poe2) return 'shared';
   return poe1 ? 'poe1' : 'poe2';
 }
@@ -79,7 +86,7 @@ export function classifyTestFile(relPath) {
   if (file.includes('/poe2/') || file.startsWith('packages/craft/')) return 'poe2';
   if (file.includes('/poe1/')) return 'poe1';
   if (POE1_TEST_FILES.has(file)) return 'poe1';
-  return gameMarker(path.posix.basename(file));
+  return TEST_FILE_SUFFIX.test(file) ? gameMarker(path.posix.basename(file)) : 'shared';
 }
 
 /** @param {readonly string[]} changedPaths @returns {'docs' | 'poe1' | 'poe2' | 'all'} */
@@ -91,6 +98,7 @@ export function classifyChangedFiles(changedPaths) {
   if (!sourcePaths.length) return 'docs';
 
   const games = new Set(sourcePaths.map(file => {
+    if (TEST_FILE_SUFFIX.test(file)) return classifyTestFile(file);
     if (SHARED_SOURCE_FILES.has(file)) return 'shared';
     if (file.startsWith('packages/craft/')) {
       return file.toLowerCase().includes('poe1') ? 'shared' : 'poe2';
@@ -232,7 +240,7 @@ function discoverTestFiles(repoRoot) {
     for (const entry of readdirSync(path.join(repoRoot, directory), { withFileTypes: true })) {
       const file = `${directory}/${entry.name}`;
       if (entry.isDirectory() && !IGNORED_DIRECTORIES.has(entry.name)) directories.push(file);
-      if (entry.isFile() && /\.test\.tsx?$/.test(entry.name)) files.push(file);
+      if (entry.isFile() && TEST_FILE_SUFFIX.test(entry.name)) files.push(file);
     }
   }
   return files;
