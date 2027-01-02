@@ -20,6 +20,16 @@ const testFiles = execFileSync('git', ['ls-files', '-z', '--cached', '--others',
   '--', 'packages', 'apps', 'scripts'], { cwd: repoRoot, encoding: 'utf8' })
   .split('\0').filter(file => /\.test\.tsx?$/.test(file));
 const games = ['poe1', 'poe2'] as const;
+const dualGameTests = [
+  'apps/web/src/utils/poe2FullyBrokenArmourUi.test.tsx',
+  'packages/calc/src/poe1AuditHardeningRegression.test.ts',
+  'packages/data/src/poe1TreeAndLocaleParity.test.ts',
+  'packages/data/src/poe2BaseAndUniqueReverse.test.ts',
+  'packages/data/src/poe2ClassOptions.test.ts',
+  'packages/data/src/poe2V1ContentContract.test.ts',
+  'packages/i18n/src/poe2ItemNormalizer.test.ts',
+  'packages/i18n/src/poe2Patch101UniquesI18n.test.ts',
+];
 
 function readScope(args: string[], cwd = repoRoot) {
   return JSON.parse(execFileSync(process.execPath, [runner, ...args], { cwd, encoding: 'utf8' }));
@@ -30,6 +40,7 @@ describe('classifyTestFile', () => {
     ['apps/web/src/utils/poe1/clusterSubgraphLayout.test.ts', 'poe1'],
     ['packages/calc/src/poe1/timelessJewelFinder.test.ts', 'poe1'],
     ['packages/calc/src/poe1P95MeleeRegression.test.ts', 'poe1'],
+    ['packages/data/src/poe1MultipleChoiceNodes.test.ts', 'poe1'],
     ['apps/web/src/utils/endgameJewelBuilder.test.ts', 'poe1'],
     ['apps/web/src/utils/issue10SpectreAndDamageSources.test.ts', 'poe1'],
     ['apps/web/src/utils/treeCameraFocus.test.ts', 'poe1'],
@@ -38,7 +49,8 @@ describe('classifyTestFile', () => {
     ['packages/craft/src/solver.test.ts', 'poe2'],
     ['packages/codec/src/poe2/wegameImporter.test.ts', 'poe2'],
     ['scripts/poe2/v1-e2e.test.ts', 'poe2'],
-    ['apps/web/src/utils/poe2FullyBrokenArmourUi.test.tsx', 'poe2'],
+    ['apps/web/src/store/poe2AttributeAndWarband.test.ts', 'poe2'],
+    ['packages/codec/src/poe2dbShareLinks.test.ts', 'poe2'],
     ['scripts/sync-data/src/exportPoe2Spectres.test.ts', 'poe2'],
     ['packages/calc/src/oracle.test.ts', 'shared'],
     ['packages/calc/src/mechanicsRegression.test.ts', 'shared'],
@@ -47,15 +59,17 @@ describe('classifyTestFile', () => {
     ['apps/web/src/components/PassiveTreeCanvas.edges.test.ts', 'shared'],
     ['apps/web/src/utils/poe2/poe2TreeInteractions.test.ts', 'shared'],
     ['apps/web/src/utils/poe2/itemVariantSwitch.test.ts', 'shared'],
+    ...dualGameTests.map(file => [file, 'shared']),
     ...MANDATORY_GUARD_TESTS.map((file: string) => [file, 'shared']),
   ])('classifies %s as %s', (file, scope) => {
     expect(testFiles).toContain(file);
     expect(classifyTestFile(file)).toBe(scope);
   });
 
-  it('normalizes path separators and keeps dual-game filenames shared', () => {
+  it('normalizes path separators and keeps ambiguous game markers shared', () => {
     expect(classifyTestFile('.\\packages\\calc\\src\\PoE1Example.test.ts')).toBe('poe1');
     expect(classifyTestFile('./packages/calc/src/PoE1AndPoE2.test.ts')).toBe('shared');
+    expect(classifyTestFile('./packages/calc/src/PoE20Example.test.ts')).toBe('shared');
   });
 });
 
@@ -97,6 +111,14 @@ describe('selectScopedTestFiles', () => {
     expect(poe1Full).not.toContain('packages/craft/src/solver.test.ts');
   });
 
+  it.each(games)('retains dual-game root suites in the %s full scope', game => {
+    expect(selectScopedTestFiles(testFiles, { game, includeShared: true })).toEqual(
+      expect.arrayContaining(dualGameTests),
+    );
+    const scoped = selectScopedTestFiles(testFiles, { game });
+    for (const file of dualGameTests) expect(scoped).not.toContain(file);
+  });
+
   it('uses only the mandatory guards available in the inventory', () => {
     const [firstGuard] = MANDATORY_GUARD_TESTS;
     expect(selectScopedTestFiles([firstGuard], { game: 'poe2' })).toEqual([firstGuard]);
@@ -112,6 +134,12 @@ describe('classifyChangedFiles', () => {
     ['poe1', ['packages/calc/src/poe1/engine.ts', 'apps/web/public/data/poe1-gems.json',
       'fixtures/oracle/poe1Test.xml', 'apps/web/src/components/PoE1Test.tsx', 'apps/web/changelog.json']],
     ['all', ['apps/web/src/utils/poe2/poe2TreeInteractions.ts']],
+    ['all', ['apps/web/src/utils/poe2/poe2TreeInteractions.test.ts']],
+    ['all', ['packages/calc/src/domainBoundary.test.ts']],
+    ['poe1', ['apps/web/src/utils/endgameJewelBuilder.test.ts']],
+    ['poe1', ['packages/data/src/poe1MultipleChoiceNodes.test.ts']],
+    ['poe2', ['scripts/sync-data/src/exportPoe2Spectres.test.ts']],
+    ...dualGameTests.map(file => ['all', [file]]),
     ['all', ['packages/craft/src/itemBridge.ts']],
     ['all', ['packages/craft/src/index.ts']],
     ['all', ['packages/craft/src/types.ts']],

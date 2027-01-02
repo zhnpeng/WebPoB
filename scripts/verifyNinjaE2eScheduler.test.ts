@@ -340,10 +340,31 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
   });
 
   it('keeps all measured priority weights, including stable ties', () => {
-    const ids = ['fn-trade-weighted-sum', 'fn-config-filter-and-endgame-jewels', 'fn-poe1-timeless-trade-e2e', 'fn-poe1-timeless-jewel-finder', 'fn-issue9-offence-projectiles-gloves', fnId, 'fn-rare-trade-and-timeless-tooltip', 'fn-anoint-and-tattoo'];
-    const tasks = buildViewportSchedule(ids.map(id => row(id, true)));
-    expect(tasks.map(task => task.row.id)).toEqual(ids);
-    expect(tasks.map(task => task.weight)).toEqual([50, 35, 25, 22, 19, 18, 18, 17]);
+    const expected = [
+      ['fn-trade-weighted-sum', 105],
+      ['fn-trilingual-ui-and-calc-parity', 95],
+      ['fn-skills-dps-sort-and-spectre', 85],
+      ['fn-issue69-70-71-eternal-damnation-and-penetration-ui', 60],
+      ['fn-config-filter-and-endgame-jewels', 40],
+      ['fn-jewel-radius-poe2-workshop', 32],
+      ['fn-poe1-timeless-trade-e2e', 25],
+      ['fn-poe1-timeless-jewel-finder', 24],
+      ['fn-poe2-timeless-jewel-finder', 22],
+      ['fn-issue9-offence-projectiles-gloves', 19],
+      [fnId, 18],
+      ['fn-rare-trade-and-timeless-tooltip', 18],
+      ['fn-anoint-and-tattoo', 17],
+    ] as const;
+    const tasks = buildViewportSchedule(expected.map(([id]) => row(id, true)));
+    expect(tasks.map(task => [task.row.id, task.weight])).toEqual(expected);
+  });
+
+  it.each(['all', 'poe1', 'poe2'])('starts both weighted trade viewports ahead of the rest of the %s catalog', game => {
+    const tasks = buildViewportSchedule(buildE2eRows(builds, parse([`--game=${game}`])));
+    expect(tasks.slice(0, 2).map(task => [task.row.id, task.viewport.name])).toEqual([
+      ['fn-trade-weighted-sum', 'desktop'],
+      ['fn-trade-weighted-sum', 'mobile'],
+    ]);
   });
 
   it('emits only desktop for desktopOnly and retains the exact skipped mobile report', async () => {
