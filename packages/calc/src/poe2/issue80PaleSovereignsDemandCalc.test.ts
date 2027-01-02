@@ -259,5 +259,63 @@ describe("Pale Sovereign's Demand", () => {
       expect(multipliers.AffinityItemattack).toBe(1);
       expect(db.sum('INC', 'Damage', 1 /* ModFlag.Attack */)).toBe(8);
     }
+
+    // Excluded same-shape rune line must NOT consume an active ranged affix's compound tags
+    const runeAndRangeRaw = [
+      'Rarity: RARE', 'Rune & Range Armor', 'Iron Cuirass', 'Implicits: 1',
+      '{rune}+15 to maximum Life',
+      '{tags:life}{tags:attack}{range:0.5}+(15-25) to maximum Life',
+    ].join('\n');
+    const runeAndRangeParsed = parseItemText(runeAndRangeRaw, 'rune_and_range', 'poe2')!;
+    const runeAndRangeLegacy = JSON.parse(JSON.stringify({
+      ...runeAndRangeParsed,
+      implicits: ['+15 to maximum Life'],
+      explicits: ['+20 to maximum Life'],
+      modLines: [
+        { bucket: 'rune', line: '+15 to maximum Life', modTags: [] },
+        { bucket: 'explicit', line: '+20 to maximum Life', modTags: ['life'] },
+      ],
+    })) as typeof runeAndRangeParsed;
+    const runeBuild = createEmptyBuild('poe2');
+    runeBuild.tree = { ...runeBuild.tree, treeVersion: version, allocatedNodeIds: [1, 2], socketedJewels: { 2: jewel.id } };
+    runeBuild.items = { [runeAndRangeLegacy.id]: runeAndRangeLegacy, [jewel.id]: jewel };
+    runeBuild.equipped = { 'Body Armour': runeAndRangeLegacy.id };
+    const runeDb = runCalcSetup(runeBuild).db;
+    expect(runeDb.getEvalContext().multipliers.AffinityItemattack).toBe(1);
+    expect(runeDb.sum('INC', 'Damage', 1 /* ModFlag.Attack */)).toBe(8);
+
+    // Disabled (`{disabled}`) and inactive `{base:2}` / `{group:1}{variant:2}` raw lines must NEVER donate tags to an active affix
+    for (const inactiveRawLine of [
+      '{disabled}{tags:life}{tags:attack}+20 to maximum Life',
+      '{base:2}{tags:life}{tags:attack}+20 to maximum Life',
+      '{group:1}{variant:2}{tags:life}{tags:attack}+20 to maximum Life',
+    ]) {
+      const filteredRaw = [
+        'Rarity: RARE',
+        'Filtered Ring',
+        'Gold Ring',
+        'Base Variant: Base 1',
+        'Base Variant: Base 2',
+        'Selected Base Variant: 1',
+        'Selected Variant Group: 1=1',
+        'Implicits: 0',
+        inactiveRawLine,
+        '{group:1}{variant:1}{tags:life}+20 to maximum Life',
+      ].join('\n');
+      const filteredParsed = parseItemText(filteredRaw, 'filtered_ring', 'poe2')!;
+      const filteredLegacy = JSON.parse(JSON.stringify({
+        ...filteredParsed,
+        explicits: ['+20 to maximum Life'],
+        modLines: [{ bucket: 'explicit', line: '+20 to maximum Life', modTags: ['life'] }],
+      })) as typeof filteredParsed;
+      const filteredBuild = createEmptyBuild('poe2');
+      filteredBuild.tree = { ...filteredBuild.tree, treeVersion: version, allocatedNodeIds: [1, 2], socketedJewels: { 2: jewel.id } };
+      filteredBuild.items = { [filteredLegacy.id]: filteredLegacy, [jewel.id]: jewel };
+      filteredBuild.equipped = { 'Ring 1': filteredLegacy.id };
+      const filteredDb = runCalcSetup(filteredBuild).db;
+      expect(filteredDb.getEvalContext().multipliers.AffinityItemlife).toBe(1);
+      expect(filteredDb.getEvalContext().multipliers.AffinityItemattack ?? 0).toBe(0);
+      expect(filteredDb.sum('INC', 'Damage', 1 /* ModFlag.Attack */)).toBe(0);
+    }
   });
 });

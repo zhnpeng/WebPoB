@@ -1,7 +1,8 @@
-import { isVariantActiveForItem, type Item, type ItemModLine, type Mod } from '@webpob/core';
+import { type Item, type ItemModLine, type Mod } from '@webpob/core';
 import { baseMatchesEquipmentSlot, getBaseItemStats, getUniquesForGame } from '@webpob/data';
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { parseModLine } from '../modParser.js';
+import { resolveRawItemVariantSelection, shouldIncludeRawVariantLine } from './poe2TimelessSolver.js';
 import {
   POE2_AFFINITY_TAG_NAMES,
   POE2_COMMON_SHAPE_MASKS,
@@ -275,8 +276,8 @@ export function* getActivePoe2ItemAffixes(item: Item): Generator<{
   mod?: ItemModLine;
   enchant: boolean;
 }> {
-  const active = [item.selectedVariant ?? item.variant ?? 0, ...(item.variantAlts ?? [])].filter(Boolean);
-  const isActiveAffix = (line: string) => isVariantActiveForItem(line, active) &&
+  const selection = resolveRawItemVariantSelection(item);
+  const isActiveAffix = (line: string) => shouldIncludeRawVariantLine(line, selection) &&
     !nonAffixMarker.test(line) && !/^Bonded\s*:/i.test(affixText(line));
   const isActiveMod = (mod?: ItemModLine) => !mod || (
     !mod.bonded && ['implicit', 'explicit', 'enchant'].includes(mod.bucket) && isActiveAffix(mod.line)
@@ -287,8 +288,8 @@ export function* getActivePoe2ItemAffixes(item: Item): Generator<{
 
   // Flat arrays retain variant prefixes that can be absent from modLines.
   // Also pair active `{tags:...}` lines from rawText so persisted drafts serialized before
-  // compound `{tags:a}{tags:b}` parsing recover every inline tag while still honoring
-  // structured bucket exclusions (e.g. `rune` / `bonded`).
+  // compound `{tags:a}{tags:b}` parsing recover every inline tag while honoring full PoB
+  // variant/base/group/version/{disabled} rules and structured bucket exclusions (rune, bonded).
   const structured = new Map<string, ItemModLine[]>();
   for (const mod of item.modLines ?? []) {
     const text = affixText(mod.line);
@@ -304,7 +305,10 @@ export function* getActivePoe2ItemAffixes(item: Item): Generator<{
   const rawEntries: RawTaggedEntry[] = [];
   const rawTaggedExact = new Map<string, RawTaggedEntry[]>();
   const rawTaggedByShape = new Map<string, RawTaggedEntry[]>();
-  for (const rawLine of (item.rawText ?? '').split(/\r?\n/)) {
+  const rawLines = (item.rawText ?? '').split(/\r?\n/);
+  const implicitsHeaderIdx = rawLines.findIndex(line => /^\s*Implicits\s*:\s*\d+/i.test(line));
+  const candidateRawLines = implicitsHeaderIdx >= 0 ? rawLines.slice(implicitsHeaderIdx + 1) : rawLines;
+  for (const rawLine of candidateRawLines) {
     if (!/\{tags:/i.test(rawLine) || !isActiveAffix(rawLine)) continue;
     const exact = affixText(rawLine);
     if (!exact) continue;
@@ -343,16 +347,16 @@ export function* getActivePoe2ItemAffixes(item: Item): Generator<{
   for (const line of [...item.implicits, ...item.explicits]) {
     const key = affixText(line);
     const mod = structured.get(key)?.shift();
-    const rawLine = consumeRawTagged(key);
     if (isActiveAffix(line) && isActiveMod(mod)) {
-      yield toAffix(/\{tags:/i.test(line) ? line : (rawLine ?? line), mod);
+      const rawLine = /\{tags:/i.test(line) ? undefined : consumeRawTagged(key);
+      yield toAffix(rawLine ?? line, mod);
     }
   }
   for (const [key, lines] of structured.entries()) {
     for (const mod of lines) {
-      const rawLine = consumeRawTagged(key);
       if (isActiveMod(mod)) {
-        yield toAffix(/\{tags:/i.test(mod.line) ? mod.line : (rawLine ?? mod.line), mod);
+        const rawLine = /\{tags:/i.test(mod.line) ? undefined : consumeRawTagged(key);
+        yield toAffix(rawLine ?? mod.line, mod);
       }
     }
   }
