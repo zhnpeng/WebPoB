@@ -15,6 +15,7 @@ import {
   getExistingModCategoryTags,
   getExistingModExclusions,
   getExistingModGroups,
+  resolveAffixFamilies,
   resolveDesecrationTargetGroup,
   resolveEssenceModIdForItem,
   resolvePrimaryModPool,
@@ -178,11 +179,11 @@ export function resolveAllEssenceConcreteMods(
   if (!rawMod) return [];
 
   if (rawMod.g === 'EssenceDisplayAttributes' || rawMod.g === 'EssenceDisplayAttributesIncrease') {
-    const existing = getExistingModGroups(state, excludeUid);
+    const existing = getExistingModExclusions(state, ctx, excludeUid);
     const groups = rawMod.g === 'EssenceDisplayAttributes'
       ? ['Strength', 'Dexterity', 'Intelligence']
       : ['PercentageStrength', 'PercentageDexterity', 'PercentageIntelligence'];
-    const count = groups.filter(g => !existing.has(g)).length;
+    const count = groups.filter(g => !hasModExclusion(existing, g, resolveAffixFamilies(ctx, rawMod.id, g))).length;
     if (count === 0) return [];
     const out: ResolvedEssenceOutcome[] = [];
     for (let idx = 0; idx < count; idx++) {
@@ -366,12 +367,12 @@ export function resolveEssenceConcreteMod(
   if (rawMod.g === 'EssenceDisplayAttributes') {
     const rangeMatch = rawMod.s[0]?.match(/\((\d+-\d+)\)/);
     const rangeToken = rangeMatch ? `(${rangeMatch[1]})` : '(20-25)';
-    const existing = getExistingModGroups(state, excludeUid);
+    const existing = getExistingModExclusions(state, ctx, excludeUid);
     const choices = [
       { group: 'Strength', en: `+${rangeToken} to Strength`, zh: `+${rangeToken} 力量`, tw: `+${rangeToken} 力量`, tag: 'attribute' },
       { group: 'Dexterity', en: `+${rangeToken} to Dexterity`, zh: `+${rangeToken} 敏捷`, tw: `+${rangeToken} 敏捷`, tag: 'attribute' },
       { group: 'Intelligence', en: `+${rangeToken} to Intelligence`, zh: `+${rangeToken} 智慧`, tw: `+${rangeToken} 智慧`, tag: 'attribute' },
-    ].filter((c) => !existing.has(c.group));
+    ].filter(c => !hasModExclusion(existing, c.group, resolveAffixFamilies(ctx, rawMod.id, c.group)));
     if (choices.length === 0) return null;
     const pickIdx = rng ? Math.floor(rng() * choices.length) : 0;
     const chosen = choices[pickIdx] ?? choices[0]!;
@@ -380,6 +381,7 @@ export function resolveEssenceConcreteMod(
         ...rawMod,
         t: 'S',
         g: chosen.group,
+        families: resolveAffixFamilies(ctx, rawMod.id, chosen.group),
         s: [chosen.en],
         sz: [chosen.zh],
         stw: [chosen.tw],
@@ -393,12 +395,12 @@ export function resolveEssenceConcreteMod(
   if (rawMod.g === 'EssenceDisplayAttributesIncrease') {
     const rangeMatch = rawMod.s[0]?.match(/\((\d+-\d+)\)/);
     const rangeToken = rangeMatch ? `(${rangeMatch[1]})` : '(7-10)';
-    const existing = getExistingModGroups(state, excludeUid);
+    const existing = getExistingModExclusions(state, ctx, excludeUid);
     const choices = [
       { group: 'PercentageStrength', en: `${rangeToken}% increased Strength`, zh: `力量提高 ${rangeToken}%`, tw: `力量增加 ${rangeToken}%` },
       { group: 'PercentageDexterity', en: `${rangeToken}% increased Dexterity`, zh: `敏捷提高 ${rangeToken}%`, tw: `敏捷增加 ${rangeToken}%` },
       { group: 'PercentageIntelligence', en: `${rangeToken}% increased Intelligence`, zh: `智慧提高 ${rangeToken}%`, tw: `智慧增加 ${rangeToken}%` },
-    ].filter((c) => !existing.has(c.group));
+    ].filter(c => !hasModExclusion(existing, c.group, resolveAffixFamilies(ctx, rawMod.id, c.group)));
     if (choices.length === 0) return null;
     const pickIdx = rng ? Math.floor(rng() * choices.length) : 0;
     const chosen = choices[pickIdx] ?? choices[0]!;
@@ -407,6 +409,7 @@ export function resolveEssenceConcreteMod(
         ...rawMod,
         t: 'S',
         g: chosen.group,
+        families: resolveAffixFamilies(ctx, rawMod.id, chosen.group),
         s: [chosen.en],
         sz: [chosen.zh],
         stw: [chosen.tw],
@@ -966,7 +969,7 @@ function validateCraftActionCore(
     if (!choice) {
       return failValidation('invalid_choice', 'Invalid reveal choice.', '无效的揭露选项。', '無效的揭露選項。');
     }
-    const families = ctx.modById.get(choice.modId)?.families;
+    const families = resolveAffixFamilies(ctx, choice.modId, choice.group);
     if (hasModExclusion(getExistingModExclusions(state, ctx), choice.group, families)) {
       return failValidation('reveal_family_conflict', 'Item already has a modifier from the same family.', '当前装备已存在同族互斥词缀。', '當前裝備已存在同族互斥詞綴。');
     }

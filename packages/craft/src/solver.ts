@@ -1,5 +1,7 @@
 import {
+  addModExclusions,
   evaluateModSpawnTag,
+  hasModExclusion,
   modBelongsToPool,
   type CompactEssenceEntry,
   type CompactItemModEntry,
@@ -13,6 +15,7 @@ import {
   computePoolProbabilities,
   getAffixCapacities,
   getActiveItemTags,
+  resolveAffixFamilies,
   resolveDesecrationTargetGroup,
   resolvePrimaryModPool,
 } from './poolResolver.js';
@@ -1755,18 +1758,44 @@ function analyzeGoalPool(
   }
 
   // Re-verify unique family assignment using only families actually achievable at this item level & tier.
-  const achievableFamiliesBySlot = analyzedTargets.map((tm) => {
-    const fams = new Set<string>();
+  const achievableModsBySlot = analyzedTargets.map((tm) => {
+    const options = new Map<string, { group: string; families?: readonly string[] }>();
+    const add = (group: string, mod?: CompactItemModEntry) => {
+      const families = mod && (resolveAffixFamilies(ctx, mod.id, group) ?? mod.families);
+      options.set(JSON.stringify([group, families]), { group, families });
+    };
     const effectiveMaxRank = tm.target.maxTierRank + Number(!!tm.upgradingForgemark);
     for (const tier of tm.naturalTiers[0]) {
-      if (tier.rank <= effectiveMaxRank) fams.add(tier.mod.g);
+      if (tier.rank <= effectiveMaxRank) add(tier.mod.g, tier.mod);
     }
-    if (!tm.target.groups?.length && (tm.canRollNaturally || tm.canRollBloodforged || tm.canRollDesecrated || tm.upgradeEssences.length || tm.swapEssences.length || tm.alloyOptions.length || !!tm.fluxShortcut)) {
-      fams.add(tm.target.group);
+    for (const opt of [...tm.upgradeEssences, ...tm.swapEssences, ...tm.alloyOptions]) {
+      add(opt.mod.g, opt.mod);
     }
-    return [...fams];
+    if (tm.canRollBloodforged || tm.canRollDesecrated) {
+      for (const mod of ctx.mods) {
+        if (mod.g !== tm.target.group || mod.t !== tm.target.side || mod.lv > goal.itemLevel) continue;
+        if ((tm.canRollBloodforged && mod.p === 'bloodforged') || (tm.canRollDesecrated && mod.p === 'desecrated')) {
+          add(mod.g, mod);
+        }
+      }
+    }
+    if (tm.fluxShortcut && !options.size) add(tm.target.group);
+    return [...options.values()];
   });
-  if (analyzedTargets.length > 1 && !hasDistinctFamilyAssignment(achievableFamiliesBySlot)) {
+  // A modifier can exclude several families. Try the most constrained slots first.
+  const orderedSlots = [...achievableModsBySlot].sort((a, b) => a.length - b.length);
+  const canAssignMods = (index: number, exclusions: ReadonlySet<string>): boolean => {
+    const options = orderedSlots[index];
+    return !options || options.some(({ group, families }) => {
+      if (hasModExclusion(exclusions, group, families)) return false;
+      const next = new Set(exclusions);
+      addModExclusions(next, group, families);
+      return canAssignMods(index + 1, next);
+    });
+  };
+  if (analyzedTargets.length > 1 &&
+    (!hasDistinctFamilyAssignment(achievableModsBySlot.map(slot => slot.map(opt => opt.group))) ||
+      !canAssignMods(0, new Set()))) {
     return {
       refState,
       maxPrefixes: caps.maxPrefixes,
