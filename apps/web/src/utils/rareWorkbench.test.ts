@@ -17,6 +17,7 @@ import {
   buildCraftedRareItem,
   createActiveAffixFromFamily,
   filterBasesForWorkbenchSlot,
+  filterWorkbenchAffixTiers,
   formatBaseItemSummary,
   getBaseAffixSlotLimits,
   getBaseSubtypeKey,
@@ -24,6 +25,7 @@ import {
   getCraftPoolLabel,
   getDefaultSlotsForBase,
   getExplicitPoolsForGame,
+  getWorkbenchModExclusions,
   getFallbackFamiliesForSlot,
   interpolateAffixTemplate,
   listBaseSubtypeOptions,
@@ -1674,6 +1676,57 @@ describe('PoE 2 ranged weapon suffix pools', () => {
     const loaded = loadEquippedItemIntoWorkbench(crafted, 'poe2', 'Weapon 1', baseEntry);
     expect(loaded.suffixes[0]).toMatchObject({ familyId: projectile.id, tierId: projectile.tiers[0]!.id });
     expect(loaded.preservedCustomExplicits).toEqual([]);
+  });
+});
+
+describe('PoE 2 workbench modifier exclusions', () => {
+  it('keeps both old skill suffixes editable, while blocking either from an empty slot', () => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const base = 'Crimson Amulet';
+    const skillLines = ['+3 to Level of all Spell Skills', '+3 to Level of all Projectile Skills'];
+    const item = parseItemText(['Rarity: Rare', 'Spire Locket', base, 'Item Level: 82', 'Implicits: 0', ...skillLines].join('\n'), undefined, 'poe2')!;
+    const baseEntry = data.getBaseItemStats(base, 0, 'poe2')!;
+    const loaded = loadEquippedItemIntoWorkbench(item, 'poe2', 'Amulet', baseEntry);
+    const suffixes = loaded.suffixes.filter(slot => slot !== null);
+    expect(suffixes).toHaveLength(2);
+    const families = data.queryCraftModFamilies({ game: 'poe2', slot: 'Amulet', baseEntry, kind: 'suffix' });
+    for (const [index, selected] of suffixes.entries()) {
+      const other = suffixes[1 - index]!;
+      const family = families.find(f => f.id === selected.familyId)!;
+      const exclusions = getWorkbenchModExclusions([other], 'poe2');
+      expect(filterWorkbenchAffixTiers(family, exclusions)).toBeNull();
+      expect(filterWorkbenchAffixTiers(family, exclusions, selected)?.tiers.map(t => t.id)).toEqual([selected.tierId]);
+    }
+    const rebuilt = buildCraftedRareItem({
+      game: 'poe2', baseName: base, baseEntry, slot: 'Amulet', quality: loaded.quality, affixes: suffixes,
+    });
+    expect(rebuilt.explicits).toEqual(skillLines);
+  });
+
+  it('blocks a shared family in the second corruption picker and preserves old dual corruptions', () => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const base = 'Gelid Staff';
+    const skillLines = ['+1 to Level of all Cold Spell Skills', '+1 to Level of all Chaos Spell Skills'];
+    const item = parseItemText([
+      'Rarity: Rare', 'Malice Cry', base, 'Item Level: 82', 'Implicits: 2',
+      ...skillLines.map(line => '{enchant}' + line), 'Corrupted',
+    ].join('\n'), undefined, 'poe2')!;
+    const baseEntry = data.getBaseItemStats(base, 0, 'poe2')!;
+    const loaded = loadEquippedItemIntoWorkbench(item, 'poe2', 'Weapon 1', baseEntry);
+    const cold = loaded.corruptedImplicit!;
+    const chaos = loaded.corruptedImplicit2!;
+    expect(cold.families).toContain('IncreaseSocketedGemLevel');
+    expect(chaos.families).toContain('IncreaseSocketedGemLevel');
+    const families = data.queryCraftModFamilies({ game: 'poe2', slot: 'Weapon 1', baseEntry, kind: 'corrupted' });
+    const chaosFamily = families.find(f => f.id === chaos.familyId)!;
+    const exclusions = getWorkbenchModExclusions([cold], 'poe2');
+    expect(filterWorkbenchAffixTiers(chaosFamily, exclusions)).toBeNull();
+    expect(filterWorkbenchAffixTiers(chaosFamily, exclusions, chaos)?.tiers.map(t => t.id)).toEqual([chaos.tierId]);
+    const rebuilt = buildCraftedRareItem({
+      game: 'poe2', baseName: base, baseEntry, slot: 'Weapon 1', quality: loaded.quality, affixes: [],
+      corruptedImplicit: cold, corruptedImplicit2: chaos,
+    });
+    expect(rebuilt.corruptedImplicits).toEqual(skillLines);
   });
 });
 

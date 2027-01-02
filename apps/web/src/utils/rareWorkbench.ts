@@ -3,11 +3,13 @@ import { canonicalizePoe2Catalyst, formatItemToPobText } from '@webpob/codec';
 import { explicitResistanceMagnitude, resistanceScaleBonus, type CraftedCoreItem } from '@webpob/craft';
 import { isProsperoCoinSlot, isShieldItemType } from '@webpob/core';
 import {
+  addModExclusions,
   baseMatchesEquipmentSlot,
   getAvailablePoolsForGame,
   getLocalizedBaseName,
   getItemModById,
   hasOfficialCraftModsLoaded,
+  hasModExclusion,
   matchItemModLineToCraftFamily,
   queryCraftModFamilies,
   resolveBaseItemName,
@@ -309,6 +311,7 @@ export interface ActiveWorkbenchAffix {
   pool?: WorkbenchPool;
   familyId?: string;
   group?: string;
+  families?: readonly string[];
   tierId?: string;
   tierNumber?: number;
   ilvl?: number;
@@ -938,10 +941,41 @@ export interface ActiveCorruptedImplicit {
   familyId: string;
   tierId: string;
   group: string;
+  families?: readonly string[];
   template: string;
   tags: readonly string[];
   roll: number;
   ilvl?: number;
+}
+
+type WorkbenchModSelection = ActiveWorkbenchAffix | ActiveCorruptedImplicit;
+
+export function getWorkbenchModExclusions(
+  occupied: readonly (WorkbenchModSelection | null | undefined)[],
+  game: GameId,
+): Set<string> {
+  const exclusions = new Set<string>();
+  for (const mod of occupied) {
+    if (!mod) continue;
+    const group = mod.group ?? ('defId' in mod ? mod.defId : mod.familyId);
+    const families = mod.families ?? (mod.tierId ? getItemModById(mod.tierId, game)?.families : undefined);
+    addModExclusions(exclusions, group, families);
+  }
+  return exclusions;
+}
+
+export function filterWorkbenchAffixTiers(
+  family: CraftModFamily,
+  exclusions: ReadonlySet<string>,
+  selected?: WorkbenchModSelection | null,
+): CraftModFamily | null {
+  if (!exclusions.size) return family.tiers.length ? family : null;
+  const tiers = family.tiers.filter(tier =>
+    (family.id === selected?.familyId && tier.id === selected.tierId) ||
+    !hasModExclusion(exclusions, family.group, tier.families),
+  );
+  if (!tiers.length) return null;
+  return tiers.length === family.tiers.length ? family : { ...family, tiers };
 }
 
 // The public craft catalog calls the simulator's bloodforged pool "bloodmarked".
@@ -963,6 +997,7 @@ export function createActiveAffixFromFamily(
     pool: family.pool,
     kind: family.kind,
     group: family.group,
+    families: tier.families,
     template: tier.template,
     tags: family.modTags,
     tierId: tier.id,
@@ -1174,24 +1209,27 @@ export function getDefaultSlotsForBase(
   const limits = getBaseAffixSlotLimits(baseEntry, undefined, slot, rarity);
   const querySlot = slot as EquipmentSlotId;
   if (hasOfficialCraftModsLoaded(game)) {
+    const exclusions = new Set<string>();
     const pick = (kind: AffixKind, priority: readonly string[], limit: number, slotCount: number) => {
       if (slotCount <= 0) return [];
       const cappedLimit = Math.min(limit, slotCount);
       const families = queryCraftModFamilies({ game, slot: querySlot, baseEntry, kind, pool: 'base' });
       const chosen: ActiveWorkbenchAffix[] = [];
-      const seenGroups = new Set<string>();
       for (const group of priority) {
         if (chosen.length >= cappedLimit) break;
-        const match = families.find(
-          (f) => f.group === group && f.tiers.length > 0 && !seenGroups.has(f.group),
-        );
+        const match = families.filter(f => f.group === group)
+          .map(f => filterWorkbenchAffixTiers(f, exclusions)).find(Boolean);
         if (match) {
           chosen.push(createActiveAffixFromFamily(match, 0, 50));
-          seenGroups.add(match.group);
+          addModExclusions(exclusions, match.group, match.tiers[0]?.families);
         }
       }
-      if (chosen.length === 0 && cappedLimit > 0 && families[0] && families[0].tiers.length > 0) {
-        chosen.push(createActiveAffixFromFamily(families[0], 0, 50));
+      if (chosen.length === 0 && cappedLimit > 0) {
+        const match = families.map(f => filterWorkbenchAffixTiers(f, exclusions)).find(Boolean);
+        if (match) {
+          chosen.push(createActiveAffixFromFamily(match));
+          addModExclusions(exclusions, match.group, match.tiers[0]?.families);
+        }
       }
       return setSlotAffix(chosen, -1, null, slotCount);
     };
@@ -2436,6 +2474,7 @@ export function loadEquippedItemIntoWorkbench(
     return {
       familyId: match.family.id,
       group: match.family.group,
+      families: match.tier.families,
       tierId: match.tier.id,
       template: resolvedTemplate,
       tags: match.family.modTags,

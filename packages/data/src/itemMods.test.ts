@@ -26,6 +26,22 @@ const PUBLIC_DATA_DIR = path.resolve(currentDir, '../../../apps/web/public/data'
 describe('PoE 2 1.0 crafting data contracts', () => {
   const readData = <T>(file: string): T => JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA_DIR, file), 'utf8')) as T;
 
+  it.each([
+    ['GlobalSpellGemsLevel3', 'GlobalProjectileSkillGemLevel3'],
+    ['CorruptionGlobalColdSpellGemsLevel1', 'CorruptionGlobalChaosSpellGemsLevel1'],
+  ])('exports the shared exclusion family for %s and %s', (first, second) => {
+    registerItemMods(readData<CompactItemModsPayload>('poe2-item-mods.json'));
+    const a = getItemModById(first)!;
+    const b = getItemModById(second)!;
+    expect(a.g).not.toBe(b.g);
+    for (const mod of [a, b]) {
+      expect(mod.families).toContain('IncreaseSocketedGemLevel');
+      expect(mod.sz?.[0]).toMatch(/[\u4e00-\u9fff]/);
+      expect(mod.stw?.[0]).toMatch(/[\u4e00-\u9fff]/);
+      expect(mod.wk?.length).toBeGreaterThan(0);
+    }
+  });
+
   it('resolves every Transcendent Limb modifier with its trade stat and localized lines', () => {
     const payload = readData<CompactItemModsPayload>('poe2-item-mods.json');
     registerItemMods(payload);

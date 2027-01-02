@@ -1,7 +1,7 @@
-import { getUniquesForGame, evaluateModSpawnTag, modBelongsToPool, type CompactUniqueEntry, type CompactEssenceEntry, type CompactItemModEntry, type CraftMarkDef, type CraftOmenDef } from '@webpob/data';
+import { addModExclusions, getUniquesForGame, evaluateModSpawnTag, hasModExclusion, modBelongsToPool, type CompactUniqueEntry, type CompactEssenceEntry, type CompactItemModEntry, type CraftMarkDef, type CraftOmenDef } from '@webpob/data';
 import { createUniqueCraftingItem } from './itemBridge.js';
 import { applyCultivation, cultivationBaseline, cultivationPlan, isCultivatedLine, variantForMutation } from './poe2/cultivation.js';
-import { artificerLimit, augmentCapacity, normalizeCraftSockets, rerollUnique, scaleUnique, standardSocketMax } from './poe2/uniqueCraft.js';
+import { artificerLimit, augmentCapacity, normalizeCraftSockets, rerollUnique, scaleUnique, standardSocketMax, statShape } from './poe2/uniqueCraft.js';
 import { toTraditionalZh } from '@webpob/i18n';
 import { applyEndgameAction, baseQualityCap, isEndgameAction, validateEndgameAction } from './endgameOps.js';
 import {
@@ -13,6 +13,7 @@ import {
   parseBaseImplicitLines,
   parseImplicitAffixBonuses,
   getExistingModCategoryTags,
+  getExistingModExclusions,
   getExistingModGroups,
   resolveDesecrationTargetGroup,
   resolveEssenceModIdForItem,
@@ -519,9 +520,18 @@ function alloyReplacements(state: CraftingItemState, mod: CompactItemModEntry, c
   const hasSpace = side === 'P' ? state.prefixes.length < caps.maxPrefixes : state.suffixes.length < caps.maxSuffixes;
   const victims = getRemovableAffixes(state, { side: removeSide }).filter((a) =>
     (!atCap || a.isCrafted) && (a.side === side || hasSpace)
-    && !getExistingModGroups(state, a.uid).has(mod.g)
+    && !hasModExclusion(getExistingModExclusions(state, ctx, a.uid), mod.g, mod.families)
     && evaluateModSpawnTag(mod, getActiveItemTags(state, ctx, a.uid)).canSpawn);
   return { atCap, side, victims };
+}
+
+function fluxTargetTiers(state: CraftingItemState, ctx: CraftDataContext, group: string, excludeUid: string) {
+  const pool = resolvePrimaryModPool(state.itemClass);
+  const tags = getActiveItemTags(state, ctx, excludeUid);
+  const exclusions = getExistingModExclusions(state, ctx, excludeUid);
+  return ctx.mods.filter(mod => mod.t === 'S' && mod.g === group && mod.lv <= state.itemLevel
+    && modBelongsToPool(mod, pool) && !hasModExclusion(exclusions, mod.g, mod.families)
+    && evaluateModSpawnTag(mod, tags).canSpawn);
 }
 
 function markMatchesItem(def: CraftMarkDef, state: CraftingItemState): boolean {
@@ -564,7 +574,9 @@ function upgradeTier(affix: CraftedAffixInstance, state: CraftingItemState, ctx:
   // The mark limits the item's level, but the next tier may exceed it.
   const tags = getActiveItemTags(state, ctx, affix.uid);
   const primaryPool = resolvePrimaryModPool(state.itemClass);
+  const exclusions = getExistingModExclusions(state, ctx, affix.uid);
   return ctx.mods.filter((m) => m.g === affix.group && m.t === affix.side && m.lv > affix.level
+    && !hasModExclusion(exclusions, m.g, m.families)
     && (modBelongsToPool(m, affix.pool) || (affix.pool === 'essence' && modBelongsToPool(m, primaryPool)))
     && evaluateModSpawnTag(m, tags).canSpawn)
     .sort((a, b) => a.lv - b.lv || a.id.localeCompare(b.id))[0];
@@ -629,10 +641,27 @@ function desecrationPlans(state: CraftingItemState, ctx: CraftDataContext, minLe
 
 function corruptionMods(state: CraftingItemState, ctx: CraftDataContext) {
   const special = state.uniqueExplicits?.some(m => /Can be modified while Corrupted/i.test(m.line));
-  const groups = new Set(state.corruptedImplicitGroups);
   if ((state.corruptedImplicitGroups?.length ?? state.corruptedImplicits?.length ?? 0) >= (special ? 8 : 2)) return [];
+  const exclusions = new Set<string>();
+  const groups = new Set(state.corruptedImplicitGroups);
+  for (const group of groups) addModExclusions(exclusions, group);
+  addModExclusions(exclusions, '', state.corruptedImplicitFamilies);
+  // Older drafts only recorded group IDs and/or rolled stat lines.
+  if (!state.corruptedImplicitFamilies && (groups.size || state.corruptedImplicits?.length)) {
+    const shapes = new Set(state.corruptedImplicits?.map(statShape));
+    for (const mod of ctx.mods) {
+      if (!modBelongsToPool(mod, 'corrupted')) continue;
+      const matches = groups.has(mod.g) || mod.s.some(line => {
+        const shape = statShape(line);
+        return shapes.has(shape) && (!groups.size || groups.has(shape));
+      });
+      if (matches) {
+        addModExclusions(exclusions, mod.g, mod.families);
+      }
+    }
+  }
   const tags = getActiveItemTags(state, ctx);
-  return ctx.mods.filter(m => m.lv <= state.itemLevel && !groups.has(m.g) &&
+  return ctx.mods.filter(m => m.lv <= state.itemLevel && !hasModExclusion(exclusions, m.g, m.families) &&
     (special ? m.id.startsWith('SpecialCorruption') : !m.id.startsWith('SpecialCorruption')
       && modBelongsToPool(m, 'corrupted') && evaluateModSpawnTag(m, tags).canSpawn));
 }
@@ -641,8 +670,18 @@ function isDoubleCorruption(action: CraftActionPayload): boolean {
   return action.kind === 'double_corrupt' || (action.kind === 'currency' && action.id === 'ArchitectsOrb');
 }
 
+function pairableCorruptionMods(mods: readonly CompactItemModEntry[]): CompactItemModEntry[] {
+  return mods.filter(mod => {
+    const exclusions = new Set<string>();
+    addModExclusions(exclusions, mod.g, mod.families);
+    return mods.some(other => other !== mod && !hasModExclusion(exclusions, other.g, other.families));
+  });
+}
+
 function maxNonNothingCorruptionDraws(state: CraftingItemState, ctx: CraftDataContext): number {
-  let draws = Math.min(2, corruptionMods(state, ctx).length);
+  const mods = corruptionMods(state, ctx);
+  let draws = Number(mods.length > 0);
+  if (pairableCorruptionMods(mods).length) draws += 1;
   if (state.rarity === 'RARE' && getRemovableAffixes(state).some(a =>
     computePoolProbabilities(state, ctx, { excludeUid: a.uid }).totalWeight > 0)) draws += 1;
   if (state.rarity === 'UNIQUE' && state.uniqueExplicits?.some(m => !m.unscalable && /\d/.test(m.line))
@@ -683,16 +722,23 @@ const corruptionLabels = {
 } as const;
 
 function corruptOnce(next: CraftingItemState, ctx: CraftDataContext, rng: CraftRng, omitNothing: boolean,
-  addedAffixes: CraftedAffixInstance[], removedAffixes: CraftedAffixInstance[], previous?: string) {
+  addedAffixes: CraftedAffixInstance[], removedAffixes: CraftedAffixInstance[], previous?: string, requireFollowup = false) {
   const eligible = vaalOutcomes(next, ctx, omitNothing);
   const filtered = eligible.filter(kind => kind !== previous || kind === 'implicit' || kind === 'socket');
   const outcomes = filtered.length > 0 ? filtered : (omitNothing ? eligible : filtered);
   const outcome = outcomes[Math.floor(rng() * outcomes.length)] ?? 'nothing';
   if (outcome === 'implicit') {
-    const mods = corruptionMods(next, ctx);
+    const pool = corruptionMods(next, ctx);
+    // With two guaranteed draws and only implicits available, the first
+    // choice must leave at least one compatible implicit for the second draw.
+    const mods = requireFollowup && omitNothing && outcomes.length === 1 ? pairableCorruptionMods(pool) : pool;
     const mod = mods[Math.floor(rng() * mods.length)]!;
     next.corruptedImplicitGroups = [...next.corruptedImplicitGroups ?? [], mod.g];
-    next.corruptedImplicits = [...next.corruptedImplicits ?? [], ...instantiateRolledMod(mod, 'P', rng).enLines];
+    const previousLines = next.corruptedImplicits ?? [];
+    if (next.corruptedImplicitFamilies || !previousLines.length) {
+      next.corruptedImplicitFamilies = [...new Set([...(next.corruptedImplicitFamilies ?? []), ...(mod.families ?? [])])];
+    }
+    next.corruptedImplicits = [...previousLines, ...instantiateRolledMod(mod, 'P', rng).enLines];
   } else if (outcome === 'socket') {
     next.socketCount++;
     next.corruptedBonusSockets = (next.corruptedBonusSockets ?? 0) + 1;
@@ -762,6 +808,7 @@ function clearCorruption(next: CraftingItemState, ctx: CraftDataContext) {
   next.corrupted = next.doubleCorrupted = next.sanctified = false;
   next.corruptedImplicits = [];
   next.corruptedImplicitGroups = [];
+  next.corruptedImplicitFamilies = [];
   next.uniqueExplicits = next.uniqueExplicits?.map(m => ({ ...m, corruptedMultiplier: 1, sanctifiedMultiplier: 1 }));
   next.uniqueImplicits = next.uniqueImplicits?.map(m => ({ ...m, corruptedMultiplier: 1, sanctifiedMultiplier: 1 }));
   for (const affix of [...next.prefixes, ...next.suffixes]) {
@@ -915,9 +962,13 @@ function validateCraftActionCore(
   }
 
   if (action.kind === 'pick_reveal') {
-    const choices = state.pendingDesecration?.revealedChoices;
-    if (!choices || !choices[action.choiceIndex]) {
+    const choice = state.pendingDesecration?.revealedChoices?.[action.choiceIndex];
+    if (!choice) {
       return failValidation('invalid_choice', 'Invalid reveal choice.', '无效的揭露选项。', '無效的揭露選項。');
+    }
+    const families = ctx.modById.get(choice.modId)?.families;
+    if (hasModExclusion(getExistingModExclusions(state, ctx), choice.group, families)) {
+      return failValidation('reveal_family_conflict', 'Item already has a modifier from the same family.', '当前装备已存在同族互斥词缀。', '當前裝備已存在同族互斥詞綴。');
     }
     return { valid: true, consumedOmenIds: [] };
   }
@@ -965,8 +1016,7 @@ function validateCraftActionCore(
     if (getExistingModGroups(state).has(targetGroup)) {
       return failValidation('flux_family_conflict', 'Target resistance modifier already exists on this item.', '装备上已存在目标抗性词缀，无法重复转换。', '裝備上已存在目標抗性詞綴，無法重複轉換。');
     }
-    if (!ctx.mods.some((m) => modBelongsToPool(m, resolvePrimaryModPool(state.itemClass)) && m.t === 'S'
-      && m.g === targetGroup && m.lv <= state.itemLevel && evaluateModSpawnTag(m, getActiveItemTags(state, ctx)).canSpawn))
+    if (!convertible.some(affix => fluxTargetTiers(state, ctx, targetGroup, affix.uid).length))
       return failValidation('no_flux_pool', 'No eligible target resistance tier.', '没有可用的目标抗性阶级。', '沒有可用的目標抗性階級。');
     return { valid: true, consumedOmenIds: [] };
   }
@@ -1024,7 +1074,7 @@ function validateCraftActionCore(
       if (!resolved) {
         return failValidation('wrong_essence_slot', 'This Essence does not apply to the current item class or conflicts with existing attributes.', '该精髓不适用于当前装备分类，或词缀已存在冲突。', '該精髓不適用於當前裝備分類，或詞綴已存在衝突。');
       }
-      if (getExistingModGroups(state).has(resolved.mod.g)) {
+      if (hasModExclusion(getExistingModExclusions(state, ctx), resolved.mod.g, resolved.mod.families)) {
         return failValidation('essence_group_conflict', 'Item already has a modifier from the same family.', '当前装备已存在同族互斥词缀。', '當前裝備已存在同族互斥詞綴。');
       }
       const nextRareCaps = getAffixCapacities({ ...state, rarity: 'RARE' });
@@ -1049,7 +1099,7 @@ function validateCraftActionCore(
     const removable = getRemovableAffixes(state, { side: removeSide }).filter((cand) => {
       const resolved = resolveEssenceConcreteMod(essence, state, ctx, undefined, cand.uid);
       if (!resolved) return false;
-      if (getExistingModGroups(state, cand.uid).has(resolved.mod.g)) return false;
+      if (hasModExclusion(getExistingModExclusions(state, ctx, cand.uid), resolved.mod.g, resolved.mod.families)) return false;
       const pAfter = state.prefixes.filter((p) => p.uid !== cand.uid).length;
       const sAfter = state.suffixes.filter((s) => s.uid !== cand.uid).length;
       return resolved.side === 'P' ? pAfter < caps.maxPrefixes : sAfter < caps.maxSuffixes;
@@ -1407,7 +1457,7 @@ export function applyCraftAction(
     const outcomes: Array<keyof typeof corruptionLabels> = [];
     const omitNothing = getMatchingOmens('vaal', activeOmenIds, ctx).some(o => o.removeDoNothing);
     for (let i = 0; i < (state.corrupted ? 1 : 2); i++) {
-      outcomes.push(corruptOnce(next, ctx, rng, omitNothing, addedAffixes, removedAffixes, outcomes[0]));
+      outcomes.push(corruptOnce(next, ctx, rng, omitNothing, addedAffixes, removedAffixes, outcomes[0], i === 0 && !state.corrupted));
     }
     next.doubleCorrupted = true;
     consumedMaterials.ArchitectsOrb = 1;
@@ -1536,8 +1586,11 @@ export function applyCraftAction(
     const sourceGroups = new Set(['FireResistance', 'ColdResistance', 'LightningResistance']);
     sourceGroups.delete(targetGroup);
 
-    const convertible = [...next.prefixes, ...next.suffixes].filter((a) => !a.isFractured && !a.forgemark && sourceGroups.has(a.group));
-    const oldAffix = convertible[Math.floor(rng() * convertible.length)]!;
+    const convertible = [...next.prefixes, ...next.suffixes]
+      .filter((a) => !a.isFractured && !a.forgemark && sourceGroups.has(a.group))
+      .map(affix => ({ affix, tiers: fluxTargetTiers(next, ctx, targetGroup, affix.uid) }))
+      .filter(({ tiers }) => tiers.length);
+    const { affix: oldAffix, tiers } = convertible[Math.floor(rng() * convertible.length)]!;
     removeAffixFromState(next, oldAffix.uid);
     removedAffixes.push(oldAffix);
 
@@ -1547,9 +1600,7 @@ export function applyCraftAction(
     const baseTags = new Set<string>(baseTagList);
     baseTags.add('default');
     const tierMap = buildBaseTierRankMap(pool, baseTags, ctx);
-    const targetTiers = ctx.mods
-      .filter((m) => modBelongsToPool(m, pool) && m.g === targetGroup && m.lv <= next.itemLevel && evaluateModSpawnTag(m, getActiveItemTags(next, ctx)).canSpawn)
-      .sort((a, b) => (tierMap.get(a.id) ?? 99) - (tierMap.get(b.id) ?? 99));
+    const targetTiers = tiers.sort((a, b) => (tierMap.get(a.id) ?? 99) - (tierMap.get(b.id) ?? 99));
     const desiredRank = oldAffix.tierRank ?? 1;
     const chosenMod =
       targetTiers.find((m) => (tierMap.get(m.id) ?? 1) >= desiredRank) ??
@@ -1669,7 +1720,7 @@ export function applyCraftAction(
     const candidates = getRemovableAffixes(next, { side: removeSide }).filter((cand) => {
       const resolved = resolveEssenceConcreteMod(essence, next, ctx, undefined, cand.uid);
       if (!resolved) return false;
-      if (getExistingModGroups(next, cand.uid).has(resolved.mod.g)) return false;
+      if (hasModExclusion(getExistingModExclusions(next, ctx, cand.uid), resolved.mod.g, resolved.mod.families)) return false;
       const pAfter = next.prefixes.filter((p) => p.uid !== cand.uid).length;
       const sAfter = next.suffixes.filter((s) => s.uid !== cand.uid).length;
       return resolved.side === 'P' ? pAfter < caps.maxPrefixes : sAfter < caps.maxSuffixes;

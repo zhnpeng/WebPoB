@@ -1769,6 +1769,13 @@ function main() {
   let addsTagsCount = 0;
   let alloyCount = 0;
   const modsById = new Map();
+  const familiesById = new Map();
+  const recordFamilies = (id, value) => {
+    const families = value.map.families?.arr.filter(family => typeof family === 'string');
+    if (families?.length) {
+      familiesById.set(id, [...new Set([...(familiesById.get(id) ?? []), ...families])]);
+    }
+  };
   const groupsByModType = new Map();
   const essenceTable = new LuaParser(fs.readFileSync(path.join(pobDataDir, 'Essence.lua'), 'utf8')).parseReturnTable();
   const essenceModIds = new Set(Object.values(essenceTable.map).flatMap(val => Object.values(val.map.mods.map)));
@@ -1776,6 +1783,7 @@ function main() {
     const parsed = new LuaParser(fs.readFileSync(path.join(pobDataDir, src.file), 'utf8')).parseReturnTable();
     for (const [id, val] of Object.entries(parsed.map)) {
       if (!isLuaTable(val)) continue;
+      recordFamilies(id, val);
       const shared = modsById.get(id);
       if (shared) {
         shared.pools = [...new Set([...(shared.pools ?? [shared.p]), src.pool])];
@@ -1878,6 +1886,15 @@ function main() {
     }
   }
 
+  // Bloodforged text and weights come from the client. The Lua export also
+  // supplies exclusion families for those rows and catalog-only overrides.
+  for (const file of ['ModBloodmarked.lua', 'ModAssassinCoin.lua']) {
+    const table = new LuaParser(fs.readFileSync(path.join(pobDataDir, file), 'utf8')).parseReturnTable();
+    for (const [id, val] of Object.entries(table.map)) {
+      if (isLuaTable(val)) recordFamilies(id, val);
+    }
+  }
+
   const bloodforgedRows = client.mods.filter(row => row.Domain === 30 && row.Id.startsWith('Conquerors'));
   if (bloodforgedRows.length !== 70) throw new Error('Expected all 70 live Bloodforged suffixes');
   for (const row of bloodforgedRows) {
@@ -1954,6 +1971,10 @@ function main() {
   if (extraBaseCount > 0) craftMeta.extraBases = extraBases;
   enrichLiveCraftMeta(craftMeta, client, pobDataDir);
   enrichCultivation(opts, itemModsPayload, craftMeta, client, translateClientTemplate);
+  for (const mod of itemModsPayload.mods) {
+    const families = familiesById.get(mod.id);
+    if (families) mod.families = families;
+  }
   fs.writeFileSync(basesJsonPath, JSON.stringify(basesPayload));
   fs.writeFileSync(itemModsJsonPath, JSON.stringify(itemModsPayload));
   fs.writeFileSync(craftMetaJsonPath, JSON.stringify(craftMeta));

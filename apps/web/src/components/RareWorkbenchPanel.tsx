@@ -25,6 +25,7 @@ import {
   countSockets,
   createActiveAffixFromFamily,
   filterBasesForWorkbenchSlot,
+  filterWorkbenchAffixTiers,
   filterInfluenceFamilyForFactions,
   formatBaseItemSummary,
   formatPoe1Sockets,
@@ -34,6 +35,7 @@ import {
   getCatalystLabel,
   getPoe1InfluenceLabel,
   getPoe1MaxSocketCount,
+  getWorkbenchModExclusions,
   matchesWorkbenchPool,
   parsePoe1Sockets,
   POE1_INFLUENCES,
@@ -779,27 +781,36 @@ export function RareWorkbenchPanel({
       : (pools[`${kind}-${index}`] ?? 'all');
   const setPool = (kind: PickerKind, index: number, pool: Pool) =>
     setPools((previous) => ({ ...previous, [`${kind}-${index}`]: pool }));
-  const blockedGroups = (kind: PickerKind, index: number) => {
+  const pickerSelection = (kind: PickerKind, index: number) => {
+    switch (kind) {
+      case 'corrupted': return index === 0 ? draft.corruptedImplicit : draft.corruptedImplicit2;
+      case 'synthesised': return draft.synthesisedImplicits?.[index];
+      case 'eldritch_exarch': return draft.eldritchExarch;
+      case 'eldritch_eater': return draft.eldritchEater;
+      case 'prefix': return draft.prefixes[index];
+      case 'suffix': return draft.suffixes[index];
+    }
+  };
+  const pickerExclusions = (kind: PickerKind, index: number) => {
     if (kind === 'corrupted') {
-      const other = index === 0 ? draft.corruptedImplicit2 : draft.corruptedImplicit;
-      return new Set(other ? [other.group] : []);
+      return getWorkbenchModExclusions([pickerSelection(kind, 1 - index)], build.game);
     }
     if (kind === 'synthesised') {
-      return new Set(
-        (draft.synthesisedImplicits ?? [])
-          .filter((_, i) => i !== index)
-          .map((item) => item.group),
+      return getWorkbenchModExclusions(
+        (draft.synthesisedImplicits ?? []).filter((_, i) => i !== index), build.game,
       );
     }
     if (kind === 'eldritch_exarch' || kind === 'eldritch_eater') return new Set<string>();
-    return new Set(
-      [
-        ...draft.prefixes.map((affix, i) => (kind === 'prefix' && i === index ? null : affix)),
-        ...draft.suffixes.map((affix, i) => (kind === 'suffix' && i === index ? null : affix)),
-      ]
-        .filter(Boolean)
-        .map((affix) => affix!.group ?? affix!.defId),
-    );
+    return getWorkbenchModExclusions([
+      ...draft.prefixes.filter((_, i) => kind !== 'prefix' || i !== index),
+      ...draft.suffixes.filter((_, i) => kind !== 'suffix' || i !== index),
+    ], build.game);
+  };
+  const pickerFamilies = (kind: PickerKind, index: number) => {
+    const exclusions = pickerExclusions(kind, index);
+    const selected = pickerSelection(kind, index);
+    return families[kind].map(family => filterWorkbenchAffixTiers(family, exclusions, selected))
+      .filter((family): family is CraftModFamily => family !== null);
   };
 
   const makeSpecialImplicit = (family: CraftModFamily, tierIndex = 0): ActiveCorruptedImplicit => {
@@ -808,6 +819,7 @@ export function RareWorkbenchPanel({
       familyId: family.id,
       tierId: tier.id,
       group: family.group,
+      families: tier.families,
       template: tier.template,
       tags: family.modTags,
       roll: 50,
@@ -816,6 +828,12 @@ export function RareWorkbenchPanel({
   };
 
   const choose = (kind: PickerKind, family: CraftModFamily, index: number, tierIndex = 0) => {
+    const selected = pickerSelection(kind, index);
+    if (selected?.familyId === family.id && selected.tierId === family.tiers[tierIndex]?.id) {
+      setPicker(null);
+      pickerButtonRef.current?.focus();
+      return;
+    }
     if (kind === 'corrupted') {
       const implicit = makeSpecialImplicit(family, tierIndex);
       setIsPristineDefault(false);
@@ -874,10 +892,7 @@ export function RareWorkbenchPanel({
     if (picker?.kind !== kind || picker.index !== index) return null;
     const isImplicitPicker =
       kind === 'corrupted' || kind === 'eldritch_exarch' || kind === 'eldritch_eater' || kind === 'synthesised';
-    const blocked = blockedGroups(kind, index);
-    const valid = families[kind].filter(
-      (family) => family.tiers.length > 0 && !blocked.has(family.group),
-    );
+    const valid = pickerFamilies(kind, index);
     const pool = slotPool(kind, index);
     const query = search.trim().toLocaleLowerCase();
     const visible = valid.filter(
@@ -1100,11 +1115,10 @@ export function RareWorkbenchPanel({
         )}
         {slots.map((affix, index) => {
           const isExtraSlot = index >= defaultCap;
-          const family = families[kind].find(
+          const available = pickerFamilies(kind, index);
+          const family = available.find(
             (entry) => entry.id === (affix?.familyId ?? affix?.defId),
           );
-          const blocked = blockedGroups(kind, index);
-          const available = families[kind].filter((entry) => !blocked.has(entry.group));
           const scale =
             affix
               ? workbenchAffixScale(affix, showCatalyst ? draft.catalyst : '', Math.min(catalystCap, draft.catalystQuality), resistanceMagnitude)
@@ -1892,7 +1906,7 @@ export function RareWorkbenchPanel({
                   }
                   const activeImplicit = corruptIdx === 0 ? draft.corruptedImplicit : draft.corruptedImplicit2;
                   const activeFam = activeImplicit
-                    ? families.corrupted.find((f) => f.id === activeImplicit.familyId)
+                    ? pickerFamilies('corrupted', corruptIdx).find((f) => f.id === activeImplicit.familyId)
                     : undefined;
                   const clearImplicit = () =>
                     setDraft((previous) =>
@@ -1914,13 +1928,13 @@ export function RareWorkbenchPanel({
                         ? {
                             ...previous,
                             corruptedImplicit: previous.corruptedImplicit
-                              ? { ...previous.corruptedImplicit, tierId: tier.id, template: tier.template, ilvl: tier.ilvl }
+                              ? { ...previous.corruptedImplicit, tierId: tier.id, families: tier.families, template: tier.template, ilvl: tier.ilvl }
                               : null,
                           }
                         : {
                             ...previous,
                             corruptedImplicit2: previous.corruptedImplicit2
-                              ? { ...previous.corruptedImplicit2, tierId: tier.id, template: tier.template, ilvl: tier.ilvl }
+                              ? { ...previous.corruptedImplicit2, tierId: tier.id, families: tier.families, template: tier.template, ilvl: tier.ilvl }
                               : null,
                           },
                     );
