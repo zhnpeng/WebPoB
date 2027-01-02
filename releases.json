@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.103",
+      "tag": "v0.9.103",
+      "commit": "3bc25efd",
+      "deploymentId": "bd3ac152-c527-47b6-b47f-cc3bac157c8a",
+      "previewUrl": "https://bd3ac152.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Restore PoE 2 Undying Hate and Heroic Tragedy tree visuals, live Tribute HUD, and cold-load Timeless Jewel localization; fix Master at Arms Weapon Set III planted Banner aura snapshotting and Spirit accounting; fix Leylines generic more-damage scaling, quality merging, and Config toggle; add PoE 2 shield subtype Trade categories and Buckler Minimum Runic Ward filtering",
+      "status": "active",
+      "deployedAt": "2027-01-02T06:52:50.275Z"
+    },
+    {
       "version": "0.9.102",
       "tag": "v0.9.102",
       "commit": "ec06caaa",
@@ -11,7 +22,7 @@
       "previewUrl": "https://1ecc8f73.webpob.pages.dev",
       "branch": "main",
       "notes": "Complete all 18 PoE 2 Undying Hate desecrated passive grants, accelerate 30,899-seed Timeless scoring with dedicated 120s warm worker & weak-network auto-retry, and preserve multi-variant/dual-desecrated XML round-trips",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2027-01-02T02:23:53.577Z"
     },
     {
@@ -1741,5 +1752,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2027-01-02T02:23:53.577Z"
+  "updatedAt": "2027-01-02T06:52:50.275Z"
 }
