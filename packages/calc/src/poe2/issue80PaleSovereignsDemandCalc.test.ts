@@ -218,4 +218,46 @@ describe("Pale Sovereign's Demand", () => {
       expect(db.sum('INC', 'FireDamage')).toBe(10);
     }
   });
+
+  it('recovers compound {tags:a}{tags:b} prefixes from rawText on persisted draft JSON items with stale single-tag modLines', () => {
+    const version = 'issue80-persisted-draft-compound-tags';
+    registerTreeData({
+      game: 'poe2',
+      version,
+      classStartNodeIds: { Sorceress: 1 },
+      nodes: {
+        1: { id: 1, x: 0, y: 0, kind: 'start', name: { en: 'Sorceress', zh: '女巫' }, adjacent: [2], stats: [] },
+        2: { id: 2, x: 1, y: 0, kind: 'jewel', name: { en: 'Jewel Socket', zh: '珠宝插槽' }, adjacent: [1], stats: [] },
+      },
+    });
+    const jewel = parseItemText([
+      'Rarity: UNIQUE', "Pale Sovereign's Demand", 'Diamond', 'Limited to: 1', 'Implicits: 0',
+      'Grants Lesser Assault Affinity', 'Grants Lesser Vitae Affinity',
+    ].join('\n'), 'demand_persisted', 'poe2')!;
+
+    for (const rawAffix of [
+      '{tags:life}{tags:attack}+20 to maximum Life',
+      '{tags:life}{tags:attack}{range:0.5}+(15-25) to maximum Life',
+    ]) {
+      const fresh = parseItemText([
+        'Rarity: RARE', 'Saved Draft Band', 'Gold Ring', 'Implicits: 0', rawAffix,
+      ].join('\n'), 'saved_draft_ring', 'poe2')!;
+      // Simulate a pre-03265549 persisted localStorage draft where modLines only captured the first tag.
+      const legacyPersistedRing = JSON.parse(JSON.stringify({
+        ...fresh,
+        modLines: [{ bucket: 'explicit', line: '+20 to maximum Life', modTags: ['life'] }],
+      })) as typeof fresh;
+
+      const build = createEmptyBuild('poe2');
+      build.tree = { ...build.tree, treeVersion: version, allocatedNodeIds: [1, 2], socketedJewels: { 2: jewel.id } };
+      build.items = { [legacyPersistedRing.id]: legacyPersistedRing, [jewel.id]: jewel };
+      build.equipped = { 'Ring 1': legacyPersistedRing.id };
+
+      const { db } = runCalcSetup(build);
+      const { multipliers } = db.getEvalContext();
+      expect(multipliers.AffinityItemlife).toBe(1);
+      expect(multipliers.AffinityItemattack).toBe(1);
+      expect(db.sum('INC', 'Damage', 1 /* ModFlag.Attack */)).toBe(8);
+    }
+  });
 });

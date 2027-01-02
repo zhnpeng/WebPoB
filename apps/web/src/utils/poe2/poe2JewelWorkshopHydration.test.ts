@@ -1989,17 +1989,26 @@ describe('PoE 2 workshop socket selection and updates', () => {
     expect(retiredRows[0]?.props['data-active']).toBe(true);
     expect(retiredRows[1]?.props['data-active']).toBe(false);
 
-    // Imported compound {tags:life}{tags:attack} prefix preserves attack tag and lights Lesser Assault tier 1
-    hooks.slots = [];
-    build = starter();
-    build.tree.allocatedNodeIds = [socket];
-    const compoundRing = parseItemText('Rarity: RARE\nCompound Band\nGold Ring\nImplicits: 0\n{tags:life}{tags:attack}+20 to maximum Life', 'compound_ring', 'poe2')!;
-    build.items = { [compoundRing.id]: compoundRing };
-    build.equipped = { 'Ring 1': compoundRing.id };
-    expect(countEquippedPoe2AffinityTagItems(build)).toMatchObject({ life: 1, attack: 1 });
-    render(socket).change('kind', "Pale Sovereign's Demand");
-    render(socket).change('affinity-lesser', 'Lesser Assault Affinity');
-    const assaultRows = elements(render(socket).byId('affinity-breakdown')).filter(el => el.props['data-active'] !== undefined);
-    expect(assaultRows[0]?.props['data-active']).toBe(true);
+    // Imported compound {tags:life}{tags:attack} prefix preserves attack tag and lights Lesser Assault tier 1,
+    // including persisted localStorage draft JSON items parsed before multi-tag extraction (stale modLines=['life'])
+    for (const persistedLegacyDraft of [false, true]) {
+      hooks.slots = [];
+      build = starter();
+      build.tree.allocatedNodeIds = [socket];
+      const parsedRing = parseItemText('Rarity: RARE\nCompound Band\nGold Ring\nImplicits: 0\n{tags:life}{tags:attack}+20 to maximum Life', 'compound_ring', 'poe2')!;
+      const compoundRing: Item = persistedLegacyDraft
+        ? JSON.parse(JSON.stringify({
+            ...parsedRing,
+            modLines: [{ bucket: 'explicit', line: '+20 to maximum Life', modTags: ['life'] }],
+          }))
+        : parsedRing;
+      build.items = { [compoundRing.id]: compoundRing };
+      build.equipped = { 'Ring 1': compoundRing.id };
+      expect(countEquippedPoe2AffinityTagItems(build)).toMatchObject({ life: 1, attack: 1 });
+      render(socket).change('kind', "Pale Sovereign's Demand");
+      render(socket).change('affinity-lesser', 'Lesser Assault Affinity');
+      const assaultRows = elements(render(socket).byId('affinity-breakdown')).filter(el => el.props['data-active'] !== undefined);
+      expect(assaultRows[0]?.props['data-active']).toBe(true);
+    }
   });
 });

@@ -263,6 +263,10 @@ function inferAffinityTags(text: string, item: Item, tags: Set<string>): void {
 }
 
 const affixText = (line: string) => line.replace(/\{[^}]*\}/g, '').trim();
+const canonicalAffixShape = (line: string) =>
+  affixText(line)
+    .replace(/\(\s*[-+]?\d+(?:\.\d+)?\s*-\s*[-+]?\d+(?:\.\d+)?\s*\)|[-+]?\d+(?:\.\d+)?/g, '#')
+    .replace(/\+#/g, '#');
 const nonAffixMarker = /\{(?:rune|buff|classRequirement|bonded)\}/i;
 const enchantMarker = /\{enchant\}/i;
 
@@ -282,7 +286,9 @@ export function* getActivePoe2ItemAffixes(item: Item): Generator<{
   });
 
   // Flat arrays retain variant prefixes that can be absent from modLines.
-  // Pair them by text to keep bucket exclusions and metadata on each line.
+  // Also pair active `{tags:...}` lines from rawText so persisted drafts serialized before
+  // compound `{tags:a}{tags:b}` parsing recover every inline tag while still honoring
+  // structured bucket exclusions (e.g. `rune` / `bonded`).
   const structured = new Map<string, ItemModLine[]>();
   for (const mod of item.modLines ?? []) {
     const text = affixText(mod.line);
@@ -290,13 +296,72 @@ export function* getActivePoe2ItemAffixes(item: Item): Generator<{
     lines.push(mod);
     structured.set(text, lines);
   }
-  for (const line of [...item.implicits, ...item.explicits]) {
-    const mod = structured.get(affixText(line))?.shift();
-    if (isActiveAffix(line) && isActiveMod(mod)) yield toAffix(line, mod);
+
+  interface RawTaggedEntry {
+    rawLine: string;
+    used: boolean;
   }
-  for (const lines of structured.values()) {
+  const rawEntries: RawTaggedEntry[] = [];
+  const rawTaggedExact = new Map<string, RawTaggedEntry[]>();
+  const rawTaggedByShape = new Map<string, RawTaggedEntry[]>();
+  for (const rawLine of (item.rawText ?? '').split(/\r?\n/)) {
+    if (!/\{tags:/i.test(rawLine) || !isActiveAffix(rawLine)) continue;
+    const exact = affixText(rawLine);
+    if (!exact) continue;
+    const entry: RawTaggedEntry = { rawLine, used: false };
+    rawEntries.push(entry);
+    const exactBucket = rawTaggedExact.get(exact) ?? [];
+    exactBucket.push(entry);
+    rawTaggedExact.set(exact, exactBucket);
+    const shape = canonicalAffixShape(rawLine);
+    const shapeBucket = rawTaggedByShape.get(shape) ?? [];
+    shapeBucket.push(entry);
+    rawTaggedByShape.set(shape, shapeBucket);
+  }
+  const consumeRawTagged = (text: string): string | undefined => {
+    const exactBucket = rawTaggedExact.get(text);
+    if (exactBucket) {
+      for (const entry of exactBucket) {
+        if (!entry.used) {
+          entry.used = true;
+          return entry.rawLine;
+        }
+      }
+    }
+    const shapeBucket = rawTaggedByShape.get(canonicalAffixShape(text));
+    if (shapeBucket) {
+      for (const entry of shapeBucket) {
+        if (!entry.used) {
+          entry.used = true;
+          return entry.rawLine;
+        }
+      }
+    }
+    return undefined;
+  };
+
+  for (const line of [...item.implicits, ...item.explicits]) {
+    const key = affixText(line);
+    const mod = structured.get(key)?.shift();
+    const rawLine = consumeRawTagged(key);
+    if (isActiveAffix(line) && isActiveMod(mod)) {
+      yield toAffix(/\{tags:/i.test(line) ? line : (rawLine ?? line), mod);
+    }
+  }
+  for (const [key, lines] of structured.entries()) {
     for (const mod of lines) {
-      if (isActiveMod(mod)) yield toAffix(mod.line, mod);
+      const rawLine = consumeRawTagged(key);
+      if (isActiveMod(mod)) {
+        yield toAffix(/\{tags:/i.test(mod.line) ? mod.line : (rawLine ?? mod.line), mod);
+      }
+    }
+  }
+  if (!item.modLines?.length) {
+    for (const entry of rawEntries) {
+      if (!entry.used) {
+        entry.used = true;
+        yield toAffix(entry.rawLine);
+      }
     }
   }
 }

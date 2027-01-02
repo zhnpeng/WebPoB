@@ -131,12 +131,7 @@ export interface SetupEquipmentCollectionResult {
 }
 
 export function getEquippedPoe2AffinityTags(item: Item): Iterable<string> {
-  const structured = Boolean(item.modLines?.length);
-  const rawTaggedLines = structured ? [] : (item.rawText ?? '').split(/\r?\n/).filter(line => /\{tags:/i.test(line));
-  const normalized = rawTaggedLines.length
-    ? { ...item, explicits: [...item.explicits, ...rawTaggedLines] }
-    : item;
-  return countAffinityTags([normalized]).keys();
+  return countAffinityTags([item]).keys();
 }
 
 export function collectSetupEquipment(input: SetupEquipmentCollectionInput): SetupEquipmentCollectionResult {

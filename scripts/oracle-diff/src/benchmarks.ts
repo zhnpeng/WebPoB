@@ -13499,6 +13499,12 @@ Grants Level 21 Despair Curse Aura during Effect
     xml: issue80PaleSovereignsDemandXml(2),
   },
   {
+    id: 'poe2_1_0_issue80_pale_sovereigns_demand_compound_tags',
+    title: "PoE 2 1.0 (#80) — Pale Sovereign's Demand preserves every tag on compound {tags:a}{tags:b} item prefixes",
+    game: 'poe2',
+    xml: issue80PaleSovereignsDemandCompoundTagsXml(),
+  },
+  {
     id: 'poe2_1_0_kalandra_affinity_enchant_reflection',
     title: "PoE 2 1.0 (#3104) — Kalandra's Touch reflects corrupted speed+cold Rare Ring & corruption enchant counts toward Affinity",
     game: 'poe2',
@@ -13655,6 +13661,53 @@ ${mods.join('\n')}
   </Items>
   <Config activeConfigSet="1"><ConfigSet id="1">
     ${swap ? '<Input name="enemyLightningResist" number="50"/>' : '<Input name="enemyFireResist" number="50"/><Input name="conditionEnemyIgnited" boolean="true"/>'}
+  </ConfigSet></Config>
+</PathOfBuilding2>`;
+}
+
+function issue80PaleSovereignsDemandCompoundTagsXml(): string {
+  const gear: readonly (readonly [string, string, ...string[]])[] = [
+    ['Ring 1', 'Gold Ring', '{tags:attribute}{tags:fire}{tags:resistance}+10 to Strength', '{tags:mana}{tags:life}+12 to maximum Life'],
+    ['Ring 2', 'Gold Ring', '{tags:attribute}{tags:fire}{tags:resistance}+10 to Strength', '{tags:mana}{tags:life}+12 to maximum Life'],
+    ['Amulet', 'Gold Amulet', '{tags:attribute}{tags:fire}{tags:resistance}+10 to Strength'],
+    ['Body Armour', 'Silk Robe', '{tags:attribute}{tags:fire}{tags:resistance}+10 to Strength'],
+    ['Belt', 'Rawhide Belt', '{tags:attribute}{tags:fire}+10 to Strength'],
+  ];
+  const nodes = '54447,4739,22419,18407,47555,53697,3041,19240,46358,30979,44733,57373,38300,39716,31326,25970,50423,56547,12189,32859,15114,71,60028';
+  return `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="${nodes},${campaignNodes}">
+    <Sockets><Socket nodeId="25970" itemId="1"/></Sockets>
+  </Spec></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Pale Sovereign's Demand
+Diamond
+Limited to: 1
+Implicits: 0
+Grants Lesser Vitae Affinity
+Grants Moderate Scorching Affinity
+Grants Greater Defiance Affinity
+    </Item>
+    ${gear.map(([, base, ...mods], index) => `<Item id="${index + 2}">
+Rarity: RARE
+Compound Affinity Equipment
+${base}
+Implicits: 0
+${mods.join('\n')}
+    </Item>`).join('\n    ')}
+    <ItemSet id="1" weaponSet="1">
+      ${gear.map(([slot], index) => `<Slot name="${slot}" itemId="${index + 2}"/>`).join('\n      ')}
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyFireResist" number="50"/><Input name="conditionEnemyIgnited" boolean="true"/>
   </ConfigSet></Config>
 </PathOfBuilding2>`;
 }
