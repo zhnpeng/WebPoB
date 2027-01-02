@@ -1856,6 +1856,8 @@ export interface CalcAllySummary {
   damageByType?: Record<DamageType, DamageRange>;
   life: number;
   energyShield: number;
+  /** PoE 2 Runic Ward / Ward pool when equipped on an ally (e.g. Summon Squire). */
+  runicWard?: number;
   armour: number;
   evasion: number;
   physDamageReduction: number;
@@ -1890,6 +1892,7 @@ export interface CalcAllySummary {
   mountedSkillName?: LocalizedText;
   mountedSkillGemId?: string;
   mountedSkillGemInstanceId?: string;
+  mountedSkillEffectiveLevel?: number;
   mountedSkillParts?: Array<{ index: number; label: LocalizedText }>;
   mountedSkillPartIndex?: number;
   supportGems: Array<{ gemId: string; name: LocalizedText; level: number; quality: number }>;

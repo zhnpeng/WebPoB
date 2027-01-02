@@ -653,9 +653,10 @@ export function AlliesTab() {
               ?? gems.find((gem) => gem.enabled && gem.gemId === ally.mountedSkillGemId);
             const gemId = mountedGem?.gemId ?? ally.mountedSkillGemId;
             const mountedDef = gemId ? getGemById('poe2', gemId, build.tree.treeVersion) : undefined;
-            const mountedLevel = mountedGem && calc.offence.mainSkillGemInstanceId === mountedGem.instanceId
-              ? calc.offence.mainSkillLevel ?? mountedGem.level
-              : mountedGem?.level;
+            const mountedLevel = ally.mountedSkillEffectiveLevel
+              ?? (mountedGem && calc.offence.mainSkillGemInstanceId === mountedGem.instanceId
+                ? calc.offence.mainSkillLevel ?? mountedGem.level
+                : mountedGem?.level);
             const mountedName = localizeCleanText(ally.mountedSkillName, locale);
             const localizedName = locale === 'en' || /\p{Script=Han}/u.test(mountedName)
               ? mountedName
@@ -776,12 +777,20 @@ export function AlliesTab() {
               {formatAllyNumber(ally.life)}
             </div>
             <div className="text-[10px] font-mono text-zinc-400 mt-0.5 truncate">
-              {uiText(
-                locale,
-                `秒回 ${formatAllyNumber(ally.lifeRegen, ally.lifeRegen < 10 ? 1 : 0)}/s`,
-                `Regen ${formatAllyNumber(ally.lifeRegen, ally.lifeRegen < 10 ? 1 : 0)}/s`,
-                `秒回 ${formatAllyNumber(ally.lifeRegen, ally.lifeRegen < 10 ? 1 : 0)}/s`,
-              )}
+              {(() => {
+                const regenDecimals =
+                  ally.lifeRegen > 0 &&
+                  (ally.lifeRegen < 10 || Math.abs(ally.lifeRegen - Math.round(ally.lifeRegen)) >= 0.05)
+                    ? 1
+                    : 0;
+                const formattedRegen = formatAllyNumber(ally.lifeRegen, regenDecimals);
+                return uiText(
+                  locale,
+                  `秒回 ${formattedRegen}/s`,
+                  `Regen ${formattedRegen}/s`,
+                  `秒回 ${formattedRegen}/s`,
+                );
+              })()}
             </div>
           </div>
 
@@ -1041,10 +1050,23 @@ export function AlliesTab() {
                 <dt className="text-zinc-400">{uiText(locale, '最大能量护盾', 'Energy Shield', '最大能量護盾')}</dt>
                 <dd className="font-mono text-sky-200">{formatAllyNumber(ally.energyShield)}</dd>
               </div>
+              {typeof ally.runicWard === 'number' && ally.runicWard > 0 && (
+                <div data-testid="ally-runic-ward-row" className="flex items-center justify-between gap-2">
+                  <dt className="text-zinc-400">{uiText(locale, '符文结界', 'Runic Ward', '符文結界')}</dt>
+                  <dd className="font-mono text-indigo-200">{formatAllyNumber(ally.runicWard)}</dd>
+                </div>
+              )}
               <div className="flex items-center justify-between gap-2">
                 <dt className="text-zinc-400">{uiText(locale, '生命回复', 'Life Regeneration', '生命回復')}</dt>
                 <dd className="font-mono text-emerald-200">
-                  {formatAllyNumber(ally.lifeRegen, ally.lifeRegen < 10 ? 1 : 0)}/s
+                  {formatAllyNumber(
+                    ally.lifeRegen,
+                    ally.lifeRegen > 0 &&
+                      (ally.lifeRegen < 10 || Math.abs(ally.lifeRegen - Math.round(ally.lifeRegen)) >= 0.05)
+                      ? 1
+                      : 0,
+                  )}
+                  /s
                 </dd>
               </div>
               {typeof ally.lifeLeechRate === 'number' && ally.lifeLeechRate > 0 && (

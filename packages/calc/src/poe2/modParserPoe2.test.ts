@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { KeywordFlag, ModFlag, type GemDefinition } from '@webpob/core';
+import { normalizeStatLineToEn } from '@webpob/i18n';
 import {
   gemMatchesFilterKey,
   normalizeGemFilterTokens,
@@ -46,12 +47,26 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
   it.each([
     ['Gain Finality for 1 second per Combo expended when using Skills', 'CanGainFinality'],
     ['Gain 10 Guard for 2.5 seconds per Combo expended when using Skills', 'CanGainGuardOnCombo'],
-    ...['', 'Power ', 'Frenzy ', 'Endurance '].map(charge => [
-      `If you would gain a ${charge}Charge, Allies in your Presence gain that Charge instead`, 'Conduit',
-    ]),
+    ['If you would gain a Charge, Allies in your Presence gain that Charge instead', 'Conduit'],
+    ['If you would gain a Power Charge, Allies in your Presence gain that Charge instead', 'Conduit'],
+    ['If you would gain a Frenzy Charge, Allies in your Presence gain that Charge instead', 'Conduit'],
+    ['If you would gain an Endurance Charge, Allies in your Presence gain that Charge instead', 'Conduit'],
   ])('parses the semantic flag for %s', (line, name) => {
-    expect(parseModLine(line!, 'Squire test', { game: 'poe2' })).toEqual([
+    expect(parseModLine(line, 'Squire test', { game: 'poe2' })).toEqual([
       expect.objectContaining({ name, type: 'FLAG', value: true }),
+    ]);
+  });
+
+  it.each([
+    ['若你可以获得耐力球，则在场的友军直接获得相应的耐力球', 'If you would gain an Endurance Charge, Allies in your Presence gain that Charge instead'],
+    ['若你可以获得暴击球，则在场的友军直接获得相应的暴击球', 'If you would gain a Power Charge, Allies in your Presence gain that Charge instead'],
+    ['若你可以获得狂怒球，则在场的友军直接获得相应的狂怒球', 'If you would gain a Frenzy Charge, Allies in your Presence gain that Charge instead'],
+    ['若你可以获得能量球，则在场的友军直接获得相应的能量球', 'If you would gain a Charge, Allies in your Presence gain that Charge instead'],
+  ])('normalizes and parses localized charge sharing: %s', (zhLine, expectedEn) => {
+    const normalized = normalizeStatLineToEn(zhLine, 'poe2');
+    expect(normalized).toBe(expectedEn);
+    expect(parseModLine(normalized, 'Squire Conduit ZH', { game: 'poe2' })).toEqual([
+      expect.objectContaining({ name: 'Conduit', type: 'FLAG', value: true }),
     ]);
   });
 

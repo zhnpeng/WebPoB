@@ -2843,7 +2843,7 @@ const rules: readonly Poe2ParserRule[] = [
     },
   },
   {
-    pattern: /^If you would gain a (?:Power |Frenzy |Endurance )?Charge, Allies in your Presence gain that Charge instead$/i,
+    pattern: /^If you would gain an? (?:Power |Frenzy |Endurance )?Charge, Allies in your Presence gain that Charge instead$/i,
     build: (_, src) => [mkMod('Conduit', 'FLAG', true, src)],
   },
   {

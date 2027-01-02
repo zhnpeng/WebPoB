@@ -159,19 +159,19 @@ describe('Squire actor and mounted skill in Allies', () => {
     {
       locale: 'en', actor: 'Squire Lv.92', skill: 'Mounted Skill: <strong class="text-amber-200">Falling Thunder',
       parts: ['Melee', 'Projectile'], attributes: ['Attributes', 'Str', 'Dex', 'Int'],
-      charges: ['Max Charges', 'Power', 'Frenzy', 'Endurance'], damage: '77% less', more: '15% more',
+      charges: ['Max Charges', 'Power', 'Frenzy', 'Endurance'], ward: 'Runic Ward', damage: '77% less', more: '15% more',
     },
     {
       locale: 'zh-CN', actor: '侍从 Lv.92', skill: '挂载技能：<strong class="text-amber-200">霹雳闪',
       parts: ['近战', '投射物'], attributes: ['属性', '力量', '敏捷', '智慧'],
-      charges: ['充能球上限', '暴击球', '狂怒球', '耐力球'], damage: '总降 77%', more: '总增 15%',
+      charges: ['充能球上限', '暴击球', '狂怒球', '耐力球'], ward: '符文结界', damage: '总降 77%', more: '总增 15%',
     },
     {
       locale: 'zh-TW', actor: '侍從 Lv.92', skill: '掛載技能：<strong class="text-amber-200">崩雷鳴',
       parts: ['近戰', '投射物'], attributes: ['屬性', '力量', '敏捷', '智慧'],
-      charges: ['充能球上限', '暴擊球', '狂怒球', '耐力球'], damage: '總降 77%', more: '總增 15%',
+      charges: ['充能球上限', '暴擊球', '狂怒球', '耐力球'], ward: '符文結界', damage: '總降 77%', more: '總增 15%',
     },
-  ] as const)('localizes the actor, mounted skill, and defence in $locale', ({ locale, actor, skill, parts, attributes, charges, damage, more }) => {
+  ] as const)('localizes the actor, mounted skill, and defence in $locale', ({ locale, actor, skill, parts, attributes, charges, ward, damage, more }) => {
     const build = addItemToBuild(withGem(knight()), pillar, 'Squire Weapon 1');
     build.classId = 'Duelist';
     build.ascendancyId = 'Knight';
@@ -182,9 +182,12 @@ describe('Squire actor and mounted skill in Allies', () => {
     const ally = {
       ...squire!,
       actorLevel: 92, str: 817, dex: 260, int: 220,
+      lifeRegen: 309.4,
+      runicWard: 47,
       maxPowerCharges: 4, maxFrenzyCharges: 3, maxEnduranceCharges: 3,
       damageTakenModPct: -77,
       mountedSkillName: { en: 'Falling Thunder', zh: '[FallingThunder|霹雳闪]', zhTw: '[FallingThunder|崩雷鳴]' },
+      mountedSkillEffectiveLevel: 23,
       mountedSkillParts: [
         { index: 1, label: { en: 'Melee', zh: '[Melee|近战]', zhTw: '[Melee|近戰]' } },
         { index: 2, label: { en: 'Projectile', zh: '[Projectile|投射物]', zhTw: '[Projectile|投射物]' } },
@@ -193,30 +196,41 @@ describe('Squire actor and mounted skill in Allies', () => {
     };
     const calc = createEmptyCalcOutput(build);
     calc.offence.mainSkillGemInstanceId = 'thunder';
-    calc.offence.mainSkillLevel = 22;
+    calc.offence.mainSkillLevel = 23;
     state.build = build;
     state.locale = locale;
     state.calc = { ...calc, allies: [ally] };
     try {
       const html = renderToStaticMarkup(createElement(AlliesTab));
       for (const value of [
-        'ally-actor-level-badge', actor, 'ally-squire-gear-bar', skill, 'Lv.22',
+        'ally-actor-level-badge', actor, 'ally-squire-gear-bar', skill, 'Lv.23',
         'ally-squire-skill-part-switcher', 'ally-attributes-row', ...attributes, '817', '260', '220',
-        'ally-max-charges-row', ...charges, '>4<', '>3<', 'ally-damage-taken-mod-row', damage,
+        'ally-max-charges-row', ...charges, '>4<', '>3<', 'ally-runic-ward-row', ward, '>47<',
+        '309.4/s', 'ally-damage-taken-mod-row', damage,
       ]) expect(html).toContain(value);
+      expect(html.split('309.4/s')).toHaveLength(3);
       expect(html).toMatch(new RegExp(`data-testid="ally-squire-part-btn-1" aria-pressed="false"[^>]*>${parts[0]}</button>`));
       expect(html).toMatch(new RegExp(`data-testid="ally-squire-part-btn-2" aria-pressed="true"[^>]*>${parts[1]}</button>`));
       expect(html).not.toMatch(/\[(?:FallingThunder|Melee|Projectile)\|/);
       if (locale !== 'en') {
-        expect(html).not.toMatch(/Squire Lv\.|Falling Thunder|Mounted Skill|Melee|Projectile|Attributes|Max Charges|Endurance|Damage Taken|77% less/);
+        expect(html).not.toMatch(/Squire Lv\.|Falling Thunder|Mounted Skill|Melee|Projectile|Attributes|Max Charges|Endurance|Runic Ward|Damage Taken|77% less/);
       }
 
+      // When a different player skill is selected as main, Allies still uses ally.mountedSkillEffectiveLevel (Lv.23).
       calc.offence.mainSkillGemInstanceId = 'another-gem';
-      state.calc = { ...calc, allies: [{ ...ally, damageTakenModPct: 15 }] };
-      const increased = renderToStaticMarkup(createElement(AlliesTab));
-      expect(increased).toContain(more);
-      expect(increased).toContain('Lv.20');
-      expect(increased).not.toContain('Lv.22');
+      state.calc = { ...calc, allies: [{ ...ally, damageTakenModPct: 15, lifeRegen: 309, runicWard: undefined }] };
+      const secondaryWithEffectiveLevel = renderToStaticMarkup(createElement(AlliesTab));
+      expect(secondaryWithEffectiveLevel).toContain(more);
+      expect(secondaryWithEffectiveLevel).toContain('Lv.23');
+      expect(secondaryWithEffectiveLevel).toContain('309/s');
+      expect(secondaryWithEffectiveLevel).not.toContain('309.4/s');
+      expect(secondaryWithEffectiveLevel).not.toContain('ally-runic-ward-row');
+
+      // Without mountedSkillEffectiveLevel, falls back cleanly to the gem's base level.
+      state.calc = { ...calc, allies: [{ ...ally, mountedSkillEffectiveLevel: undefined, damageTakenModPct: 15 }] };
+      const fallback = renderToStaticMarkup(createElement(AlliesTab));
+      expect(fallback).toContain('Lv.20');
+      expect(fallback).not.toContain('Lv.23');
     } finally {
       state.calc = undefined;
     }

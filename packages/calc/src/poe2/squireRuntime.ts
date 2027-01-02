@@ -25,7 +25,7 @@ const armourStats = {
   evasion: 'Evasion',
   energyShield: 'EnergyShield',
   blockChance: 'BlockChance',
-  ward: 'RunicWard',
+  ward: 'Ward',
 } as const;
 
 export function squirePartLabel(name: string, skillName: LocalizedText, index: number): LocalizedText {
@@ -158,14 +158,28 @@ function setSquireCharges({ build, playerDb, minionDb: db }: SquireInput) {
     const removableMultiplier = `Removable${charge}Charge`;
     const maxStat = `${charges}Max`;
     const max = Math.max(0, 3 + Math.round(db.sum('BASE', [`Max${charges}`, maxStat])));
-    const min = Math.max(0, Math.round(db.sum('BASE', [`Min${charges}`, `${charges}Min`])));
+    const min = Math.max(0, Math.min(max, Math.round(db.sum('BASE', [`Min${charges}`, `${charges}Min`]))));
     const parentCount = Math.max(parent[chargeMultiplier] ?? 0, parent[removableMultiplier] ?? 0);
+    const parentMax = parent[maxStat] ?? 3;
     const useMinionCharges = raw?.[`minionsUse${charges}`] === true;
-    const defaultCount = parentCount > 0 ? parentCount : usePlayerCharges ? playerConfigCount : max;
-    const configured = Number(raw?.[`minionsOverride${charges}`] ?? raw?.[`override${charges}`] ??
-      defaultCount);
-    const active = useMinionCharges || usePlayerCharges || parentCount > 0
-      ? Math.min(max, Math.max(0, Number.isFinite(configured) ? Math.round(configured) : max)) : 0;
+    const rawMinionOverride = raw?.[`minionsOverride${charges}`];
+    const parsedMinionOverride =
+      (typeof rawMinionOverride === 'number' || (typeof rawMinionOverride === 'string' && rawMinionOverride.trim() !== '')) &&
+      Number.isFinite(Number(rawMinionOverride))
+        ? Math.max(0, Math.round(Number(rawMinionOverride)))
+        : undefined;
+    const hasExplicitParentCount = raw?.[`override${charges}`] !== undefined || playerConfigCount !== 3;
+    let desired = 0;
+    if (parsedMinionOverride !== undefined) {
+      desired = useMinionCharges || usePlayerCharges || parentCount > 0 ? parsedMinionOverride : 0;
+    } else if (useMinionCharges) {
+      desired = max;
+    } else if (usePlayerCharges || parentCount > 0) {
+      desired = !hasExplicitParentCount && usePlayerCharges && parentMax > 0 && parentCount >= parentMax
+        ? max
+        : Math.round(parentCount);
+    }
+    const active = Math.min(max, Math.max(min, desired));
     db.setStat(maxStat, max);
     db.setMultiplier(maxStat, max);
     db.setStat(charges, active);
@@ -213,15 +227,6 @@ export function resolveSquireAttack(input: SquireInput): MinionBaseProfile {
   }
   const raw = build.config.rawInputs;
   db.setCondition('MinionInPresence', (raw?.minionInPresence ?? raw?.conditionMinionInPresence ?? raw?.conditionAllyInPresence) !== false);
-  for (const [name, list] of playerDb.entriesByPrefix('Companion')) {
-    const target = name.slice('Companion'.length).replace(/^AreaofEffect$/, 'AreaOfEffect');
-    if (!/^(?:ElementalResist|ChaosResist|FireResist|ColdResist|LightningResist|Life|MovementSpeed|Armour|Evasion|EnergyShield|LifeRegen|LifeRegenPercent|AreaOfEffect)$/.test(target)) continue;
-    for (const mod of list) {
-      if (mod.type === 'BASE' || mod.type === 'INC' || mod.type === 'MORE') {
-        db.addMod({ ...mod, name: target, keywordFlags: mod.keywordFlags & ~KeywordFlag.Minion });
-      }
-    }
-  }
 
   setSquireCharges(input);
   const gems = [...meta.payloadActives, ...(meta.routedSupports ?? [])];

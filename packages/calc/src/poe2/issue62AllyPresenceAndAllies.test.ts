@@ -747,4 +747,113 @@ describe('Issue #62 — PoE 2 Smart Auto-Default Ally in Presence & CalcOutput.a
     const distant = calculateBuild(build).allies!.find(ally => ally.gemInstanceId === 'summon')!;
     expect(distant.lifeRegen).toBeCloseTo(distant.life * 0.2, 2);
   });
+
+  it('publishes mountedSkillEffectiveLevel for Squire even when a player skill is the main skill', () => {
+    const baseline = makePoe2Build();
+    const build = makePoe2Build({
+      classId: 'Duelist', ascendancyId: 'Knight',
+      tree: { ...baseline.tree, allocatedNodeIds: [52006] },
+      config: { ...baseline.config, usePowerCharges: true, powerCharges: 4 },
+      items: {
+        sceptre: {
+          id: 'sceptre', name: 'Omen Sceptre', baseName: 'Omen Sceptre', slotType: 'Weapon 1',
+          rarity: 'RARE', quality: 0, implicits: [], explicits: ['+5 to Level of all Melee Skills'],
+        },
+        staff: {
+          id: 'staff', name: 'Long Quarterstaff', baseName: 'Long Quarterstaff', slotType: 'Squire Weapon 1',
+          rarity: 'RARE', quality: 0, implicits: [], explicits: [],
+        },
+        squireGloves: {
+          id: 'squireGloves', name: 'Squire Gloves', baseName: 'Furtive Wraps', slotType: 'Squire Gloves',
+          rarity: 'RARE', quality: 0, implicits: [], explicits: ['+2 to Level of all Melee Skills'],
+        },
+      },
+      equipped: { 'Weapon 1': 'sceptre', 'Squire Weapon 1': 'staff', 'Squire Gloves': 'squireGloves' },
+      skills: [
+        {
+          id: 'player_main', label: 'Resonating Shield', enabled: true, mainActiveSkillIndex: 1,
+          gems: [{ instanceId: 'shield', gemId: 'poe2_resonatingshield', level: 19, quality: 0, enabled: true }],
+        },
+        {
+          id: 'squire', label: 'Summon Squire', enabled: true, mainActiveSkillIndex: 2,
+          gems: [
+            { instanceId: 'summon', gemId: 'poe2_summonsquire', level: 20, quality: 0, enabled: true },
+            { instanceId: 'thunder', gemId: 'poe2_fallingthunder', level: 21, quality: 20, enabled: true, skillPart: 2 },
+          ],
+        },
+      ],
+      mainSkillGroupId: 'player_main',
+    });
+
+    const out = calculateBuild(build);
+    const squire = out.allies!.find(ally => ally.gemInstanceId === 'summon')!;
+    expect(squire.isMainSkill).toBe(false);
+    expect(squire.mountedSkillGemId).toBe('poe2_fallingthunder');
+    expect(squire.mountedSkillEffectiveLevel).toBe(23);
+    expect(squire.mountedSkillPartIndex).toBe(2);
+    expect(squire.perUnitDps).toBeGreaterThan(0);
+  });
+
+  it('applies Companion presence resistance and life modifiers to Tame Beast and Wolf Pack without leaking to non-companions', () => {
+    const base = makePoe2Build({
+      skills: [
+        ...makePoe2Build().skills,
+        {
+          id: 'beast_group', label: 'Tame Beast', enabled: true,
+          gems: [{ instanceId: 'g_beast', gemId: 'poe2_tamebeast', level: 20, quality: 0, enabled: true, nameSpec: 'Companion: Diretusk Boar' }],
+        },
+        {
+          id: 'wolf_group', label: 'Wolf Pack', enabled: true,
+          gems: [{ instanceId: 'g_wolf', gemId: 'poe2_wolfpack', level: 20, quality: 0, enabled: true }],
+        },
+        {
+          id: 'cleric_group', label: 'Skeletal Cleric', enabled: true,
+          gems: [{ instanceId: 'g_cleric', gemId: 'poe2_skeletalcleric', level: 20, quality: 0, enabled: true }],
+        },
+      ],
+    });
+    const buffed = makePoe2Build({
+      skills: base.skills,
+      config: {
+        ...base.config,
+        customMods: [
+          'Companions in your Presence have +12% to all Elemental Resistances',
+          'Allies in your Presence have +15% to all Elemental Resistances',
+          'Companions have 20% increased maximum Life',
+        ].join('\n'),
+      },
+    });
+    const outOfPresence = makePoe2Build({
+      skills: base.skills,
+      config: {
+        ...buffed.config,
+        rawInputs: { minionInPresence: false },
+      },
+    });
+
+    const baseAllies = calculateBuild(base).allies!;
+    const buffedAllies = calculateBuild(buffed).allies!;
+    const distantAllies = calculateBuild(outOfPresence).allies!;
+    const byId = (list: CalcAllySummary[], id: string) => list.find(a => a.gemInstanceId === id)!;
+
+    for (const id of ['g_beast', 'g_wolf']) {
+      const b = byId(baseAllies, id);
+      const on = byId(buffedAllies, id);
+      const off = byId(distantAllies, id);
+      expect(on.fireResist - b.fireResist).toBe(27);
+      expect(on.coldResist - b.coldResist).toBe(27);
+      expect(on.lightningResist - b.lightningResist).toBe(27);
+      expect(on.life).toBeGreaterThan(b.life);
+      // Out of presence removes both Presence-gated resistance mods while keeping unconditional Companion Life.
+      expect(off.fireResist).toBe(b.fireResist);
+      expect(off.coldResist).toBe(b.coldResist);
+      expect(off.lightningResist).toBe(b.lightningResist);
+      expect(off.life).toBe(on.life);
+    }
+
+    const baseCleric = byId(baseAllies, 'g_cleric');
+    const buffedCleric = byId(buffedAllies, 'g_cleric');
+    expect(buffedCleric.fireResist - baseCleric.fireResist).toBe(15);
+    expect(buffedCleric.life).toBe(baseCleric.life);
+  });
 });

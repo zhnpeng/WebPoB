@@ -627,6 +627,7 @@ function computeAllyDefenceStats(
 ): {
   life: number;
   energyShield: number;
+  runicWard?: number;
   armour: number;
   evasion: number;
   physDamageReduction: number;
@@ -836,10 +837,21 @@ function computeAllyDefenceStats(
     ),
   );
 
-  const totalPool = life + energyShield;
+  const wardFlat = finiteOrZero(minionDb.sum('BASE', ['Ward', 'RunicWard']));
+  const wardInc = finiteOrZero(minionDb.sum('INC', ['Ward', 'RunicWard']));
+  const wardMore = finiteOrZero(minionDb.more(['Ward', 'RunicWard']));
+  const wardTotalExtra = finiteOrZero(minionDb.sum('BASE', 'WardTotal'));
+  const runicWard = build.game === 'poe2'
+    ? Math.max(0, Math.round(wardFlat * Math.max(0, 1 + wardInc / 100) * Math.max(0, wardMore) + wardTotalExtra))
+    : 0;
+
+  const totalPool = life + energyShield + runicWard;
   const toughnessLifeInc = minionDb.flag('SquireLifeAppliesToToughness') ?
     finiteOrZero(minionDb.sum('INC', 'Life', 0, KeywordFlag.Minion)) : 0;
   const toughnessDamageTakenMult = 1 / Math.max(0.1, 1 + toughnessLifeInc / 100);
+  // Keep effective pool/max-hit finite under extreme 100%-less mitigation while
+  // letting generic damageTakenModPct report the exact unclamped reduction (-100%).
+  const MIN_FINITE_TAKEN_MULT = 0.05;
   const takenMultFor = (dt: DamageType, mitigationPct: number): number => {
     const names =
       dt === 'Physical'
@@ -850,8 +862,8 @@ function computeAllyDefenceStats(
     const takenInc = finiteOrZero(minionDb.sum('INC', names));
     const takenMore = finiteOrZero(minionDb.more(names));
     const rawMult =
-      (1 - mitigationPct / 100) * Math.max(0.1, 1 + takenInc / 100) * Math.max(0.1, takenMore) * toughnessDamageTakenMult;
-    return Math.max(0.05, rawMult);
+      (1 - mitigationPct / 100) * Math.max(0, 1 + takenInc / 100) * Math.max(0, takenMore) * toughnessDamageTakenMult;
+    return Math.max(MIN_FINITE_TAKEN_MULT, rawMult);
   };
 
   const physMult = takenMultFor('Physical', physDamageReduction);
@@ -871,12 +883,17 @@ function computeAllyDefenceStats(
   const avgMitigationMult = (physMult + fireMult + coldMult + lightningMult) / 4;
   const avgBlockAvoid = clamp((blockChance * 0.5 + spellBlockChance * 0.5) / 100, 0, 0.75);
   const effectiveHitPool = Math.round(
-    totalPool / Math.max(0.05, avgMitigationMult * (1 - avgBlockAvoid)),
+    totalPool / Math.max(MIN_FINITE_TAKEN_MULT, avgMitigationMult * (1 - avgBlockAvoid)),
   );
+  const genericDamageTakenMult =
+    Math.max(0, 1 + finiteOrZero(minionDb.sum('INC', 'DamageTaken')) / 100) *
+    Math.max(0, finiteOrZero(minionDb.more('DamageTaken'))) *
+    toughnessDamageTakenMult;
 
   return {
     life,
     energyShield,
+    ...(runicWard > 0 ? { runicWard } : {}),
     armour,
     evasion,
     physDamageReduction,
@@ -896,8 +913,7 @@ function computeAllyDefenceStats(
     maxHitTaken,
     ...(isSquire ? {
       actorLevel,
-      damageTakenModPct: Math.round((Math.max(0.1, 1 + finiteOrZero(minionDb.sum('INC', 'DamageTaken')) / 100) *
-        Math.max(0.01, finiteOrZero(minionDb.more('DamageTaken'))) * toughnessDamageTakenMult - 1) * 100),
+      damageTakenModPct: Math.round((genericDamageTakenMult - 1) * 100),
     } : {}),
   };
 }
@@ -1277,6 +1293,9 @@ export function computeAllySummariesAndAggregates(
         mountedSkillName: groupRes.offence.mainSkillName,
         mountedSkillGemId: mountedDef.id,
         mountedSkillGemInstanceId: mounted.instanceId,
+        ...(typeof groupRes.offence.mainSkillLevel === 'number'
+          ? { mountedSkillEffectiveLevel: groupRes.offence.mainSkillLevel }
+          : {}),
         mountedSkillParts,
         mountedSkillPartIndex: Number(minionContext.skillPart ?? 1),
       } : {}),

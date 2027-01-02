@@ -131,7 +131,59 @@ describe('Knight Summon Squire', () => {
     expect(projectile!.averageHit / melee!.averageHit).toBeCloseTo(6.3308, 3);
   });
 
-  it('caps each charge type, subtracts minimum charges and clears inactive charges', () => {
+  it('verifies explicit Strength-scaling sources for Crown of Eyes + Irongrasp across Melee and Projectile parts', () => {
+    const evalPart = (part: 1 | 2, opts: { crown?: boolean; ironGrip?: boolean } = {}) => {
+      const build = fallingThunderSquire();
+      const { crown = true, ironGrip = true } = opts;
+      if (!crown) {
+        build.items.crown!.explicits = build.items.crown!.explicits.filter(
+          l => !l.includes('Spell damage also apply to Attacks'),
+        );
+      }
+      if (!ironGrip) {
+        build.items.body!.explicits = build.items.body!.explicits.filter(l => l !== 'Iron Grip');
+      }
+      build.skills[0]!.gems[1]!.skillPart = part;
+      const setup = runCalcSetup(build);
+      const { defence } = runCalcDefence(build, setup);
+      const out = computeOffence(
+        build, setup.db, defence, setup.uniqueGearResult, setup.activePower, setup.auraMinionDb, setup.auraEnemyDb,
+      );
+      const meta = getMainSkillMinionBreakdownMeta(out)!;
+      const sources = meta.minionDb.calcStat('Damage', meta.flags, meta.kwFlags).sources.filter(s => s.type === 'INC');
+      return {
+        incPct: out.offenceSummary?.dominantIncDamagePct,
+        crownContribution: sources
+          .filter(s => s.source === 'Spell Damage Applies to Attacks')
+          .reduce((sum, s) => sum + Number(s.value), 0),
+        ironGripContribution: sources
+          .filter(s => /Body Armour|Iron Grip/i.test(s.source))
+          .reduce((sum, s) => sum + Number(s.value), 0),
+      };
+    };
+
+    const strBonus = Math.floor(817 / 2); // 408%
+    // Part 1 (Melee): Crown converts Iron Will once (1x Str/2); Iron Grip does not apply to Melee.
+    const meleeFull = evalPart(1);
+    const meleeNoCrown = evalPart(1, { crown: false });
+    expect(meleeFull.crownContribution).toBe(strBonus);
+    expect(meleeFull.ironGripContribution).toBe(0);
+    expect(meleeFull.incPct).toBe(112 + strBonus);
+    expect(meleeNoCrown.incPct).toBe(112);
+
+    // Part 2 (Projectile): PoE 2 Strength grants zero inherent melee damage, so Irongrasp's Iron Will
+    // (via Crown of Eyes) and Iron Grip are independent modifiers and both apply (2x Str/2).
+    const projFull = evalPart(2);
+    const projNoCrown = evalPart(2, { crown: false });
+    const projNeither = evalPart(2, { crown: false, ironGrip: false });
+    expect(projFull.crownContribution).toBe(strBonus);
+    expect(projFull.ironGripContribution).toBe(strBonus);
+    expect(projFull.incPct).toBe(112 + strBonus * 2);
+    expect(projNoCrown.incPct).toBe(112 + strBonus);
+    expect(projNeither.incPct).toBe(112);
+  });
+
+  it('caps each charge type, holds equipped minimums, and reconciles edited player and minion overrides', () => {
     const build = fallingThunderSquire();
     build.items.boots!.explicits.push('+1 to Minimum Power Charges', '+2 to Maximum Frenzy Charges');
     build.config.rawInputs = {
@@ -144,11 +196,84 @@ describe('Knight Summon Squire', () => {
       EnduranceCharge: 2, RemovableEnduranceCharge: 2,
     });
     expect(active.conditions).toMatchObject({ AtMaxPowerCharges: true, AtMaxFrenzyCharges: true, AtMaxEnduranceCharges: false });
+
+    // Charge toggles off still hold the Squire's equipped +1 Minimum Power Charge with 0 removable.
     build.config.usePowerCharges = false;
     build.config.rawInputs = {};
     expect(squireActor(build).db.getEvalContext().multipliers).toMatchObject({
-      PowerCharge: 0, RemovablePowerCharge: 0, FrenzyCharge: 0, RemovableFrenzyCharge: 0,
+      PowerCharge: 1, RemovablePowerCharge: 0, FrenzyCharge: 0, RemovableFrenzyCharge: 0,
       EnduranceCharge: 0, RemovableEnduranceCharge: 0,
+    });
+
+    // Explicit minion override of 0 also holds at least the equipped minimum.
+    build.config.rawInputs = { minionsUsePowerCharges: true, minionsOverridePowerCharges: 0 };
+    expect(squireActor(build).db.getEvalContext().multipliers).toMatchObject({
+      PowerCharge: 1, RemovablePowerCharge: 0,
+    });
+
+    // Imported player XML override (4) reconciled after user edits typed count to 2 must match player (2).
+    build.config.usePowerCharges = true;
+    build.config.powerCharges = 2;
+    build.config.importedChargeOverrides = { Power: 4 };
+    build.config.rawInputs = { overridePowerCharges: 4 };
+    const editedSetup = runCalcSetup(build);
+    expect(editedSetup.db.getEvalContext().multipliers.PowerCharge).toBe(2);
+    expect(squireActor(build).db.getEvalContext().multipliers).toMatchObject({
+      PowerCharge: 2, RemovablePowerCharge: 1,
+    });
+
+    // Explicit player override of 0 holds only the equipped minimum (does not bounce back to default 3).
+    build.config.usePowerCharges = true;
+    build.config.powerCharges = 3;
+    build.config.importedChargeOverrides = undefined;
+    build.config.rawInputs = { overridePowerCharges: 0 };
+    expect(squireActor(build).db.getEvalContext().multipliers).toMatchObject({
+      PowerCharge: 1, RemovablePowerCharge: 0,
+    });
+
+    // Default player toggle (no override, default count 3) fills Squire to its own max (4).
+    build.config.usePowerCharges = true;
+    build.config.powerCharges = 3;
+    build.config.rawInputs = {};
+    expect(squireActor(build).db.getEvalContext().multipliers).toMatchObject({
+      PowerCharge: 4, RemovablePowerCharge: 3,
+    });
+  });
+
+  it('includes Squire Runic Ward from weapon implicits and armour stats in pool, EHP, and max hit', () => {
+    const baseBuild = fallingThunderSquire();
+    const baseAlly = calculateBuild(baseBuild).allies![0]!;
+    expect(baseAlly.runicWard).toBeUndefined();
+
+    const withWeaponWard = fallingThunderSquire();
+    withWeaponWard.items.pillar!.implicits.push('+47 to maximum Runic Ward');
+    const weaponWardAlly = calculateBuild(withWeaponWard).allies![0]!;
+    expect(weaponWardAlly.runicWard).toBe(47);
+    expect(weaponWardAlly.effectiveHitPool).toBeGreaterThan(baseAlly.effectiveHitPool);
+    expect(weaponWardAlly.maxHitTaken.Physical).toBeGreaterThan(baseAlly.maxHitTaken.Physical);
+
+    const withBothWards = fallingThunderSquire();
+    withBothWards.items.pillar!.implicits.push('+47 to maximum Runic Ward');
+    withBothWards.items.crown!.armourStats = { ...withBothWards.items.crown!.armourStats, ward: 1000 };
+    const bothWardsAlly = calculateBuild(withBothWards).allies![0]!;
+    expect(bothWardsAlly.runicWard).toBe(1047);
+    expect(bothWardsAlly.effectiveHitPool).toBeGreaterThan(weaponWardAlly.effectiveHitPool);
+    expect(bothWardsAlly.maxHitTaken.Physical).toBeGreaterThan(weaponWardAlly.maxHitTaken.Physical);
+  });
+
+  it('applies a consistent finite floor on EHP/maxHit while reporting exact -100% under 100% less Damage taken', () => {
+    const build = fallingThunderSquire();
+    build.items.crown!.explicits.push('100% less Damage taken');
+    const ally = calculateBuild(build).allies![0]!;
+    const expectedFloorPool = Math.round((ally.life + ally.energyShield + (ally.runicWard ?? 0)) / 0.05);
+    expect(ally.damageTakenModPct).toBe(-100);
+    expect(ally.effectiveHitPool).toBe(expectedFloorPool);
+    expect(ally.maxHitTaken).toEqual({
+      Physical: expectedFloorPool,
+      Fire: expectedFloorPool,
+      Cold: expectedFloorPool,
+      Lightning: expectedFloorPool,
+      Chaos: expectedFloorPool,
     });
   });
 

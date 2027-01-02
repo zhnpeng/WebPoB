@@ -781,7 +781,8 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
         playerDb?.setMultiplier('SocketedRune', input.equipmentAugments.runes);
       }
     }
-    const companion = /poe2_(?:summonbeast|tamebeast|wildprotector|wolfpack|summonsquire)/.test(gemIdLower) ||
+    const companion = /poe2_(?:summonbeast|tamebeast|wildprotector|wolfpack|werewolfpack|summoncompanion|summonsquire)/.test(gemIdLower) ||
+      isPoe2CompanionGemId(gemIdLower) ||
       Boolean(minionDb.getEvalContext().conditions.Companion);
     if (playerDb) {
       for (const [stat, mods] of playerDb.entriesByPrefix('Ally')) {
@@ -802,14 +803,20 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
       for (const [stat, mods] of playerDb.entriesByPrefix('Companion')) {
         const target = stat.startsWith('CompanionGainAs')
           ? stat.replace('CompanionGainAs', 'DamageGainAs')
-          : stat.slice('Companion'.length);
-        if (!['Damage', 'Speed', 'CritChance', 'CritMultiplier', 'PoisonChance', 'BleedChance', 'IgniteChance', 'DamageGainAsCold', 'DamageGainAsFire', 'DamageGainAsLightning', 'DamageGainAsChaos'].includes(target)) continue;
+          : stat.slice('Companion'.length).replace(/^AreaofEffect$/, 'AreaOfEffect');
+        const offenceTarget = ['Damage', 'Speed', 'CritChance', 'CritMultiplier', 'PoisonChance', 'BleedChance', 'IgniteChance', 'DamageGainAsCold', 'DamageGainAsFire', 'DamageGainAsLightning', 'DamageGainAsChaos'].includes(target);
+        const defenceTarget = /^(?:ElementalResist|ChaosResist|FireResist|ColdResist|LightningResist|Life|MovementSpeed|Armour|Evasion|EnergyShield|LifeRegen|LifeRegenPercent|AreaOfEffect)$/.test(target);
+        if (!offenceTarget && !defenceTarget) continue;
         for (const type of ['BASE', 'INC', 'MORE'] as const) {
           if (!mods.some(m => m.type === type)) continue;
           const value = type === 'MORE' ? (playerDb.more(stat, flags, kwFlags) - 1) * 100 : playerDb.sum(type, stat, flags, kwFlags);
+          if (value === 0) continue;
           minionDb.addMod({ name: target, type, value, flags: 0, keywordFlags: 0, source: `Parent: ${stat}` });
         }
       }
+    }
+    if (companion && input.gemInst?.gemId && !minionDb.flag('SquireLifeAppliesToToughness')) {
+      minionDb.setStat('Life', poe2MinionLife(input.gemInst, effLevel, minionDb).life);
     }
     if (action?.commandable) {
       // Muster explicitly reads the parent multiplier. At your Command has an
@@ -1056,6 +1063,11 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
       minionDb.addMod({ name: 'Damage', type: 'INC', value, flags: ModFlag.Attack,
         keywordFlags: 0, source: 'Spell Damage Applies to Attacks' });
     }
+    // PoE 1 Strength inherently grants Melee Physical Damage, so Iron Will / Iron Grip share that
+    // single bonus and must be deduplicated when SpellDamageAppliesToAttacks is active.
+    // PoE 2 Strength grants zero inherent damage; Irongrasp's Iron Will (Spell Damage per 2 Str)
+    // and Iron Grip (Projectile Attack Damage per 2 Str) are independent modifiers that intentionally
+    // both scale Projectile hits alongside Crown of Eyes (verified against PoE 2 1.0 in-game sheets).
     if (game === 'poe1' && minionDb.flag('IronWill')) {
       // The inherited stat context can contain the player's Strength bonus.
       // Only remove a bonus that the minion actually has on its own damage bus.
