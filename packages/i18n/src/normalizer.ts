@@ -1,5 +1,6 @@
 import type { GameId, Locale, TimelessJewelDataset } from '@webpob/core';
 import { POE1_CLUSTER_NOTABLE_NAMES, POE1_CRAFT_TEMPLATES } from './poe1/craftTemplates.js';
+import { localizePoe2AffinityGrantLine, normalizePoe2AffinityGrantLine } from './poe2/poe2Affinities.js';
 import {
   POE2_CATALOG_TEMPLATES,
   POE2_CRAFT_CLIENT_TEMPLATES,
@@ -6552,6 +6553,11 @@ function normalizePoe2AffinityGrants(line: string): string | undefined {
   const grants: string[] = [];
   for (const part of toSimplifiedZh(line).split(/(?=获得|赋予|授予|Grants )/)) {
     const clause = part.trim();
+    const canonical = normalizePoe2AffinityGrantLine(clause);
+    if (canonical) {
+      grants.push(canonical);
+      continue;
+    }
     if (/^Grants (?:Lesser|Moderate|Greater) [A-Za-z]+ Affinity$/.test(clause)) {
       grants.push(clause);
       continue;
@@ -7230,6 +7236,10 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   // e.g. "配置 [DeliriumAnoint_Paragon|典范]" -> "Allocates Paragon"
   // e.g. "[LegacyOfBismuth|灰岩] 继承" -> "Legacy of Bismuth"
   const raw = normalizeNumericRangeSeparators(rawLine.replace(UNSCALABLE_VALUE_SUFFIX, '').trim());
+  if (game !== 'poe1') {
+    const affinity = normalizePoe2AffinityGrantLine(raw);
+    if (affinity) return affinity;
+  }
   // The combined Mind Over Matter passive retains the older 回复 spelling for recovery.
   if (game === 'poe2') {
     const manaFirst = raw.match(/^受到的所有伤害在扣除生命前优先从魔力扣除\s+魔力回复速度总降\s*(\d+)%$/);
@@ -7726,6 +7736,10 @@ const GAME_SCOPED_TW_RULES: Record<
 export function localizeStatLine(enLine: string, locale: Locale, game?: GameId): string {
   if (typeof enLine !== 'string') return '';
   if (enLine.length > MAX_STAT_LINE_CHARS) return enLine;
+  if (locale !== 'en' && game !== 'poe1') {
+    const affinity = localizePoe2AffinityGrantLine(enLine, locale);
+    if (affinity) return affinity;
+  }
   // Crafting data uses the same inline links as PoE 2 client descriptions.
   // Resolve their display text before matching and in English previews too.
   const clean = enLine

@@ -5,7 +5,7 @@ import { toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 import { lookupBaseNameZh, POE2_CN_BASE_ALIASES, registerBaseItems, resolveBaseItemName, type CompactBaseItemsPayload } from './baseItems.js';
 import { POE2_RENAMED_BASES_1_0 } from './poe2RenamedBases.js';
 import { registerLocaleOverlay, type LocaleOverlayPack } from './localeOverlay.js';
-import { instantiateUniqueItem, lookupUniqueNameEnFromZh, lookupUniqueNameZh, lookupUniqueNameZhTw, lookupUniqueOfficialBaseZh, registerUniques, getUniquesForGame, type CompactUniquesPayload } from './uniques.js';
+import { findUniqueTemplate, instantiateUniqueItem, lookupUniqueNameEnFromZh, lookupUniqueNameZh, lookupUniqueNameZhTw, lookupUniqueOfficialBaseZh, registerUniques, getUniquesForGame, type CompactUniquesPayload } from './uniques.js';
 
 const dataDir = path.resolve(import.meta.dirname, '../../../apps/web/public/data');
 const read = <T>(file: string): T => JSON.parse(fs.readFileSync(path.join(dataDir, file), 'utf8'));
@@ -137,6 +137,20 @@ describe('unique display/import round trips', () => {
       registerBaseItems(read<CompactBaseItemsPayload>(game + '-bases.json'));
       registerUniques(read<CompactUniquesPayload>(game + '-uniques.json'));
       registerLocaleOverlay(game, 'zh-TW', read<LocaleOverlayPack>(game + '-i18n-zh-TW.json'));
+    }
+  });
+
+  it.each(['Diamond', '宝钻', '寶鑽', '鑽石'])('resolves Pale Sovereign’s Demand aliases on %s', base => {
+    const en = "Pale Sovereign's Demand";
+    expect(lookupUniqueNameZh(en, 'poe2')).toBe('苍白王谕');
+    expect(lookupUniqueNameZhTw(en, 'poe2')).toBe('蒼白君主的號令');
+    expect(findUniqueTemplate('poe2', en, base)).toMatchObject({ en, b: 'Diamond' });
+    for (const alias of [
+      '苍白王谕', '蒼白君主的號令', '蒼白王諭', '苍白君主的号令',
+      '苍白君王的苛求', '蒼白君王的苛求', "Conqueror's Demand",
+    ]) {
+      expect(lookupUniqueNameEnFromZh(alias, 'poe2', base), alias).toBe(en);
+      expect(findUniqueTemplate('poe2', alias, base), alias).toMatchObject({ en, b: 'Diamond' });
     }
   });
 

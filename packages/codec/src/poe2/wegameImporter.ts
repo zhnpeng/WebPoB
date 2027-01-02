@@ -16,6 +16,7 @@ import { ALL_WEAPON_SETS, getPoe2SquireBaseSlot, getWeaponSetForSlot, isPoe2Squi
 import {
   createDefaultConfig,
   findSpectreCompanionEntry,
+  findUniqueTemplate,
   getAscendancyStartNodeId,
   getBaseItemStats,
   getBaseNameByTypeId,
@@ -441,6 +442,7 @@ function collectBucketedWeGameMods(
   out: BucketedWeGameMods,
   notableEnByNorm?: Map<string, string>,
   notableEnByZh?: Map<string, string>,
+  catalogModTags?: Readonly<Record<string, string>>,
 ): void {
   if (!Array.isArray(list)) return;
   for (const entry of list) {
@@ -460,7 +462,13 @@ function collectBucketedWeGameMods(
     }
     const lines = extractModLines([entry], notableEnByNorm, notableEnByZh);
     for (const line of lines) {
-      out[targetBucket].push(`${extraPrefix}${line}`);
+      // Only exact catalog matches on native modifiers qualify for tag enrichment.
+      let tags: string | undefined;
+      if (catalogModTags && targetBucket === defaultBucket && !/\{tags:/i.test(line)) {
+        const body = line.replace(/^(?:\{[^}]+\})+/, '').trim();
+        if (Object.hasOwn(catalogModTags, body)) tags = catalogModTags[body];
+      }
+      out[targetBucket].push(`${extraPrefix}${tags ? `{tags:${tags}}` : ''}${line}`);
     }
   }
 }
@@ -1237,14 +1245,15 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       resolveBaseItemName(rawBaseZh, game) ??
       resolveBaseItemName(toSimplifiedZh(rawBaseZh), game) ??
       (/^[\x00-\x7F]+$/.test(rawBaseZh) ? rawBaseZh : resolveCanonicalBaseFallback(rawBaseZh, rawEq.properties));
-    const name = matchedUnique?.nameEn ?? (rarity === 'UNIQUE' && /[\u3400-\u9fff]/.test(rawNameZh)
+    const name = matchedUnique?.nameEn ?? (rarity === 'UNIQUE'
       ? lookupUniqueNameEnFromZh(rawNameZh, game, baseName) ?? rawNameZh
       : rawNameZh);
+    const catalogModTags = rarity === 'UNIQUE' ? findUniqueTemplate(game, name, baseName)?.modTags : undefined;
 
     const mods = createEmptyWeGameBuckets();
     collectBucketedWeGameMods(rawEq.enchantMods, 'enchantMods', mods, notableEnByNorm, notableEnByZh);
     collectBucketedWeGameMods(rawEq.corruptedMods, 'implicitMods', mods, notableEnByNorm, notableEnByZh);
-    collectBucketedWeGameMods(rawEq.implicitMods, 'implicitMods', mods, notableEnByNorm, notableEnByZh);
+    collectBucketedWeGameMods(rawEq.implicitMods, 'implicitMods', mods, notableEnByNorm, notableEnByZh, catalogModTags);
     const baseOptions = { baseTypeId, implicits: mods.implicitMods };
     const fallbackStats = getBaseItemStats(baseName, 0, game, baseOptions) ?? getBaseItemStats(rawBaseZh, 0, game, baseOptions);
     const weaponStats = parsedProps.weapon
@@ -1279,7 +1288,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     collectBucketedWeGameMods(rawEq.fracturedMods, 'fracturedMods', mods, notableEnByNorm, notableEnByZh);
     collectBucketedWeGameMods(rawEq.desecratedMods, 'desecratedMods', mods, notableEnByNorm, notableEnByZh);
     collectBucketedWeGameMods(rawEq.mutatedMods, 'mutatedMods', mods, notableEnByNorm, notableEnByZh);
-    collectBucketedWeGameMods(rawEq.explicitMods, 'explicitMods', mods, notableEnByNorm, notableEnByZh);
+    collectBucketedWeGameMods(rawEq.explicitMods, 'explicitMods', mods, notableEnByNorm, notableEnByZh, catalogModTags);
     collectBucketedWeGameMods(rawEq.craftedMods, 'craftedMods', mods, notableEnByNorm, notableEnByZh);
 
     // Extract any equipment-socketed Jewels (e.g. PoE 2 0.5/1.0 Grafted / Cardigan's Jewel sockets)
@@ -1501,7 +1510,6 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     信念的棱镜: 'Prism of Belief',
     英雄的悲歌: 'Heroic Tragedy',
     天神之音: 'Voices',
-    苍白王谕: "Pale Sovereign's Demand",
   };
   const INHERENTLY_CORRUPTED_JEWELS = new Set([
     'Split Personality', 'Voices', 'From Nothing', 'Prism of Belief',
@@ -1529,8 +1537,10 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     const rawJName = cleanWeGameMarkup(j.display_name || j.name) || `Jewel ${idx + 1}`;
     const rawJBase = cleanWeGameMarkup(j.name) || 'Jewel';
     const jRarity = mapRarity(j.rarity);
-    const jName = (jRarity === 'UNIQUE' ? JEWEL_UNIQUE_ZH_TO_EN[toSimplifiedZh(rawJName)] : undefined) ?? rawJName;
-    const jBase = JEWEL_BASE_ZH_TO_EN[toSimplifiedZh(rawJBase)] ?? JEWEL_BASE_ZH_TO_EN[rawJBase] ?? rawJBase;
+    const jBase = JEWEL_BASE_ZH_TO_EN[toSimplifiedZh(rawJBase)] ?? resolveBaseItemName(rawJBase, game) ?? rawJBase;
+    const jName = jRarity === 'UNIQUE'
+      ? JEWEL_UNIQUE_ZH_TO_EN[toSimplifiedZh(rawJName)] ?? lookupUniqueNameEnFromZh(rawJName, game, jBase) ?? rawJName
+      : rawJName;
     const jBuckets = createEmptyWeGameBuckets();
     const mdImplicitMods: string[] = [];
     let mdCorrupted = false;
