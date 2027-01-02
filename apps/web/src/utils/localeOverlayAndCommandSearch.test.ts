@@ -81,7 +81,9 @@ describe('async locale overlay memo invalidation', () => {
     const gems = registerGemsData('poe2', read<CompactGemsPayload>('poe2-gems.json'));
     const rapidCasting = gems.find(gem => gem.id === 'poe2_rapidcastingsupport')!;
     delete rapidCasting.name.zhTw;
-    registerUniques(read<CompactUniquesPayload>('poe2-uniques.json'));
+    const uniquesPayload = read<CompactUniquesPayload>('poe2-uniques.json');
+    delete uniquesPayload.uniques.find(u => u.en === 'Beacon of Azis')!.zhTw;
+    registerUniques(uniquesPayload);
     const uniques = getUniquesForGame('poe2');
     const build = createEmptyBuild('poe2');
     const recipes = read<AnointRecipes>('poe2-anoint-recipes.json');

@@ -419,11 +419,11 @@ describe('breakdownSourceLabel Issue #40 localization', () => {
 
     // Uniques: Cadiro's Gambit & Nascent Hope
     expect(localizeItemNameIfKnown("Cadiro's Gambit", 'zh-CN', 'poe2', 'Weapon 2', context)).toBe('卡迪罗的赌局');
-    expect(localizeItemNameIfKnown("Cadiro's Gambit", 'zh-TW', 'poe2', 'Weapon 2', context)).toBe('卡迪羅的賭局');
+    expect(localizeItemNameIfKnown("Cadiro's Gambit", 'zh-TW', 'poe2', 'Weapon 2', context)).toBe('卡迪羅的詭計');
     expect(localizeItemNameIfKnown("Cadiro's Gambit", 'en', 'poe2', 'Weapon 2', context)).toBe("Cadiro's Gambit");
 
     expect(localizeItemNameIfKnown('Nascent Hope', 'zh-CN', 'poe2', 'Charm 1', context)).toBe('新生希望');
-    expect(localizeItemNameIfKnown('Nascent Hope', 'zh-TW', 'poe2', 'Charm 1', context)).toBe('新生希望');
+    expect(localizeItemNameIfKnown('Nascent Hope', 'zh-TW', 'poe2', 'Charm 1', context)).toBe('萌芽希望');
     expect(localizeItemNameIfKnown('Nascent Hope', 'en', 'poe2', 'Charm 1', context)).toBe('Nascent Hope');
 
     // Magic charm & flask names with English affixes (both with and without build context)
@@ -497,7 +497,7 @@ describe('breakdownSourceLabel Issue #40 localization', () => {
     ).toBe('装备 (胸甲): 滑击背心（移速惩罚）');
     expect(
       localizeBreakdownSource('Item (Body Armour): Gale Skin (Movement Penalty)', 'zh-TW', 'poe2', context),
-    ).toBe('裝備 (胸甲): 滑擊背心（移速懲罰）');
+    ).toBe('裝備 (胸甲): 快速打擊背心（移速懲罰）');
     expect(
       localizeBreakdownSource('Item (Body Armour): Gale Skin (Movement Penalty)', 'en', 'poe2', context),
     ).toBe('Item (Body Armour): Gale Skin (Movement Penalty)');
