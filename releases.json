@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.101",
+      "tag": "v0.9.101",
+      "commit": "0a96b568",
+      "deploymentId": "8fba3b45-7176-49fb-a691-c77b125957c0",
+      "previewUrl": "https://8fba3b45.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Phase 2 4-round dual-game calculation & performance calibration, trilingual equipment affix baseline, lossless XML round-trips, and PoE 2 Traditional Chinese Hateforge disambiguation (#79)",
+      "status": "active",
+      "deployedAt": "2027-01-02T01:06:23.576Z"
+    },
+    {
       "version": "0.9.100",
       "tag": "v0.9.100",
       "commit": "71bc84be",
@@ -11,7 +22,7 @@
       "previewUrl": "https://61262d1f.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 Timeless Jewel Finder Obsidian & Gold workbench with 4-mode live DPS/EHP scoring and official conquered icons, live Passive Tree canvas docking with non-destructive seed previews and one-click node location, and searchable 60-socket jewel selector with toolbar quick actions",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2027-01-01T04:49:54.152Z"
     },
     {
@@ -1719,5 +1730,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2027-01-01T04:49:54.152Z"
+  "updatedAt": "2027-01-02T01:06:23.576Z"
 }
