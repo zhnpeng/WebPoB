@@ -3,7 +3,7 @@ import { ModFlag, type GemDefinition, type Mod } from '@webpob/core';
 import { buildToPobXml, xmlToBuild } from '@webpob/codec';
 import { getGemById } from '@webpob/data';
 import { computeAuthenticAilmentAndSkillDots } from '../ailmentAndDotEngine.js';
-import { computeGroupOffence, runCalcDefence, runCalcSetup, calculateBuild } from '../index.js';
+import { computeGroupOffence, computeMinionGroupOffence, runCalcDefence, runCalcSetup, calculateBuild } from '../index.js';
 import { evaluateActiveCharms } from '../equipmentAndFlasks.js';
 import { discoverGrantedSkills, reconcileGrantedSkillGroups } from '../grantedSkills.js';
 import { ModDB } from '../modDb.js';
@@ -255,5 +255,23 @@ describe('PoE 2 static minion skill stats', () => {
     expect(boostedCleric?.effectiveLevel).toBe(21);
     expect(boostedCleric?.staticStats).toEqual({ lifeRegenerationPerMinute: 31336 });
     expect(boostedCleric?.healPerSecond).toBe(522.27);
+
+    const directGroup = computeMinionGroupOffence({
+      game: 'poe2',
+      gemInst: { instanceId: 'cleric_20', gemId: 'poe2_skeletalcleric', level: 20, quality: 0 },
+      effLevel: 21,
+      playerDb: new ModDB(),
+      minionDb: new ModDB(),
+      enemyDb: new ModDB(),
+      minionBase: {
+        physicalMin: 0,
+        physicalMax: 0,
+        attacksPerSecond: 1,
+        critChance: 5,
+        critMultiplier: 1.3,
+      },
+    });
+    expect(directGroup.staticStats).toEqual({ lifeRegenerationPerMinute: 31336 });
+    expect(directGroup.healPerSecond).toBe(522.27);
   });
 });

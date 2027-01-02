@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { getGemById, getTreeForGame } from '@webpob/data';
 import { ModFlag, type CalcOutput, type Build } from '@webpob/core';
 import { buildToPobXml, xmlToBuild } from '@webpob/codec';
-import { calculateBuild, computeGroupOffence, runCalcDefence, runCalcSetup } from './index.js';
+import { calculateBuild, computeGroupOffence, computeMinionGroupOffence, runCalcDefence, runCalcSetup } from './index.js';
 import { buildPoe2ConversionMatrix } from './damageConversion.js';
 import { ModDB } from './modDb.js';
 import { injectCompiledGemMods } from './actorBusRuntime.js';
@@ -657,5 +657,36 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
     expect(charmOut.defence.movementSpeedPct).toBe(110);
     expectWithinPct(charmOut.offence.speed, onslaughtSnap.oracle.Speed!, 0.5, 0.02);
     expectWithinPct(charmOut.offence.totalDps, onslaughtSnap.oracle.CombinedDPS!, 0.5);
+  });
+
+  it('verifies poe2_fcd1c180_skeletal_cleric_plus1 effective actor-level 42 healing (31336 life/min = 522.27 life/s) against upstream PoB2 fcd1c180', () => {
+    const clericSnap = snapshots.find((s) => s.id === 'poe2_fcd1c180_skeletal_cleric_plus1')!;
+    expect(clericSnap).toBeDefined();
+    const clericBuild = xmlToBuild(clericSnap.xml);
+    const clericOut = calculateBuild(clericBuild);
+    expect(clericOut.defence.spiritReserved).toBe(clericSnap.oracle.SpiritReserved);
+    const clericAlly = clericOut.allies?.find((a) => a.gemId === 'poe2_skeletalcleric');
+    expect(clericAlly?.level).toBe(20);
+    expect(clericAlly?.effectiveLevel).toBe(21);
+    expect(clericAlly?.staticStats).toEqual({ lifeRegenerationPerMinute: 31336 });
+    expect(clericAlly?.healPerSecond).toBe(522.27);
+
+    const directOffence = computeMinionGroupOffence({
+      game: 'poe2',
+      gemInst: { instanceId: 'cleric_lv20', gemId: 'poe2_skeletalcleric', level: 20, quality: 0 },
+      effLevel: 21,
+      playerDb: new ModDB(),
+      minionDb: new ModDB(),
+      enemyDb: new ModDB(),
+      minionBase: {
+        physicalMin: 0,
+        physicalMax: 0,
+        attacksPerSecond: 1,
+        critChance: 5,
+        critMultiplier: 1.3,
+      },
+    });
+    expect(directOffence.staticStats).toEqual({ lifeRegenerationPerMinute: 31336 });
+    expect(directOffence.healPerSecond).toBe(522.27);
   });
 });

@@ -311,6 +311,7 @@ export interface MinionGroupOffenceResult {
   activeCount: number;
   cullMultiplier: number;
   staticStats?: { lifeRegenerationPerMinute: number };
+  healPerSecond?: number;
   perMinion: MinionPerEntityOffence;
   /** Count-multiplied total Minion group offence (stacking Hit/Impale/Poison + non-stacking Ignite/Bleed). */
   total: {
@@ -568,11 +569,17 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
       attacksPerSecond: animatedWeapon.attacksPerSecond * input.minionBase.attacksPerSecond }
     : spider ? { ...input.minionBase, ...poe1SpiderWeapon(effLevel, definition?.reqLevels) }
     : input.minionBase;
+  const staticHealingFields = action?.staticStats
+    ? {
+        staticStats: action.staticStats,
+        healPerSecond: round2(action.staticStats.lifeRegenerationPerMinute / 60),
+      }
+    : {};
   if (!minionBase) {
     const zeroDps = { hitDps: 0, impaleDps: 0, poisonDps: 0, bleedDps: 0, igniteDps: 0, skillDotDps: 0, totalDps: 0 };
     return {
       game, effLevel, levelDamageScale: 0, activeCount: 0, cullMultiplier: 1,
-      ...(action?.staticStats ? { staticStats: action.staticStats } : {}),
+      ...staticHealingFields,
       perMinion: { ...zeroDps, damageByType: emptyDamageRanges(), averageHit: 0, speed: 0,
         hitChance: 0, critChance: 0, critMultiplier: 0, effectiveCritMultiplier: 0 },
       total: { ...zeroDps },
@@ -1375,7 +1382,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     levelDamageScale,
     activeCount,
     cullMultiplier,
-    ...(action?.staticStats ? { staticStats: action.staticStats } : {}),
+    ...staticHealingFields,
     breakdownContext: {
       minionDb, enemyDb: ailmentEnemyDb, hitEnemyDb: enemyDb, flags, kwFlags, isSpell,
       baseSpeed, cooldownDriven: isPoe1HolyRelic, speedCapped: speedExact < uncappedSpeed,

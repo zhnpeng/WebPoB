@@ -36,17 +36,25 @@ describe('Timeless Jewel Trade2 batches', () => {
       jewelKey: 'undyingHate', conqueror: 'any', seeds, realm, league: 'standard',
     });
     expect(totalSeeds).toBe(80);
-    expect(batches.length).toBeGreaterThan(1);
+    expect(batches).toHaveLength(realm === 'intl' ? 10 : 16);
     expect(batches.flatMap(batch => batch.seeds)).toEqual(seeds);
     const ids = ['Amanamu', 'Kulemak', 'Kurgal', 'Tecrod', 'Ulaman'].map(name => POE2_TIMELESS_TRADE_STAT_IDS[name]);
     const filters = batches.flatMap((batch, index) => {
       expect(batch.index).toBe(index);
       expect(batch.total).toBe(batches.length);
       const url = new URL(batch.tradeUrl);
-      expect(url.href.length).toBeLessThanOrEqual(4600);
+      if (realm === 'tencent') {
+        expect(url.href.length).toBeLessThanOrEqual(4600);
+      }
       expect(url.searchParams.get('q')).toBe(batch.queryJson);
       const { query } = JSON.parse(batch.queryJson);
-      expect(estimatePoe2TradeQueryComplexity(query)).toBeLessThanOrEqual(MAX_POE2_TRADE_QUERY_COMPLEXITY);
+      const complexity = estimatePoe2TradeQueryComplexity(query);
+      expect(complexity).toBeLessThanOrEqual(MAX_POE2_TRADE_QUERY_COMPLEXITY);
+      if (realm === 'intl') {
+        expect(batch.seeds).toHaveLength(8);
+        expect(query.stats[0].filters).toHaveLength(40);
+        expect(complexity).toBe(235);
+      }
       expect(query.stats[0]).toMatchObject({ type: 'count', value: { min: 1 } });
       return query.stats[0].filters;
     });

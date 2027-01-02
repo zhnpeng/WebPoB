@@ -55,11 +55,25 @@ describe('PoE 2 Timeless Jewel Finder Engine & Trade2 Contract', () => {
       expect(filters.length).toBeLessThanOrEqual(43);
       expect(estimatePoe2TradeQueryComplexity(parsedQuery)).toBeLessThanOrEqual(MAX_POE2_TRADE_QUERY_COMPLEXITY);
       expect([...new Set(filters.map(filter => filter.value.min))]).toEqual(batch.seeds);
-      expect(batch.tradeUrl.length).toBeLessThanOrEqual(POE2_TENCENT_TRADE_URL_MAX_LEN);
+      if (realm === 'tencent') {
+        expect(batch.tradeUrl.length).toBeLessThanOrEqual(POE2_TENCENT_TRADE_URL_MAX_LEN);
+      }
     }
 
     // Verify exact 80-seed Undying Hate international batching starting at 12345 with conqueror 'any'
     const eightySeeds = Array.from({ length: 80 }, (_, index) => 12345 + index);
+    const intlSingle = buildPoe2TimelessTradeQueryJson({
+      jewelKey: 'undyingHate',
+      seeds: eightySeeds,
+      conqueror: 'any',
+      realm: 'intl',
+    });
+    const intlSingleQuery = JSON.parse(intlSingle.queryJson).query;
+    expect(intlSingle.includedSeedCount).toBe(8);
+    expect(intlSingle.truncated).toBe(true);
+    expect(intlSingleQuery.stats[0].filters).toHaveLength(40);
+    expect(estimatePoe2TradeQueryComplexity(intlSingleQuery)).toBe(235);
+
     const intl80 = buildPoe2TimelessTradeBatches({
       jewelKey: 'undyingHate',
       seeds: eightySeeds,
@@ -67,12 +81,14 @@ describe('PoE 2 Timeless Jewel Finder Engine & Trade2 Contract', () => {
       realm: 'intl',
     });
     expect(intl80.totalSeeds).toBe(80);
+    expect(intl80.batches).toHaveLength(10);
     expect(intl80.batches.flatMap(b => b.seeds)).toEqual(eightySeeds);
-    expect(
-      intl80.batches.every(
-        b => estimatePoe2TradeQueryComplexity(JSON.parse(b.queryJson).query) <= MAX_POE2_TRADE_QUERY_COMPLEXITY,
-      ),
-    ).toBe(true);
+    for (const b of intl80.batches) {
+      const q = JSON.parse(b.queryJson).query;
+      expect(b.seeds).toHaveLength(8);
+      expect(q.stats[0].filters).toHaveLength(40);
+      expect(estimatePoe2TradeQueryComplexity(q)).toBe(235);
+    }
   });
 
   it('handles empty Trade2 batches and validates seeds even beyond the first batch', () => {

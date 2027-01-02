@@ -1799,7 +1799,7 @@ export function buildPoe2TimelessTradeQueryJson(params: Poe2TimelessTradeQueryPa
 
   const fitsLimits = (candidate: { tradeUrl: string; complexity: number }) =>
     candidate.complexity <= MAX_POE2_TRADE_QUERY_COMPLEXITY &&
-    candidate.tradeUrl.length <= POE2_TENCENT_TRADE_URL_MAX_LEN;
+    (!tencent || candidate.tradeUrl.length <= POE2_TENCENT_TRADE_URL_MAX_LEN);
 
   let built = buildForSeedCount(maxSeedsByFilterCap);
   if (!fitsLimits(built) && maxSeedsByFilterCap > 1) {

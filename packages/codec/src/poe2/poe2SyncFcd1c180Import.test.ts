@@ -255,4 +255,88 @@ describe('reconcileCharacterImportEquipment inactive trees and moved shared item
     expect(reconciled.itemSets![1]!.equipped['Weapon 1']).toBe(swordId);
     expect(reconciled.items[swordId]!.explicits).toContain('+25 to Strength');
   });
+
+  it('preserves distinct item identities when two same-named rare clubs exchange Weapon and Weapon2 on re-import', () => {
+    const existing = parseCharacterJsonToBuild({
+      game: 'poe2',
+      itemsJson: {
+        character: {
+          name: 'Exile',
+          class: 'Warrior',
+          equipment: [
+            {
+              id: 'a',
+              inventoryId: 'Weapon',
+              name: 'Doom Crusher',
+              baseType: 'Wooden Club',
+              frameType: 2,
+              explicitMods: ['+10 to Strength'],
+            },
+            {
+              id: 'b',
+              inventoryId: 'Weapon2',
+              name: 'Doom Crusher',
+              baseType: 'Wooden Club',
+              frameType: 2,
+              explicitMods: ['+25 to Strength'],
+            },
+          ],
+          skills: [],
+        },
+      },
+    });
+    const clubA = existing.equipped['Weapon 1']!;
+    const clubB = existing.equipped['Weapon 1 Swap']!;
+    expect(clubA).toBe('ggg_a');
+    expect(clubB).toBe('ggg_b');
+    existing.itemSets = [
+      { id: '1', title: 'Live', equipped: { ...existing.equipped } },
+      { id: '2', title: 'Planned', equipped: { 'Weapon 1': clubA, 'Weapon 1 Swap': clubB } },
+    ];
+    existing.activeItemSetIndex = 0;
+
+    const incoming = parseCharacterJsonToBuild({
+      game: 'poe2',
+      itemsJson: {
+        character: {
+          name: 'Exile',
+          class: 'Warrior',
+          equipment: [
+            {
+              id: 'b',
+              inventoryId: 'Weapon',
+              name: 'Doom Crusher',
+              baseType: 'Wooden Club',
+              frameType: 2,
+              explicitMods: ['+25 to Strength'],
+            },
+            {
+              id: 'a',
+              inventoryId: 'Weapon2',
+              name: 'Doom Crusher',
+              baseType: 'Wooden Club',
+              frameType: 2,
+              explicitMods: ['+30 to Strength'],
+            },
+          ],
+          skills: [],
+        },
+      },
+    });
+    const reconciled = reconcileCharacterImportEquipment(incoming, existing);
+    expect(Object.keys(reconciled.items).sort()).toEqual([clubA, clubB].sort());
+    expect(reconciled.equipped['Weapon 1']).toBe(clubB);
+    expect(reconciled.equipped['Weapon 1 Swap']).toBe(clubA);
+    expect(reconciled.itemSets![1]!.equipped).toEqual({ 'Weapon 1': clubA, 'Weapon 1 Swap': clubB });
+    expect(reconciled.items[clubA]!.explicits).toEqual(['+30 to Strength']);
+    expect(reconciled.items[clubB]!.explicits).toEqual(['+25 to Strength']);
+
+    // Also verify after PoB XML round-trip (where item IDs become sequential integers '1' and '2').
+    const xmlExisting = roundTrip(existing);
+    const xmlClubA = xmlExisting.itemSets![1]!.equipped['Weapon 1']!;
+    const xmlClubB = xmlExisting.itemSets![1]!.equipped['Weapon 1 Swap']!;
+    const xmlReconciled = reconcileCharacterImportEquipment(incoming, xmlExisting);
+    expect(xmlReconciled.items[xmlClubA]!.explicits).toEqual(['+30 to Strength']);
+    expect(xmlReconciled.items[xmlClubB]!.explicits).toEqual(['+25 to Strength']);
+  });
 });

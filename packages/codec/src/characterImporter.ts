@@ -1230,12 +1230,18 @@ export function reconcileCharacterImportSkills(incoming: Build, existing: Build)
 function matchesReimportedEquipment(previous: Item, imported: Item): boolean {
   if (previous.baseName !== imported.baseName || previous.rarity !== imported.rarity ||
       (previous.baseTypeId && imported.baseTypeId && previous.baseTypeId !== imported.baseTypeId)) return false;
-  if (previous.id === imported.id) return true;
   if (previous.name !== imported.name ||
       (previous.itemLevel && imported.itemLevel && previous.itemLevel !== imported.itemLevel)) return false;
+  if (previous.id === imported.id) return true;
   // A rare's generated name usually survives crafting, even when its API ID changes.
   if (previous.rarity === 'RARE' && previous.name !== previous.baseName) return true;
   return JSON.stringify([previous.implicits, previous.explicits]) === JSON.stringify([imported.implicits, imported.explicits]);
+}
+
+function hasIdenticalReimportedMods(previous: Item, imported: Item): boolean {
+  return matchesReimportedEquipment(previous, imported) &&
+    JSON.stringify([previous.implicits, previous.explicits, previous.runes ?? []]) ===
+      JSON.stringify([imported.implicits, imported.explicits, imported.runes ?? []]);
 }
 
 /** Replace a character's active equipment while preserving items used by planned sets and trees. */
@@ -1264,17 +1270,45 @@ export function reconcileCharacterImportEquipment(incoming: Build, existing: Bui
   // even when a shared item stays in the same slot, keeps its API ID, or moves to weapon swap.
   const remappedIds = new Map<string, string>();
   const claimedSharedIds = new Set<string>();
-  const claimMatch = (incomingId: string, previousId: string): boolean => {
+  const claimMatch = (
+    incomingId: string,
+    previousId: string,
+    predicate: (previous: Item, imported: Item) => boolean = matchesReimportedEquipment,
+  ): boolean => {
     if (!incomingId || !previousId || !retainedIds.has(previousId) ||
         claimedSharedIds.has(previousId) || remappedIds.has(incomingId)) return false;
     const imported = incoming.items[incomingId];
     const previous = existing.items[previousId];
-    if (!imported || !previous || !matchesReimportedEquipment(previous, imported)) return false;
+    if (!imported || !previous || !predicate(previous, imported)) return false;
     remappedIds.set(incomingId, previousId);
     claimedSharedIds.add(previousId);
     return true;
   };
-  // Pass 1: same equipment slot or same passive jewel socket.
+  const previouslyActiveRetained = [
+    ...Object.values(existing.equipped),
+    ...Object.values(existing.tree.socketedJewels ?? {}),
+  ].filter((id): id is string => Boolean(id && retainedIds.has(id)));
+
+  // Pass 1: exact API/stable item ID match (handles swapped same-named rares with preserved API IDs).
+  for (const id of Object.keys(incoming.items)) {
+    if (retainedIds.has(id)) claimMatch(id, id);
+  }
+  // Pass 2: identical mod-payload match (same slot/socket first, then cross-slot previously active).
+  for (const [slot, id] of Object.entries(incoming.equipped)) {
+    const previousId = existing.equipped[slot as EquipmentSlotId];
+    if (id && previousId) claimMatch(id, previousId, hasIdenticalReimportedMods);
+  }
+  for (const [socket, id] of Object.entries(incoming.tree.socketedJewels ?? {})) {
+    const previousId = existing.tree.socketedJewels?.[Number(socket)];
+    if (id && previousId) claimMatch(id, previousId, hasIdenticalReimportedMods);
+  }
+  for (const id of Object.keys(incoming.items)) {
+    if (remappedIds.has(id)) continue;
+    for (const previousId of previouslyActiveRetained) {
+      if (claimMatch(id, previousId, hasIdenticalReimportedMods)) break;
+    }
+  }
+  // Pass 3: same equipment slot or same passive jewel socket fuzzy match (in-place crafted upgrades).
   for (const [slot, id] of Object.entries(incoming.equipped)) {
     const previousId = existing.equipped[slot as EquipmentSlotId];
     if (id && previousId) claimMatch(id, previousId);
@@ -1283,15 +1317,7 @@ export function reconcileCharacterImportEquipment(incoming: Build, existing: Bui
     const previousId = existing.tree.socketedJewels?.[Number(socket)];
     if (id && previousId) claimMatch(id, previousId);
   }
-  // Pass 2: exact API/stable item ID match across moved slots (e.g. Weapon 1 -> Weapon 1 Swap).
-  for (const id of Object.keys(incoming.items)) {
-    if (!remappedIds.has(id) && retainedIds.has(id)) claimMatch(id, id);
-  }
-  // Pass 3: cross-slot shared item match against previously active equipped/socketed items.
-  const previouslyActiveRetained = [
-    ...Object.values(existing.equipped),
-    ...Object.values(existing.tree.socketedJewels ?? {}),
-  ].filter((id): id is string => Boolean(id && retainedIds.has(id)));
+  // Pass 4: cross-slot shared item fuzzy match against previously active equipped/socketed items.
   for (const id of Object.keys(incoming.items)) {
     if (remappedIds.has(id)) continue;
     for (const previousId of previouslyActiveRetained) {

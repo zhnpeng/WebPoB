@@ -260,7 +260,12 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
       const view = render();
       const batch = queryFrom(view.field('trade-batch-btn'));
       expect(estimatePoe2TradeQueryComplexity(batch.query)).toBeLessThanOrEqual(250);
-      expect(batch.url.href.length).toBeLessThanOrEqual(4600);
+      if (language === 'zh-CN') {
+        expect(batch.url.href.length).toBeLessThanOrEqual(4600);
+      } else {
+        expect(estimatePoe2TradeQueryComplexity(batch.query)).toBe(235);
+        expect(batch.query.stats[0].filters).toHaveLength(40);
+      }
       searched.push(...batch.query.stats[0].filters.map((filter: { value: { min: number } }) => filter.value.min));
       if (view.field('trade-batch-next').props.disabled) break;
       await view.click('trade-batch-next');
