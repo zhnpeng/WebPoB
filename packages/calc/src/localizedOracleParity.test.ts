@@ -29,8 +29,10 @@ function compareSources(value: unknown, names: Map<string, Item>, game: Build['g
   if (key === 'sourceLabel' && value && typeof value === 'object' && 'en' in value) {
     const item = names.get(String(value.en));
     if (item) {
-      expect(value).toEqual({ en: value.en, zh: value.en });
-      return { en: item.name, zh: getLocalizedBaseName(item.baseName, 'zh-CN', game) };
+      const zhTw = getLocalizedBaseName(item.baseName, 'zh-TW', game);
+      const tw = zhTw !== item.baseName ? { zhTw } : {};
+      expect(value).toEqual({ en: value.en, zh: value.en, ...tw });
+      return { en: item.name, zh: getLocalizedBaseName(item.baseName, 'zh-CN', game), ...tw };
     }
   }
   if (value && typeof value === 'object') {
