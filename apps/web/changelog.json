@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.103",
+    "date": "2027-01-02",
+    "notes": {
+      "zh-CN": [
+        "修复 PoE 2 1.0 决斗者「武器大师」第 III 武器组战旗生效与精魂可用性结算：在武器组 I／II 作战时插下的第 III 武器组「抗争战旗」「战争战旗」「恐惧战旗」现按来源武器组的战旗与光环幅度、专属天赋、武器词缀、符文、法器／箭袋效果加成及宝石等级完整快照生效，且不占用当前作战武器组精魂（搭配「不朽遗产」时同步生效，多面同名战旗实时择优）；切换至第 III 武器组时正确激活第 III 武器组精魂技能与跨组光环，在精魂配置列表中合并已被「不朽遗产」接管的战旗，并校准全胸甲底材的移动速度惩罚。",
+        "修复 PoE 2「地脉」通用更多伤害倍率、品质合并计算与「配置」面板三语开关：「地脉」站在符文能量区域上的伤害加成现对玩家攻击与法术技能全面生效（1–40 级提供 10%–49% 更多伤害），并与宝石品质提供的每 1% 品质 +0.5% 更多伤害按同一词缀合并结算，同步更新简繁英三语技能描述；启用「地脉」宝石或升华「目标：卡迪甘的锻炉」对应分支时，「配置」面板将自动展开「是否站在地脉上」状态开关并支持构筑分享码无损往返。",
+        "细分 PoE 2 四类盾牌专属市集检索分类并开放「轻盾」最低符文结界筛选：「按当前词缀查市集」的不限底材同部位平替与「智能淘装（加权）」副手类型现将 PoE 2 塔盾、圆盾、纹章盾与轻盾分别精准映射至官方专属市集分类（完整覆盖「冰川要塞」「庄严护卫」等特殊命名底材，细杖保持专属分类，PoE 1 盾牌保持原有通用分类），并为「轻盾」及全部四类 PoE 2 盾牌与法器统一开放国服／国际服「最低符文结界」过滤条件。"
+      ],
+      "zh-TW": [
+        "修正 PoE 2 1.0 決鬥者「武器大師」第 III 武器組戰旗生效與精魂可用性結算：於武器組 I／II 作戰時插下的第 III 武器組「反抗戰旗」「戰爭戰旗」「恐懼戰旗」現依來源武器組的戰旗與光環幅度、專屬天賦、武器詞綴、符文、法器／箭袋效果加成及寶石等級完整快照生效，且不佔用目前作戰武器組精魂（搭配「不朽遺產」時同步生效，多面同名戰旗即時擇優）；切換至第 III 武器組時正確啟用第 III 武器組精魂技能與跨組光環，於精魂設定清單中合併已被「不朽遺產」接管的戰旗，並校準全胸甲基底的移動速度懲罰。",
+        "修正 PoE 2「地脈」通用更多傷害倍率、品質合併計算與「設定」面板三語開關：「地脈」站在符文能量區域上的傷害加成現對玩家攻擊與法術技能全面生效（1–40 級提供 10%–49% 更多傷害），並與寶石品質提供的每 1% 品質 +0.5% 更多傷害依同一詞綴合併結算，同步更新繁簡英三語技能說明；啟用「地脈」寶石或昇華「目標：卡迪甘的鍛爐」對應分支時，「設定」面板將自動展開「是否站在地脈上」狀態開關並支援流派分享碼無損往返。",
+        "細分 PoE 2 四類盾牌專屬市集搜尋分類並開放「輕盾」最低符文結界篩選：「依當前詞綴查市集」的不限基底同部位替換與「智慧淘裝（加權）」副手類型現將 PoE 2 塔盾、圓盾、紋章盾與輕盾分別精準對應至官方專屬市集分類（完整涵蓋「冰川堡壘」「古老護衛盾」等特殊命名基底，細杖維持專屬分類，PoE 1 盾牌維持原有通用分類），並為「輕盾」及全部四類 PoE 2 盾牌與法器統一開放簡中服／國際服「最低符文結界」篩選條件。"
+      ],
+      "en": [
+        "Fixed PoE 2 1.0 Master at Arms Weapon Set III planted Banner aura calculations and Spirit skill availability: Defiance Banner, War Banner, and Dread Banner assigned to Weapon Set III and planted while fighting in Weapon Set I or II now snapshot their source weapon set's Banner and Aura Magnitudes, weapon-set passives, weapon modifiers, runes, Focus/Quiver effect scaling, and gem level bonuses without reserving Spirit in the active combat set (including Enduring Legacy scaling and live duplicate-Banner tie-breaking); switching to Weapon Set III now properly activates Set III Spirit reservations and shared buffs, deduplicates Enduring Legacy-absorbed Banner rows in Configuration, and calibrates per-base Body Armour movement speed penalties.",
+        "Fixed PoE 2 Leylines generic more-damage scaling, quality stat merging, and trilingual Configuration toggle: Leylines now applies its 10%–49% more Damage bonus (levels 1–40) universally to both player Attacks and Spells while on a Leyline, merges its +0.5% more Damage per 1% gem quality additively into the same modifier before multiplying, and updates trilingual gem descriptions; enabling Leylines or the Target: Cadigan's Forge Leylines option now surfaces the localized “Are you on a Leyline?” toggle in Configuration with lossless share-code and XML round-trips.",
+        "Added dedicated PoE 2 shield subtype Trade categories and enabled Minimum Runic Ward filtering for Bucklers: Rare Item Trade same-slot searches and Weighted Sum Trade offhand selectors now map PoE 2 Tower Shields, Targes, Crest Shields, and Bucklers to their dedicated Trade2 categories (including non-keyword bases such as Glacial Fortress and Venerable Defender, while keeping Quarterstaves on their dedicated category and PoE 1 shields on the generic shield category), and expose Minimum Runic Ward filtering across Bucklers, Targes, Tower Shields, Crest Shields, and Foci on both Global and Tencent realms."
+      ]
+    }
+  },
+  {
     "version": "0.9.102",
     "date": "2027-01-02",
     "notes": {
