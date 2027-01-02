@@ -38,6 +38,16 @@ describe("Pale Sovereign's Demand imports", () => {
     expect(item).toMatchObject({ ...jewel, explicits: grants });
   });
 
+  it('resolves the pre-release English title on a Diamond in both clipboard and PoB XML', () => {
+    const title = "Conqueror's Demand";
+    const clipboard = ['Rarity: Unique', title, 'Diamond', '--------', 'Limited to: 1', '--------', ...grants].join('\n');
+    const pobItem = ['Rarity: UNIQUE', title, 'Diamond', 'Implicits: 0', ...grants].join('\n');
+    const xml = `<PathOfBuilding2><Items><Item id="1">${pobItem}</Item></Items></PathOfBuilding2>`;
+    expect(parseItemText(clipboard, 'jewel', 'poe2')).toMatchObject({ ...jewel, explicits: grants });
+    expect(Object.values(xmlToBuild(xml).items)).toMatchObject([{ ...jewel, explicits: grants }]);
+    expect(parseItemText(clipboard.replace('Diamond', 'Sapphire'), 'jewel', 'poe2')?.name).toBe(title);
+  });
+
   it.each([2, 3])('round-trips a socketed jewel with %i Affinity modifiers through PoB XML', count => {
     const explicits = grants.slice(0, count);
     const item = parseItemText(['Rarity: Unique', name, 'Diamond', 'Implicits: 0', ...explicits].join('\n'), 'jewel', 'poe2')!;

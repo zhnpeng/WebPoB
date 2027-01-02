@@ -2079,6 +2079,9 @@ export function parseItemText(
   }
   baseTypeId ??= officialBase?.baseTypeId;
   const isChineseName = /[\u3400-\u9fff]/.test(name);
+  const resolvedUniqueName = rarity === 'UNIQUE' && (isChineseName || game === 'poe2')
+    ? lookupUniqueNameEnFromZh(name, game, baseName)
+    : undefined;
   const rawFilledSockets = Math.max(runes.length, runeImplicitsCount);
   const filledSocketCount =
     socketCount !== undefined
@@ -2089,7 +2092,7 @@ export function parseItemText(
 
   return {
     id: idOverride ?? `item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    name: pastedUnique?.en ?? (rarity === 'UNIQUE' && isChineseName ? lookupUniqueNameEnFromZh(name, game, baseName) ?? name : name),
+    name: pastedUnique?.en ?? resolvedUniqueName ?? name,
     nameZh: isChineseName ? name : undefined,
     baseName,
     ...(baseTypeId ? { baseTypeId } : {}),

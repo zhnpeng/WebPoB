@@ -78,13 +78,13 @@ const uniqueBaseEnToZh: Record<GameId, Map<string, string>> = { poe1: new Map(),
 const uniqueBaseEnToZhTw: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
 
 /** Renamed PoE 2 uniques remain importable without extra picker entries. */
-const POE2_RENAMED_UNIQUES = new Map([
+const POE2_RENAMED_UNIQUES = new Map<string, { en: string; oldZh: string; base?: string }>([
   ['Infernoclasp', { en: 'Molten Tenet', oldZh: '狱焰之握' }],
   ['Kingsguard', { en: 'The Biting Gale', oldZh: '皇家卫甲' }],
   ['The Dancing Mirage', { en: 'Vow of Naoma', oldZh: '跃舞蜃影' }],
   ["Aerisvane's Wings", { en: 'Pledge of Absolution', oldZh: '艾瑞斯维恩之翼' }],
   ['Horns of Bynden', { en: 'Horns of Brynden', oldZh: '柏安登的犄角' }],
-  ["Conqueror's Demand", { en: "Pale Sovereign's Demand", oldZh: '苍白君王的苛求' }],
+  ["Conqueror's Demand", { en: "Pale Sovereign's Demand", oldZh: '苍白君王的苛求', base: 'Diamond' }],
 ]);
 
 /** Iconic multi-variant unique jewels omitted from compact static catalogs. */
@@ -318,7 +318,12 @@ export function lookupUniqueNameEnFromZh(zhName: string, game: GameId, baseName?
   const trimmed = zhName.trim();
   if (!trimmed) return undefined;
   const renamed = game === 'poe2' ? POE2_RENAMED_UNIQUES.get(trimmed) : undefined;
-  if (renamed) return renamed.en;
+  if (renamed) {
+    const base = baseName?.trim();
+    if (!base || !renamed.base || (resolveBaseItemName(base, game) ?? base).toLowerCase() === renamed.base.toLowerCase()) {
+      return renamed.en;
+    }
+  }
   const candidates = uniqueNameZhToCandidates[game].get(trimmed);
   if (candidates?.length) {
     if (baseName?.trim()) {
