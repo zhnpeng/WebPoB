@@ -1876,6 +1876,10 @@ export interface CalcAllySummary {
   maxHitTaken: Record<DamageType, number>;
   supportGems: Array<{ gemId: string; name: LocalizedText; level: number; quality: number }>;
   monsterMods?: string[];
+  /** Optional interpolated static skill stats for utility/healing minions (e.g. PoE 2 Skeletal Cleric). */
+  staticStats?: { lifeRegenerationPerMinute: number };
+  /** Optional base life healing per second granted by a healing minion action (e.g. Skeletal Cleric). */
+  healPerSecond?: number;
 }
 
 export interface CalcAllyPresenceState {

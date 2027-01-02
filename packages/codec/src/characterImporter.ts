@@ -1241,30 +1241,64 @@ function matchesReimportedEquipment(previous: Item, imported: Item): boolean {
 /** Replace a character's active equipment while preserving items used by planned sets and trees. */
 export function reconcileCharacterImportEquipment(incoming: Build, existing: Build): Build {
   const existingSets = existing.itemSets;
-  if (!existingSets || existingSets.length < 2) return incoming;
-  const activeItemSetIndex = Math.max(0, Math.min(existingSets.length - 1, existing.activeItemSetIndex ?? 0));
   const existingTrees = existing.treeSpecs;
+  const hasPlannedSets = Boolean(existingSets && existingSets.length > 1);
+  const hasPlannedTrees = Boolean(existingTrees && existingTrees.length > 1);
+  if (!hasPlannedSets && !hasPlannedTrees) return incoming;
+  const activeItemSetIndex = existingSets?.length
+    ? Math.max(0, Math.min(existingSets.length - 1, existing.activeItemSetIndex ?? 0)) : 0;
   const activeTreeSpecIndex = existingTrees?.length
     ? Math.max(0, Math.min(existingTrees.length - 1, existing.activeTreeSpecIndex ?? 0)) : 0;
   const retainedIds = new Set<string>();
   const retain = (slots?: Record<string, string | undefined>) => {
     for (const id of Object.values(slots ?? {})) if (id && Object.hasOwn(existing.items, id)) retainedIds.add(id);
   };
-  existingSets.forEach((set, index) => { if (index !== activeItemSetIndex) retain(set.equipped); });
-  existingTrees?.forEach((spec, index) => { if (index !== activeTreeSpecIndex) retain(spec.socketedJewels); });
+  if (hasPlannedSets) {
+    existingSets!.forEach((set, index) => { if (index !== activeItemSetIndex) retain(set.equipped); });
+  }
+  if (hasPlannedTrees) {
+    existingTrees!.forEach((spec, index) => { if (index !== activeTreeSpecIndex) retain(spec.socketedJewels); });
+  }
 
-  // Keep shared item IDs stable so the planned equipment and jewel references still resolve.
+  // Keep shared item IDs stable so planned equipment and jewel references still resolve
+  // even when a shared item stays in the same slot, keeps its API ID, or moves to weapon swap.
   const remappedIds = new Map<string, string>();
   const claimedSharedIds = new Set<string>();
+  const claimMatch = (incomingId: string, previousId: string): boolean => {
+    if (!incomingId || !previousId || !retainedIds.has(previousId) ||
+        claimedSharedIds.has(previousId) || remappedIds.has(incomingId)) return false;
+    const imported = incoming.items[incomingId];
+    const previous = existing.items[previousId];
+    if (!imported || !previous || !matchesReimportedEquipment(previous, imported)) return false;
+    remappedIds.set(incomingId, previousId);
+    claimedSharedIds.add(previousId);
+    return true;
+  };
+  // Pass 1: same equipment slot or same passive jewel socket.
   for (const [slot, id] of Object.entries(incoming.equipped)) {
     const previousId = existing.equipped[slot as EquipmentSlotId];
-    if (!id || !previousId || !retainedIds.has(previousId) || claimedSharedIds.has(previousId) || remappedIds.has(id)) continue;
-    const imported = incoming.items[id];
-    if (imported && matchesReimportedEquipment(existing.items[previousId]!, imported)) {
-      remappedIds.set(id, previousId);
-      claimedSharedIds.add(previousId);
+    if (id && previousId) claimMatch(id, previousId);
+  }
+  for (const [socket, id] of Object.entries(incoming.tree.socketedJewels ?? {})) {
+    const previousId = existing.tree.socketedJewels?.[Number(socket)];
+    if (id && previousId) claimMatch(id, previousId);
+  }
+  // Pass 2: exact API/stable item ID match across moved slots (e.g. Weapon 1 -> Weapon 1 Swap).
+  for (const id of Object.keys(incoming.items)) {
+    if (!remappedIds.has(id) && retainedIds.has(id)) claimMatch(id, id);
+  }
+  // Pass 3: cross-slot shared item match against previously active equipped/socketed items.
+  const previouslyActiveRetained = [
+    ...Object.values(existing.equipped),
+    ...Object.values(existing.tree.socketedJewels ?? {}),
+  ].filter((id): id is string => Boolean(id && retainedIds.has(id)));
+  for (const id of Object.keys(incoming.items)) {
+    if (remappedIds.has(id)) continue;
+    for (const previousId of previouslyActiveRetained) {
+      if (claimMatch(id, previousId)) break;
     }
   }
+
   const items = Object.fromEntries([...retainedIds].map(id => [id, existing.items[id]!]));
   const reservedIds = new Set([...retainedIds, ...Object.keys(incoming.items)]);
   for (const [id, item] of Object.entries(incoming.items)) {
@@ -1291,21 +1325,31 @@ export function reconcileCharacterImportEquipment(incoming: Build, existing: Bui
   const equipped = remapSlots(incoming.equipped);
   const tree = remapTree(incoming.tree);
   const importedSet = incoming.itemSets?.[incoming.activeItemSetIndex ?? 0];
+  const itemSets = hasPlannedSets
+    ? existingSets!.map((set, index) => index === activeItemSetIndex ? {
+        ...set,
+        equipped,
+        activeFlaskSlots: incoming.activeFlaskSlots,
+        weaponSet: incoming.activeWeaponSet,
+        rawWeaponSet: importedSet?.rawWeaponSet,
+      } : set)
+    : existingSets?.length === 1
+      ? [{
+          ...existingSets[0]!,
+          equipped,
+          activeFlaskSlots: incoming.activeFlaskSlots,
+          weaponSet: incoming.activeWeaponSet,
+          rawWeaponSet: importedSet?.rawWeaponSet,
+        }]
+      : incoming.itemSets?.map(set => ({ ...set, equipped: remapSlots(set.equipped) }));
   return {
     ...incoming,
     items,
     equipped,
-    itemSets: existingSets.map((set, index) => index === activeItemSetIndex ? {
-      ...set,
-      equipped,
-      activeFlaskSlots: incoming.activeFlaskSlots,
-      weaponSet: incoming.activeWeaponSet,
-      rawWeaponSet: importedSet?.rawWeaponSet,
-    } : set),
-    activeItemSetIndex,
+    ...(itemSets ? { itemSets, activeItemSetIndex } : {}),
     tree,
-    ...(existingTrees && existingTrees.length > 1 ? {
-      treeSpecs: existingTrees.map((spec, index) => index === activeTreeSpecIndex ? tree : spec),
+    ...(hasPlannedTrees ? {
+      treeSpecs: existingTrees!.map((spec, index) => index === activeTreeSpecIndex ? tree : spec),
       activeTreeSpecIndex,
     } : { treeSpecs: incoming.treeSpecs?.map(remapTree) }),
     skills: remapSkills(incoming.skills),

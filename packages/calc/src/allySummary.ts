@@ -68,6 +68,7 @@ import {
   isPoe2SpectreOrCompanionGemId,
   resolveBoundPoe2SummonGemId,
   resolvePoe2MinionProfile,
+  selectedPoe2MinionAction,
   VERISIUM_OCTOPUS,
 } from './poe2/poe2SpectreOffence.js';
 import { resolveGroupActiveCandidates } from './activeSkillResolver.js';
@@ -1191,6 +1192,10 @@ export function computeAllySummariesAndAggregates(
       effectiveLevel,
       catalogEntry,
     );
+    const poe2Action =
+      build.game === 'poe2'
+        ? selectedPoe2MinionAction({ ...cand.gem, gemId: cand.effectiveGemId }, effectiveLevel)
+        : undefined;
 
     summaries.push({
       id: cand.id,
@@ -1235,6 +1240,12 @@ export function computeAllySummariesAndAggregates(
       ...defenceStats,
       supportGems,
       ...(monsterMods && monsterMods.length > 0 ? { monsterMods: [...monsterMods] } : {}),
+      ...(poe2Action?.staticStats
+        ? {
+            staticStats: poe2Action.staticStats,
+            healPerSecond: round2(poe2Action.staticStats.lifeRegenerationPerMinute / 60),
+          }
+        : {}),
     });
   }
 

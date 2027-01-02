@@ -244,7 +244,7 @@ export function enrichExportedUniques(
       ...(poe2 ? prev : undefined),
       ...u,
       ...(zh ? { zh } : {}),
-      ...(kulemak ? { zhTw: prev?.zhTw ?? '庫勒馬克的掌握' } : {}),
+      ...(kulemak ? { zhTw: prev?.zhTw ?? '骷髏馬克的掌握' } : {}),
       b,
       ...(bz ? { bz } : {}),
       e: selectedExplicits(Array.isArray(u.e) ? u.e : [], poe2 ? prev : undefined),

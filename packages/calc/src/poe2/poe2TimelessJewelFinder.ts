@@ -1703,11 +1703,41 @@ interface Poe2TimelessTradeQueryParams {
   status?: Poe2TimelessTradeStatus;
 }
 
+export const MAX_POE2_TRADE_QUERY_COMPLEXITY = 250;
+export const POE2_TRADE_FILTER_COMPLEXITY = 5;
+
+export interface Poe2TradeQueryShape {
+  stats?: readonly { type: string; filters: readonly unknown[] }[];
+  filters?: Record<string, unknown>;
+  name?: unknown;
+  type?: unknown;
+}
+
+/** Mirrors upstream PoB2 `TradeHelpers.getQueryComplexity` (HTTP 400 above 250). */
+export function estimatePoe2TradeQueryComplexity(query: Poe2TradeQueryShape): number {
+  let complexity = 20;
+  for (const group of query.stats ?? []) {
+    complexity += (group.type === 'weight' ? 40 : 5) + group.filters.length * POE2_TRADE_FILTER_COMPLEXITY;
+  }
+  for (const section of Object.values(query.filters ?? {})) {
+    if (section === null || typeof section !== 'object') continue;
+    complexity += 5;
+    if ('filters' in section) {
+      const inner = (section as { filters?: Record<string, unknown> }).filters;
+      for (const key of Object.keys(inner ?? {})) {
+        complexity += key === 'account' ? 150 : key === 'price' ? 0 : POE2_TRADE_FILTER_COMPLEXITY;
+      }
+    }
+  }
+  if (query.name) complexity += POE2_TRADE_FILTER_COMPLEXITY;
+  if (query.type) complexity += POE2_TRADE_FILTER_COMPLEXITY;
+  return complexity;
+}
+
 /**
  * Build an official PoE 2 Trade2 query JSON & direct search URL for either International
  * (`pathofexile.com/trade2/search/poe2`) or Tencent CN (`poe.game.qq.com/trade2/search/poe2`),
- * using verified official `explicit.stat_3418580811|21..28` stat filters with 180-filter cap
- * and Tencent CN 4,600-character URL length safety packing.
+ * enforcing both the official 250-complexity ceiling and the 4,600-character URL safety budget.
  */
 export function buildPoe2TimelessTradeQueryJson(params: Poe2TimelessTradeQueryParams): {
   tradeBaseUrl: string;
@@ -1761,20 +1791,28 @@ export function buildPoe2TimelessTradeQueryJson(params: Poe2TimelessTradeQueryPa
       },
       sort: { price: 'asc' },
     };
+    const complexity = estimatePoe2TradeQueryComplexity(query.query);
     const queryJson = JSON.stringify(query);
     const tradeUrl = `${tradeBaseUrl}?q=${encodeURIComponent(queryJson)}`;
-    return { queryJson, tradeUrl, includedSeedCount: slice.length };
+    return { queryJson, tradeUrl, includedSeedCount: slice.length, complexity };
   };
 
+  const fitsLimits = (candidate: { tradeUrl: string; complexity: number }) =>
+    candidate.complexity <= MAX_POE2_TRADE_QUERY_COMPLEXITY &&
+    candidate.tradeUrl.length <= POE2_TENCENT_TRADE_URL_MAX_LEN;
+
   let built = buildForSeedCount(maxSeedsByFilterCap);
-  if (tencent && built.tradeUrl.length > POE2_TENCENT_TRADE_URL_MAX_LEN && maxSeedsByFilterCap > 1) {
+  if (!fitsLimits(built) && maxSeedsByFilterCap > 1) {
     let lo = 1;
-    let hi = maxSeedsByFilterCap;
+    let hi = maxSeedsByFilterCap - 1;
     let best = buildForSeedCount(1);
+    if (!fitsLimits(best)) {
+      throw new RangeError('A Timeless Jewel seed exceeds the Trade2 query limits');
+    }
     while (lo <= hi) {
       const mid = Math.floor((lo + hi) / 2);
       const candidate = buildForSeedCount(mid);
-      if (candidate.tradeUrl.length <= POE2_TENCENT_TRADE_URL_MAX_LEN) {
+      if (fitsLimits(candidate)) {
         best = candidate;
         lo = mid + 1;
       } else {
@@ -1782,6 +1820,8 @@ export function buildPoe2TimelessTradeQueryJson(params: Poe2TimelessTradeQueryPa
       }
     }
     built = best;
+  } else if (!fitsLimits(built)) {
+    throw new RangeError('A Timeless Jewel seed exceeds the Trade2 query limits');
   }
 
   return {

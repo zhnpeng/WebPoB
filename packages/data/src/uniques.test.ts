@@ -7,7 +7,7 @@ it('offers only the current Grip of Kulemak modifiers in the unique ring catalog
   registerUniques(JSON.parse(readFileSync(file, 'utf8')) as CompactUniquesPayload);
   const ring = findUniqueTemplate('poe2', 'Grip of Kulemak', 'Abyssal Signet')!;
   expect(ring).toMatchObject({
-    s: 'Ring 1', zh: '库勒马克的掌握', zhTw: '庫勒馬克的掌握',
+    s: 'Ring 1', zh: '库勒马克的掌握', zhTw: '骷髏馬克的掌握',
     i: ['Inflict Abyssal Wasting on Hit'],
   });
   const removed = [

@@ -1721,11 +1721,11 @@ const COMMON_PRE_RULES: ParserRule[] = [
     build: (_, src) => [mkMod('DealNoNonFire', 'FLAG', true, src)],
   },
   {
-    pattern: /^(?:Your )?Critical Strikes do not deal extra Damage$/i,
+    pattern: /^(?:Your )?Critical (?:Strikes|Hits) do not deal extra Damage$/i,
     build: (_, src) => [mkMod('NoCritExtraDamage', 'FLAG', true, src)],
   },
   {
-    pattern: /^Ailments never count as being from Critical Strikes$/i,
+    pattern: /^Ailments never count as being from Critical (?:Strikes|Hits)$/i,
     build: (_, src) => [mkMod('NoCritAilments', 'FLAG', true, src)],
   },
   {
@@ -1733,7 +1733,7 @@ const COMMON_PRE_RULES: ParserRule[] = [
     build: (_, src) => [mkMod('PerfectAgony', 'FLAG', true, src)],
   },
   {
-    pattern: /^Non-Critical Strikes cannot inflict Ailments$/i,
+    pattern: /^Non-Critical (?:Strikes|Hits) cannot inflict Ailments$/i,
     build: (_, src) => [mkMod('NonCritsCannotInflictAilments', 'FLAG', true, src)],
   },
   {
@@ -2182,7 +2182,7 @@ const COMMON_POST_RULES: ParserRule[] = [
     },
   },
   {
-    pattern: /^Ailments never count as being from Critical Strikes$/i,
+    pattern: /^Ailments never count as being from Critical (?:Strikes|Hits)$/i,
     build: (_, src) => [mkMod('NoCritAilments', 'FLAG', true, src)],
   },
   {

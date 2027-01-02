@@ -5,7 +5,7 @@ import {
   getTimelessJewelData, hydrateCompactTree, registerBaseItems, registerClassesData, registerGemsData,
   registerTimelessJewelData, registerTreeData, setLatestTreeVersion,
 } from '@webpob/data';
-import { parseCharacterJsonToBuild, type GggRawItem } from '../characterImporter.js';
+import { parseCharacterJsonToBuild, reconcileCharacterImportEquipment, type GggRawItem } from '../characterImporter.js';
 import { buildToPobXml, xmlToBuild } from '../pobCode.js';
 import { POE2_V1_JEWEL_SLOTS } from './exportMetadata.js';
 import { parseWeGamePoe2Build } from './wegameImporter.js';
@@ -158,5 +158,101 @@ describe('name-only selectable attribute travel choices', () => {
     expect(calculateBuild(original).defence.int).toBe(15);
     expect(calculateBuild(chosen).defence.int).toBe(20);
     expect(runCalcSetup(chosen).db.getEvalContext().stats.Tribute).toBe(28);
+  });
+});
+
+describe('reconcileCharacterImportEquipment inactive trees and moved shared items', () => {
+  it('preserves inactive tree specs and their socketed jewels even with a single item set', () => {
+    const existing = parseCharacterJsonToBuild({
+      game: 'poe2',
+      itemsJson: {
+        character: {
+          name: 'Exile',
+          class: 'Witch',
+          equipment: [{ id: 'belt_active', inventoryId: 'Belt', baseType: 'Rawhide Belt', frameType: 0 }],
+          skills: [],
+        },
+      },
+    });
+    const plannedJewelId = 'jewel_planned_tree';
+    existing.items[plannedJewelId] = {
+      id: plannedJewelId,
+      name: 'Planned Ruby',
+      baseName: 'Ruby',
+      rarity: 'RARE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: ['10% increased Spell Damage'],
+    };
+    existing.treeSpecs = [
+      { ...existing.tree, title: 'Live Tree' },
+      { ...existing.tree, title: 'Planned Boss Tree', socketedJewels: { 61834: plannedJewelId } },
+    ];
+    existing.activeTreeSpecIndex = 0;
+
+    const incoming = parseCharacterJsonToBuild({
+      game: 'poe2',
+      itemsJson: { character: { name: 'Exile', class: 'Witch', equipment: [], skills: [] } },
+    });
+    const reconciled = reconcileCharacterImportEquipment(incoming, existing);
+    expect(reconciled.treeSpecs).toHaveLength(2);
+    expect(reconciled.treeSpecs![1]!.socketedJewels).toEqual({ 61834: plannedJewelId });
+    expect(reconciled.items[plannedJewelId]?.name).toBe('Planned Ruby');
+    expect(Object.values(reconciled.items).some(it => it.baseName === 'Rawhide Belt')).toBe(false);
+  });
+
+  it('updates a shared weapon in place without duplicating IDs when moved from Weapon 1 to Weapon 1 Swap', () => {
+    const existing = parseCharacterJsonToBuild({
+      game: 'poe2',
+      itemsJson: {
+        character: {
+          name: 'Exile',
+          class: 'Warrior',
+          equipment: [{
+            id: 'api_mace_1',
+            inventoryId: 'Weapon',
+            name: 'Doom Crusher',
+            baseType: 'Wooden Club',
+            frameType: 2,
+            explicitMods: ['+10 to Strength'],
+          }],
+          skills: [],
+        },
+      },
+    });
+    const swordId = existing.equipped['Weapon 1']!;
+    existing.itemSets = [
+      { id: '1', title: 'Live', equipped: { ...existing.equipped } },
+      { id: '2', title: 'Planned', equipped: { 'Weapon 1': swordId } },
+    ];
+    existing.activeItemSetIndex = 0;
+
+    // Re-import where the exact same weapon (matching id & rare identity) moved to Weapon2 (Weapon 1 Swap)
+    // and received an upgraded explicit roll (+25 to Strength).
+    const incoming = parseCharacterJsonToBuild({
+      game: 'poe2',
+      itemsJson: {
+        character: {
+          name: 'Exile',
+          class: 'Warrior',
+          equipment: [{
+            id: swordId,
+            inventoryId: 'Weapon2',
+            name: 'Doom Crusher',
+            baseType: 'Wooden Club',
+            frameType: 2,
+            explicitMods: ['+25 to Strength'],
+          }],
+          skills: [],
+        },
+      },
+    });
+    const reconciled = reconcileCharacterImportEquipment(incoming, existing);
+    expect(Object.keys(reconciled.items)).toEqual([swordId]);
+    expect(reconciled.equipped['Weapon 1']).toBeUndefined();
+    expect(reconciled.equipped['Weapon 1 Swap']).toBe(swordId);
+    expect(reconciled.itemSets![1]!.equipped['Weapon 1']).toBe(swordId);
+    expect(reconciled.items[swordId]!.explicits).toContain('+25 to Strength');
   });
 });

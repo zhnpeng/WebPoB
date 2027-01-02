@@ -310,6 +310,7 @@ export interface MinionGroupOffenceResult {
   levelDamageScale: number;
   activeCount: number;
   cullMultiplier: number;
+  staticStats?: { lifeRegenerationPerMinute: number };
   perMinion: MinionPerEntityOffence;
   /** Count-multiplied total Minion group offence (stacking Hit/Impale/Poison + non-stacking Ignite/Bleed). */
   total: {
@@ -552,7 +553,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
   const { game, enemyDb, enemyConfig } = input;
   const effLevel = clamp(Math.floor(input.effLevel ?? input.gemInst?.level ?? 20), 1, 40);
   const definition = game === 'poe1' && input.gemInst?.gemId ? getGemById(game, input.gemInst.gemId) : undefined;
-  const action = game === 'poe2' ? selectedPoe2MinionAction(input.gemInst) : undefined;
+  const action = game === 'poe2' ? selectedPoe2MinionAction(input.gemInst, effLevel) : undefined;
   const spider = game === 'poe1' && (input.gemInst?.gemId === 'poe1_raisespiders' || input.gemInst?.skillMinion === 'SpiderMinion');
   const poe2MinionBase = game === 'poe2'
     ? resolvePoe2MinionProfile(input.gemInst, input.minionBase, effLevel)
@@ -571,6 +572,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     const zeroDps = { hitDps: 0, impaleDps: 0, poisonDps: 0, bleedDps: 0, igniteDps: 0, skillDotDps: 0, totalDps: 0 };
     return {
       game, effLevel, levelDamageScale: 0, activeCount: 0, cullMultiplier: 1,
+      ...(action?.staticStats ? { staticStats: action.staticStats } : {}),
       perMinion: { ...zeroDps, damageByType: emptyDamageRanges(), averageHit: 0, speed: 0,
         hitChance: 0, critChance: 0, critMultiplier: 0, effectiveCritMultiplier: 0 },
       total: { ...zeroDps },
@@ -1373,6 +1375,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     levelDamageScale,
     activeCount,
     cullMultiplier,
+    ...(action?.staticStats ? { staticStats: action.staticStats } : {}),
     breakdownContext: {
       minionDb, enemyDb: ailmentEnemyDb, hitEnemyDb: enemyDb, flags, kwFlags, isSpell,
       baseSpeed, cooldownDriven: isPoe1HolyRelic, speedCapped: speedExact < uncappedSpeed,

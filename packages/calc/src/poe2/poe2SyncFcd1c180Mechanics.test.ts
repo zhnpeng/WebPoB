@@ -229,4 +229,31 @@ describe('PoE 2 static minion skill stats', () => {
     expect(resolveStaticMinionSkillStats(2, 1, [0, 0], rows)).toEqual([7, 70]);
     expect(resolveStaticMinionSkillStats(2, 1, [0, 10], rows)).toEqual([6, 70]);
   });
+
+  it('uses effective minion skill level (Lv20 + 1 -> Lv21 / actorLevel 42 = 31336) in calculateBuild allies', () => {
+    const xml = (plusOne: boolean) => `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="5" classInternalId="5" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemSummonSkeletalCleric" skillId="SummonSkeletalClericsPlayer" nameSpec="Skeletal Cleric" level="20" quality="0" count="1" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">${plusOne ? `<Item id="1">\nRarity: RARE\nMinion Wand\nAttuned Wand\nImplicits: 0\n+1 to Level of all Minion Skills\n</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>` : '<ItemSet id="1"/>'}</Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding2>`;
+
+    const baseOut = calculateBuild(xmlToBuild(xml(false)));
+    const baseCleric = baseOut.allies?.find(a => a.gemId === 'poe2_skeletalcleric');
+    expect(baseCleric?.effectiveLevel).toBe(20);
+    expect(baseCleric?.staticStats).toEqual({ lifeRegenerationPerMinute: 28585 });
+    expect(baseCleric?.healPerSecond).toBe(476.42);
+
+    const boostedOut = calculateBuild(xmlToBuild(xml(true)));
+    const boostedCleric = boostedOut.allies?.find(a => a.gemId === 'poe2_skeletalcleric');
+    expect(boostedCleric?.level).toBe(20);
+    expect(boostedCleric?.effectiveLevel).toBe(21);
+    expect(boostedCleric?.staticStats).toEqual({ lifeRegenerationPerMinute: 31336 });
+    expect(boostedCleric?.healPerSecond).toBe(522.27);
+  });
 });

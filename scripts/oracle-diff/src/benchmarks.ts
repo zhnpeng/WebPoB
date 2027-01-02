@@ -14067,6 +14067,32 @@ function poe2Fcd1c180Benchmarks(): OracleBenchmarkCase[] {
     entry('empty_charms', 'Ruby Charm effect scales with empty charm slots',
       [['Belt', 'Rawhide Belt\nImplicits: 1\nHas 3 Charm Slots'], ['Charm 1', 'Ruby Charm']],
       '<Input name="customMods" string="Charms applied to you have 100% increased Effect per Empty Charm Slot"/>'),
+    entry('crit_ailments_split', 'Crit-only poison bonus scales only the critical hit portion',
+      [['Weapon 1', 'Glass Shank\nImplicits: 0']],
+      '<Input name="customMods" string="Your Hits can\'t be Evaded\n+40% to Critical Hit Chance\n100% chance to Poison on Hit\nPoison you inflict with Critical Hits deals 100% more Damage"/>', daggerStab),
+    entry('crit_ailments_never_from_crit', 'AilmentsAreNeverFromCrit suppresses crit-only poison bonus',
+      [['Weapon 1', 'Glass Shank\nImplicits: 0']],
+      '<Input name="customMods" string="Your Hits can\'t be Evaded\n+40% to Critical Hit Chance\n100% chance to Poison on Hit\nPoison you inflict with Critical Hits deals 100% more Damage\nAilments never count as being from Critical Hits"/>', daggerStab),
+    {
+      id: 'poe2_fcd1c180_skeletal_cleric_plus1',
+      title: 'Skeletal Cleric Lv20 with +1 to Level of all Minion Skills (Lv21 Spirit 19 & heal 31336)',
+      game: 'poe2',
+      xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" set1="true" set2="true">${spark}</Skill>
+    <Skill enabled="true" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemSummonSkeletalCleric" skillId="SummonSkeletalClericsPlayer" nameSpec="Skeletal Cleric" enabled="true" level="20" quality="0" count="1"/></Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: NORMAL
+Attuned Wand
+Implicits: 0
++1 to Level of all Minion Skills
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1" active="true"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0"/><Input name="enemyEvasion" number="0"/></ConfigSet></Config>
+</PathOfBuilding2>`,
+    },
   ];
 }
 

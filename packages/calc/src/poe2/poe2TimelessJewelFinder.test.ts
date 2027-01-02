@@ -11,6 +11,7 @@ import {
   buildPoe2TimelessTradeBatches,
   buildPoe2TimelessTradeQueryJson,
   estimatePoe2SocketTribute,
+  estimatePoe2TradeQueryComplexity,
   getPopularPoe2TimelessModPresets,
   hasPoe2TimelessSolverSupport,
   listPoe2DesecratedOverrideOptions,
@@ -18,6 +19,7 @@ import {
   listPoe2TimelessFinderJewels,
   listPoe2TimelessJewelSockets,
   listPoe2TimelessModRawStats,
+  MAX_POE2_TRADE_QUERY_COMPLEXITY,
   POE2_TENCENT_TRADE_URL_MAX_LEN,
   POE2_TIMELESS_TRADE_STAT_IDS,
   searchPoe2TimelessJewelSeeds,
@@ -47,12 +49,30 @@ describe('PoE 2 Timeless Jewel Finder Engine & Trade2 Contract', () => {
     for (const [index, batch] of batches.entries()) {
       expect(batch).toMatchObject({ index, total: batches.length });
       expect(batch.tradeUrl).toBe(`${batch.tradeBaseUrl}?q=${encodeURIComponent(batch.queryJson)}`);
-      const filters: { value: { min: number; max: number } }[] = JSON.parse(batch.queryJson).query.stats[0].filters;
+      const parsedQuery = JSON.parse(batch.queryJson).query;
+      const filters: { value: { min: number; max: number } }[] = parsedQuery.stats[0].filters;
       expect(filters).toHaveLength(batch.seeds.length * 5);
-      expect(filters.length).toBeLessThanOrEqual(180);
+      expect(filters.length).toBeLessThanOrEqual(43);
+      expect(estimatePoe2TradeQueryComplexity(parsedQuery)).toBeLessThanOrEqual(MAX_POE2_TRADE_QUERY_COMPLEXITY);
       expect([...new Set(filters.map(filter => filter.value.min))]).toEqual(batch.seeds);
-      if (realm === 'tencent') expect(batch.tradeUrl.length).toBeLessThanOrEqual(POE2_TENCENT_TRADE_URL_MAX_LEN);
+      expect(batch.tradeUrl.length).toBeLessThanOrEqual(POE2_TENCENT_TRADE_URL_MAX_LEN);
     }
+
+    // Verify exact 80-seed Undying Hate international batching starting at 12345 with conqueror 'any'
+    const eightySeeds = Array.from({ length: 80 }, (_, index) => 12345 + index);
+    const intl80 = buildPoe2TimelessTradeBatches({
+      jewelKey: 'undyingHate',
+      seeds: eightySeeds,
+      conqueror: 'any',
+      realm: 'intl',
+    });
+    expect(intl80.totalSeeds).toBe(80);
+    expect(intl80.batches.flatMap(b => b.seeds)).toEqual(eightySeeds);
+    expect(
+      intl80.batches.every(
+        b => estimatePoe2TradeQueryComplexity(JSON.parse(b.queryJson).query) <= MAX_POE2_TRADE_QUERY_COMPLEXITY,
+      ),
+    ).toBe(true);
   });
 
   it('handles empty Trade2 batches and validates seeds even beyond the first batch', () => {
