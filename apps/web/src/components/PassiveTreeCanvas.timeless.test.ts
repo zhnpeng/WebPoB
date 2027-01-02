@@ -7,6 +7,7 @@ import { useWebPobStore as store } from '../store/useWebPobStore';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
 import { Poe2ConqueredNotableModal } from './poe2/Poe2ConqueredNotableModal';
 import { Poe2JewelWorkshopModal } from './poe2/Poe2JewelWorkshopModal';
+import { POE2_TIMELESS_MARKER_COLORS } from '../utils/poe2/poe2TimelessVisuals';
 import {
   ConqueredNotableNotice, formatTimelessJewelLabel, formatTimelessNodeTitle,
   loadTimelessAnnotations, PassiveTreeCanvas, TimelessSocketSummary,
@@ -240,9 +241,16 @@ it.each([false, true])('opens the focused picker from the tree and applies, undo
   }
 });
 
-const pending = { color: '#c4a0ff', dashed: true };
-const converted = { color: 'rgba(192, 132, 252, 0.92)', dashed: false };
-const additive = { color: 'rgba(251, 191, 36, 0.82)', dashed: false };
+const kalguurPending = { color: POE2_TIMELESS_MARKER_COLORS.kalguur.pending, dashed: true };
+const kalguurConverted = { color: POE2_TIMELESS_MARKER_COLORS.kalguur.converted, dashed: false };
+const abyssPending = { color: POE2_TIMELESS_MARKER_COLORS.abyss.pending, dashed: true };
+const abyssConverted = { color: POE2_TIMELESS_MARKER_COLORS.abyss.converted, dashed: false };
+const abyssAdditive = { color: POE2_TIMELESS_MARKER_COLORS.abyss.additiveUnallocated, dashed: false };
+const allMarkerColors: readonly string[] = [
+  kalguurPending.color, kalguurConverted.color,
+  abyssPending.color, abyssConverted.color,
+  POE2_TIMELESS_MARKER_COLORS.abyss.additiveAllocated, abyssAdditive.color,
+];
 const searchHit = '#facc15';
 
 // Record stroke state at the arc itself. Edges and radius overlays can also use dashes.
@@ -432,7 +440,7 @@ function mountTree(locale: Locale = 'zh-CN', live = false) {
       label: (id: number) => labels.filter(l => l.x === tree.nodes[id]!.x).map(l => l.text),
       markers: (id: number) => rings.filter(r =>
         r.x === tree.nodes[id]!.x && r.y === tree.nodes[id]!.y &&
-        [pending.color, converted.color, additive.color].includes(r.color)
+        allMarkerColors.includes(r.color)
       ).map(r => ({ color: r.color, dashed: r.dash.length > 0 })),
       hits: rings.filter(r => r.color === searchHit).map(r =>
         Object.values(tree.nodes).find(node => node.x === r.x && node.y === r.y)?.id),
@@ -509,10 +517,10 @@ it('draws pending and converted arcs per node, including a second unallocated no
   expect(ui.draw().label(4)).toEqual(['苦痛灵曲']);
   store.getState().socketJewel(2, heroic());
   const before = ui.draw();
-  for (const id of [3, 5]) expect(before.markers(id)).toEqual([pending]);
+  for (const id of [3, 5]) expect(before.markers(id)).toEqual([kalguurPending]);
   expect(before.label(3)).toEqual(['勇者之心']);
   expect(before.label(5)).toEqual(['神圣捍卫者']);
-  expect(before.markers(4)).toEqual([converted]);
+  expect(before.markers(4)).toEqual([kalguurConverted]);
   expect(before.label(4)).toEqual(['循证的训诫']);
 
   ui.open();
@@ -525,7 +533,7 @@ it('draws pending and converted arcs per node, including a second unallocated no
   ui.option('War Tactics').onDoubleClick();
   expect(store.getState().build.tree.allocatedNodeIds).not.toContain(5);
   const after = ui.draw();
-  for (const id of [3, 5]) expect(after.markers(id)).toEqual([converted]);
+  for (const id of [3, 5]) expect(after.markers(id)).toEqual([kalguurConverted]);
   expect(after.label(3)).toEqual(['炽炎之地']);
   expect(after.label(5)).toEqual(['战争军略']);
   const summary = elements(ui.hover(2)).find(n => n.type === TimelessSocketSummary);
@@ -540,7 +548,7 @@ it('draws pending and converted arcs per node, including a second unallocated no
   store.getState().setBuildMeta({ activeWeaponSet: 1 });
   ui.picker('clear-btn').props.onClick();
   const reset = ui.draw();
-  expect(reset.markers(5)).toEqual([pending]);
+  expect(reset.markers(5)).toEqual([kalguurPending]);
   expect(reset.label(5)).toEqual(['神圣捍卫者']);
   expect(reset.label(3)).toEqual(['炽炎之地']);
 });
@@ -600,11 +608,11 @@ it('draws automatic Tribute and merges the desecrated Undying Hate bonus with a 
   });
   const before = ui.draw();
   expect(before.label(6)).toEqual(['贡品']);
-  expect(before.markers(6)).toEqual([converted]);
+  expect(before.markers(6)).toEqual([abyssConverted]);
   expect(before.label(7)).toEqual(['力量']);
-  expect(before.markers(7)).toEqual([additive]);
+  expect(before.markers(7)).toEqual([abyssAdditive]);
   expect(content(ui.hover(7))).toContain('+3 贡品');
-  expect(before.markers(3)).toEqual([pending]);
+  expect(before.markers(3)).toEqual([abyssPending]);
   const notice = ui.notice();
   expect(content(notice)).toContain('不朽之恨');
   expect(content(notice)).toContain('固定加成');
@@ -617,7 +625,7 @@ it('draws automatic Tribute and merges the desecrated Undying Hate bonus with a 
   ui.option('Disciple of Darkness').onDoubleClick();
   const after = ui.draw();
   expect(after.label(3)).toEqual(['黑暗狂信者']);
-  expect(after.markers(3)).toEqual([converted]);
+  expect(after.markers(3)).toEqual([abyssConverted]);
   const stats = content(byId(ui.hover(3), 'timeless-tooltip-section'));
   expect(stats).toContain('贡品提高 20%');
   expect(stats).toContain('+8 力量');
@@ -670,7 +678,7 @@ it.each([
     expect(item?.explicits).toContain(explicit);
     expect(build.tree.nodeOverrides).toBeUndefined();
     const frame = ui.draw();
-    expect(frame.markers(3)).toEqual([pending]);
+    expect(frame.markers(3)).toEqual([name === 'Heroic Tragedy' ? kalguurPending : abyssPending]);
     expect(frame.label(3)).toEqual(['勇者之心']);
     if (name === 'Heroic Tragedy') expect(frame.label(4)).toEqual(['循证的训诫']);
     else expect(frame.label(6)).toEqual(['贡品']);

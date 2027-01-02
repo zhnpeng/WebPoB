@@ -71,6 +71,7 @@ export interface TreeEdgeChunk extends EdgePath {
 
 export interface TreeEdgeBatch extends EdgePath {
   strokeStyle: string;
+  glowColor?: string;
   lineWidthWorldScale?: number;
   /** Screen pixels. Multiply by inverse zoom at draw time. */
   dashPattern?: readonly number[];
@@ -79,6 +80,7 @@ export interface TreeEdgeBatch extends EdgePath {
 export interface TreeEdgeBatches {
   inactiveMainChunks: TreeEdgeChunk[];
   inactiveAsc: TreeEdgeBatch;
+  inactiveThemedBatches: TreeEdgeBatch[];
   activeBatches: TreeEdgeBatch[];
 }
 
@@ -132,7 +134,7 @@ function chunkInactiveEdges(edges: readonly TreeRenderEdge[], indices: number[])
 
 /** Camera-independent geometry. Draw preview paths separately so hover never invalidates the batches. */
 export function buildTreeEdgeBatches({
-  edges, allocatedSet, set1Set, set2Set, set3Set, activeWeaponSet, isPoe2,
+  edges, allocatedSet, set1Set, set2Set, set3Set, activeWeaponSet, isPoe2, timelessThemeByNode,
 }: {
   edges: readonly TreeRenderEdge[];
   /** Shared allocations and active root anchors, excluding weapon-set-only nodes. */
@@ -142,10 +144,16 @@ export function buildTreeEdgeBatches({
   set3Set: ReadonlySet<number>;
   activeWeaponSet: WeaponSetId;
   isPoe2: boolean;
+  /** Optional PoE 2 Timeless faction map (`abyss` / `kalguur`) covering socket & conquered nodes in radius. */
+  timelessThemeByNode?: ReadonlyMap<number, 'abyss' | 'kalguur'>;
 }): TreeEdgeBatches {
   const inactiveMain: number[] = [];
   const inactiveAsc = { ...createEdgePath(), strokeStyle: 'rgba(128, 114, 88, 0.38)' };
+  const inactiveAbyss = { ...createEdgePath(), strokeStyle: 'rgba(34, 197, 94, 0.44)' };
+  const inactiveKalguur = { ...createEdgePath(), strokeStyle: 'rgba(56, 189, 248, 0.36)' };
   const shared = { ...createEdgePath(), strokeStyle: '#e8bc72' };
+  const sharedAbyss = { ...createEdgePath(), strokeStyle: '#bef264', glowColor: '#84cc16' };
+  const sharedKalguur = { ...createEdgePath(), strokeStyle: '#7dd3fc', glowColor: '#38bdf8' };
   const asc = { ...createEdgePath(), strokeStyle: '#fbbf24' };
   const weaponSets = [set1Set, set2Set, set3Set];
   const weaponBatches = new Map<number, TreeEdgeBatch>();
@@ -153,10 +161,15 @@ export function buildTreeEdgeBatches({
   for (const [index, edge] of edges.entries()) {
     const { a, b, isAscEdge } = edge;
     if (a.kind === 'start' && b.kind === 'start') continue;
+    const themeA = isPoe2 && !isAscEdge ? timelessThemeByNode?.get(a.id) : undefined;
+    const edgeTheme = themeA && timelessThemeByNode?.get(b.id) === themeA ? themeA : undefined;
     const sharedA = allocatedSet.has(a.id);
     const sharedB = allocatedSet.has(b.id);
     if (sharedA && sharedB) {
-      appendEdge(isAscEdge ? asc : shared, edge, index);
+      if (isAscEdge) appendEdge(asc, edge, index);
+      else if (edgeTheme === 'abyss') appendEdge(sharedAbyss, edge, index);
+      else if (edgeTheme === 'kalguur') appendEdge(sharedKalguur, edge, index);
+      else appendEdge(shared, edge, index);
       continue;
     }
     // At least one endpoint is unshared. Both must be accessible in the same weapon set.
@@ -174,6 +187,10 @@ export function buildTreeEdgeBatches({
       appendEdge(batch, edge, index);
     } else if (isAscEdge) {
       appendEdge(inactiveAsc, edge, index);
+    } else if (edgeTheme === 'abyss') {
+      appendEdge(inactiveAbyss, edge, index);
+    } else if (edgeTheme === 'kalguur') {
+      appendEdge(inactiveKalguur, edge, index);
     } else {
       inactiveMain.push(index);
     }
@@ -181,6 +198,7 @@ export function buildTreeEdgeBatches({
   return {
     inactiveMainChunks: chunkInactiveEdges(edges, inactiveMain),
     inactiveAsc,
-    activeBatches: [shared, asc, ...weaponBatches.values()].filter(batch => batch.edgeIndices.length > 0),
+    inactiveThemedBatches: [inactiveAbyss, inactiveKalguur].filter(batch => batch.edgeIndices.length > 0),
+    activeBatches: [shared, sharedAbyss, sharedKalguur, asc, ...weaponBatches.values()].filter(batch => batch.edgeIndices.length > 0),
   };
 }

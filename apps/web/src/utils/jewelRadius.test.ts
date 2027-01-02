@@ -67,14 +67,17 @@ describe('jewel radius geometry uses calculation coordinates', () => {
     expect(resolveJewelRadiusSpec(jewel('From Nothing', 'Small', ['Passives in Radius of Missing can be Allocated without being connected']), 'poe2', poe2Tree, poe2Tree.nodes[1])).toBeNull();
   });
   it.each([
-    ['poe1', 'Lethal Pride', poe1Tree, 1800],
-    ['poe1', 'Glorious Vanity', poe1Tree, 1800],
-    ['poe2', 'Heroic Tragedy', poe2Tree, 1260],
-    ['poe2', 'Undying Hate', poe2Tree, 1260],
-    ['poe2', 'Heroic Tragedy', poe2LegacyTree, 1800],
-    ['poe2', 'Undying Hate', poe2LegacyTree, 1800],
-  ] as const)('%s %s timeless defaults (%s)', (game, name, activeTree, radius) => {
-    expect(resolveJewelRadiusSpec(jewel(name), game, activeTree, activeTree.nodes[1])!.outerRadius).toBe(radius);
+    ['poe1', 'Lethal Pride', poe1Tree, 1800, 'legion', '#c084fc'],
+    ['poe1', 'Glorious Vanity', poe1Tree, 1800, 'legion', '#c084fc'],
+    ['poe2', 'Heroic Tragedy', poe2Tree, 1260, 'kalguur', '#38bdf8'],
+    ['poe2', 'Undying Hate', poe2Tree, 1260, 'abyss', '#a3e635'],
+    ['poe2', 'Heroic Tragedy', poe2LegacyTree, 1800, 'kalguur', '#38bdf8'],
+    ['poe2', 'Undying Hate', poe2LegacyTree, 1800, 'abyss', '#a3e635'],
+  ] as const)('%s %s timeless defaults (%s)', (game, name, activeTree, radius, timelessTheme, color) => {
+    const spec = resolveJewelRadiusSpec(jewel(name), game, activeTree, activeTree.nodes[1])!;
+    expect(spec.outerRadius).toBe(radius);
+    expect(spec.timelessTheme).toBe(timelessTheme);
+    expect(spec.color).toBe(color);
   });
   it('honors Time-Lost radius upgrades in PoE 2 1_0 and preserves 0_5', () => {
     const upgraded = jewel('Time-Lost', 'Medium', ['Upgrades Radius to Very Large']);

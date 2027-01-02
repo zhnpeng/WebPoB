@@ -125,6 +125,52 @@ describe('World-space tree edge batches', () => {
     }]);
     expect(activeBatches[0]?.path).toMatchObject({ calls: [['move', 0, 0], ['line', 10, 0]] });
   });
+
+  it('batches PoE 2 Abyssal and Kalguuran in-radius edges with faction colors while leaving crossing edges untouched', () => {
+    const a1 = node(101, 0, 0);
+    const a2 = node(102, 50, 0);
+    const a3 = node(103, 100, 0);
+    const k1 = node(201, 200, 0);
+    const k2 = node(202, 250, 0);
+    const k3 = node(203, 300, 0);
+    const outside = node(301, 400, 0);
+    const edges = [
+      edge(a1, a2), // 0: allocated Abyssal edge
+      edge(a2, a3), // 1: unallocated Abyssal edge
+      edge(a1, outside), // 2: allocated edge crossing outside Abyssal radius -> normal gold
+      edge(k1, k2), // 3: allocated Kalguuran edge
+      edge(k2, k3), // 4: unallocated Kalguuran edge
+      edge(k3, outside), // 5: unallocated edge crossing outside Kalguuran radius -> normal inactive
+    ];
+    const timelessThemeByNode = new Map<number, 'abyss' | 'kalguur'>([
+      [101, 'abyss'], [102, 'abyss'], [103, 'abyss'],
+      [201, 'kalguur'], [202, 'kalguur'], [203, 'kalguur'],
+    ]);
+    const result = buildTreeEdgeBatches({
+      edges,
+      allocatedSet: new Set([101, 102, 201, 202, 301]),
+      set1Set: new Set(),
+      set2Set: new Set(),
+      set3Set: new Set(),
+      activeWeaponSet: 1,
+      isPoe2: true,
+      timelessThemeByNode,
+    });
+    expect(result.activeBatches.find(b => b.strokeStyle === '#bef264')).toMatchObject({
+      edgeIndices: [0],
+      glowColor: '#84cc16',
+    });
+    expect(result.activeBatches.find(b => b.strokeStyle === '#7dd3fc')).toMatchObject({
+      edgeIndices: [3],
+      glowColor: '#38bdf8',
+    });
+    expect(result.activeBatches.find(b => b.strokeStyle === '#e8bc72')?.edgeIndices).toEqual([2]);
+    expect(result.inactiveThemedBatches).toMatchObject([
+      { edgeIndices: [1], strokeStyle: 'rgba(34, 197, 94, 0.44)' },
+      { edgeIndices: [4], strokeStyle: 'rgba(56, 189, 248, 0.36)' },
+    ]);
+    expect(result.inactiveMainChunks.flatMap(c => c.edgeIndices)).toEqual([5]);
+  });
 });
 
 function jumpFixture(game: GameId) {

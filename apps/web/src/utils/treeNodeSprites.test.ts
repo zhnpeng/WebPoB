@@ -637,6 +637,42 @@ describe('Official Passive Tree Node Sprite Manifests (PoE 1 & PoE 2)', () => {
       sx: p2.timelessInactiveIcons!.AbyssStrNotable!.x,
       sy: p2.timelessInactiveIcons!.AbyssStrNotable!.y,
     });
+
+    // Abyssal timeless theme uses jagged official Abyssal Lich thorny frames + colored dimmed active rune icons
+    expect(resolveNodeFrameKey(p2, { kind: 'notable' }, 'allocated', 'abyss')).toBe('ascLarge:Abyssal Lich_allocated');
+    expect(resolveNodeFrameKey(p2, { kind: 'small' }, 'unallocated', 'abyss')).toBe('ascSmall:Abyssal Lich_unallocated');
+    expect(resolveNodeFrameKey(p2, { kind: 'keystone' }, 'allocated', 'abyss')).toBe('keystone_allocated');
+    expect(resolveNodeFrameKey(p2, { kind: 'notable' }, 'allocated', 'kalguur')).toBe('notable_allocated');
+
+    const abyssUnallocated = resolveNodeSpriteDrawPlan({
+      manifest: p2, treeVersion: '1_0', node: sampleNotable, state: 'unallocated',
+      replaced: true, timelessIconKey: 'AbyssStrNotable', timelessTheme: 'abyss',
+    });
+    const abyssCanAlloc = resolveNodeSpriteDrawPlan({
+      manifest: p2, treeVersion: '1_0', node: sampleNotable, state: 'canAllocate',
+      replaced: true, timelessIconKey: 'AbyssStrNotable', timelessTheme: 'abyss',
+    });
+    expect(abyssUnallocated).not.toBe(inactivePlan);
+    expect(abyssUnallocated?.icon).toMatchObject({
+      sx: p2.timelessActiveIcons!.AbyssStrNotable!.x,
+      sy: p2.timelessActiveIcons!.AbyssStrNotable!.y,
+    });
+    expect(abyssUnallocated?.dimIconAlpha).toBeCloseTo(0.56);
+    expect(abyssCanAlloc?.dimIconAlpha).toBeCloseTo(0.76);
+    expect(abyssUnallocated?.frame).toMatchObject({
+      sx: p2.frames['ascLarge:Abyssal Lich_unallocated']!.x,
+      sy: p2.frames['ascLarge:Abyssal Lich_unallocated']!.y,
+    });
+
+    // Localized CN/TW PoE 2 Timeless jewel names resolve official socket jewel art sprites
+    for (const [name, expected] of [
+      ['不朽之恨', 'Undying Hate'],
+      ['不朽恨意', 'Undying Hate'],
+      ['英雄的悲歌', 'Heroic Tragedy'],
+      ['英雄悲劇', 'Heroic Tragedy'],
+    ] as const) {
+      expect(resolveSocketedJewelArtKey(p2, { name, baseName: '永恒珠宝' }), name).toBe(expected);
+    }
   });
 
   it('routes PoE 2 Timeless Finder CSS sprite URLs through CDN -> same-origin fallback', async () => {

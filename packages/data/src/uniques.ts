@@ -96,6 +96,12 @@ const CURATED_UNIQUE_LOCALIZATIONS: Record<GameId, Readonly<Record<string, { zh:
     'impossible escape': { zh: '无路可逃', zhTw: '無路可逃' },
     'sublime vision': { zh: '崇高愿景', zhTw: '崇高願景' },
     'that which was taken': { zh: '被夺之物', zhTw: '被奪之物' },
+    'lethal pride': { zh: '致命的骄傲', zhTw: '致命的驕傲' },
+    'brutal restraint': { zh: '残酷的约束', zhTw: '殘酷的紀律' },
+    'militant faith': { zh: '好战的信仰', zhTw: '激進的信仰' },
+    'elegant hubris': { zh: '优雅的狂妄', zhTw: '優雅的高傲' },
+    'glorious vanity': { zh: '光彩夺目', zhTw: '輝煌的虛榮' },
+    'heroic tragedy': { zh: '英勇悲剧', zhTw: '英勇的悲劇' },
   },
   poe2: {
     'against the darkness': { zh: '抗衡黑暗', zhTw: '力抗黑暗' },
@@ -104,6 +110,8 @@ const CURATED_UNIQUE_LOCALIZATIONS: Record<GameId, Readonly<Record<string, { zh:
     megalomaniac: { zh: '妄想症', zhTw: '妄想症' },
     'flesh crucible': { zh: '血肉玄炉', zhTw: '血肉熔爐' },
     'heart of the well': { zh: '泉井之心', zhTw: '深井之心' },
+    'undying hate': { zh: '不朽之恨', zhTw: '不朽恨意' },
+    'heroic tragedy': { zh: '英雄的悲歌', zhTw: '英雄悲劇' },
     "pale sovereign's demand": { zh: '苍白王谕', zhTw: '蒼白王諭' },
     'the flame of hope': { zh: '希望之火', zhTw: '希望之火' },
     loreweave: { zh: '满溢之甲', zhTw: '智者織衫' },
@@ -130,6 +138,11 @@ const LEGACY_UNIQUE_ZH_TO_EN: Record<GameId, Readonly<Record<string, string>>> =
     血肉熔爐: 'Flesh Crucible',
     深井之心: 'Heart of the Well',
     札尔特之怒: "Zalatl's Ire",
+    不朽之恨: 'Undying Hate',
+    不朽恨意: 'Undying Hate',
+    英雄的悲歌: 'Heroic Tragedy',
+    英雄悲剧: 'Heroic Tragedy',
+    英雄悲劇: 'Heroic Tragedy',
   },
 };
 

@@ -92,6 +92,8 @@ export function shouldRenderNodeSpritesAtZoom(kind: PassiveNode['kind'], worldRa
 
 export interface NodeSpriteDrawPlan {
   icon?: SpriteDrawSlice;
+  /** Optional opacity override for color-preserving dimmed unallocated PoE 2 Timeless icons. */
+  dimIconAlpha?: number;
   frame?: SpriteDrawSlice;
   frameBelowIcon?: boolean;
   badge?: SpriteDrawSlice;
@@ -256,6 +258,7 @@ export function resolveNodeFrameKey(
   manifest: TreeNodeSpriteManifest,
   node: Pick<PassiveNode, 'kind' | 'ascendancyId' | 'isQuestReward' | 'variantEffects'>,
   state: NodeVisualState,
+  timelessTheme?: 'abyss' | 'kalguur',
 ): string | null {
   if (node.kind === 'start' || node.kind === 'mastery') return null;
 
@@ -275,6 +278,11 @@ export function resolveNodeFrameKey(
     if (manifest.frames[genericAsc]) return genericAsc;
   }
 
+  if (manifest.game === 'poe2' && timelessTheme === 'abyss' && (node.kind === 'notable' || node.kind === 'small')) {
+    const abyssKey = `${node.kind === 'notable' ? 'ascLarge' : 'ascSmall'}:Abyssal Lich_${state}`;
+    if (manifest.frames[abyssKey]) return abyssKey;
+  }
+
   const baseTier =
     node.kind === 'keystone'
       ? 'keystone'
@@ -287,16 +295,41 @@ export function resolveNodeFrameKey(
   return manifest.frames[key] ? key : null;
 }
 
+const LOCALIZED_POE2_JEWEL_ART_ALIASES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^(?:不朽之恨|不朽恨意)$/, 'Undying Hate'],
+  [/^(?:英雄的悲歌|英雄悲剧|英雄悲劇|英勇悲剧|英勇的悲劇)$/, 'Heroic Tragedy'],
+  [/^(?:抗衡黑暗|力抗黑暗|抗击黑暗)$/, 'Against the Darkness'],
+  [/^(?:可控变形|可控變形)$/, 'Controlled Metamorphosis'],
+  [/^(?:无根之源|無根之源|无中生有|無中生有|从无到有|從無到有)$/, 'From Nothing'],
+  [/^(?:信念的棱镜|信仰稜鏡|信念棱镜|信念的稜鏡)$/, 'Prism of Belief'],
+  [/^(?:血肉玄炉|血肉熔炉|血肉熔爐)$/, 'Flesh Crucible'],
+  [/^(?:泉井之心|深井之心)$/, 'Heart of the Well'],
+  [/^(?:妄想症)$/, 'Megalomaniac'],
+  [/^(?:浮华|浮華)$/, 'The Adorned'],
+  [/^(?:天神之音)$/, 'Voices'],
+  [/^(?:永恒珠宝|永恆珠寶)$/, 'Timeless Jewel'],
+  [/^(?:时迭钻石|時迭鑽石|失落的钻石|失落的鑽石)$/, 'Time-Lost Diamond'],
+  [/^(?:时迭红玉|時迭紅玉|失落的红玉|失落的紅玉)$/, 'Time-Lost Ruby'],
+  [/^(?:时迭翠玉|時迭翠玉|失落的翠玉)$/, 'Time-Lost Emerald'],
+  [/^(?:时迭蓝玉|時迭藍玉|失落的蓝玉|失落的藍玉)$/, 'Time-Lost Sapphire'],
+  [/^(?:钻石|鑽石)$/, 'Diamond'],
+  [/^(?:红玉|紅玉)$/, 'Ruby'],
+  [/^(?:翠玉)$/, 'Emerald'],
+  [/^(?:蓝玉|藍玉)$/, 'Sapphire'],
+];
+
 /**
- * Resolves the PoE 2 socketed jewel artwork key from an equipped jewel item's name / base name.
+ * Resolves the PoE 2 socketed jewel artwork key from an equipped jewel item's name / base name
+ * (supporting both English and CN/TW localized jewel names).
  */
 export function resolveSocketedJewelArtKey(
   manifest: TreeNodeSpriteManifest,
-  item?: Pick<Item, 'name' | 'baseName'> | null,
+  item?: Pick<Item, 'name' | 'baseName' | 'nameZh' | 'nameZhTw' | 'baseNameZh' | 'baseNameZhTw'> | null,
 ): string | null {
   if (!manifest.jewelArt || !item) return null;
   const artMap = manifest.jewelArt;
-  const candidates = [item.name, item.baseName].filter((v): v is string => Boolean(v && v.trim()));
+  const candidates = [item.name, item.baseName, item.nameZh, item.nameZhTw, item.baseNameZh, item.baseNameZhTw]
+    .filter((v): v is string => Boolean(v && v.trim()));
   for (const raw of candidates) {
     const trimmed = raw.trim();
     if (artMap[trimmed]) return trimmed;
@@ -304,9 +337,12 @@ export function resolveSocketedJewelArtKey(
     for (const key of Object.keys(artMap)) {
       if (key.toLowerCase() === lower) return key;
     }
+    for (const [pattern, artKey] of LOCALIZED_POE2_JEWEL_ART_ALIASES) {
+      if (pattern.test(trimmed) && artMap[artKey]) return artKey;
+    }
   }
-  const combined = `${item.name ?? ''} ${item.baseName ?? ''}`.toLowerCase();
-  if (combined.includes('timeless')) {
+  const combined = candidates.join(' ').toLowerCase();
+  if (combined.includes('timeless') || /永恒珠宝|永恆珠寶/.test(combined)) {
     return artMap['Timeless Jewel'] ? 'Timeless Jewel' : null;
   }
   for (const base of ['Time-Lost Diamond', 'Time-Lost Ruby', 'Time-Lost Emerald', 'Time-Lost Sapphire', 'Diamond', 'Ruby', 'Emerald', 'Sapphire']) {
@@ -322,6 +358,7 @@ export function resolveSocketedJewelArtKey(
 export function getNodeSpriteScales(
   game: GameId,
   node: Pick<PassiveNode, 'kind' | 'ascendancyId' | 'isQuestReward'>,
+  timelessTheme?: 'abyss' | 'kalguur',
 ): { iconRadiusScale: number; frameDiameterScale: number; jewelDiameterScale: number } {
   if (node.kind === 'mastery') {
     return { iconRadiusScale: 1.18, frameDiameterScale: 1, jewelDiameterScale: 1 };
@@ -353,6 +390,10 @@ export function getNodeSpriteScales(
       ? { iconRadiusScale: 0.86, frameDiameterScale: 1.50, jewelDiameterScale: 1 }
       : { iconRadiusScale: 0.86, frameDiameterScale: 1.44, jewelDiameterScale: 1 };
   }
+  if (timelessTheme === 'abyss') {
+    if (node.kind === 'notable') return { iconRadiusScale: 0.88, frameDiameterScale: 1.54, jewelDiameterScale: 1 };
+    if (node.kind === 'small') return { iconRadiusScale: 0.84, frameDiameterScale: 1.48, jewelDiameterScale: 1 };
+  }
   switch (node.kind) {
     case 'keystone':
       return { iconRadiusScale: 0.86, frameDiameterScale: 1.54, jewelDiameterScale: 1 };
@@ -379,13 +420,15 @@ export function resolveNodeSpriteDrawPlan(params: {
   replaced?: boolean;
   /** Optional official Timeless passive icon key (e.g. `AbyssStrNotable`, `AmanamusDefiance`, `AbyssJewelNode`). */
   timelessIconKey?: string;
+  /** Optional PoE 2 Timeless visual theme (`abyss` = Undying Hate thorny frames, `kalguur` = Heroic Tragedy). */
+  timelessTheme?: 'abyss' | 'kalguur';
   attributeChoice?: AttributeChoice;
   treeNodes?: AttributeNodes;
   masteryConnected?: boolean;
-  socketedJewel?: Pick<Item, 'name' | 'baseName'> | null;
+  socketedJewel?: Pick<Item, 'name' | 'baseName' | 'nameZh' | 'nameZhTw' | 'baseNameZh' | 'baseNameZhTw'> | null;
   onSheetReady?: () => void;
 }): NodeSpriteDrawPlan | null {
-  const { manifest, treeVersion, node, state, replaced = false, timelessIconKey, masteryConnected = false, socketedJewel, onSheetReady } = params;
+  const { manifest, treeVersion, node, state, replaced = false, timelessIconKey, timelessTheme, masteryConnected = false, socketedJewel, onSheetReady } = params;
   // Node IDs can be reused; share sprites only across explicitly supported versions.
   if (
     !manifest ||
@@ -413,11 +456,11 @@ export function resolveNodeSpriteDrawPlan(params: {
   if (node.kind !== 'jewel' && !isQuest) {
     plans = spritePlans.get(manifest);
     if (!plans) spritePlans.set(manifest, plans = new Map());
-    planKey = `${treeVersion}|${node.id}|${node.kind}|${node.ascendancyId ?? ''}|${state}|${timelessIconKey ?? ''}|${attrOverrideIcon ?? params.attributeChoice ?? ''}|${masteryConnected ? 1 : 0}`;
+    planKey = `${treeVersion}|${node.id}|${node.kind}|${node.ascendancyId ?? ''}|${state}|${timelessIconKey ?? ''}|${timelessTheme ?? ''}|${attrOverrideIcon ?? params.attributeChoice ?? ''}|${masteryConnected ? 1 : 0}`;
     const cached = plans.get(planKey);
     if (cached) return cached;
   }
-  const scales = getNodeSpriteScales(manifest.game, node);
+  const scales = getNodeSpriteScales(manifest.game, node, timelessTheme);
 
   if (node.kind === 'mastery') {
     const masteryEntry = manifest.masteryIcons?.[String(node.id)];
@@ -435,7 +478,7 @@ export function resolveNodeSpriteDrawPlan(params: {
     return plan;
   }
 
-  const frameKey = resolveNodeFrameKey(manifest, node, state);
+  const frameKey = resolveNodeFrameKey(manifest, node, state, timelessTheme);
   const frame = frameKey ? resolveSlice(manifest, manifest.frames[frameKey], onSheetReady) : undefined;
 
   if (node.kind === 'jewel') {
@@ -460,11 +503,17 @@ export function resolveNodeSpriteDrawPlan(params: {
     overrideIcon = attrOverrideIcon;
   }
   let iconRect: SpriteRect | undefined;
+  let dimIconAlpha: number | undefined;
   if (timelessIconKey) {
-    iconRect =
-      state === 'allocated'
-        ? manifest.timelessActiveIcons?.[timelessIconKey] ?? manifest.timelessInactiveIcons?.[timelessIconKey]
-        : manifest.timelessInactiveIcons?.[timelessIconKey] ?? manifest.timelessActiveIcons?.[timelessIconKey];
+    if (state === 'allocated') {
+      iconRect = manifest.timelessActiveIcons?.[timelessIconKey] ?? manifest.timelessInactiveIcons?.[timelessIconKey];
+    } else if (manifest.game === 'poe2' && timelessTheme && manifest.timelessActiveIcons?.[timelessIconKey]) {
+      // Preserve muted Str/Dex/Int rune hues on unallocated PoE 2 Timeless nodes (matching in-game visuals).
+      iconRect = manifest.timelessActiveIcons[timelessIconKey];
+      dimIconAlpha = state === 'canAllocate' ? 0.76 : 0.56;
+    } else {
+      iconRect = manifest.timelessInactiveIcons?.[timelessIconKey] ?? manifest.timelessActiveIcons?.[timelessIconKey];
+    }
   } else {
     const iconId = overrideIcon ?? manifest.versionNodeIcons?.[treeVersion]?.[String(node.id)] ?? manifest.nodeIcons[String(node.id)];
     iconRect =
@@ -480,7 +529,7 @@ export function resolveNodeSpriteDrawPlan(params: {
   // Keep a complete vector node while either required sheet is loading or unavailable.
   if (!icon || !frame) return null;
   if (isQuest) return { icon, frame, ...scales, frameBelowIcon: true, badge, badgeDiameterScale: 0.72 };
-  const plan = { icon, frame, ...scales };
+  const plan = { icon, ...(dimIconAlpha !== undefined ? { dimIconAlpha } : {}), frame, ...scales };
   if (icon.preClippedCircle) plans?.set(planKey, plan);
   return plan;
 }

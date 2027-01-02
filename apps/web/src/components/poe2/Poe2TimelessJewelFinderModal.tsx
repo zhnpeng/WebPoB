@@ -1738,7 +1738,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
               <ul data-testid="poe2-timeless-desecrated-passive-grants"
                 className="min-w-0 space-y-1 break-words rounded-[var(--radius)] border border-[var(--hair)] bg-[var(--glaze)] px-3 py-2 text-xs text-[var(--ink)]">
                 {editor.desecratedPassiveGrants.map((line, index) => <li key={`${line}:${index}`}>
-                  {localizeStatLine(stripItemModTags(line), locale, 'poe2')}
+                  {localizeStatLine(stripItemModTags(line), locale, 'poe2').replace(/^该装备的/, '')}
                 </li>)}
               </ul>
             )}
