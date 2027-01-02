@@ -84,6 +84,7 @@ const POE2_RENAMED_UNIQUES = new Map([
   ['The Dancing Mirage', { en: 'Vow of Naoma', oldZh: '跃舞蜃影' }],
   ["Aerisvane's Wings", { en: 'Pledge of Absolution', oldZh: '艾瑞斯维恩之翼' }],
   ['Horns of Bynden', { en: 'Horns of Brynden', oldZh: '柏安登的犄角' }],
+  ["Conqueror's Demand", { en: "Pale Sovereign's Demand", oldZh: '苍白君王的苛求' }],
 ]);
 
 /** Iconic multi-variant unique jewels omitted from compact static catalogs. */
@@ -112,7 +113,7 @@ const CURATED_UNIQUE_LOCALIZATIONS: Record<GameId, Readonly<Record<string, { zh:
     'heart of the well': { zh: '泉井之心', zhTw: '深井之心' },
     'undying hate': { zh: '不朽之恨', zhTw: '不朽恨意' },
     'heroic tragedy': { zh: '英雄的悲歌', zhTw: '英雄悲劇' },
-    "pale sovereign's demand": { zh: '苍白王谕', zhTw: '蒼白王諭' },
+    "pale sovereign's demand": { zh: '苍白王谕', zhTw: '蒼白君主的號令' },
     'the flame of hope': { zh: '希望之火', zhTw: '希望之火' },
     loreweave: { zh: '满溢之甲', zhTw: '智者織衫' },
     greentusk: { zh: '绿獠牙', zhTw: '綠獠牙' },
@@ -143,6 +144,12 @@ const LEGACY_UNIQUE_ZH_TO_EN: Record<GameId, Readonly<Record<string, string>>> =
     英雄的悲歌: 'Heroic Tragedy',
     英雄悲剧: 'Heroic Tragedy',
     英雄悲劇: 'Heroic Tragedy',
+    苍白王谕: "Pale Sovereign's Demand",
+    蒼白君主的號令: "Pale Sovereign's Demand",
+    苍白君主的号令: "Pale Sovereign's Demand",
+    蒼白王諭: "Pale Sovereign's Demand",
+    苍白君王的苛求: "Pale Sovereign's Demand",
+    蒼白君王的苛求: "Pale Sovereign's Demand",
   },
 };
 
@@ -310,6 +317,8 @@ export function lookupUniqueNameZhTw(enName: string, game: GameId): string | und
 export function lookupUniqueNameEnFromZh(zhName: string, game: GameId, baseName?: string): string | undefined {
   const trimmed = zhName.trim();
   if (!trimmed) return undefined;
+  const renamed = game === 'poe2' ? POE2_RENAMED_UNIQUES.get(trimmed) : undefined;
+  if (renamed) return renamed.en;
   const candidates = uniqueNameZhToCandidates[game].get(trimmed);
   if (candidates?.length) {
     if (baseName?.trim()) {
