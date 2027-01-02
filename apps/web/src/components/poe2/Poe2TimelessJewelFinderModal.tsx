@@ -23,7 +23,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  buildPoe2TimelessTradeBatches,
   buildPoe2TimelessTradeQueryJson,
   getPopularPoe2TimelessModPresets,
   hasPoe2TimelessSolverSupport,
@@ -43,6 +42,7 @@ import { useWebPobStore } from '../../store/useWebPobStore';
 import { getDefaultTradeStatus } from '../../utils/itemDisplayName';
 import { describeJewelEvictionConflict } from '../../utils/jewelSocketDiscovery';
 import { poe2ConquerorLabel } from '../../utils/poe2/poe2ConqueredNotables';
+import { buildPoe2TimelessTradeBatches } from '../../utils/poe2/poe2TimelessJewelFinder';
 import { stripPoe2PassiveEquipmentWording } from '../../utils/poe2/poe2TimelessVisuals';
 import {
   buildPoe2FinderItemText,
@@ -1244,17 +1244,11 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
           {!activeTradeBatch
             ? text('搜出种子或输入指定种子后，可在此一键分批打开官方市集。', 'Run a search or enter a seed to open paginated Trade2 searches.', '搜出種子或輸入指定種子後，可在此一鍵分批開啟官方市集。')
             : hasMultipleBatches
-              ? tradeRealm === 'tencent'
-                ? text(
-                  `共 ${tradeBatchResult.totalSeeds} 颗种子 · 受国服 URL 长度上限（${POE2_TENCENT_TRADE_URL_MAX_LEN} 字符）限制，已拆分为 ${tradeBatchResult.batches.length} 批，翻页即可搜完所有种子。`,
-                  `${tradeBatchResult.totalSeeds} seeds split into ${tradeBatchResult.batches.length} batches within the ${POE2_TENCENT_TRADE_URL_MAX_LEN}-char CN URL limit.`,
-                  `共 ${tradeBatchResult.totalSeeds} 顆種子 · 受國服 URL 長度上限（${POE2_TENCENT_TRADE_URL_MAX_LEN} 字元）限制，已拆分為 ${tradeBatchResult.batches.length} 批，翻頁即可搜完所有種子。`,
-                )
-                : text(
-                  `共 ${tradeBatchResult.totalSeeds} 颗种子，已拆分为 ${tradeBatchResult.batches.length} 批查询。`,
-                  `${tradeBatchResult.totalSeeds} seeds split into ${tradeBatchResult.batches.length} Trade2 batches.`,
-                  `共 ${tradeBatchResult.totalSeeds} 顆種子，已拆分為 ${tradeBatchResult.batches.length} 批查詢。`,
-                )
+              ? text(
+                `共 ${tradeBatchResult.totalSeeds} 颗种子，按市集查询限制和链接长度上限（${POE2_TENCENT_TRADE_URL_MAX_LEN} 字符）拆分为 ${tradeBatchResult.batches.length} 批。`,
+                `${tradeBatchResult.totalSeeds} seeds split into ${tradeBatchResult.batches.length} searches to fit Trade2 query limits and the ${POE2_TENCENT_TRADE_URL_MAX_LEN}-character link limit.`,
+                `共 ${tradeBatchResult.totalSeeds} 顆種子，按市集查詢限制和連結長度上限（${POE2_TENCENT_TRADE_URL_MAX_LEN} 字元）拆分為 ${tradeBatchResult.batches.length} 批。`,
+              )
               : text(
                 `将查询 ${activeTradeBatch.seeds.length} 颗种子（${batchTradeConqueror === 'any' ? '任意征服者' : batchTradeConquerorInfo?.name ?? batchTradeConqueror}）`,
                 `Ready to query ${activeTradeBatch.seeds.length} seed(s) (${batchTradeConqueror === 'any' ? 'Any conqueror' : batchTradeConquerorInfo?.name ?? batchTradeConqueror})`,

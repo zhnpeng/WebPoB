@@ -3,6 +3,11 @@ import type { Build, CalcOutput, EquipmentSlotId, GameId, Item } from '@webpob/c
 import { getBaseItemStats, resolveBaseItemName } from '@webpob/data';
 import { calculateBuildInWorker } from '../workers/calcWorkerClient';
 import { getSubSocketParentSlot, isSubSocketKey, requiredJewelBase, type SubSocketKey } from './itemSubSockets';
+import {
+  estimatePoe2TradeQueryComplexity,
+  MAX_POE2_TRADE_QUERY_COMPLEXITY,
+  POE2_TRADE_FILTER_COMPLEXITY,
+} from './poe2/poe2TimelessJewelFinder';
 
 export type TradeSlot = EquipmentSlotId | 'Jewel' | SubSocketKey;
 
@@ -511,16 +516,25 @@ export function buildWeightedSumTradeQuery({
   const filters = weights
     .filter((s) => s.enabled !== false && Number.isFinite(s.weight) && s.weight > 0)
     .map((s) => ({ id: s.statId, value: { weight: s.weight } }));
-  const queryJson = JSON.stringify({
-    query: {
-      status: { option: effectiveStatus },
-      filters: {
-        type_filters: { filters: { category: { option: itemCategory ?? slotTradeCategory(slot, equippedItem, game) } } },
-      },
-      stats: [{ type: 'weight', value: { min: Number.isFinite(minSum) ? minSum : 0 }, filters }],
+  const weightGroup = {
+    type: 'weight',
+    value: { min: Number.isFinite(minSum) ? minSum : 0 },
+    filters: [] as typeof filters,
+  };
+  const query = {
+    status: { option: effectiveStatus },
+    filters: {
+      type_filters: { filters: { category: { option: itemCategory ?? slotTradeCategory(slot, equippedItem, game) } } },
     },
-    sort: { 'statgroup.0': 'desc' },
-  });
+    stats: [weightGroup],
+  };
+  if (game === 'poe2') {
+    const budget = MAX_POE2_TRADE_QUERY_COMPLEXITY - estimatePoe2TradeQueryComplexity(query);
+    weightGroup.filters = filters.slice(0, Math.max(0, Math.floor(budget / POE2_TRADE_FILTER_COMPLEXITY)));
+  } else {
+    weightGroup.filters = filters;
+  }
+  const queryJson = JSON.stringify({ query, sort: { 'statgroup.0': 'desc' } });
   const base =
     game === 'poe2'
       ? realm === 'tencent'
@@ -538,6 +552,6 @@ export function buildWeightedSumTradeQuery({
   return {
     tradeUrl: `${base}${leagueSegment}?q=${encodeURIComponent(queryJson)}`,
     queryJson,
-    activeStatCount: filters.length,
+    activeStatCount: weightGroup.filters.length,
   };
 }

@@ -7,6 +7,7 @@ import { calculateBuild, collectExtraSocketedEquipment } from '@webpob/calc';
 import { detectParentItemSubSockets } from './itemSubSockets';
 import { extractItemTradeAffixes, inferItemTradeCategory } from './itemTradeAffixQuery';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
+import { estimatePoe2TradeQueryComplexity } from './poe2/poe2TimelessJewelFinder';
 import {
   buildWeightedSumTradeQuery,
   computeSlotStatWeights,
@@ -329,6 +330,20 @@ describe('official weighted sum trade queries', () => {
     ]);
     expect(json.sort).toEqual({ 'statgroup.0': 'desc' });
     expect(json.query.filters.type_filters.filters.category.option).toBe('armour.boots');
+  });
+  it.each(['intl', 'tencent'] as const)('caps PoE 2 %s weights in caller order and preserves the PoE 1 count', realm => {
+    const candidates = Array.from({ length: 45 }, (_, i) => ({
+      statId: `explicit.stat_${i}`, weight: i + 1, enabled: i !== 1,
+    }));
+    for (const game of ['poe1', 'poe2'] as const) {
+      const expectedCount = game === 'poe2' ? 36 : 44;
+      const result = buildWeightedSumTradeQuery({ game, realm, slot: 'Boots', weights: candidates, minSum: 5 });
+      const { query } = JSON.parse(result.queryJson);
+      expect(result.activeStatCount).toBe(expectedCount);
+      expect(query.stats[0].filters).toEqual(candidates.filter(candidate => candidate.enabled)
+        .slice(0, expectedCount).map(({ statId, weight }) => ({ id: statId, value: { weight } })));
+      if (game === 'poe2') expect(estimatePoe2TradeQueryComplexity(query)).toBe(250);
+    }
   });
   it('maps equipment slots and escapes leagues, including fallback and category override', () => {
     expect(TRADE_SLOTS.map((s) => slotTradeCategory(s))).toEqual([

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { isMainHandWeaponSlot, isOffHandWeaponSlot } from '@webpob/core';
+import { isMainHandWeaponSlot, isOffHandWeaponSlot, type Build } from '@webpob/core';
 import { isSubSocketKey } from '../utils/itemSubSockets';
 import { getSlotLabel, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
@@ -17,6 +17,36 @@ import {
   type WeightMode,
 } from '../utils/tradeWeightedSum';
 
+interface TradeOptions {
+  mode: WeightMode;
+  realm: TradeRealm;
+  league: string;
+  minSum: number;
+  offhandCategory?: string;
+  enabledOverrides: ReadonlyMap<string, boolean>;
+}
+
+interface TradeSession {
+  sourceKey: string;
+  targetKey: string;
+  slot: TradeSlot;
+  options: TradeOptions;
+}
+
+let lastTradeSession: TradeSession | undefined;
+
+export function resetTradeWeightedModalSessionCache(): void {
+  lastTradeSession = undefined;
+}
+
+function tradeTargetKey(build: Build, slot: TradeSlot): string {
+  return `${build.id}::${build.game}::${slot}::${equippedTradeItem(build, slot)?.id ?? ''}`;
+}
+
+function defaultTradeOptions(realm: TradeRealm): TradeOptions {
+  return { mode: 'dps', realm, league: '', minSum: 0, enabledOverrides: new Map() };
+}
+
 export function TradeWeightedSumModal({
   selectedSlot,
   onClose,
@@ -26,27 +56,56 @@ export function TradeWeightedSumModal({
 }) {
   const { build, calc, locale } = useWebPobStore();
   const slotOptions: TradeSlot[] = isSubSocketKey(selectedSlot) ? [selectedSlot, ...TRADE_SLOTS] : TRADE_SLOTS;
-  const [slot, setSlot] = useState<TradeSlot>(slotOptions.includes(selectedSlot) ? selectedSlot : 'Weapon 1');
+  const initialSlot = slotOptions.includes(selectedSlot) ? selectedSlot : 'Weapon 1';
+  const sourceKey = tradeTargetKey(build, selectedSlot);
+  const defaultRealm = locale === 'zh-CN' ? 'tencent' : 'intl';
+  const [session, setSession] = useState<TradeSession>(() => {
+    const previous = lastTradeSession?.sourceKey === sourceKey ? lastTradeSession : undefined;
+    const slot = previous?.slot ?? initialSlot;
+    const targetKey = tradeTargetKey(build, slot);
+    const options = previous?.targetKey === targetKey ? previous.options : defaultTradeOptions(defaultRealm);
+    return { sourceKey, targetKey, slot, options };
+  });
+  const { slot, options } = session;
+  const { mode, realm, league, minSum, enabledOverrides } = options;
+  const targetKey = tradeTargetKey(build, slot);
   const detectedCategory = slotTradeCategory(slot, equippedTradeItem(build, slot), build.game);
-  const [offhandCategory, setOffhandCategory] = useState(detectedCategory);
-  useEffect(() => {
-    setOffhandCategory(detectedCategory);
-  }, [detectedCategory, slot]);
   const isWeaponSlot = isMainHandWeaponSlot(slot) || isOffHandWeaponSlot(slot);
-  const effectiveCategory = isWeaponSlot ? offhandCategory : detectedCategory;
   const categoryOptions = isOffHandWeaponSlot(slot)
     ? OFFHAND_TRADE_CATEGORIES.filter((c) => !c.game || c.game === build.game).map((c) => c.value)
     : ['weapon'];
   if (!categoryOptions.includes(detectedCategory)) categoryOptions.push(detectedCategory);
-  const [mode, setMode] = useState<WeightMode>('dps');
-  const [realm, setRealm] = useState<TradeRealm>(locale === 'zh-CN' ? 'tencent' : 'intl');
-  const [league, setLeague] = useState('');
-  const [minSum, setMinSum] = useState(0);
-  const [weights, setWeights] = useState<StatWeight[]>([]);
+  const effectiveCategory = isWeaponSlot && options.offhandCategory && categoryOptions.includes(options.offhandCategory)
+    ? options.offhandCategory
+    : detectedCategory;
+  const [computedWeights, setWeights] = useState<StatWeight[]>([]);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState(false);
   const [copied, setCopied] = useState(false);
   const dialog = useRef<HTMLDivElement>(null);
+  function resetTarget(nextSlot: TradeSlot) {
+    setSession({
+      sourceKey,
+      targetKey: tradeTargetKey(build, nextSlot),
+      slot: nextSlot,
+      options: defaultTradeOptions(defaultRealm),
+    });
+    setBusy(true);
+    setWeights([]);
+    setError(false);
+    setCopied(false);
+  }
+  if (session.sourceKey !== sourceKey) resetTarget(initialSlot);
+  else if (session.targetKey !== targetKey) resetTarget(slot);
+
+  function updateOptions(changes: Partial<TradeOptions>) {
+    setSession(current => ({ ...current, options: { ...current.options, ...changes } }));
+  }
+
+  useEffect(() => {
+    lastTradeSession = session;
+  }, [session]);
+
   const text = (zh: string, en: string) => uiText(locale, zh, en);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -102,7 +161,10 @@ export function TradeWeightedSumModal({
     return () => {
       cancelled = true;
     };
-  }, [build, calc, slot, mode, effectiveCategory]);
+  }, [build, calc, sourceKey, targetKey, slot, mode, effectiveCategory]);
+  const weights = computedWeights.map(stat => ({
+    ...stat, enabled: enabledOverrides.get(stat.statId) ?? stat.enabled,
+  }));
   const query = buildWeightedSumTradeQuery({
     game: build.game,
     realm,
@@ -144,7 +206,10 @@ export function TradeWeightedSumModal({
             <select
               className={inputClass}
               value={slot}
-              onChange={(e) => setSlot(e.target.value as TradeSlot)}
+              onChange={(e) => {
+                const nextSlot = e.target.value as TradeSlot;
+                if (nextSlot !== slot) resetTarget(nextSlot);
+              }}
             >
               {slotOptions.map((s) => (
                 <option key={s} value={s}>
@@ -154,13 +219,13 @@ export function TradeWeightedSumModal({
             </select>
           </label>
           {isWeaponSlot && (
-            <label>
+            <label className="min-w-0">
               {isOffHandWeaponSlot(slot) ? text('副手类型', 'Offhand category') : text('武器类型', 'Weapon category')}
               <select
                 data-testid="trade-weighted-offhand-category"
                 className={inputClass}
-                value={offhandCategory}
-                onChange={(e) => setOffhandCategory(e.target.value)}
+                value={effectiveCategory}
+                onChange={(e) => updateOptions({ offhandCategory: e.target.value })}
               >
                 {categoryOptions.map((category) => (
                   <option key={category} value={category}>
@@ -170,12 +235,12 @@ export function TradeWeightedSumModal({
               </select>
             </label>
           )}
-          <label>
+          <label className="min-w-0">
             {text('市集区域', 'Trade realm')}
             <select
               className={inputClass}
               value={realm}
-              onChange={(e) => setRealm(e.target.value as TradeRealm)}
+              onChange={(e) => updateOptions({ realm: e.target.value as TradeRealm })}
             >
               <option value="intl">
                 {build.game === 'poe2' ? text('国际服（市集 2）', 'Trade2 Global') : text('国际服', 'Global')}
@@ -185,7 +250,7 @@ export function TradeWeightedSumModal({
               </option>
             </select>
           </label>
-          <label>
+          <label className="min-w-0">
             {text('赛季（留空自动匹配当前赛季）', 'League (blank = current)')}
             <input
               className={inputClass}
@@ -195,10 +260,10 @@ export function TradeWeightedSumModal({
                   ? text('留空=当前赛季 / 填 永久', 'Blank = active / Standard (永久)')
                   : text('留空=当前赛季 / Standard', 'Blank = active / Standard')
               }
-              onChange={(e) => setLeague(e.target.value)}
+              onChange={(e) => updateOptions({ league: e.target.value })}
             />
           </label>
-          <label>
+          <label className="min-w-0">
             {text('最低加权总和', 'Min Weight Sum')}
             <input
               className={inputClass}
@@ -206,7 +271,7 @@ export function TradeWeightedSumModal({
               value={minSum}
               onChange={(e) => {
                 setCopied(false);
-                setMinSum(Number(e.target.value));
+                updateOptions({ minSum: Number(e.target.value) });
               }}
             />
           </label>
@@ -218,7 +283,7 @@ export function TradeWeightedSumModal({
               data-testid={`trade-weighted-mode-${m}`}
               aria-pressed={mode === m}
               className={`rounded px-3 py-2 text-sm border ${mode === m ? 'border-amber-400 text-amber-300' : 'border-zinc-600'}`}
-              onClick={() => setMode(m)}
+              onClick={() => updateOptions({ mode: m })}
             >
               {m === 'dps'
                 ? text('进攻 DPS 优先', 'DPS')
@@ -255,9 +320,14 @@ export function TradeWeightedSumModal({
                   checked={s.enabled}
                   onChange={(e) => {
                     setCopied(false);
-                    setWeights((rows) =>
-                      rows.map((r, n) => (n === i ? { ...r, enabled: e.target.checked } : r)),
-                    );
+                    const { checked } = e.target;
+                    setSession(current => ({
+                      ...current,
+                      options: {
+                        ...current.options,
+                        enabledOverrides: new Map(current.options.enabledOverrides).set(s.statId, checked),
+                      },
+                    }));
                   }}
                 />
                 <div className="min-w-0 break-words">
