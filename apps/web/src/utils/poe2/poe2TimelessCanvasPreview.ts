@@ -177,7 +177,15 @@ export function buildPoe2TimelessPreviewBuild(
 export function resolvePoe2TimelessPreviewRing(
   tree: PassiveTreeData,
   preview: Poe2TimelessCanvasPreview | null,
-): { nodeId: number; radius: number; color: string; fill: string; label: string; socket: PassiveTreeData['nodes'][number] } | null {
+): {
+  nodeId: number;
+  radius: number;
+  color: string;
+  fill: string;
+  timelessTheme: 'abyss' | 'kalguur';
+  label: string;
+  socket: PassiveTreeData['nodes'][number];
+} | null {
   if (!preview || tree.game !== 'poe2') return null;
   const socket = tree.nodes[preview.socketNodeId];
   if (!socket || socket.kind !== 'jewel') return null;
@@ -186,8 +194,9 @@ export function resolvePoe2TimelessPreviewRing(
     nodeId: preview.socketNodeId,
     socket,
     radius: getJewelRadiusPx('Very Large', 'poe2', tree.version),
-    color: isUndying ? 'rgba(52, 211, 153, 0.85)' : 'rgba(217, 178, 95, 0.88)',
-    fill: isUndying ? 'rgba(16, 185, 129, 0.06)' : 'rgba(200, 166, 96, 0.06)',
+    color: isUndying ? '#a3e635' : '#38bdf8',
+    fill: isUndying ? 'rgba(132, 204, 22, 0.08)' : 'rgba(56, 189, 248, 0.08)',
+    timelessTheme: isUndying ? 'abyss' : 'kalguur',
     label: 'Very Large',
   };
 }

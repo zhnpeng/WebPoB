@@ -73,6 +73,7 @@ export interface JewelRadiusSpec {
   outerRadius: number;
   innerRadius?: number;
   color: string;
+  timelessTheme?: 'abyss' | 'kalguur' | 'legion';
   label: string;
   affectedNodeIds: number[];
 }
@@ -164,6 +165,32 @@ function computeJewelRadiusSpec(item: Item, game: GameId, tree: PassiveTreeData,
     const distance = Math.hypot(node.x - center.x, node.y - center.y);
     return distance >= innerRadius && distance <= outerRadius;
   }).map(node => node.id);
+  const isPoe2UndyingHate = game === 'poe2' && (
+    /^(?:Undying Hate|不朽恨意|不朽之恨)$/i.test(item.name.trim()) ||
+    /^(?:Undying Hate|不朽恨意|不朽之恨)$/i.test((item.nameZh ?? '').trim()) ||
+    /(?:Glorifying the defilement of \d+ souls|Honouring \d+ souls desecrated|Conquered by the Abyss)/i.test(lines)
+  );
+  const isPoe2HeroicTragedy = game === 'poe2' && !isPoe2UndyingHate && (
+    /^(?:Heroic Tragedy|英雄悲剧|英雄悲劇|英雄的悲歌|英勇悲剧|英勇的悲劇)$/i.test(item.name.trim()) ||
+    /^(?:Heroic Tragedy|英雄悲剧|英雄悲劇|英雄的悲歌|英勇悲剧|英勇的悲劇)$/i.test((item.nameZh ?? '').trim()) ||
+    /(?:Remembrancing \d+ songworthy deeds|Conquered by the Kalguur)/i.test(lines)
+  );
+  const timelessTheme: JewelRadiusSpec['timelessTheme'] = isPoe2UndyingHate
+    ? 'abyss'
+    : isPoe2HeroicTragedy
+      ? 'kalguur'
+      : timeless
+        ? 'legion'
+        : undefined;
+  const color = timelessTheme === 'abyss'
+    ? '#a3e635'
+    : timelessTheme === 'kalguur'
+      ? '#38bdf8'
+      : timeless
+        ? '#c084fc'
+        : remote
+          ? '#67e8f9'
+          : '#fbbf24';
   return { centerX: center.x, centerY: center.y, outerRadius, ...(innerRadius ? { innerRadius } : {}),
-    color: timeless ? '#c084fc' : remote ? '#67e8f9' : '#fbbf24', label: item.name, affectedNodeIds };
+    color, ...(timelessTheme ? { timelessTheme } : {}), label: item.name, affectedNodeIds };
 }

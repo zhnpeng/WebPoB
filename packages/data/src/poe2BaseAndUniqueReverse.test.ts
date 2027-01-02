@@ -334,4 +334,29 @@ describe('unique display/import round trips', () => {
     expect(resolveBaseItemName('殘忍詛咒之刃之迅捷', 'poe2', 'Two Hand Swords')).toBe('Cursed Blade');
     expect(resolveBaseItemName('殘忍詛咒之刃之迅捷', 'poe2', '雙手劍')).toBe('Cursed Blade');
   });
+
+  it('localizes PoE 2 & PoE 1 Timeless Jewels cold before unique catalogs load and preserves reverse aliases', () => {
+    registerUniques({ game: 'poe2', count: 0, uniques: [] });
+    registerUniques({ game: 'poe1', count: 0, uniques: [] });
+    try {
+      expect(lookupUniqueNameZh('Undying Hate', 'poe2')).toBe('不朽之恨');
+      expect(lookupUniqueNameZhTw('Undying Hate', 'poe2')).toBe('不朽恨意');
+      expect(lookupUniqueNameZh('Heroic Tragedy', 'poe2')).toBe('英雄的悲歌');
+      expect(lookupUniqueNameZhTw('Heroic Tragedy', 'poe2')).toBe('英雄悲劇');
+      expect(lookupUniqueNameEnFromZh('不朽之恨', 'poe2')).toBe('Undying Hate');
+      expect(lookupUniqueNameEnFromZh('不朽恨意', 'poe2')).toBe('Undying Hate');
+      expect(lookupUniqueNameEnFromZh('英雄的悲歌', 'poe2')).toBe('Heroic Tragedy');
+      expect(lookupUniqueNameEnFromZh('英雄悲劇', 'poe2')).toBe('Heroic Tragedy');
+
+      expect(lookupUniqueNameZh('Lethal Pride', 'poe1')).toBe('致命的骄傲');
+      expect(lookupUniqueNameZh('Glorious Vanity', 'poe1')).toBe('光彩夺目');
+      expect(lookupUniqueNameZh('Brutal Restraint', 'poe1')).toBe('残酷的约束');
+      expect(lookupUniqueNameZh('Militant Faith', 'poe1')).toBe('好战的信仰');
+      expect(lookupUniqueNameZh('Elegant Hubris', 'poe1')).toBe('优雅的狂妄');
+      expect(lookupUniqueNameZh('Heroic Tragedy', 'poe1')).toBe('英勇悲剧');
+    } finally {
+      registerUniques(read<CompactUniquesPayload>('poe2-uniques.json'));
+      registerUniques(read<CompactUniquesPayload>('poe1-uniques.json'));
+    }
+  });
 });

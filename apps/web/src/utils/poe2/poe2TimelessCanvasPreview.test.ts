@@ -97,10 +97,12 @@ describe('PoE 2 Timeless Canvas preview & docked camera framing', () => {
     expect([...annotations.values()].some(ann => ann.newNameEn === 'Spiritkeeper')).toBe(true);
     expect([...annotations.values()].some(ann => ann.iconKey === 'AbyssJewelNode')).toBe(true);
 
-    // Preview ring resolves exact Very Large radius with jewel-appropriate tint
-    const ring = resolvePoe2TimelessPreviewRing(tree, { socketNodeId: 344, jewelKey: 'undyingHate', targetNodeIds: [] });
-    expect(ring).toMatchObject({ nodeId: 344, label: 'Very Large' });
-    expect(ring!.radius).toBeGreaterThan(1000);
+    // Preview ring resolves exact Very Large radius with faction-authentic Abyssal / Kalguuran theme
+    const abyssRing = resolvePoe2TimelessPreviewRing(tree, { socketNodeId: 344, jewelKey: 'undyingHate', targetNodeIds: [] });
+    expect(abyssRing).toMatchObject({ nodeId: 344, label: 'Very Large', timelessTheme: 'abyss', color: '#a3e635' });
+    expect(abyssRing!.radius).toBeGreaterThan(1000);
+    const kalguurRing = resolvePoe2TimelessPreviewRing(tree, { socketNodeId: 344, jewelKey: 'heroicTragedy', targetNodeIds: [] });
+    expect(kalguurRing).toMatchObject({ nodeId: 344, label: 'Very Large', timelessTheme: 'kalguur', color: '#38bdf8' });
   });
 
   it('fits the full Very Large radius circle inside a narrow 1024px opening without clipping and centers on the exact measured drawer edge', () => {

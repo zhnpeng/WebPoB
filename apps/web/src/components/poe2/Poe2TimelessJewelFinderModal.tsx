@@ -43,6 +43,7 @@ import { useWebPobStore } from '../../store/useWebPobStore';
 import { getDefaultTradeStatus } from '../../utils/itemDisplayName';
 import { describeJewelEvictionConflict } from '../../utils/jewelSocketDiscovery';
 import { poe2ConquerorLabel } from '../../utils/poe2/poe2ConqueredNotables';
+import { stripPoe2PassiveEquipmentWording } from '../../utils/poe2/poe2TimelessVisuals';
 import {
   buildPoe2FinderItemText,
   canApplyExactPoe2TimelessSeed,
@@ -1738,7 +1739,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
               <ul data-testid="poe2-timeless-desecrated-passive-grants"
                 className="min-w-0 space-y-1 break-words rounded-[var(--radius)] border border-[var(--hair)] bg-[var(--glaze)] px-3 py-2 text-xs text-[var(--ink)]">
                 {editor.desecratedPassiveGrants.map((line, index) => <li key={`${line}:${index}`}>
-                  {localizeStatLine(stripItemModTags(line), locale, 'poe2')}
+                  {stripPoe2PassiveEquipmentWording(localizeStatLine(stripItemModTags(line), locale, 'poe2'), locale)}
                 </li>)}
               </ul>
             )}
