@@ -1856,6 +1856,8 @@ export interface CalcAllySummary {
   damageByType?: Record<DamageType, DamageRange>;
   life: number;
   energyShield: number;
+  /** PoE 2 Runic Ward / Ward pool when equipped on an ally (e.g. Summon Squire). */
+  runicWard?: number;
   armour: number;
   evasion: number;
   physDamageReduction: number;
@@ -1874,6 +1876,25 @@ export interface CalcAllySummary {
   movementSpeedPct: number;
   effectiveHitPool: number;
   maxHitTaken: Record<DamageType, number>;
+  /** Actual actor level when different from gem level (e.g. PoE 2 Summon Squire = player level - 1). */
+  actorLevel?: number;
+  /** Companion / Squire own evaluated attributes when applicable. */
+  str?: number;
+  dex?: number;
+  int?: number;
+  /** Companion / Squire own charge caps when applicable. */
+  maxPowerCharges?: number;
+  maxFrenzyCharges?: number;
+  maxEnduranceCharges?: number;
+  /** Effective generic damage taken modifier percentage (e.g. -77 for 77% less damage taken). */
+  damageTakenModPct?: number;
+  /** Mounted payload active skill metadata for meta companions like PoE 2 Summon Squire. */
+  mountedSkillName?: LocalizedText;
+  mountedSkillGemId?: string;
+  mountedSkillGemInstanceId?: string;
+  mountedSkillEffectiveLevel?: number;
+  mountedSkillParts?: Array<{ index: number; label: LocalizedText }>;
+  mountedSkillPartIndex?: number;
   supportGems: Array<{ gemId: string; name: LocalizedText; level: number; quality: number }>;
   monsterMods?: string[];
   /** Optional interpolated static skill stats for utility/healing minions (e.g. PoE 2 Skeletal Cleric). */

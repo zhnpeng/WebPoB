@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { KeywordFlag, ModFlag, type GemDefinition } from '@webpob/core';
+import { normalizeStatLineToEn } from '@webpob/i18n';
 import {
   gemMatchesFilterKey,
   normalizeGemFilterTokens,
@@ -24,6 +25,51 @@ interface CompactTreeNode {
 }
 
 describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
+  it.each([
+    ['Companions in your Presence have +12% to all Elemental Resistances', 'CompanionElementalResist', 12],
+    ['Companions in your Presence have -20% to Chaos Resistance', 'CompanionChaosResist', -20],
+  ])('preserves the sign and Presence scope of %s', (line, name, value) => {
+    expect(parseModLine(line, 'Companion test', { game: 'poe2' })).toEqual([
+      expect.objectContaining({ name, type: 'BASE', value, tags: [{ type: 'Condition', var: 'MinionInPresence' }] }),
+    ]);
+  });
+
+  it('keeps separate gain-as modifiers for each element and averages a random element', () => {
+    const parse = (line: string) => parseModLine(line, 'Elemental test', { game: 'poe2' });
+    const elements = ['Fire', 'Cold', 'Lightning'];
+    expect(parse('Gain 5.5% of Damage as Extra Damage of all Elements')).toEqual(elements.map(element =>
+      expect.objectContaining({ name: `DamageGainAs${element}`, type: 'BASE', value: 5.5 })));
+    expect(parse('Companions in your Presence Gain 20% of Damage as Extra Damage of a random Element')).toEqual(elements.map(element =>
+      expect.objectContaining({ name: `CompanionGainAs${element}`, type: 'BASE', value: 20 / 3,
+        tags: [{ type: 'Condition', var: 'MinionInPresence' }] })));
+  });
+
+  it.each([
+    ['Gain Finality for 1 second per Combo expended when using Skills', 'CanGainFinality'],
+    ['Gain 10 Guard for 2.5 seconds per Combo expended when using Skills', 'CanGainGuardOnCombo'],
+    ['If you would gain a Charge, Allies in your Presence gain that Charge instead', 'Conduit'],
+    ['If you would gain a Power Charge, Allies in your Presence gain that Charge instead', 'Conduit'],
+    ['If you would gain a Frenzy Charge, Allies in your Presence gain that Charge instead', 'Conduit'],
+    ['If you would gain an Endurance Charge, Allies in your Presence gain that Charge instead', 'Conduit'],
+  ])('parses the semantic flag for %s', (line, name) => {
+    expect(parseModLine(line, 'Squire test', { game: 'poe2' })).toEqual([
+      expect.objectContaining({ name, type: 'FLAG', value: true }),
+    ]);
+  });
+
+  it.each([
+    ['若你可以获得耐力球，则在场的友军直接获得相应的耐力球', 'If you would gain an Endurance Charge, Allies in your Presence gain that Charge instead'],
+    ['若你可以获得暴击球，则在场的友军直接获得相应的暴击球', 'If you would gain a Power Charge, Allies in your Presence gain that Charge instead'],
+    ['若你可以获得狂怒球，则在场的友军直接获得相应的狂怒球', 'If you would gain a Frenzy Charge, Allies in your Presence gain that Charge instead'],
+    ['若你可以获得能量球，则在场的友军直接获得相应的能量球', 'If you would gain a Charge, Allies in your Presence gain that Charge instead'],
+  ])('normalizes and parses localized charge sharing: %s', (zhLine, expectedEn) => {
+    const normalized = normalizeStatLineToEn(zhLine, 'poe2');
+    expect(normalized).toBe(expectedEn);
+    expect(parseModLine(normalized, 'Squire Conduit ZH', { game: 'poe2' })).toEqual([
+      expect.objectContaining({ name: 'Conduit', type: 'FLAG', value: true }),
+    ]);
+  });
+
   it.each([15, 30])('keeps %i%% of a blocked hit as damage taken exactly once', value => {
     const source = 'Tree: Turtle Charm';
     expect(parseModLine(`You take ${value}% of damage from Blocked Hits`, source, { game: 'poe2' }))

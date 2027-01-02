@@ -3,25 +3,30 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
-  POE2_SQUIRE_SLOTS, getWeaponSetForSlot, isMainHandWeaponSlot, type Build, type Item, type Locale,
+  POE2_SQUIRE_SLOTS, getWeaponSetForSlot, isMainHandWeaponSlot, type Build, type CalcOutput, type Item, type Locale,
 } from '@webpob/core';
-import { createEmptyBuild, registerBaseItems } from '@webpob/data';
+import { createEmptyBuild, hydrateCompactTree, registerBaseItems, registerGemsData, registerTreeData } from '@webpob/data';
 import { getSlotLabel } from '@webpob/i18n';
+import { AlliesTab } from '../components/AlliesTab';
 import { ItemsTab, getBuildStashItems, removeBuildItem } from '../components/ItemsTab';
 import { SkillsTab } from '../components/SkillsTab';
+import { resolveWorkspaceAllies } from './alliesWorkspace';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 import { addItemToBuild } from './itemBuildTransition';
 import { groupEquipmentSlots, isCraftableEquipmentSlot } from './itemSlotGroups';
 import { fitsSquireSlot, inferCompatibleSquireSlot, isSquireOffhandDisabled, validatePoe2OffHandSlot } from './itemSlotRules';
 
-const state = vi.hoisted(() => ({ build: undefined as unknown as Build, locale: 'en' as Locale }));
+const state = vi.hoisted(() => ({ build: undefined as unknown as Build, locale: 'en' as Locale, calc: undefined as CalcOutput | undefined }));
 vi.mock('../store/useWebPobStore', () => ({
-  useWebPobStore: () => ({ ...state, calc: createEmptyCalcOutput(state.build), treeRevision: 0 }),
+  useWebPobStore: () => ({ ...state, calc: state.calc ?? createEmptyCalcOutput(state.build), treeRevision: 0 }),
 }));
 vi.mock('@webpob/calc/localItem', () => import('../../../../packages/calc/src/localItem'));
 
 beforeAll(() => {
-  registerBaseItems(JSON.parse(readFileSync(new URL('../../public/data/poe2-bases.json', import.meta.url), 'utf8')));
+  const read = (file: string) => JSON.parse(readFileSync(new URL(`../../public/data/${file}.json`, import.meta.url), 'utf8'));
+  registerBaseItems(read('poe2-bases'));
+  registerGemsData('poe2', read('poe2-gems'));
+  registerTreeData(hydrateCompactTree(read('poe2-tree-1_0')));
 });
 
 const pillar: Item = {
@@ -146,5 +151,88 @@ describe('Squire equipment', () => {
     const skills = renderToStaticMarkup(createElement(SkillsTab));
     expect(skills).toContain('skills-squire-gear-summary');
     expect(skills).toContain(locale === 'en' ? pillar.name : '囚神杵');
+  });
+});
+
+describe('Squire actor and mounted skill in Allies', () => {
+  it.each([
+    {
+      locale: 'en', actor: 'Squire Lv.92', skill: 'Mounted Skill: <strong class="text-amber-200">Falling Thunder',
+      parts: ['Melee', 'Projectile'], attributes: ['Attributes', 'Str', 'Dex', 'Int'],
+      charges: ['Max Charges', 'Power', 'Frenzy', 'Endurance'], ward: 'Runic Ward', damage: '77% less', more: '15% more',
+    },
+    {
+      locale: 'zh-CN', actor: '侍从 Lv.92', skill: '挂载技能：<strong class="text-amber-200">霹雳闪',
+      parts: ['近战', '投射物'], attributes: ['属性', '力量', '敏捷', '智慧'],
+      charges: ['充能球上限', '暴击球', '狂怒球', '耐力球'], ward: '符文结界', damage: '总降 77%', more: '总增 15%',
+    },
+    {
+      locale: 'zh-TW', actor: '侍從 Lv.92', skill: '掛載技能：<strong class="text-amber-200">崩雷鳴',
+      parts: ['近戰', '投射物'], attributes: ['屬性', '力量', '敏捷', '智慧'],
+      charges: ['充能球上限', '暴擊球', '狂怒球', '耐力球'], ward: '符文結界', damage: '總降 77%', more: '總增 15%',
+    },
+  ] as const)('localizes the actor, mounted skill, and defence in $locale', ({ locale, actor, skill, parts, attributes, charges, ward, damage, more }) => {
+    const build = addItemToBuild(withGem(knight()), pillar, 'Squire Weapon 1');
+    build.classId = 'Duelist';
+    build.ascendancyId = 'Knight';
+    build.tree.treeVersion = '1_0';
+    build.skills[0]!.gems.push({ instanceId: 'thunder', gemId: 'poe2_fallingthunder', level: 20, quality: 0, enabled: true });
+    const [squire] = resolveWorkspaceAllies(build);
+    expect(squire).toBeDefined();
+    const ally = {
+      ...squire!,
+      actorLevel: 92, str: 817, dex: 260, int: 220,
+      lifeRegen: 309.4,
+      runicWard: 47,
+      maxPowerCharges: 4, maxFrenzyCharges: 3, maxEnduranceCharges: 3,
+      damageTakenModPct: -77,
+      mountedSkillName: { en: 'Falling Thunder', zh: '[FallingThunder|霹雳闪]', zhTw: '[FallingThunder|崩雷鳴]' },
+      mountedSkillEffectiveLevel: 23,
+      mountedSkillParts: [
+        { index: 1, label: { en: 'Melee', zh: '[Melee|近战]', zhTw: '[Melee|近戰]' } },
+        { index: 2, label: { en: 'Projectile', zh: '[Projectile|投射物]', zhTw: '[Projectile|投射物]' } },
+      ],
+      mountedSkillPartIndex: 2,
+    };
+    const calc = createEmptyCalcOutput(build);
+    calc.offence.mainSkillGemInstanceId = 'thunder';
+    calc.offence.mainSkillLevel = 23;
+    state.build = build;
+    state.locale = locale;
+    state.calc = { ...calc, allies: [ally] };
+    try {
+      const html = renderToStaticMarkup(createElement(AlliesTab));
+      for (const value of [
+        'ally-actor-level-badge', actor, 'ally-squire-gear-bar', skill, 'Lv.23',
+        'ally-squire-skill-part-switcher', 'ally-attributes-row', ...attributes, '817', '260', '220',
+        'ally-max-charges-row', ...charges, '>4<', '>3<', 'ally-runic-ward-row', ward, '>47<',
+        '309.4/s', 'ally-damage-taken-mod-row', damage,
+      ]) expect(html).toContain(value);
+      expect(html.split('309.4/s')).toHaveLength(3);
+      expect(html).toMatch(new RegExp(`data-testid="ally-squire-part-btn-1" aria-pressed="false"[^>]*>${parts[0]}</button>`));
+      expect(html).toMatch(new RegExp(`data-testid="ally-squire-part-btn-2" aria-pressed="true"[^>]*>${parts[1]}</button>`));
+      expect(html).not.toMatch(/\[(?:FallingThunder|Melee|Projectile)\|/);
+      if (locale !== 'en') {
+        expect(html).not.toMatch(/Squire Lv\.|Falling Thunder|Mounted Skill|Melee|Projectile|Attributes|Max Charges|Endurance|Runic Ward|Damage Taken|77% less/);
+      }
+
+      // When a different player skill is selected as main, Allies still uses ally.mountedSkillEffectiveLevel (Lv.23).
+      calc.offence.mainSkillGemInstanceId = 'another-gem';
+      state.calc = { ...calc, allies: [{ ...ally, damageTakenModPct: 15, lifeRegen: 309, runicWard: undefined }] };
+      const secondaryWithEffectiveLevel = renderToStaticMarkup(createElement(AlliesTab));
+      expect(secondaryWithEffectiveLevel).toContain(more);
+      expect(secondaryWithEffectiveLevel).toContain('Lv.23');
+      expect(secondaryWithEffectiveLevel).toContain('309/s');
+      expect(secondaryWithEffectiveLevel).not.toContain('309.4/s');
+      expect(secondaryWithEffectiveLevel).not.toContain('ally-runic-ward-row');
+
+      // Without mountedSkillEffectiveLevel, falls back cleanly to the gem's base level.
+      state.calc = { ...calc, allies: [{ ...ally, mountedSkillEffectiveLevel: undefined, damageTakenModPct: 15 }] };
+      const fallback = renderToStaticMarkup(createElement(AlliesTab));
+      expect(fallback).toContain('Lv.20');
+      expect(fallback).not.toContain('Lv.23');
+    } finally {
+      state.calc = undefined;
+    }
   });
 });

@@ -3213,7 +3213,7 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   { zhPattern: /^当你的伙伴在你在场范围内时，护甲，闪避与能量护盾提高 (\d+)%$/, toEn: (_, n) => `${n}% increased Armour, Evasion and Energy Shield while your Companion is in your Presence` },
   { zhPattern: /^伙伴在场时，魔力回复速度提高 (\d+)%$/, toEn: (_, n) => `${n}% increased Mana Recovery rate while your Companion is in your Presence` },
   { zhPattern: /^你的伙伴在场时，法术伤害提高 (\d+)%$/, toEn: (_, n) => `${n}% increased Spell Damage while your Companion is in your Presence` },
-  { zhPattern: /^当你在场时，伙伴获得 (\d+)% 的伤害作为额外随机元素伤害$/, toEn: (_, n) => `Companions in your Presence Gain ${n}% of Damage as Extra Damage of a random Element` },
+  { zhPattern: /^当你在场时，伙伴获得\s*(?:等同于\s*)?(\d+)%\s*(?:的)?伤害(?:作为|的)额外随机元素伤害$/, toEn: (_, n) => `Companions in your Presence Gain ${n}% of Damage as Extra Damage of a random Element` },
   { zhPattern: /^召唤生物获得相当于物理伤害 (\d+)% 的额外(火焰|冰霜|闪电|混沌)伤害$/, toEn: (_, n, t) => `Minions Gain ${n}% of Physical Damage as Extra ${ZH_DAMAGE_TYPE_TO_EN[t]} Damage` },
   { zhPattern: /^召唤生物的冷却回复率提高 (\d+)%$/, toEn: (_, n) => `Minions have ${n}% increased Cooldown Recovery Rate` },
   { zhPattern: /^召唤生物使用命令技能造成的伤害提高 (\d+)%$/, toEn: (_, n) => `Minions deal ${n}% increased Damage with Command Skills` },
@@ -4113,9 +4113,26 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     toEn: (_, v) => `Regenerate ${v} Life per second`,
   },
   {
-    zhPattern: /^在场的友军获得相当于伤害\s*(\d+)%\s*的额外(物理|火焰|冰霜|冰冷|闪电|混沌)伤害$/,
-    toEn: (_, v, el) =>
-      `Allies in your Presence Gain ${v}% of Damage as Extra ${ZH_DAMAGE_TYPE_TO_EN[el] ?? el} Damage`,
+    zhPattern: /^在场的友军获得(?:相当于伤害\s*(\d+)%\s*的|等同于\s*(\d+)%\s*伤害的)额外(物理|火焰|冰霜|冰冷|闪电|混沌)伤害$/,
+    toEn: (_, a, b, el) =>
+      `Allies in your Presence Gain ${a || b}% of Damage as Extra ${ZH_DAMAGE_TYPE_TO_EN[el] ?? el} Damage`,
+  },
+  {
+    zhPattern: /^在场的敌人获得(?:相当于伤害\s*(\d+)%\s*的|等同于\s*(\d+)%\s*伤害的)额外(物理|火焰|冰霜|冰冷|闪电|混沌)伤害$/,
+    toEn: (_, a, b, el) =>
+      `Enemies in your Presence Gain ${a || b}% of Damage as Extra ${ZH_DAMAGE_TYPE_TO_EN[el] ?? el} Damage`,
+  },
+  {
+    zhPattern: /^若你可以获得(暴击球|狂怒球|耐力球|能量球)[，,]?\s*则在场的友军直接获得相应的\1$/,
+    toEn: (_, c) => {
+      const chargeMap: Record<string, string> = {
+        暴击球: 'a Power Charge',
+        狂怒球: 'a Frenzy Charge',
+        耐力球: 'an Endurance Charge',
+        能量球: 'a Charge',
+      };
+      return `If you would gain ${chargeMap[c] ?? 'a Charge'}, Allies in your Presence gain that Charge instead`;
+    },
   },
   {
     zhPattern: /^在场的敌人根据最低的抗性抵抗元素伤害$/,
@@ -4421,6 +4438,10 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   {
     zhPattern: /^获得等同于\s*(\d+)%\s*伤害的额外(物理|火焰|冰霜|冰冷|闪电|混沌)伤害$/,
     toEn: (_, v, el) => `Gain ${v}% of Damage as Extra ${ZH_DAMAGE_TYPE_TO_EN[el] ?? el} Damage`,
+  },
+  {
+    zhPattern: /^获得等同于\s*(\d+)%\s*伤害的额外所有元素伤害$/,
+    toEn: (_, v) => `Gain ${v}% of Damage as Extra Damage of all Elements`,
   },
   {
     zhPattern: /^获得相当于元素伤害\s*(\d+)%\s*的额外(物理|火焰|冰霜|冰冷|闪电|混沌)伤害$/,

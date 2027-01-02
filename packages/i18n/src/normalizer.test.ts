@@ -1275,6 +1275,27 @@ describe('PoE 2 1.0 skill, notable, and class-option localization', () => {
     expect(normalizeStatLineToEn('获得等同于 10% 伤害的额外冰冷伤害', 'poe2')).toBe(
       'Gain 10% of Damage as Extra Cold Damage',
     );
+    expect(normalizeStatLineToEn('获得等同于5%伤害的额外所有元素伤害', 'poe2')).toBe(
+      'Gain 5% of Damage as Extra Damage of all Elements',
+    );
+    expect(normalizeStatLineToPoe2En('获得等同于5%伤害的额外所有元素伤害', { target: 'import' })).toBe(
+      'Gain 5% of Damage as Extra Damage of all Elements',
+    );
+    expect(normalizeStatLineToPoe2En('获得等同于5%伤害的额外所有元素伤害')).toBe(
+      'Gain 5% of Damage as Extra Fire Damage\nGain 5% of Damage as Extra Cold Damage\nGain 5% of Damage as Extra Lightning Damage',
+    );
+    expect(normalizeStatLineToEn('在场的友军获得等同于23%伤害的额外混沌伤害', 'poe2')).toBe(
+      'Allies in your Presence Gain 23% of Damage as Extra Chaos Damage',
+    );
+    expect(normalizeStatLineToEn('在场的敌人获得等同于6%伤害的额外混沌伤害', 'poe2')).toBe(
+      'Enemies in your Presence Gain 6% of Damage as Extra Chaos Damage',
+    );
+    expect(normalizeStatLineToEn('当你在场时，伙伴获得 等同于20%伤害的额外随机元素伤害', 'poe2')).toBe(
+      'Companions in your Presence Gain 20% of Damage as Extra Damage of a random Element',
+    );
+    expect(normalizeStatLineToEn('若你可以获得暴击球，则在场的友军直接获得相应的暴击球', 'poe2')).toBe(
+      'If you would gain a Power Charge, Allies in your Presence gain that Charge instead',
+    );
     expect(normalizeStatLineToEn('Bonded: 获得等同于8%伤害的额外物理伤害', 'poe2')).toBe(
       'Bonded: Gain 8% of Damage as Extra Physical Damage',
     );

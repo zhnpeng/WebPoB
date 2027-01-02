@@ -1480,6 +1480,28 @@ describe('Conversion hardening mechanism regressions', () => {
     expect(out.Physical.average).toBe(50); expect(out.Lightning.average).toBe(50);
     expect(out.Cold.average).toBe(0); expect(out.Fire.average).toBe(10); expect(out.Chaos.average).toBe(0);
   });
+  it('transfers only spell-specific increases to minion attacks at the highest conversion rate', () => {
+    const db = new ModDB();
+    const mod = { flags: 0, keywordFlags: 0, source: 'Synthetic minion' };
+    db.addMods([
+      { ...mod, name: 'Damage', type: 'INC', value: 25 },
+      { ...mod, name: 'Damage', type: 'INC', value: 40, flags: ModFlag.Spell },
+      { ...mod, name: 'Damage', type: 'MORE', value: 50, flags: ModFlag.Spell },
+      { ...mod, name: 'SpellDamageAppliesToAttacks', type: 'FLAG', value: true },
+      { ...mod, name: 'ImprovedSpellDamageAppliesToAttacks', type: 'MAX', value: 150 },
+      { ...mod, name: 'ImprovedSpellDamageAppliesToAttacks', type: 'MAX', value: 120 },
+    ]);
+    const hit = (isSpell: boolean) => computeMinionGroupOffence({
+      game: 'poe2', minionDb: db, enemyDb: new ModDB(),
+      minionBase: {
+        physicalMin: 100, physicalMax: 100, attacksPerSecond: 1, castTime: 1,
+        critChance: 0, critMultiplier: 200, isSpell, baseLimit: 1,
+      },
+      enemyConfig: { enemyArmour: 0, enemyEvasion: 0 },
+    }).perMinion.damageByType.Physical.average;
+    expect(hit(false)).toBe(185);
+    expect(hit(true)).toBe(247.5);
+  });
   it('mirrors Embitter together with minion support gains', () => {
     const out = probe('poe2', [cmod('SkillPhysicalDamageGainAsFire', 25), cmod('SkillDamageGainAsCold', 20),
       cmod('DamageGainIsOnlyCold', true, 'FLAG')], { minion: true, support: true }).offence.damageByType;

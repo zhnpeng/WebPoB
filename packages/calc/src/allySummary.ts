@@ -6,6 +6,7 @@ import { groupActivation } from './triggerActivation.js';
 import {
   DAMAGE_TYPES,
   isPoe2SquireGem,
+  KeywordFlag,
   ModFlag,
   type Build,
   type CalcAllyKind,
@@ -36,6 +37,8 @@ import {
   getPoe2SpectreMonsterData,
   getTreeForGame,
   POE1_MINION_PROFILES,
+  POE2_MONSTER_ARMOUR,
+  POE2_MONSTER_EVASION,
   type SpectreCompanionEntry,
 } from '@webpob/data';
 import { clamp, round2 } from './actorRuntimeTypes.js';
@@ -56,6 +59,7 @@ import {
   computeCountAwareGroupCombinedDps,
 } from './fullDpsAggregator.js';
 import type { GrantedSkillCandidate } from './grantedSkills.js';
+import { resolveGemBonuses } from './gemBonus.js';
 import type { ModDB } from './modDb.js';
 import {
   POE1_MONSTER_ALLY_LIFE_TABLE,
@@ -73,6 +77,7 @@ import {
 } from './poe2/poe2SpectreOffence.js';
 import { resolveGroupActiveCandidates } from './activeSkillResolver.js';
 import { poe2MinionLife } from './poe2/minionLife.js';
+import { squirePartLabel } from './poe2/squireRuntime.js';
 import { grantedMinionDefault } from './poe2/spiritReservation.js';
 import { fixedMinionLimit, resolveMinionLimit } from './minionOffenceEngine.js';
 import { isPoe2EnergyMeta, type Poe2EnergyMeta } from './trapMineTotemOffence.js';
@@ -343,6 +348,7 @@ export function detectActiveAllyCandidates(
 
       const isSpectre = isSpectreAllyGem(build.game, def, gem.gemId);
       const isCompanion = isCompanionAllyGem(build.game, def, gem);
+      const isSquire = build.game === 'poe2' && isPoe2SquireGem(gem);
       const isConfiguredActive =
         build.game === 'poe2' ? isPoe2SpectreOrCompanionConfigured(gem, def) : true;
 
@@ -367,7 +373,7 @@ export function detectActiveAllyCandidates(
         ...(group.slot ? { slot: group.slot } : {}),
         isMainSkill:
           group.id === build.mainSkillGroupId &&
-          activeSkillIndex === (group.mainActiveSkillIndex ?? 1),
+          (isSquire || activeSkillIndex === (group.mainActiveSkillIndex ?? 1)),
         includeInFullDps: Boolean(group.includeInFullDps) &&
           (build.game === 'poe2' || activeSkillIndex === (group.mainActiveSkillIndex ?? 1)),
         isSpectre,
@@ -622,6 +628,7 @@ function computeAllyDefenceStats(
 ): {
   life: number;
   energyShield: number;
+  runicWard?: number;
   armour: number;
   evasion: number;
   physDamageReduction: number;
@@ -639,9 +646,12 @@ function computeAllyDefenceStats(
   movementSpeedPct: number;
   effectiveHitPool: number;
   maxHitTaken: Record<DamageType, number>;
+  actorLevel?: number;
+  damageTakenModPct?: number;
 } {
   const clampedGemLevel = clamp(Math.floor(effectiveLevel), 1, 40);
   const idLower = cand.effectiveGemId.toLowerCase();
+  const isSquire = build.game === 'poe2' && isPoe2SquireGem(cand.gem);
 
   let life: number;
   let baseEsFromLife: number;
@@ -652,7 +662,7 @@ function computeAllyDefenceStats(
     build.game === 'poe1' ? [40, 40, 40, 20] : [0, 0, 0, 0];
 
   if (build.game === 'poe2') {
-    actorLevel = clamp(clampedGemLevel * 2, 1, 100);
+    actorLevel = isSquire ? Math.max(1, build.level - 1) : clamp(clampedGemLevel * 2, 1, 100);
     ({ life, baseEsFromLife } = poe2MinionLife({ ...cand.gem, gemId: idLower }, clampedGemLevel, minionDb));
     const poe2Monster = getPoe2SpectreMonsterData(catalogEntry?.id ?? cand.gem.skillMinion);
     if (poe2Monster) {
@@ -724,7 +734,9 @@ function computeAllyDefenceStats(
     Math.round(esFlat * Math.max(0, 1 + esInc / 100) * Math.max(0, esMore)),
   );
 
-  const baseArmour = armourMult > 0 ? Math.round((10 + actorLevel * 12) * armourMult) : 0;
+  const monsterIndex = clamp(actorLevel, 1, 100) - 1;
+  const baseArmour = isSquire ? POE2_MONSTER_ARMOUR[monsterIndex] ?? 0
+    : armourMult > 0 ? Math.round((10 + actorLevel * 12) * armourMult) : 0;
   const armourFlat = baseArmour + finiteOrZero(minionDb.sum('BASE', 'Armour'));
   const armourInc = finiteOrZero(minionDb.sum('INC', 'Armour'));
   const armourMore = finiteOrZero(minionDb.more('Armour'));
@@ -733,7 +745,8 @@ function computeAllyDefenceStats(
     Math.round(armourFlat * Math.max(0, 1 + armourInc / 100) * Math.max(0, armourMore)),
   );
 
-  const baseEvasion = evasionMult > 0 ? Math.round((10 + actorLevel * 8) * evasionMult) : 0;
+  const baseEvasion = isSquire ? POE2_MONSTER_EVASION[monsterIndex] ?? 0
+    : evasionMult > 0 ? Math.round((10 + actorLevel * 8) * evasionMult) : 0;
   const evasionFlat = baseEvasion + finiteOrZero(minionDb.sum('BASE', 'Evasion'));
   const evasionInc = finiteOrZero(minionDb.sum('INC', 'Evasion'));
   const evasionMore = finiteOrZero(minionDb.more('Evasion'));
@@ -825,7 +838,21 @@ function computeAllyDefenceStats(
     ),
   );
 
-  const totalPool = life + energyShield;
+  const wardFlat = finiteOrZero(minionDb.sum('BASE', ['Ward', 'RunicWard']));
+  const wardInc = finiteOrZero(minionDb.sum('INC', ['Ward', 'RunicWard']));
+  const wardMore = finiteOrZero(minionDb.more(['Ward', 'RunicWard']));
+  const wardTotalExtra = finiteOrZero(minionDb.sum('BASE', 'WardTotal'));
+  const runicWard = build.game === 'poe2'
+    ? Math.max(0, Math.round(wardFlat * Math.max(0, 1 + wardInc / 100) * Math.max(0, wardMore) + wardTotalExtra))
+    : 0;
+
+  const totalPool = life + energyShield + runicWard;
+  const toughnessLifeInc = minionDb.flag('SquireLifeAppliesToToughness') ?
+    finiteOrZero(minionDb.sum('INC', 'Life', 0, KeywordFlag.Minion)) : 0;
+  const toughnessDamageTakenMult = 1 / Math.max(0.1, 1 + toughnessLifeInc / 100);
+  // Keep effective pool/max-hit finite under extreme 100%-less mitigation while
+  // letting generic damageTakenModPct report the exact unclamped reduction (-100%).
+  const MIN_FINITE_TAKEN_MULT = 0.05;
   const takenMultFor = (dt: DamageType, mitigationPct: number): number => {
     const names =
       dt === 'Physical'
@@ -836,8 +863,8 @@ function computeAllyDefenceStats(
     const takenInc = finiteOrZero(minionDb.sum('INC', names));
     const takenMore = finiteOrZero(minionDb.more(names));
     const rawMult =
-      (1 - mitigationPct / 100) * Math.max(0.1, 1 + takenInc / 100) * Math.max(0.1, takenMore);
-    return Math.max(0.05, rawMult);
+      (1 - mitigationPct / 100) * Math.max(0, 1 + takenInc / 100) * Math.max(0, takenMore) * toughnessDamageTakenMult;
+    return Math.max(MIN_FINITE_TAKEN_MULT, rawMult);
   };
 
   const physMult = takenMultFor('Physical', physDamageReduction);
@@ -857,12 +884,17 @@ function computeAllyDefenceStats(
   const avgMitigationMult = (physMult + fireMult + coldMult + lightningMult) / 4;
   const avgBlockAvoid = clamp((blockChance * 0.5 + spellBlockChance * 0.5) / 100, 0, 0.75);
   const effectiveHitPool = Math.round(
-    totalPool / Math.max(0.05, avgMitigationMult * (1 - avgBlockAvoid)),
+    totalPool / Math.max(MIN_FINITE_TAKEN_MULT, avgMitigationMult * (1 - avgBlockAvoid)),
   );
+  const genericDamageTakenMult =
+    Math.max(0, 1 + finiteOrZero(minionDb.sum('INC', 'DamageTaken')) / 100) *
+    Math.max(0, finiteOrZero(minionDb.more('DamageTaken'))) *
+    toughnessDamageTakenMult;
 
   return {
     life,
     energyShield,
+    ...(runicWard > 0 ? { runicWard } : {}),
     armour,
     evasion,
     physDamageReduction,
@@ -880,6 +912,10 @@ function computeAllyDefenceStats(
     movementSpeedPct,
     effectiveHitPool,
     maxHitTaken,
+    ...(isSquire ? {
+      actorLevel,
+      damageTakenModPct: Math.round((genericDamageTakenMult - 1) * 100),
+    } : {}),
   };
 }
 
@@ -940,6 +976,7 @@ export function computeAllySummariesAndAggregates(
   let hasCompanionActive = false;
 
   for (const cand of candidates) {
+    const isSquire = build.game === 'poe2' && isPoe2SquireGem(cand.gem);
     const kind = resolveAllyKind(cand);
     const monsterPickerKind: 'spectre' | 'beast' | undefined = cand.isSpectre
       ? 'spectre'
@@ -1096,7 +1133,7 @@ export function computeAllySummariesAndAggregates(
     }
 
     const evalGroup: SkillGroup =
-      cand.activeSkillIndex === (cand.group.mainActiveSkillIndex ?? 1)
+      isSquire || cand.activeSkillIndex === (cand.group.mainActiveSkillIndex ?? 1)
         ? cand.group
         : { ...cand.group, mainActiveSkillIndex: cand.activeSkillIndex };
 
@@ -1122,8 +1159,12 @@ export function computeAllySummariesAndAggregates(
     const minionDb = minionMeta?.minionDb ?? baseBuses.minionDb.clone();
     const skillDb = minionMeta?.skillDb ?? baseBuses.playerDb;
 
+    const minionContext = minionDb.getEvalContext();
+    const gemLevel = isSquire
+      ? minionContext.stats.SquireGemLevel ?? (cand.gem.level + resolveGemBonuses(cand.def, baseBuses.playerDb, []).levelBonus)
+      : groupRes.offence.mainSkillLevel || cand.gem.level || 20;
     const effectiveLevel = clamp(
-      Math.floor(groupRes.offence.mainSkillLevel || cand.gem.level || 20),
+      Math.floor(gemLevel),
       1,
       40,
     );
@@ -1196,6 +1237,13 @@ export function computeAllySummariesAndAggregates(
       build.game === 'poe2'
         ? selectedPoe2MinionAction({ ...cand.gem, gemId: cand.effectiveGemId }, effectiveLevel)
         : undefined;
+    const mounted = isSquire && minionContext.stats.SquireGemLevel
+      ? cand.group.gems.find(gem => gem.instanceId === groupRes.offence.mainSkillGemInstanceId && !isPoe2SquireGem(gem))
+      : undefined;
+    const mountedDef = mounted && (getGemById('poe2', minionContext.skillId ?? '') ?? getGemById('poe2', mounted.gemId));
+    const mountedSkillParts = mountedDef?.parts?.map(({ index, name }) => ({
+      index, label: squirePartLabel(name, mountedDef.name, index),
+    }));
 
     summaries.push({
       id: cand.id,
@@ -1238,6 +1286,24 @@ export function computeAllySummariesAndAggregates(
       hitChance,
       ...(damageByType ? { damageByType } : {}),
       ...defenceStats,
+      ...(isSquire && minionContext.stats.SquireGemLevel ? {
+        str: minionContext.stats.Str,
+        dex: minionContext.stats.Dex,
+        int: minionContext.stats.Int,
+        maxPowerCharges: minionContext.stats.PowerChargesMax,
+        maxFrenzyCharges: minionContext.stats.FrenzyChargesMax,
+        maxEnduranceCharges: minionContext.stats.EnduranceChargesMax,
+      } : {}),
+      ...(mounted && mountedDef ? {
+        mountedSkillName: groupRes.offence.mainSkillName,
+        mountedSkillGemId: mountedDef.id,
+        mountedSkillGemInstanceId: mounted.instanceId,
+        ...(typeof groupRes.offence.mainSkillLevel === 'number'
+          ? { mountedSkillEffectiveLevel: groupRes.offence.mainSkillLevel }
+          : {}),
+        mountedSkillParts,
+        mountedSkillPartIndex: Number(minionContext.skillPart ?? 1),
+      } : {}),
       supportGems,
       ...(monsterMods && monsterMods.length > 0 ? { monsterMods: [...monsterMods] } : {}),
       ...(poe2Action?.staticStats

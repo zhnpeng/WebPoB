@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { isPoe2SquireGem, type CalcAllySummary, type DamageType, type Locale } from '@webpob/core';
 import {
+  getGemById,
   getLocalizedBaseName,
   getLocalizedUniqueName,
   getSpectreCompanionCatalog,
@@ -43,6 +44,7 @@ import {
   resolveMonsterDisplayName,
   resolveWorkspaceAllies,
   selectAllyMinionSkillIndexInBuild,
+  selectAllyMountedSkillPartInBuild,
   selectAllyMonsterInBuild,
   setAllyAsMainSkillInBuild,
   setNearbyAlliesCountInBuild,
@@ -51,6 +53,7 @@ import {
   toggleAllyInPresenceInBuild,
   updateAllyCountInBuild,
 } from '../utils/alliesWorkspace';
+import { localizeSkillPartLabel } from '../utils/combatControls';
 import { searchPoe2SpectreCatalog, type Poe2SpectreScopeFilter } from '../utils/poe2/poe2SpectrePicker';
 import { hasAnimateGuardianGem, hasRaiseSpectreGem } from '../utils/skillsDpsAndSpectre';
 import { Poe1SpectreBuffsPanel } from './Poe1SpectreBuffsPanel';
@@ -383,6 +386,7 @@ export function AlliesTab() {
   };
 
   const renderDetailCard = (ally: CalcAllySummary) => {
+    const isSquire = build.game === 'poe2' && isPoe2SquireGem({ gemId: ally.gemId, nameSpec: ally.name.en });
     const originText = formatAllyOriginLabel(build, ally, locale);
     const unitCount = uiText(
       locale, `${ally.activeCount} 只`, `${ally.activeCount} ${ally.activeCount === 1 ? 'unit' : 'units'}`, `${ally.activeCount} 隻`,
@@ -400,6 +404,16 @@ export function AlliesTab() {
     );
     const showDotRows =
       ally.dotDps > 0 || ally.igniteDps > 0 || ally.bleedDps > 0 || ally.poisonDps > 0;
+    const attributes = [
+      { label: uiText(locale, '力量', 'Str', '力量'), value: ally.str, color: 'text-rose-200' },
+      { label: uiText(locale, '敏捷', 'Dex', '敏捷'), value: ally.dex, color: 'text-emerald-200' },
+      { label: uiText(locale, '智慧', 'Int', '智慧'), value: ally.int, color: 'text-sky-200' },
+    ];
+    const maxCharges = [
+      { label: uiText(locale, '暴击球', 'Power', '暴擊球'), value: ally.maxPowerCharges },
+      { label: uiText(locale, '狂怒球', 'Frenzy', '狂怒球'), value: ally.maxFrenzyCharges },
+      { label: uiText(locale, '耐力球', 'Endurance', '耐力球'), value: ally.maxEnduranceCharges },
+    ];
 
     return (
       <section
@@ -428,6 +442,15 @@ export function AlliesTab() {
                       `Eff. Lv.${ally.effectiveLevel}`,
                       `有效等級 ${ally.effectiveLevel}`,
                     )}
+                  </span>
+                )}
+                {typeof ally.actorLevel === 'number' && ally.actorLevel > 0 && (
+                  <span
+                    data-testid="ally-actor-level-badge"
+                    className="shrink-0 rounded border border-violet-400/35 bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-violet-200"
+                  >
+                    {isSquire ? uiText(locale, '侍从', 'Squire', '侍從') : uiText(locale, '实体', 'Actor', '實體')}
+                    {` Lv.${ally.actorLevel}`}
                   </span>
                 )}
                 {ally.quality > 0 && (
@@ -474,7 +497,7 @@ export function AlliesTab() {
             </div>
 
             {/* Action buttons */}
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-2 sm:w-auto">
               {/* Count stepper */}
               <div className="inline-flex items-center gap-1 rounded-md border border-[#28324e] bg-[#0b101c] px-1.5 py-1">
                 <span className="text-[10px] text-zinc-400 px-1 whitespace-nowrap">
@@ -607,7 +630,7 @@ export function AlliesTab() {
           )}
 
           {/* Inline PoE 2 Summon Squire Gear & Attack Skill Status */}
-          {build.game === 'poe2' && isPoe2SquireGem({ gemId: ally.gemId, nameSpec: ally.name.en }) && (() => {
+          {isSquire && (() => {
             const squireWeapon = build.items[build.equipped['Squire Weapon 1'] ?? ''];
             const squireWeaponLabel = squireWeapon
               ? (() => {
@@ -625,22 +648,84 @@ export function AlliesTab() {
                   'Empty (character imports omit Squire gear; equip Squire Weapon 1 in Items and socket an Attack skill in Skills)',
                   '未裝備（角色匯入不含侍從裝備，請前往裝備頁設定武器並於技能頁鑲嵌侍從攻擊技能）',
                 );
+            const gems = build.skills.find((group) => group.id === ally.groupId)?.gems ?? [];
+            const mountedGem = gems.find((gem) => gem.enabled && gem.instanceId === ally.mountedSkillGemInstanceId)
+              ?? gems.find((gem) => gem.enabled && gem.gemId === ally.mountedSkillGemId);
+            const gemId = mountedGem?.gemId ?? ally.mountedSkillGemId;
+            const mountedDef = gemId ? getGemById('poe2', gemId, build.tree.treeVersion) : undefined;
+            const mountedLevel = ally.mountedSkillEffectiveLevel
+              ?? (mountedGem && calc.offence.mainSkillGemInstanceId === mountedGem.instanceId
+                ? calc.offence.mainSkillLevel ?? mountedGem.level
+                : mountedGem?.level);
+            const mountedName = localizeCleanText(ally.mountedSkillName, locale);
+            const localizedName = locale === 'en' || /\p{Script=Han}/u.test(mountedName)
+              ? mountedName
+              : localizeCleanText(mountedDef?.name, locale);
+            const skillLabel = locale === 'en' || /\p{Script=Han}/u.test(localizedName)
+              ? localizedName
+              : uiText(locale, '未知技能', 'Unknown Skill', '未知技能');
+            const selectedPart = mountedGem?.skillPart ?? ally.mountedSkillPartIndex ?? 1;
             return (
               <div
                 data-testid="ally-squire-gear-bar"
                 className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-950/15 px-2.5 py-2 text-xs min-w-0"
               >
-                <span className="min-w-0 flex-1 text-zinc-300 break-words">
+                <span className="min-w-0 flex-1 basis-48 text-zinc-300 break-words">
                   {getSlotLabel(locale, 'Squire Weapon 1')} · <span className={squireWeapon ? 'text-amber-200 font-semibold' : 'text-zinc-400'}>{squireWeaponLabel}</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => setActiveTab('items')}
-                  className="inline-flex items-center gap-1 rounded border border-amber-400/45 bg-amber-500/15 hover:bg-amber-500/25 px-2.5 py-1 text-[11px] font-semibold text-amber-200 cursor-pointer shrink-0 whitespace-nowrap"
+                  className="inline-flex max-w-full items-center gap-1 rounded border border-amber-400/45 bg-amber-500/15 hover:bg-amber-500/25 px-2.5 py-1 text-[11px] font-semibold text-amber-200 cursor-pointer"
                 >
-                  <span>{uiText(locale, '前往装备页配置侍从装备', 'Configure Squire Gear in Items', '前往裝備頁設定侍從裝備')}</span>
-                  <ExternalLink className="w-3 h-3" />
+                  <span className="min-w-0 break-words">{uiText(locale, '前往装备页配置侍从装备', 'Configure Squire Gear in Items', '前往裝備頁設定侍從裝備')}</span>
+                  <ExternalLink className="w-3 h-3 shrink-0" />
                 </button>
+                {(ally.mountedSkillName || (ally.mountedSkillParts?.length ?? 0) > 1) && (
+                  <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-2 border-t border-amber-500/20 pt-2">
+                    {ally.mountedSkillName && (
+                      <div className="min-w-0 break-words text-zinc-300">
+                        {uiText(locale, '挂载技能：', 'Mounted Skill: ', '掛載技能：')}
+                        <strong className="text-amber-200">{skillLabel}</strong>
+                        {mountedLevel !== undefined && <span className="ml-1.5 font-mono text-zinc-400">Lv.{mountedLevel}</span>}
+                      </div>
+                    )}
+                    {ally.mountedSkillParts && ally.mountedSkillParts.length > 1 && (
+                      <div
+                        role="group"
+                        aria-label={uiText(locale, '挂载技能部分', 'Mounted Skill Part', '掛載技能部分')}
+                        data-testid="ally-squire-skill-part-switcher"
+                        className="flex min-w-0 flex-wrap gap-1 rounded-lg bg-[#0b101c] p-0.5"
+                      >
+                        {ally.mountedSkillParts.map((part) => {
+                          const isSelected = part.index === selectedPart;
+                          let label = localizeCleanText(part.label, locale);
+                          if (locale !== 'en' && !/\p{Script=Han}/u.test(label)) {
+                            const defPart = { index: part.index, name: stripPoEMarkup(part.label.en) };
+                            if (mountedDef) label = stripPoEMarkup(localizeSkillPartLabel(mountedDef, defPart, locale));
+                            if (!/\p{Script=Han}/u.test(label)) label = `部分 ${part.index}`;
+                          }
+                          return (
+                            <button
+                              key={part.index}
+                              type="button"
+                              data-testid={`ally-squire-part-btn-${part.index}`}
+                              aria-pressed={isSelected}
+                              onClick={() => transformBuild((cur) => selectAllyMountedSkillPartInBuild(cur, ally, part.index))}
+                              className={`min-w-0 max-w-full cursor-pointer break-words rounded-md border px-2 py-1 text-[11px] font-semibold transition ${
+                                isSelected
+                                  ? 'border-amber-400/50 bg-amber-500/20 text-amber-100'
+                                  : 'border-transparent text-zinc-300 hover:border-amber-500/30 hover:text-amber-100'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })()}
@@ -692,12 +777,20 @@ export function AlliesTab() {
               {formatAllyNumber(ally.life)}
             </div>
             <div className="text-[10px] font-mono text-zinc-400 mt-0.5 truncate">
-              {uiText(
-                locale,
-                `秒回 ${formatAllyNumber(ally.lifeRegen, ally.lifeRegen < 10 ? 1 : 0)}/s`,
-                `Regen ${formatAllyNumber(ally.lifeRegen, ally.lifeRegen < 10 ? 1 : 0)}/s`,
-                `秒回 ${formatAllyNumber(ally.lifeRegen, ally.lifeRegen < 10 ? 1 : 0)}/s`,
-              )}
+              {(() => {
+                const regenDecimals =
+                  ally.lifeRegen > 0 &&
+                  (ally.lifeRegen < 10 || Math.abs(ally.lifeRegen - Math.round(ally.lifeRegen)) >= 0.05)
+                    ? 1
+                    : 0;
+                const formattedRegen = formatAllyNumber(ally.lifeRegen, regenDecimals);
+                return uiText(
+                  locale,
+                  `秒回 ${formattedRegen}/s`,
+                  `Regen ${formattedRegen}/s`,
+                  `秒回 ${formattedRegen}/s`,
+                );
+              })()}
             </div>
           </div>
 
@@ -803,6 +896,44 @@ export function AlliesTab() {
               <span>{uiText(locale, '进攻明细', 'Offence Breakdown', '進攻明細')}</span>
             </h3>
             <dl className="space-y-1.5 text-xs">
+              {attributes.some(({ value }) => typeof value === 'number') && (
+                <div data-testid="ally-attributes-row" className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                  <dt className="text-zinc-400">{uiText(locale, '属性', 'Attributes', '屬性')}</dt>
+                  <dd className="flex min-w-0 flex-wrap gap-x-2 gap-y-1">
+                    {attributes.map(({ label, value, color }) => typeof value === 'number' && (
+                      <span key={label} className="text-zinc-400">
+                        {label} <span className={`font-mono ${color}`}>{formatAllyNumber(value)}</span>
+                      </span>
+                    ))}
+                  </dd>
+                </div>
+              )}
+              {typeof ally.maxPowerCharges === 'number' && (
+                <div data-testid="ally-max-charges-row" className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                  <dt className="text-zinc-400">{uiText(locale, '充能球上限', 'Max Charges', '充能球上限')}</dt>
+                  <dd className="flex min-w-0 flex-wrap gap-x-2 gap-y-1">
+                    {maxCharges.map(({ label, value }) => typeof value === 'number' && (
+                      <span key={label} className="text-zinc-400">
+                        {label} <span className="font-mono text-zinc-100">{formatAllyNumber(value)}</span>
+                      </span>
+                    ))}
+                  </dd>
+                </div>
+              )}
+              {typeof ally.damageTakenModPct === 'number' && ally.damageTakenModPct !== 0 && (
+                <div data-testid="ally-damage-taken-mod-row" className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                  <dt className="text-zinc-400">{uiText(locale, '承受伤害', 'Damage Taken', '承受傷害')}</dt>
+                  {ally.damageTakenModPct < 0 ? (
+                    <dd className="font-mono text-emerald-200">
+                      {uiText(locale, `总降 ${-ally.damageTakenModPct}%`, `${-ally.damageTakenModPct}% less`, `總降 ${-ally.damageTakenModPct}%`)}
+                    </dd>
+                  ) : (
+                    <dd className="font-mono text-rose-200">
+                      {uiText(locale, `总增 ${ally.damageTakenModPct}%`, `${ally.damageTakenModPct}% more`, `總增 ${ally.damageTakenModPct}%`)}
+                    </dd>
+                  )}
+                </div>
+              )}
               <div className="flex items-center justify-between gap-2">
                 <dt className="text-zinc-400">
                   {uiText(locale, '单只综合 DPS', 'Single-Unit DPS', '單隻綜合 DPS')}
@@ -919,10 +1050,23 @@ export function AlliesTab() {
                 <dt className="text-zinc-400">{uiText(locale, '最大能量护盾', 'Energy Shield', '最大能量護盾')}</dt>
                 <dd className="font-mono text-sky-200">{formatAllyNumber(ally.energyShield)}</dd>
               </div>
+              {typeof ally.runicWard === 'number' && ally.runicWard > 0 && (
+                <div data-testid="ally-runic-ward-row" className="flex items-center justify-between gap-2">
+                  <dt className="text-zinc-400">{uiText(locale, '符文结界', 'Runic Ward', '符文結界')}</dt>
+                  <dd className="font-mono text-indigo-200">{formatAllyNumber(ally.runicWard)}</dd>
+                </div>
+              )}
               <div className="flex items-center justify-between gap-2">
                 <dt className="text-zinc-400">{uiText(locale, '生命回复', 'Life Regeneration', '生命回復')}</dt>
                 <dd className="font-mono text-emerald-200">
-                  {formatAllyNumber(ally.lifeRegen, ally.lifeRegen < 10 ? 1 : 0)}/s
+                  {formatAllyNumber(
+                    ally.lifeRegen,
+                    ally.lifeRegen > 0 &&
+                      (ally.lifeRegen < 10 || Math.abs(ally.lifeRegen - Math.round(ally.lifeRegen)) >= 0.05)
+                      ? 1
+                      : 0,
+                  )}
+                  /s
                 </dd>
               </div>
               {typeof ally.lifeLeechRate === 'number' && ally.lifeLeechRate > 0 && (

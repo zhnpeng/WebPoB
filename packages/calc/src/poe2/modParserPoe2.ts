@@ -2877,8 +2877,16 @@ const rules: readonly Poe2ParserRule[] = [
     },
   },
   {
-    pattern: /^If you would gain a Charge, Allies in your Presence gain that Charge instead$/i,
+    pattern: /^If you would gain an? (?:Power |Frenzy |Endurance )?Charge, Allies in your Presence gain that Charge instead$/i,
     build: (_, src) => [mkMod('Conduit', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Gain Finality for (\d+(?:\.\d+)?) seconds? per Combo expended when using Skills$/i,
+    build: (_, src) => [mkMod('CanGainFinality', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Gain (\d+) Guard for (\d+(?:\.\d+)?) seconds? per Combo expended when using Skills$/i,
+    build: (_, src) => [mkMod('CanGainGuardOnCombo', 'FLAG', true, src)],
   },
   {
     pattern: /^All bonuses from Equipped Amulet apply to your Minions instead of you$/i,
@@ -4340,8 +4348,30 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod(`Companion${m[2]!.replace(/\s+/g, '')}`, 'INC', Number(m[1]), src)],
   },
   {
-    pattern: /^Companions have \+(\d+)% to all Elemental Resistances$/i,
+    pattern: /^Companions have ([+-]?\d+)% to all Elemental Resistances$/i,
     build: (m, src) => [mkMod('CompanionElementalResist', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Companions in your Presence have ([+-]?\d+)% to (all Elemental Resistances|(Fire|Cold|Lightning|Chaos) Resistance)$/i,
+    build: (m, src) => {
+      const element = m[3] ? m[3][0]!.toUpperCase() + m[3].slice(1).toLowerCase() : 'Elemental';
+      return [{
+        ...mkMod(`Companion${element}Resist`, 'BASE', Number(m[1]), src),
+        tags: [{ type: 'Condition', var: 'MinionInPresence' }],
+      }];
+    },
+  },
+  {
+    pattern: /^Companions in your Presence Gain (\d+(?:\.\d+)?)% of Damage as Extra Damage of a random Element$/i,
+    build: (m, src) => ['Fire', 'Cold', 'Lightning'].map(element => ({
+      ...mkMod(`CompanionGainAs${element}`, 'BASE', Number(m[1]) / 3, src),
+      tags: [{ type: 'Condition', var: 'MinionInPresence' }],
+    })),
+  },
+  {
+    pattern: /^Gain (\d+(?:\.\d+)?)% of Damage as Extra Damage of all Elements$/i,
+    build: (m, src) => ['Fire', 'Cold', 'Lightning'].map(element =>
+      mkMod(`DamageGainAs${element}`, 'BASE', Number(m[1]), src)),
   },
   {
     pattern: /^Companions gain (\d+)% Damage as extra (Fire|Cold|Lightning|Chaos) Damage$/i,

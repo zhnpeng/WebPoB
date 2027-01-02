@@ -135,9 +135,11 @@ ${weapon}
     <Gem gemId="Metadata/Items/Gems/SupportGemVitality" skillId="SupportVitalityPlayer" nameSpec="Vitality I" enabled="true" level="1" quality="0"/>
     <Gem gemId="Metadata/Items/Gems/SupportGemCannibalism" skillId="SupportCannibalismPlayer" nameSpec="Cannibalism I" enabled="true" level="1" quality="0"/>`, 2) + gas,
       '', 'Warmonger Bow'),
-    // Upstream PoB2 fe64d19f does not implement Squire equipment slots or Squire combat calculations yet;
+    // Upstream PoB2 1c42e596 does not implement Squire equipment slots or Squire combat calculations yet;
     // this golden locks player defence/Spirit/attribute parity with Summon Squire & an unbound Pillar of the Caged God,
-    // while packages/calc/src/poe2/poe2SquireRuntime.test.ts locks WebPoB's 6-slot Squire equipment & attack scaling.
+    // the two adjacent goldens lock Crown of Eyes + Irongrasp (Iron Will & Iron Grip), Gain Extra Damage of all Elements,
+    // and Falling Thunder Part 1/2 scaling directly against upstream LuaJIT, and packages/calc/src/poe2/poe2SquireRuntime.test.ts
+    // locks WebPoB's 6-slot Squire equipment, actor stats, and attack scaling.
     {
       id: 'poe2_v1_knight_squire_player_isolation',
       title: 'PoE 2 1.0 — Knight Summon Squire player Spirit and defence isolation with unbound Pillar of the Caged God',
@@ -178,6 +180,67 @@ Implicits: 0
   <Notes/>
 </PathOfBuilding2>`,
     },
+    ...([
+      ['melee', 1, 0, 'Melee'],
+      ['proj', 2, 20, 'Projectile'],
+    ] as const).map(([suffix, part, quality, label]) => ({
+      id: `poe2_v1_crown_irongrasp_falling_thunder_${suffix}`,
+      title: `PoE 2 1.0 — Falling Thunder ${label} with Crown of Eyes, Irongrasp (Iron Will + Iron Grip), and Extra Damage of all Elements`,
+      game: 'poe2' as const,
+      xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Monk" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="10" classInternalId="10" ascendClassId="0" nodes="44683,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" skillPart="${part}" skillPartCalcs="${part}" statSetIndex="${part}" statSetIndexCalcs="${part}">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFallingThunder" skillId="FallingThunderPlayer" nameSpec="Falling Thunder" variantId="FallingThunder" level="21" quality="${quality}" enabled="true" statSetIndex="${part}" statSetIndexCalcs="${part}">
+        <StatSetIndex grantedEffect="FallingThunderPlayer" index="${part}"/>
+        <StatSetCalcsIndex grantedEffect="FallingThunderPlayer" index="${part}"/>
+      </Gem>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic Staff
+Gothic Quarterstaff
+Quality: 0
+Implicits: 0
+Gain 5% of Damage as Extra Damage of all Elements
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Crown of Eyes
+Vermeil Circlet
+Implicits: 0
+Increases and Reductions to Spell damage also apply to Attacks
+    </Item>
+    <Item id="3">
+Rarity: UNIQUE
+Irongrasp
+Knight Armour
+Implicits: 0
++200 to Strength
+Iron Grip
+Iron Will
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Helmet" itemId="2"/>
+      <Slot name="Body Armour" itemId="3"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyLevel" number="82"/>
+    <Input name="usePowerCharges" boolean="true"/>
+    <Input name="overridePowerCharges" number="4"/>
+    <Input name="customMods" string="+1 to Maximum Power Charges
+Your hits can't be Evaded
+Never deal Critical Hits"/>
+  </ConfigSet></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+    })),
     benchmark('loyalty_two_companions', 'Loyalty on Cerberic Bat alongside an unsupported Guardian Turtle',
       skill(spark) + companion(bat, true) + companion(turtle, false),
       `<Input name="enemyPhysicalDamage" number="100"/><Input name="enemyFireDamage" number="0"/><Input name="enemyColdDamage" number="0"/>
