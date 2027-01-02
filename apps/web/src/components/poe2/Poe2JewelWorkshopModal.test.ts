@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
 import type { ReactElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { parseTimelessJewel, resolveActiveSocketedJewels } from '@webpob/calc';
 import { parseItemText } from '@webpob/codec';
 import type { Build, Locale } from '@webpob/core';
-import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerTreeData } from '@webpob/data';
+import { createEmptyBuild, findShortestPathToNode, getTreeForGame, hydrateCompactTree, registerTreeData } from '@webpob/data';
 import { localizeStatLine, POE2_TIMELESS_DESECRATED_OVERRIDES, POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS, toTraditionalZh } from '@webpob/i18n';
-import { resolveCraftingItem } from '../ItemsTab';
+import { createItemModFormatter, resolveCraftingItem } from '../ItemsTab';
 import {
   adornedEffectLine, adornedModes, adornedSourceLine, buildTimeLostExplicitLines, buildTimeLostItem, canAddTimeLostMod, filterTimeLostMods,
   POE2_TIME_LOST_MOD_CATALOG, POE2_TIME_LOST_MODS, POE2_WORKSHOP_JEWEL_BASE_NAMES,
@@ -79,6 +80,72 @@ async function openTimelessWorkshop(treeVersion: '1_0' | '0_5', socketNodeId: nu
   await Promise.resolve();
   return { render, onOpenTimelessFinder };
 }
+
+it.each([
+  ['en', "Pale Sovereign's Demand", 'No Greater Affinity', 'Grants Lesser Molten Affinity', 'Equipped Fire-tagged items: 2', '10% increased Fire Damage'],
+  ['zh-CN', '苍白王谕', '无高阶亲和', '赋予低阶熔火亲和', '已装备【火焰】词缀物品：2 件', '火焰伤害提高 10%'],
+  ['zh-TW', '蒼白君主的號令', '無高階親和', '賦予低階熔火親和', '已裝備【火焰】詞綴物品：2 件', '增加10%火焰傷害'],
+] as const)('offers searchable Affinities and displays live tier thresholds in %s', async (language, name, empty, grants, equipped, bonus) => {
+  locale = language;
+  try {
+    const { render } = await openTimelessWorkshop('1_0', 38615);
+    const kind = "Pale Sovereign's Demand";
+    const old = parseItemText('Rarity: UNIQUE\n蒼白君主的號令\n寶鑽\nImplicits: 0', 'old', 'poe2')!;
+    const armour = parseItemText('Rarity: RARE\nArmour\nIron Cuirass\nImplicits: 0\n{tags:fire,attack}+12% to Fire Resistance', 'armour', 'poe2')!;
+    const helmet = parseItemText('Rarity: RARE\nHelmet\nIron Hat\nImplicits: 0\n{tags:fire,attack}+12% to Fire Resistance', 'helmet', 'poe2')!;
+    build.equipped = { 'Body Armour': 'armour', Helmet: 'helmet' };
+    build.items = { armour, helmet, old };
+    const otherSocket = 17820;
+    build.tree.socketedJewels = { [otherSocket]: old.id };
+
+    const options = (id: string) => workshopElements(render()(id)).filter(el => el.type === 'option');
+    const change = (id: string, value: string) => render()(id)!.props.onChange({ target: { value } });
+    expect(options('kind').find(el => el.props.value === kind)?.props.children).toBe(name);
+    change('kind', kind);
+    expect(render()('limit-conflict')).toBeDefined();
+    expect(options('affinity-lesser')).toHaveLength(19);
+    expect(options('affinity-moderate')).toHaveLength(59);
+    expect(options('affinity-greater')).toHaveLength(20);
+    expect(options('affinity-greater')[0]?.props).toMatchObject({ value: '', children: empty });
+
+    for (const query of ['中階豐碑親和', '攻击的消耗效能', 'Totems have 6% increased Attack Speed']) {
+      change('search', query);
+      expect(options('affinity-moderate').map(el => el.props.value)).toEqual(['Moderate Marksman Affinity', 'Moderate Monument Affinity']);
+      expect(options('affinity-lesser').map(el => el.props.value)).toContain('Lesser Agility Affinity');
+    }
+    change('affinity-moderate', 'Moderate Monument Affinity');
+    change('search', 'Fire');
+    expect(options('affinity-lesser').map(el => el.props.value)).toEqual(expect.arrayContaining(['Lesser Molten Affinity', 'Lesser Agility Affinity']));
+    change('affinity-lesser', 'Lesser Molten Affinity');
+    change('affinity-greater', 'Greater Molten Affinity');
+
+    const breakdown = render()('affinity-breakdown')!;
+    const groups = workshopElements(breakdown).filter(el => el.type === 'ol');
+    const thresholds = (list: WorkshopElement) => workshopElements(list).filter(el => el.type === 'li')
+      .map(el => [el.props.value, el.props['data-active']]);
+    expect(groups).toHaveLength(3);
+    expect(thresholds(groups[0]!)).toEqual([[1, true], [2, true], [3, false]]);
+    expect(thresholds(groups[1]!)).toEqual([[1, true], [2, true], [4, false], [5, false]]);
+    expect(thresholds(groups[2]!)).toHaveLength(7);
+    const html = renderToStaticMarkup(breakdown);
+    expect(html.replace(/<[^>]+>/g, '')).toContain(`${grants} · ${equipped}`);
+    expect(html).toContain(bonus);
+    const preview = render()('item-preview')!.props.children;
+    expect(preview).toContain(grants);
+    const formatItemMod = createItemModFormatter(getTreeForGame('poe2', '1_0'), 'poe2', locale);
+    expect(formatItemMod('Grants Lesser Molten Affinity')).toBe(grants);
+    if (locale !== 'en') {
+      expect(html.replace(/<[^>]+>/g, '')).not.toMatch(/[A-Za-z]|\[[^\]]+\|[^\]]+\]/);
+      expect(preview).not.toMatch(/[A-Za-z]/);
+    }
+
+    build.equipped = { 'Body Armour': 'armour' };
+    const updated = workshopElements(render()('affinity-breakdown')).filter(el => el.type === 'ol');
+    expect(thresholds(updated[0]!)).toEqual([[1, true], [2, false], [3, false]]);
+  } finally {
+    locale = 'en';
+  }
+});
 
 it.each([
   ['zh-CN', 'https://poe.game.qq.com', '查找理想种子', '市集直查此种子'],

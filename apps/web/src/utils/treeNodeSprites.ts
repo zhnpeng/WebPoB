@@ -295,6 +295,8 @@ export function resolveNodeFrameKey(
   return manifest.frames[key] ? key : null;
 }
 
+const PALE_SOVEREIGN_JEWEL_ART_KEY = "Pale Sovereign's Demand";
+const PALE_SOVEREIGN_JEWEL_ART_NAMES = /^(?:Pale Sovereign's Demand|Conqueror's Demand|苍白王谕|蒼白君主的號令|苍白君主的号令|蒼白王諭|苍白君王的苛求|蒼白君王的苛求)$/i;
 const LOCALIZED_POE2_JEWEL_ART_ALIASES: ReadonlyArray<readonly [RegExp, string]> = [
   [/^(?:不朽之恨|不朽恨意)$/, 'Undying Hate'],
   [/^(?:英雄的悲歌|英雄悲剧|英雄悲劇|英勇悲剧|英勇的悲劇)$/, 'Heroic Tragedy'],
@@ -304,6 +306,7 @@ const LOCALIZED_POE2_JEWEL_ART_ALIASES: ReadonlyArray<readonly [RegExp, string]>
   [/^(?:信念的棱镜|信仰稜鏡|信念棱镜|信念的稜鏡)$/, 'Prism of Belief'],
   [/^(?:血肉玄炉|血肉熔炉|血肉熔爐)$/, 'Flesh Crucible'],
   [/^(?:泉井之心|深井之心)$/, 'Heart of the Well'],
+  [PALE_SOVEREIGN_JEWEL_ART_NAMES, PALE_SOVEREIGN_JEWEL_ART_KEY],
   [/^(?:妄想症)$/, 'Megalomaniac'],
   [/^(?:浮华|浮華)$/, 'The Adorned'],
   [/^(?:天神之音)$/, 'Voices'],
@@ -312,7 +315,7 @@ const LOCALIZED_POE2_JEWEL_ART_ALIASES: ReadonlyArray<readonly [RegExp, string]>
   [/^(?:时迭红玉|時迭紅玉|失落的红玉|失落的紅玉)$/, 'Time-Lost Ruby'],
   [/^(?:时迭翠玉|時迭翠玉|失落的翠玉)$/, 'Time-Lost Emerald'],
   [/^(?:时迭蓝玉|時迭藍玉|失落的蓝玉|失落的藍玉)$/, 'Time-Lost Sapphire'],
-  [/^(?:钻石|鑽石)$/, 'Diamond'],
+  [/^(?:钻石|鑽石|宝钻|寶鑽)$/, 'Diamond'],
   [/^(?:红玉|紅玉)$/, 'Ruby'],
   [/^(?:翠玉)$/, 'Emerald'],
   [/^(?:蓝玉|藍玉)$/, 'Sapphire'],
@@ -328,7 +331,7 @@ export function resolveSocketedJewelArtKey(
 ): string | null {
   if (!manifest.jewelArt || !item) return null;
   const artMap = manifest.jewelArt;
-  const candidates = [item.name, item.baseName, item.nameZh, item.nameZhTw, item.baseNameZh, item.baseNameZhTw]
+  const candidates = [item.name, item.nameZh, item.nameZhTw, item.baseName, item.baseNameZh, item.baseNameZhTw]
     .filter((v): v is string => Boolean(v && v.trim()));
   for (const raw of candidates) {
     const trimmed = raw.trim();
@@ -342,6 +345,7 @@ export function resolveSocketedJewelArtKey(
     }
   }
   const combined = candidates.join(' ').toLowerCase();
+  if (artMap.Diamond && candidates.some(raw => PALE_SOVEREIGN_JEWEL_ART_NAMES.test(raw.trim()))) return 'Diamond';
   if (combined.includes('timeless') || /永恒珠宝|永恆珠寶/.test(combined)) {
     return artMap['Timeless Jewel'] ? 'Timeless Jewel' : null;
   }

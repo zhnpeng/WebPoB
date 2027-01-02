@@ -123,13 +123,15 @@ const LIMITED_JEWEL_GROUPS = [
   /^(?:Split Personality|人格分裂)$/i, VOICES, /^(?:Against the Darkness|抗衡黑暗|抗击黑暗|力抗黑暗)$/i,
   /^(?:From Nothing|无根之源|無根之源|从无到有|從無到有|无中生有|無中生有)$/i, /^(?:Prism of Belief|信念的棱镜|信念的稜鏡|信仰棱鏡|信仰棱镜)$/i,
   /^(?:Megalomaniac|妄想症)$/i, FLESH_CRUCIBLE, /^(?:Heart of the Well|泉井之心|深井之心|水井之心)$/i, GRAND_SPECTRUM,
+  /^(?:Pale Sovereign's Demand|Conqueror's Demand|苍白王谕|蒼白君主的號令|苍白君主的号令|蒼白王諭|苍白君王的苛求|蒼白君王的苛求)$/i,
 ];
 
 function filterLimitedJewels<T extends { nodeId: number; jewel: Item }>(entries: T[]) {
   const counts = new Map<RegExp | string, number>();
   return entries.sort((a, b) => a.nodeId - b.nodeId).filter(({ jewel }) => {
     const name = jewel.name.trim();
-    const group = LIMITED_JEWEL_GROUPS.find(pattern => pattern.test(name));
+    const group = LIMITED_JEWEL_GROUPS.find(pattern =>
+      [name, jewel.nameZh?.trim(), jewel.nameZhTw?.trim()].some(label => label && pattern.test(label)));
     const explicit = group ? undefined : [...jewel.implicits, ...jewel.explicits, jewel.rawText ?? ''].join('\n')
       .match(/(?:Limited to|仅限|僅限)\s*[:：]\s*(\d+)(?![^\n]*Historic)/i);
     if (!group && !explicit) return true;

@@ -518,6 +518,16 @@ describe('Official Passive Tree Node Sprite Manifests (PoE 1 & PoE 2)', () => {
     );
   });
 
+  it.each(["Pale Sovereign's Demand", "Conqueror's Demand", '苍白王谕', '蒼白君主的號令',
+    '苍白君主的号令', '蒼白王諭', '苍白君王的苛求', '蒼白君王的苛求'])('resolves %s to its jewel art or Diamond', name => {
+    const manifest = readManifest('poe2');
+    const diamond = manifest.jewelArt!.Diamond!;
+    const item = { name, baseName: 'Diamond' };
+    expect(resolveSocketedJewelArtKey({ ...manifest, jewelArt: { Diamond: diamond, "Pale Sovereign's Demand": diamond } }, item))
+      .toBe("Pale Sovereign's Demand");
+    expect(resolveSocketedJewelArtKey({ ...manifest, jewelArt: { Diamond: diamond } }, { name, baseName: '' })).toBe('Diamond');
+  });
+
   it('resolves semantic 3-state frame keys cleanly for both games', () => {
     const p1 = readManifest('poe1');
     const p2 = readManifest('poe2');
