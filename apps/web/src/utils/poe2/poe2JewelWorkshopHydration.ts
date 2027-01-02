@@ -1,20 +1,20 @@
-import { getWeaponSetNodeIds, hasPoe2ExtraRingSlotUnlock, hasProsperosBladeUnlock, isProsperoCoinSlot, isSlotActiveForWeaponSet, isVariantActiveForItem, POE2_EXTRA_RING_SLOT, stripItemModTags, stripPoe2ClientKeyMarkup } from '@webpob/core';
-import type { Build, EquipmentSlotId, Item, ItemModLine, Locale, LocalizedText, PassiveNode, PassiveTreeData } from '@webpob/core';
+import { isVariantActiveForItem, stripItemModTags, stripPoe2ClientKeyMarkup } from '@webpob/core';
+import type { Build, Item, ItemModLine, Locale, LocalizedText, PassiveTreeData } from '@webpob/core';
 import {
+  countBuildEquippedPoe2AffinityTags,
   createPoe2SplitPersonalityItem, detectPoe2SplitPersonalityClassId,
-  extractActiveItemRawLines, getEquippedPoe2AffinityTags, getRawVariantRepeatCount, isKalandrasTouch, POE2_SPLIT_PERSONALITY_VARIANTS,
+  extractActiveItemRawLines, getRawVariantRepeatCount, POE2_SPLIT_PERSONALITY_VARIANTS,
   resolveActiveItemVariants, resolveRawItemVariantSelection, shouldIncludeRawVariantLine,
   stripItemSelectorTags, type Poe2RawVariantSelection, type Poe2SplitPersonalityClassId,
 } from '@webpob/calc';
 import { formatItemToPobText, interpolateModRanges, parseItemText } from '@webpob/codec';
-import { getGemsForGame, getTreeForGame, resolveBaseItemName } from '@webpob/data';
+import { getGemsForGame, resolveBaseItemName } from '@webpob/data';
 import {
   getPoe2AffinityBonusLines, localizeStatLine, localizeText, lookupPoe2Affinity, matchClientKeyValueHeader, matchClientStateOrInfluenceLine,
   normalizeStatLineToEn, normalizeStatLineToPoe2En, type Poe2AffinityDef,
   POE2_TIMELESS_DESECRATED_OVERRIDES, POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS,
   toSimplifiedZh, uiText, type Poe2TimelessDesecratedPassiveGrant,
 } from '@webpob/i18n';
-import { getDisabledPoe2OffHands, hasCantUseBodyArmour, hasCantUseHelmet } from '../itemSlotRules';
 import { matchPoe2TimelessDesecratedPassiveGrant } from './poe2ConqueredNotables';
 import {
   normalizePoe2TimelessGrantLine, poe2TimelessModProvenance, POE2_TIMELESS_CONQUERED_GRANT,
@@ -572,38 +572,7 @@ const defaultAffinities = {
 };
 
 export function countEquippedPoe2AffinityTagItems(build: Build): Record<string, number> {
-  if (build.game !== 'poe2') return {};
-  let allocatedNodes: PassiveNode[] = [];
-  try {
-    const tree = getTreeForGame('poe2', build.tree.treeVersion);
-    const activeIds = new Set([...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)]);
-    allocatedNodes = Array.from(activeIds, id => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node));
-  } catch {
-    // Allow standalone unit fixtures without a registered passive tree.
-  }
-  const cantUseBody = hasCantUseBodyArmour(build);
-  const cantUseHelm = hasCantUseHelmet(build, allocatedNodes);
-  const disabledOffHands = getDisabledPoe2OffHands(build, 'en');
-  const counts = new Map<string, number>();
-  for (const [slot, itemId] of Object.entries(build.equipped)) {
-    if (/^(?:Flask|Charm|Jewel|Squire)(?: |$)/.test(slot) || !isSlotActiveForWeaponSet(slot, build.activeWeaponSet ?? 1, 'poe2')) continue;
-    if (slot === POE2_EXTRA_RING_SLOT && !hasPoe2ExtraRingSlotUnlock(build)) continue;
-    if (isProsperoCoinSlot(slot) && !hasProsperosBladeUnlock(build)) continue;
-    if ((slot === 'Body Armour' && cantUseBody) || (slot === 'Helmet' && cantUseHelm)) continue;
-    if (disabledOffHands[slot as EquipmentSlotId]) continue;
-    let item = itemId ? build.items[itemId] : undefined;
-    if (!item) continue;
-    if ((slot === 'Ring 1' || slot === 'Ring 2') && isKalandrasTouch(item, 'poe2')) {
-      const oppositeId = build.equipped[slot === 'Ring 1' ? 'Ring 2' : 'Ring 1'];
-      item = oppositeId ? build.items[oppositeId] : undefined;
-      if (!item || isKalandrasTouch(item, 'poe2')) continue;
-    }
-
-    for (const tag of getEquippedPoe2AffinityTags(item)) {
-      counts.set(tag, (counts.get(tag) ?? 0) + 1);
-    }
-  }
-  return Object.fromEntries(counts);
+  return countBuildEquippedPoe2AffinityTags(build);
 }
 
 export function getPoe2AffinityTierRows(affinity: Poe2AffinityDef, locale: Locale, equippedCount: number) {

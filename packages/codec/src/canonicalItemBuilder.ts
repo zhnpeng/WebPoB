@@ -157,13 +157,11 @@ function parseInlineTags(raw: string): {
     /\{unscalable\}|\bunscalable value\b/i.test(raw) ||
     UNSCALABLE_VALUE_SUFFIX.test(raw);
 
-  const tagsMatch = raw.match(/\{tags:([^}]*)\}/i);
-  const modTags = tagsMatch?.[1]
-    ? tagsMatch[1]
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean)
-    : undefined;
+  const allTagTokens = [...raw.matchAll(/\{tags:([^}]*)\}/gi)]
+    .flatMap((m) => (m[1] ?? '').split(','))
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const modTags = allTagTokens.length > 0 ? [...new Set(allTagTokens)] : undefined;
   const corrRangeMatch = raw.match(/\{corruptedRange:([+-]?\d+(?:\.\d+)?)\}/i);
   const corruptedRange = corrRangeMatch ? Number(corrRangeMatch[1]) : undefined;
 

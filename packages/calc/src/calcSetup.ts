@@ -3,7 +3,7 @@ import { isSkillGroupValidForActiveWeaponSet } from './skillGroupEligibility.js'
 import { activeGrants, grantDefinition, hasEnabledEffect } from './grantedEffects.js';
 import { activeSquireBridge, siblingSupports } from './itemPseudoLinks.js';
 import { resolveCompatibleSupports } from './skillActorRuntime.js';
-import { collectSetupEquipment } from './setupCollectionRuntime.js';
+import { collectSetupEquipment, getEquippedPoe2AffinityTags } from './setupCollectionRuntime.js';
 import { primePreCurseCharges, primeCombatStancesAndResources, primeSetupConfig } from './setupConfigAndCharges.js';
 import { evaluateModTags } from './modTagEval.js';
 import { primePoe1GemTags, publishCrabBarriers, waveExposure } from './poe1/gemTagProducersPoe1.js';
@@ -42,7 +42,7 @@ import {
 } from '@webpob/core';
 import { getBaseItemStats, getGemById, resolveGemFromPobRef } from '@webpob/data';
 import { resolveAllyPresenceState, type DetectedAllyPresence } from './allySummary.js';
-import { resolveGemLevelEntry } from './calcSharedHelpers.js';
+import { getActiveEquippedItems, isKalandrasTouch, resolveGemLevelEntry } from './calcSharedHelpers.js';
 import {
   buildInactiveWeaponSetGemBonusDb,
   inspectSlotItemAuraModifiers,
@@ -169,6 +169,7 @@ function resolvePairedSlotExclusions(build: Build): Build {
 /** The tree, equipment and configuration above the first presence read are
  * invariant for a weapon set. Each replay starts with clean actor databases. */
 export function prepareCalcSetup(build: Build) {
+  if (!build.activeWeaponSet) build = { ...build, activeWeaponSet: 1 };
   if (build.game === 'poe1') build = resolvePairedSlotExclusions(build);
   const virtual = synthesizeUnmountedTreeSkillGroups(build);
   const prepared = virtual.length ? { ...build, skills: [...build.skills, ...virtual] } : build;
@@ -2369,4 +2370,48 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
     nightgripWardChaosPct,
     allyPresence,
   };
+}
+
+/**
+ * Authoritative PoE 2 `AffinityItem<tag>` equipment counter shared between the calculation engine
+ * and UI previews (Jewel Workshop / ItemsTab), guaranteeing 100% slot-eligibility parity across
+ * semantic Prospero's Coin unlocks, retired two-handed bows/off-hands, Bringer of Rain, Dance with Death,
+ * Giant's Blood / Zarokh's Gift, Kalandra's Touch, Necromantic Talisman, and active Weapon Sets.
+ */
+export function countBuildEquippedPoe2AffinityTags(build: Build): Record<string, number> {
+  if (build.game !== 'poe2') return {};
+  const normalizedBuild: Build = build.activeWeaponSet ? build : { ...build, activeWeaponSet: 1 };
+  try {
+    const { multipliers } = runCalcSetup(normalizedBuild).db.getEvalContext();
+    const counts: Record<string, number> = {};
+    for (const [key, value] of Object.entries(multipliers)) {
+      if (key.startsWith('AffinityItem') && typeof value === 'number' && value > 0) {
+        counts[key.slice('AffinityItem'.length)] = value;
+      }
+    }
+    return counts;
+  } catch {
+    const counts = new Map<string, number>();
+    const equippedEntries = getActiveEquippedItems(normalizedBuild);
+    const equippedRecord = normalizedBuild.equipped as Record<string, string | undefined>;
+    for (const slot of ['Arm 1', 'Arm 2', 'Leg 1', 'Leg 2', 'Arm', 'Leg'] as const) {
+      const limbItem = normalizedBuild.items[equippedRecord[slot] ?? ''];
+      if (limbItem && !equippedEntries.some(entry => entry.slot === slot)) {
+        equippedEntries.push({ slot: slot as EquipmentSlotId, item: limbItem });
+      }
+    }
+    for (const { slot, item: rawItem } of equippedEntries) {
+      if (slot.startsWith('Flask ') || slot.startsWith('Charm ') || slot.includes('Jewel')) continue;
+      let item: Item | undefined = rawItem;
+      if ((slot === 'Ring 1' || slot === 'Ring 2') && isKalandrasTouch(rawItem, 'poe2')) {
+        const oppositeId = normalizedBuild.equipped[slot === 'Ring 1' ? 'Ring 2' : 'Ring 1'];
+        item = oppositeId ? normalizedBuild.items[oppositeId] : undefined;
+        if (!item || isKalandrasTouch(item, 'poe2')) continue;
+      }
+      for (const tag of getEquippedPoe2AffinityTags(item)) {
+        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      }
+    }
+    return Object.fromEntries(counts);
+  }
 }

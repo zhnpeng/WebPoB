@@ -1252,9 +1252,8 @@ function inferLineMagnitudeTags(
   }
   if (/\{prefix\}/i.test(rawLine)) tagSet.add('prefix');
   if (/\{suffix\}/i.test(rawLine)) tagSet.add('suffix');
-  const mTags = rawLine.match(/\{tags:([^}]+)\}/i);
-  if (mTags?.[1]) {
-    for (const t of mTags[1].split(/[,\s]+/)) {
+  for (const mTags of rawLine.matchAll(/\{tags:([^}]+)\}/gi)) {
+    for (const t of (mTags[1] ?? '').split(/[,\s]+/)) {
       const tl = t.trim().toLowerCase();
       if (tl) tagSet.add(MOD_MAGNITUDE_TAG_MAP[tl] ?? tl);
     }

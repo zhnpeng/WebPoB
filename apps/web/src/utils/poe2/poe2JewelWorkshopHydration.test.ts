@@ -1956,5 +1956,50 @@ describe('PoE 2 workshop socket selection and updates', () => {
       expect(rows[0]?.props['data-active']).toBe(true);
       expect(rows[1]?.props['data-active']).toBe(false);
     }
+
+    // Semantically unlocked Prospero's Coin (via nodeOverrides without PROSPEROS_BLADE_NODE_ID) matches calc count 2
+    hooks.slots = [];
+    build = starter();
+    build.tree.allocatedNodeIds = [socket];
+    build.tree.nodeOverrides = { [socket]: { stats: ["You can equip up to 2 Prospero's Coins"] } };
+    const fireRing = parseItemText('Rarity: RARE\nFire Band\nGold Ring\nImplicits: 0\n{tags:fire}+12% to Fire Resistance', 'fire_ring', 'poe2')!;
+    const fireCoin = parseItemText('Rarity: UNIQUE\nCoin\nProspero\'s Coin\nImplicits: 0\n{tags:fire}+10% to Fire Resistance', 'fire_coin', 'poe2')!;
+    build.items = { [fireRing.id]: fireRing, [fireCoin.id]: fireCoin };
+    build.equipped = { 'Ring 1': fireRing.id, "Prospero's Coin 1": fireCoin.id };
+    expect(countEquippedPoe2AffinityTagItems(build).fire).toBe(2);
+    render(socket).change('kind', "Pale Sovereign's Demand");
+    render(socket).change('affinity-lesser', 'Lesser Molten Affinity');
+    const coinRows = elements(render(socket).byId('affinity-breakdown')).filter(el => el.props['data-active'] !== undefined);
+    expect(coinRows[0]?.props['data-active']).toBe(true);
+    expect(coinRows[1]?.props['data-active']).toBe(true);
+
+    // Retired Expert Dualstring Bow disables incompatible off-hand shield (focus/shield) identically in calc and UI (fire count 1)
+    hooks.slots = [];
+    build = starter();
+    build.tree.allocatedNodeIds = [socket];
+    const retiredBow = parseItemText('Rarity: RARE\nLegacy Bow\nExpert Dualstring Bow\nImplicits: 0\n{tags:fire}Adds 10 to 20 Fire Damage', 'retired_bow', 'poe2')!;
+    const disabledShield = parseItemText('Rarity: RARE\nOff Shield\nHardwood Targe\nImplicits: 0\n{tags:fire}+15% to Fire Resistance', 'disabled_shield', 'poe2')!;
+    const backupRing = parseItemText('Rarity: RARE\nBackup Ring\nGold Ring\nImplicits: 0\n{tags:fire}+12% to Fire Resistance', 'backup_ring', 'poe2')!;
+    build.items = { [retiredBow.id]: retiredBow, [disabledShield.id]: disabledShield, [backupRing.id]: backupRing };
+    build.equipped = { 'Weapon 1': retiredBow.id, 'Weapon 2': disabledShield.id, 'Ring 1': backupRing.id };
+    expect(countEquippedPoe2AffinityTagItems(build).fire).toBe(1);
+    render(socket).change('kind', "Pale Sovereign's Demand");
+    render(socket).change('affinity-lesser', 'Lesser Molten Affinity');
+    const retiredRows = elements(render(socket).byId('affinity-breakdown')).filter(el => el.props['data-active'] !== undefined);
+    expect(retiredRows[0]?.props['data-active']).toBe(true);
+    expect(retiredRows[1]?.props['data-active']).toBe(false);
+
+    // Imported compound {tags:life}{tags:attack} prefix preserves attack tag and lights Lesser Assault tier 1
+    hooks.slots = [];
+    build = starter();
+    build.tree.allocatedNodeIds = [socket];
+    const compoundRing = parseItemText('Rarity: RARE\nCompound Band\nGold Ring\nImplicits: 0\n{tags:life}{tags:attack}+20 to maximum Life', 'compound_ring', 'poe2')!;
+    build.items = { [compoundRing.id]: compoundRing };
+    build.equipped = { 'Ring 1': compoundRing.id };
+    expect(countEquippedPoe2AffinityTagItems(build)).toMatchObject({ life: 1, attack: 1 });
+    render(socket).change('kind', "Pale Sovereign's Demand");
+    render(socket).change('affinity-lesser', 'Lesser Assault Affinity');
+    const assaultRows = elements(render(socket).byId('affinity-breakdown')).filter(el => el.props['data-active'] !== undefined);
+    expect(assaultRows[0]?.props['data-active']).toBe(true);
   });
 });

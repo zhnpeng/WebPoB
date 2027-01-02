@@ -90,4 +90,22 @@ describe("Pale Sovereign's Demand imports", () => {
       ['+13 to all Attributes', undefined],
     ]);
   });
+
+  it('preserves every tag on compound {tags:...}{tags:...} prefixes across import and PoB XML round-trip', () => {
+    const ring = parseItemText([
+      'Rarity: RARE',
+      'Compound Band',
+      'Gold Ring',
+      'Implicits: 0',
+      '{tags:life}{tags:attack}+20 to maximum Life',
+    ].join('\n'), 'compound_ring', 'poe2')!;
+    expect(ring.modLines?.[0]?.modTags).toEqual(['life', 'attack']);
+
+    const build = createEmptyBuild('poe2');
+    build.items[ring.id] = ring;
+    build.equipped['Ring 1'] = ring.id;
+    const restored = xmlToBuild(buildToPobXml(build));
+    const restoredRing = restored.items[restored.equipped['Ring 1']!];
+    expect(restoredRing?.modLines?.[0]?.modTags).toEqual(['life', 'attack']);
+  });
 });

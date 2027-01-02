@@ -446,7 +446,8 @@ export function uniqueRolls(item: Item, selection: Selection | undefined = uniqu
       const preset = selection?.modTags?.[catalog[ci] ?? '']?.split(',').includes('mutatedunique_vaal');
       const template = mutated && !preset ? undefined : templates?.[ci] ?? templates?.[sourceIndex(templates, line)];
       const source = range.test(original) || /\{corruptedRange:|\{tags:/i.test(original) ? original : line;
-      const tags = source.match(/\{tags:([^}]+)\}/)?.[1]?.split(',') ?? m?.modTags ??
+      const sourceTagMatches = [...source.matchAll(/\{tags:([^}]+)\}/gi)].flatMap(match => (match[1] ?? '').split(',')).map(t => t.trim()).filter(Boolean);
+      const tags = (sourceTagMatches.length ? sourceTagMatches : undefined) ?? m?.modTags ??
         (enchant || rune || mutated ? undefined : selection?.modTags?.[catalog[ci] ?? plain(line)]?.split(',')) ?? [];
 
       // Verify simulator craftState entry before trusting its multipliers or rolls.

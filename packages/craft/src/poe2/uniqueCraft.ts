@@ -176,7 +176,11 @@ export function uniqueMods(item: Item, entry: UniqueWithRanges | undefined, buck
     const original = meta?.corruptionSource?.resolved === line ? meta.corruptionSource : undefined;
     const source = isMutated ? original?.body ?? raw : templates[idx] ?? original?.body ?? raw;
     const template = clean(source);
-    const tags = raw.match(/\{tags:([^}]+)\}/i)?.[1] ?? source.match(/\{tags:([^}]+)\}/i)?.[1]
+    const extractTags = (s: string) => {
+      const found = [...s.matchAll(/\{tags:([^}]+)\}/gi)].map(m => m[1]).filter(Boolean);
+      return found.length ? found.join(',') : undefined;
+    };
+    const tags = extractTags(raw) ?? extractTags(source)
       ?? entry?.modTags?.[defaults[idx] ?? line] ?? entry?.modTags?.[line];
     const modTags = meta?.modTags?.slice() ?? tags?.split(',').map(t => t.trim());
     const unmutatable = /\bunmutatable\b/i.test(raw + source + ' ' + (modTags ?? []).join(','));

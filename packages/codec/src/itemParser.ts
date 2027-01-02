@@ -1412,15 +1412,11 @@ export function parseItemText(
     const modRangeOverride =
       inlineRanges ?? (rawModIndex !== undefined ? modRanges.get(rawModIndex) : undefined);
 
-    // Collect modTags from inline `{tags:...}` + advanced copy header metadata
-    const mTags = rawLine.match(/\{tags:([^}]*)\}/i);
-    const inlineModTags = mTags?.[1]
-      ? mTags[1]
-          .toLowerCase()
-          .split(',')
-          .map((t) => t.trim())
-          .filter(Boolean)
-      : [];
+    // Collect modTags from all inline `{tags:...}` prefixes + advanced copy header metadata
+    const inlineModTags = [...rawLine.matchAll(/\{tags:([^}]*)\}/gi)]
+      .flatMap((m) => (m[1] ?? '').toLowerCase().split(','))
+      .map((t) => t.trim())
+      .filter(Boolean);
     const catalystLineTags = [...inlineModTags];
     if (/\{prefix\}/i.test(rawLine)) catalystLineTags.push('prefix');
     if (/\{suffix\}/i.test(rawLine)) catalystLineTags.push('suffix');
@@ -2297,10 +2293,10 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     if (queued?.template) return [normalizePoe2MinionLife(tags + queued.template, 'export')];
     // Protect already-resolved inline `{tags:...}` lines against Catalyst double-scaling even if `modLines` is omitted.
     if (!queued?.catalogRoll && catalystTags && !/\{unscalable\}/i.test(tags) && !ROLL_RANGE.test(raw)) {
-      const rawTagsMatch = tags.match(/\{tags:([^}]*)\}/i);
-      const inlineTags = rawTagsMatch?.[1]
-        ? rawTagsMatch[1].toLowerCase().split(',').map((s) => s.trim()).filter(Boolean)
-        : [];
+      const inlineTags = [...tags.matchAll(/\{tags:([^}]*)\}/gi)]
+        .flatMap((m) => (m[1] ?? '').toLowerCase().split(','))
+        .map((s) => s.trim())
+        .filter(Boolean);
       if (/\{prefix\}/i.test(tags)) inlineTags.push('prefix');
       if (/\{suffix\}/i.test(tags)) inlineTags.push('suffix');
       if (inlineTags.some((tag) => catalystTags.includes(tag))) {
