@@ -1195,4 +1195,34 @@ describe('PoE 2 v0.26.0 verified trade catalog and retained origins', () => {
       }
     }
   });
+
+  it('classifies non-keyword PoE 2 shield bases cleanly even before base items finish loading', () => {
+    const mk = (baseName: string, slotType: Item['slotType'] = 'Any'): Item => ({
+      id: 'cold', name: 'Cold', baseName, rarity: 'RARE', slotType, quality: 0, implicits: [], explicits: [],
+    });
+    const fullPoe2Bases = JSON.parse(
+      fs.readFileSync(path.join(dataDir, 'poe2-bases.json'), 'utf8'),
+    ) as CompactBaseItemsPayload;
+    registerBaseItems({ game: 'poe2', count: 0, bases: {} });
+    try {
+      for (const [baseName, expected] of [
+        ['Glacial Fortress', 'armour.towershield'],
+        ['Runemastered Glacial Fortress', 'armour.towershield'],
+        ['冰川要塞', 'armour.towershield'],
+        ['冰川堡壘', 'armour.towershield'],
+        ['Venerable Defender', 'armour.targe'],
+        ['Runemastered Venerable Defender', 'armour.targe'],
+        ['庄严护卫', 'armour.targe'],
+        ['古老護衛盾', 'armour.targe'],
+        ['Golden Flame', 'armour.shield'],
+        ['黄金圣炎', 'armour.shield'],
+        ['黃金聖炎', 'armour.shield'],
+      ] as const) {
+        expect(inferItemTradeCategory(mk(baseName, 'Weapon 2'), 'poe2'), baseName).toBe(expected);
+        expect(inferItemTradeCategory(mk(baseName), 'poe2'), `${baseName} (Any)`).toBe(expected);
+      }
+    } finally {
+      registerBaseItems(fullPoe2Bases);
+    }
+  });
 });

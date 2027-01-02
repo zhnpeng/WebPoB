@@ -582,9 +582,59 @@ describe('PoE 2 1.0 Master at Arms Weapon Set III Banner mechanics (Issue #3)', 
     expect(fallbackShared123.defence.evasion).toBe(Math.round(base.defence.evasion * 1.33));
     expect(fallbackShared123.defence.armour).toBe(fallbackOnly3.defence.armour);
     expect(fallbackShared123.defence.evasion).toBe(fallbackOnly3.defence.evasion);
-    expect(fallbackShared123.defence.lifeRegen).toBe(0);
+    expect(fallbackShared123.defence.lifeRegen).toBeGreaterThan(0);
+    expect(fallbackShared123.defence.lifeRegen).toBe(fallbackOnly3.defence.lifeRegen);
     expect(fallbackShared123.offence.accuracyRating).toBe(base.offence.accuracyRating);
-    expect(fallbackShared123.defence.spiritReserved).toBe(0);
+    expect(fallbackShared123.defence.spiritReserved).toBe(60);
+    expect(fallbackOnly3.defence.spiritReserved).toBe(60);
+
+    // Viewing Set III with Set III Sceptre (+100 Spirit) + Shield (+100 Life) preserves Set III defence
+    // consistently across bannerPlanted false -> true and Eviscerate [1, 2, 3] vs [1]
+    const makeSet3SceptreShieldBuild = (mainSets: WeaponSetId[], bannerPlanted: boolean): Build => {
+      const b = makeMasterAtArmsBuild({
+        activeWeaponSet: 3,
+        mainSets,
+        bannerSets: [3],
+        bannerPlanted,
+        ws1Nodes: [BANNER_AURA_EFFECT_WS1],
+        ws3Nodes: [BANNER_AURA_EFFECT_WS3],
+      });
+      const sceptre: Item = {
+        id: 'ws3-sceptre',
+        name: 'WS3 Sceptre',
+        baseName: 'Rattling Sceptre',
+        rarity: 'RARE',
+        slotType: 'Weapon 1 Set 3',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      };
+      const shield: Item = {
+        id: 'ws3-shield',
+        name: 'WS3 Shield',
+        baseName: 'Glacial Fortress',
+        rarity: 'RARE',
+        slotType: 'Weapon 2 Set 3',
+        quality: 0,
+        implicits: [],
+        explicits: ['+100 to maximum Life'],
+        armourStats: { armour: 200, blockChance: 26 },
+      };
+      b.items[sceptre.id] = sceptre;
+      b.items[shield.id] = shield;
+      b.equipped['Weapon 1 Set 3'] = sceptre.id;
+      b.equipped['Weapon 2 Set 3'] = shield.id;
+      return b;
+    };
+    const ws3Shared123Off = calculateBuild(makeSet3SceptreShieldBuild([1, 2, 3], false));
+    const ws3Shared123On = calculateBuild(makeSet3SceptreShieldBuild([1, 2, 3], true));
+    const ws3Only1On = calculateBuild(makeSet3SceptreShieldBuild([1], true));
+    expect(ws3Shared123On.defence.spirit).toBe(ws3Shared123Off.defence.spirit);
+    expect(ws3Shared123On.defence.life).toBe(ws3Shared123Off.defence.life);
+    expect(ws3Shared123On.defence.spirit).toBe(ws3Only1On.defence.spirit);
+    expect(ws3Shared123On.defence.life).toBe(ws3Only1On.defence.life);
+    expect(ws3Shared123On.defence.spiritReserved).toBe(30);
+    expect(ws3Shared123On.defence.armour).toBe(Math.round(ws3Shared123Off.defence.armour * 1.33));
 
     // Weapon-incompatible Spirit skill on preferred set reports weapon_requirement, not inactive_weapon_set
     const incompatibleBuild = makeMasterAtArmsBuild({ activeWeaponSet: 1, mainSets: [1], bannerSets: [1] });

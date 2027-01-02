@@ -262,9 +262,10 @@ export function inferOffhandTradeCategory(
   if (/\bfocus\b|法器/i.test(hint)) return 'armour.focus';
   if (game === 'poe2') {
     if (/\bbuckler\b|轻盾|輕盾/i.test(hint)) return 'armour.buckler';
-    if (/\btarge\b|圆盾|圓盾/i.test(hint)) return 'armour.targe';
+    if (/\b(?:targe|venerable\s+defender)\b|圆盾|圓盾|庄严护卫|古老護衛盾/i.test(hint)) return 'armour.targe';
     if (/\bcrest\s*shield\b|纹章盾|紋章盾/i.test(hint)) return 'armour.crestshield';
-    if (/\btower\s*shield\b|塔盾/i.test(hint)) return 'armour.towershield';
+    if (/\b(?:tower\s*shield|glacial\s+fortress)\b|塔盾|冰川要塞|冰川堡壘/i.test(hint)) return 'armour.towershield';
+    if (/\bgolden\s+flame\b|黄金圣炎|黃金聖炎/i.test(hint)) return 'armour.shield';
   }
   if (/\b(?:shield|buckler|targe)\b|盾/i.test(hint)) return 'armour.shield';
 }

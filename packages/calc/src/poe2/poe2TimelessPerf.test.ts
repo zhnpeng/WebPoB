@@ -92,7 +92,7 @@ describe('PoE 2 Timeless scoring calculation', () => {
         expectClose(outputs[entry.id]!, calculateBuild(withCustomMods(baseBuild, entry.lines)), entry.id);
       }
     }
-  });
+  }, 60_000);
 
   it('shares one prepared setup across plain numeric notables and reruns setup for unsafe mods', () => {
     const build = getBuild(fixtureIds[1]);

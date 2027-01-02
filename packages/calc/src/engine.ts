@@ -33,7 +33,6 @@ import { normalizeApostrophes } from './calcSharedHelpers.js';
 import { parseModLines } from './modParser.js';
 import { sourceIds } from './modProvenance.js';
 import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
-import { supportsBanner } from './poe2/bannerSupports.js';
 import { setReservationDefaultWeaponSet } from './poe2/spiritReservation.js';
 import {
   getEffectivePoe2SkillWeaponTypes,
@@ -253,19 +252,10 @@ export function calculateBuild(inputBuild: Build, { skipBreakdowns = false }: { 
     }
     const skillBuild = { ...inputBuild, activeWeaponSet: resolvedWeaponSet };
     // A shared skill forced to swap weapons leaves its planted Banner behind.
-    // Keep the original set for the Banner snapshot, but charge Spirit and
-    // apply persistent supports only on the set that can use the skill.
+    // Keep the viewed set for defence and the Banner snapshot, while evaluating
+    // offence on the compatible weapon set without leaking persistent supports.
     const forcedSwap = inputBuild.game === 'poe2' &&
       resolveEffectiveWeaponSetForSkill(initialMainGroup, defaultSet, inputBuild.game) === defaultSet;
-    if (forcedSwap && inputBuild.config.rawInputs?.bannerPlanted === true &&
-        inputBuild.skills.some(group => group.enabled &&
-          resolveEffectiveWeaponSetForSkill(group, defaultSet, inputBuild.game) === defaultSet &&
-          group.gems.some(gem => {
-            const def = gem.enabled && gem.enableGlobal1 !== false && getGemById('poe2', gem.gemId);
-            return def && supportsBanner(def);
-          }))) {
-      return calculateBuildSingleWeaponSet(skillBuild, defaultSet, skipBreakdowns);
-    }
     const defOut = calculateBuildSingleWeaponSet(inputBuild, defaultSet, skipBreakdowns);
     const offOut = calculateBuildSingleWeaponSet(skillBuild, defaultSet, skipBreakdowns, forcedSwap ? defaultSet : resolvedWeaponSet);
     const fromSkill = (row: CalcOutput['breakdowns'][number]) => row.category === 'offence' || isSkillRecoveryRow(row);

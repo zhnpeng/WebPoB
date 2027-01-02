@@ -2068,7 +2068,10 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     minionDb.setCondition('UsedMinionSkillRecently', true);
   }
 
-  const genericAuraBaselineDb = playerDb.clone();
+  const isPoe2BannerPlantedBaseline =
+    build.game === 'poe2' &&
+    Boolean(build.config.rawInputs?.bannerPlanted === true || playerDb.getEvalContext().conditions.BannerPlanted);
+  const genericAuraBaselineDb = isPoe2BannerPlantedBaseline ? playerDb.clone() : undefined;
   const savedPlayerCtx = playerDb.getEvalContext();
   playerDb.setEvalContext({
     ...savedPlayerCtx,
