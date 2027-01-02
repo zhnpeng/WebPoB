@@ -19,8 +19,9 @@ import {
   type CompactUniquesPayload,
   type PassiveStructuredModsPayload,
 } from '@webpob/data';
-import { parseWeGamePoe2BuildWithDiagnostics, type WeGamePoe2Bundle } from '@webpob/codec';
-import { registerOfficialItemTemplates, type OfficialItemTemplateTuple } from '@webpob/i18n';
+import { parseItemText, parseWeGamePoe2BuildWithDiagnostics, type WeGamePoe2Bundle } from '@webpob/codec';
+import { lookupPoe2Affinity, registerOfficialItemTemplates, type OfficialItemTemplateTuple } from '@webpob/i18n';
+import { runCalcSetup } from '../calcSetup.js';
 import { calculateBuild } from '../engine.js';
 
 type BundleKey = 'infiltrator_full_1_0' | 'duelist_knight_1_0' | 'monk_chayula_1_0';
@@ -225,7 +226,7 @@ describe('PoE 2 1.0 real WeGame sanitized fixtures (offline regression)', () => 
     },
   );
 
-  it('resolves Conqueror\'s Demand and Heart of the Well mods cleanly on monk_chayula_1_0', () => {
+  it("resolves Pale Sovereign's Demand and Heart of the Well on monk_chayula_1_0", () => {
     const { build } = parseWeGamePoe2BuildWithDiagnostics(fixtureData.bundles.monk_chayula_1_0);
     const socketedJewels = build.tree.socketedJewels ?? {};
 
@@ -233,6 +234,24 @@ describe('PoE 2 1.0 real WeGame sanitized fixtures (offline regression)', () => 
     expect(conquerorId).toBeTruthy();
     const conquerorItem = build.items[conquerorId!];
     expect(conquerorItem?.name).toBe("Pale Sovereign's Demand");
+    const affinities = [...conquerorItem!.implicits, ...conquerorItem!.explicits]
+      .flatMap(line => lookupPoe2Affinity(line)?.en ?? []);
+    expect(affinities).toEqual(['Lesser Entropy Affinity', 'Moderate Tumble Affinity', 'Greater Entropy Affinity']);
+
+    const ring = (id: string) => parseItemText(
+      `Rarity: RARE\nTest Affinity Ring\nGold Ring\nImplicits: 0\n{tags:chaos}+8% to Chaos Resistance`, id, 'poe2',
+    )!;
+    for (const slot of ['Ring 1', 'Ring 2'] as const) {
+      const taggedRing = ring(slot);
+      build.items[taggedRing.id] = taggedRing;
+      build.equipped[slot] = taggedRing.id;
+    }
+    const withAffinity = runCalcSetup(build).db.sum('BASE', 'ChaosResist');
+    const withoutAffinity = runCalcSetup({
+      ...build,
+      tree: { ...build.tree, socketedJewels: { ...socketedJewels, 42747: '' } },
+    }).db.sum('BASE', 'ChaosResist');
+    expect(withAffinity - withoutAffinity).toBe(28);
 
     const heartId = socketedJewels[47055];
     expect(heartId).toBeTruthy();

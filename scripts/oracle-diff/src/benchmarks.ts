@@ -13487,6 +13487,18 @@ Grants Level 21 Despair Curse Aura during Effect
 </PathOfBuilding2>`,
   },
   {
+    id: 'poe2_1_0_issue80_pale_sovereigns_demand_affinities',
+    title: "PoE 2 1.0 (#80) — Pale Sovereign's Demand counts distinct items and excludes Charms and Jewels",
+    game: 'poe2',
+    xml: issue80PaleSovereignsDemandXml(1),
+  },
+  {
+    id: 'poe2_1_0_issue80_pale_sovereigns_demand_ignore_res_and_ws2',
+    title: "PoE 2 1.0 (#80) — Fulmination ignores Lightning Resistance with five tagged items in weapon set 2",
+    game: 'poe2',
+    xml: issue80PaleSovereignsDemandXml(2),
+  },
+  {
     id: 'poe2_1_0_kalandra_affinity_enchant_reflection',
     title: "PoE 2 1.0 (#3104) — Kalandra's Touch reflects corrupted speed+cold Rare Ring & corruption enchant counts toward Affinity",
     game: 'poe2',
@@ -13582,6 +13594,70 @@ Skills that have consumed a Frenzy Charge Gain 15% of Damage as Extra Cold Damag
 </PathOfBuilding2>`,
   },
 );
+
+function issue80PaleSovereignsDemandXml(weaponSet: 1 | 2): string {
+  const swap = weaponSet === 2;
+  const gear: readonly (readonly [string, string, ...string[]])[] = swap ? [
+    ['Weapon 1', 'Attuned Wand', '{tags:lightning}+8% to Lightning Resistance'],
+    ['Weapon 2', 'Sacred Focus', '{tags:lightning}+8% to Lightning Resistance'],
+    ['Weapon 1 Swap', 'Attuned Wand', '{tags:lightning}+8% to Lightning Resistance', 'Adds 100 to 100 Lightning Damage to Spells'],
+    ['Weapon 2 Swap', 'Sacred Focus', '{tags:lightning}+8% to Lightning Resistance'],
+    ['Body Armour', 'Silk Robe', '{tags:lightning}+8% to Lightning Resistance'],
+    ['Ring 1', 'Gold Ring', '{tags:lightning}+8% to Lightning Resistance'],
+    ['Ring 2', 'Gold Ring', '{tags:lightning}+8% to Lightning Resistance'],
+  ] : [
+    ['Ring 1', 'Gold Ring', '{tags:fire,resistance}+8% to Fire Resistance', '{tags:fire,life}+12 to maximum Life'],
+    ['Ring 2', 'Gold Ring', '{tags:fire,resistance}+8% to Fire Resistance', '{tags:life}+12 to maximum Life'],
+    ['Amulet', 'Gold Amulet', '{tags:fire,resistance}+8% to Fire Resistance'],
+    ['Body Armour', 'Silk Robe', '{tags:fire,resistance}+8% to Fire Resistance'],
+    ['Belt', 'Rawhide Belt', '{tags:fire}+8% to Fire Resistance'],
+    ['Charm 1', 'Ruby Charm', '{tags:fire,life}10% increased Charges Gained'],
+  ];
+  const nodes = '54447,4739,22419,18407,47555,53697,3041,19240,46358,30979,44733,57373,38300,39716,31326,25970,50423,56547,12189,32859,15114,71,60028';
+  return `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="${weaponSet}"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="${nodes},${campaignNodes}">
+    <Sockets><Socket nodeId="25970" itemId="1"/>${swap ? '' : '<Socket nodeId="60028" itemId="2"/>'}</Sockets>
+  </Spec></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Pale Sovereign's Demand
+Diamond
+Limited to: 1
+Implicits: 0
+Grants Lesser Vitae Affinity
+Grants Moderate Scorching Affinity
+Grants Greater ${swap ? 'Fulmination' : 'Defiance'} Affinity
+    </Item>${swap ? '' : `
+    <Item id="2">
+Rarity: RARE
+Test Jewel
+Sapphire
+Implicits: 0
+{tags:fire,life}5% increased Mana Regeneration Rate
+    </Item>`}
+    ${gear.map(([, base, ...mods], index) => `<Item id="${index + 3}">
+Rarity: RARE
+Test Affinity Equipment
+${base}
+Implicits: 0
+${mods.join('\n')}
+    </Item>`).join('\n    ')}
+    <ItemSet id="1" weaponSet="${weaponSet}">
+      ${gear.map(([slot], index) => `<Slot name="${slot}" itemId="${index + 3}"/>`).join('\n      ')}
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    ${swap ? '<Input name="enemyLightningResist" number="50"/>' : '<Input name="enemyFireResist" number="50"/><Input name="conditionEnemyIgnited" boolean="true"/>'}
+  </ConfigSet></Config>
+</PathOfBuilding2>`;
+}
 
 function issue75SkyfallCometLichXml(): string {
   return `<PathOfBuilding2>
