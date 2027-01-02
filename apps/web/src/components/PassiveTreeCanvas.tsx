@@ -90,7 +90,7 @@ import {
   resolvePassiveUnlockSet,
   getSelectedPassiveVariantEffect,
 } from '@webpob/data';
-import { getJewelRadiusPx, parseTimelessJewel, resolveActiveSocketedJewels, resolveActiveAlternateClassStarts, resolveActiveAlternateClassStartIds, POE2_SPLIT_PERSONALITY_VARIANTS, createPoe2SplitPersonalityItem, isPoe2SplitPersonalityJewel, type Poe2TimelessFinderJewelId } from '@webpob/calc';
+import { computePoe2BuildTribute, getJewelRadiusPx, parseTimelessJewel, resolveActiveSocketedJewels, resolveActiveAlternateClassStarts, resolveActiveAlternateClassStartIds, POE2_SPLIT_PERSONALITY_VARIANTS, createPoe2SplitPersonalityItem, isPoe2SplitPersonalityJewel, type Poe2TimelessFinderJewelId } from '@webpob/calc';
 import { isChineseLocale, localizeStatLine, localizeText, t, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { getDesktopTreeTopDrawerClass, getTreeCameraControlsRightClass, resolveActiveTreeRightDrawer } from '../utils/passiveTreeLayout';
@@ -142,7 +142,6 @@ import {
   type Poe2TimelessTreeHandoff,
 } from '../utils/poe2/poe2TimelessCanvasPreview';
 import {
-  computePoe2AllocatedTribute,
   drawPoe2TimelessNodeGlow,
   drawPoe2TimelessRadiusRing,
   drawPoe2TimelessSocketAura,
@@ -150,6 +149,7 @@ import {
   getSocketedJewelTitleClass,
   getTimelessTooltipTokens,
   resolvePoe2TimelessVisualTheme,
+  stripPoe2PassiveEquipmentWording,
   type Poe2TimelessVisualTheme,
 } from '../utils/poe2/poe2TimelessVisuals';
 import { plannerText } from './PlannerDialog';
@@ -310,11 +310,13 @@ export function formatPassiveEffectStats(
   game: GameId,
 ): string[] {
   return effect.stats.map((line, index) => {
+    const cleanPoe2 = (text: string) =>
+      game === 'poe2' ? stripPoe2PassiveEquipmentWording(text, locale) : text;
     const translated = locale === 'zh-TW' ? effect.statsZhTw?.[index] : effect.statsZh?.[index];
-    if (isChineseLocale(locale) && translated && /[\u3400-\u9fff]/.test(translated)) return translated;
+    if (isChineseLocale(locale) && translated && /[\u3400-\u9fff]/.test(translated)) return cleanPoe2(translated);
     const cn = effect.statsZh?.[index];
-    if (locale === 'zh-TW' && cn && /[\u3400-\u9fff]/.test(cn)) return toTraditionalZh(cn);
-    const text = localizeStatLine(stripItemModTags(line), locale, game).replace(/^该装备的/, '');
+    if (locale === 'zh-TW' && cn && /[\u3400-\u9fff]/.test(cn)) return cleanPoe2(toTraditionalZh(cn));
+    const text = cleanPoe2(localizeStatLine(stripItemModTags(line), locale, game));
     return game === 'poe1' && isChineseLocale(locale) && /[a-z]/i.test(text)
       ? fallbackClusterStat(text, locale)
       : text;
@@ -775,6 +777,18 @@ export function PassiveTreeCanvas() {
     }
     wasPoe2FinderOpenRef.current = isPoe2FinderOpen;
   }, [isPoe2FinderOpen]);
+  const [windowWidth, setWindowWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1440,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    const onResize = () => setWindowWidth(window.innerWidth);
+    onResize();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const showDesktopTributePill = windowWidth >= 1280 || (isPoe2FinderOpen && windowWidth >= 1024);
+
   const poe2FinderEligibleSet = useMemo(
     () => new Set(poe2FinderTarget !== null && poe2FinderPreview?.eligibleNodeIds ? poe2FinderPreview.eligibleNodeIds : []),
     [poe2FinderTarget, poe2FinderPreview],
@@ -1053,7 +1067,14 @@ export function PassiveTreeCanvas() {
 
   const poe2TimelessData = build.game === 'poe2' ? getTimelessJewelData('poe2') : null;
   const isPoe2FinderPreviewActive = build.game === 'poe2' && poe2FinderTarget !== null && Boolean(poe2FinderPreview?.previewSeed);
-  const { equippedPoe2Contexts, equippedTimelessAnnotations, poe2Contexts, timelessAnnotations } = useMemo(() => {
+  const {
+    equippedPoe2Contexts,
+    equippedTimelessAnnotations,
+    poe2Contexts,
+    timelessAnnotations,
+    effectiveTributeBuild,
+    previewForcedSocketIds,
+  } = useMemo(() => {
     void timelessDataTick;
     void poe2TimelessData;
     let equippedContexts: Poe2TimelessContext[] = [];
@@ -1068,8 +1089,9 @@ export function PassiveTreeCanvas() {
     if (build.game === 'poe2' && poe2FinderTarget !== null && poe2FinderPreview?.previewSeed) {
       const previewed = buildPoe2TimelessPreviewBuild(build, poe2FinderPreview, tree, poe2TimelessData);
       if (previewed) {
+        const forcedIds = [poe2FinderPreview.socketNodeId];
         const previewContexts = resolveActivePoe2TimelessContexts(previewed.previewBuild, tree, {
-          forceSocketNodeIds: [poe2FinderPreview.socketNodeId],
+          forceSocketNodeIds: forcedIds,
         });
         const annotations = buildPoe2TimelessNodeAnnotations(previewed.previewBuild, tree, previewContexts);
         return {
@@ -1077,6 +1099,8 @@ export function PassiveTreeCanvas() {
           equippedTimelessAnnotations: equippedAnnotations,
           poe2Contexts: previewContexts,
           timelessAnnotations: annotations.size ? annotations : EMPTY_TIMELESS_ANNOTATIONS,
+          effectiveTributeBuild: previewed.previewBuild,
+          previewForcedSocketIds: forcedIds,
         };
       }
     }
@@ -1085,6 +1109,8 @@ export function PassiveTreeCanvas() {
       equippedTimelessAnnotations: equippedAnnotations,
       poe2Contexts: equippedContexts,
       timelessAnnotations: equippedAnnotations,
+      effectiveTributeBuild: build,
+      previewForcedSocketIds: undefined as readonly number[] | undefined,
     };
   }, [build, tree, timelessDataTick, poe2TimelessData, poe2FinderTarget, poe2FinderPreview]);
 
@@ -1736,44 +1762,48 @@ export function PassiveTreeCanvas() {
 
   const isPoe2 = build.game === 'poe2';
   const { activeWeaponSet } = build;
-  const { poe2SocketThemeById, timelessThemeByNode } = useMemo(() => {
+  const { poe2SocketThemeById, timelessOwnerByNode } = useMemo(() => {
     const socketThemes = new Map<number, Poe2TimelessVisualTheme>();
-    const nodeThemes = new Map<number, Poe2TimelessVisualTheme>();
-    if (!isPoe2) return { poe2SocketThemeById: socketThemes, timelessThemeByNode: nodeThemes };
-    for (const ctx of poe2Contexts) {
+    const nodeOwners = new Map<number, { ownerSocketId: number; theme: Poe2TimelessVisualTheme }>();
+    if (!isPoe2) return { poe2SocketThemeById: socketThemes, timelessOwnerByNode: nodeOwners };
+    for (const ctx of [...poe2Contexts].sort((a, b) => a.socketNodeId - b.socketNodeId)) {
       const theme = resolvePoe2TimelessVisualTheme(ctx.parsed.jewelType);
-      if (theme) {
-        socketThemes.set(ctx.socketNodeId, theme);
-        nodeThemes.set(ctx.socketNodeId, theme);
+      if (!theme) continue;
+      socketThemes.set(ctx.socketNodeId, theme);
+      if (!nodeOwners.has(ctx.socketNodeId)) {
+        nodeOwners.set(ctx.socketNodeId, { ownerSocketId: ctx.socketNodeId, theme });
+      }
+      for (const node of ctx.nodesInRadius) {
+        if (!nodeOwners.has(node.id)) {
+          nodeOwners.set(node.id, { ownerSocketId: ctx.socketNodeId, theme });
+        }
       }
     }
     if (poe2FinderTarget !== null && poe2FinderPreview) {
       const previewTheme: Poe2TimelessVisualTheme = poe2FinderPreview.jewelKey === 'undyingHate' ? 'abyss' : 'kalguur';
       socketThemes.set(poe2FinderPreview.socketNodeId, previewTheme);
-      nodeThemes.set(poe2FinderPreview.socketNodeId, previewTheme);
+      if (!nodeOwners.has(poe2FinderPreview.socketNodeId)) {
+        nodeOwners.set(poe2FinderPreview.socketNodeId, { ownerSocketId: poe2FinderPreview.socketNodeId, theme: previewTheme });
+      }
     }
-    for (const [nodeId, ann] of timelessAnnotations) {
-      const theme = resolvePoe2TimelessVisualTheme(ann.jewelType);
-      if (theme) nodeThemes.set(nodeId, theme);
-    }
-    return { poe2SocketThemeById: socketThemes, timelessThemeByNode: nodeThemes };
-  }, [isPoe2, poe2Contexts, poe2FinderTarget, poe2FinderPreview, timelessAnnotations]);
+    return { poe2SocketThemeById: socketThemes, timelessOwnerByNode: nodeOwners };
+  }, [isPoe2, poe2Contexts, poe2FinderTarget, poe2FinderPreview]);
 
-  const activeWeaponAllocatedSet = useMemo(() => {
-    if (!isPoe2) return sharedSet;
-    const activeExtra = activeWeaponSet === 1 ? set1Set : activeWeaponSet === 2 ? set2Set : set3Set;
-    return activeExtra.size ? new Set([...sharedSet, ...activeExtra]) : sharedSet;
-  }, [isPoe2, sharedSet, set1Set, set2Set, set3Set, activeWeaponSet]);
-
-  const allocatedTribute = useMemo(
-    () => (isPoe2 ? computePoe2AllocatedTribute(timelessAnnotations, activeWeaponAllocatedSet) : { active: false, total: 0 }),
-    [isPoe2, timelessAnnotations, activeWeaponAllocatedSet],
-  );
+  const allocatedTribute = useMemo(() => {
+    void timelessDataTick;
+    void poe2TimelessData;
+    if (!isPoe2) return { active: false, total: 0 };
+    return computePoe2BuildTribute(
+      effectiveTributeBuild,
+      tree,
+      previewForcedSocketIds ? { forceSocketNodeIds: previewForcedSocketIds } : undefined,
+    );
+  }, [isPoe2, effectiveTributeBuild, tree, previewForcedSocketIds, timelessDataTick, poe2TimelessData]);
 
   const edgeBatches = useMemo(() => buildTreeEdgeBatches({
     edges: edgeList, allocatedSet: allocatedWithSharedRootSet,
-    set1Set, set2Set, set3Set, activeWeaponSet, isPoe2, timelessThemeByNode,
-  }), [edgeList, allocatedWithSharedRootSet, set1Set, set2Set, set3Set, activeWeaponSet, isPoe2, timelessThemeByNode]);
+    set1Set, set2Set, set3Set, activeWeaponSet, isPoe2, timelessOwnerByNode,
+  }), [edgeList, allocatedWithSharedRootSet, set1Set, set2Set, set3Set, activeWeaponSet, isPoe2, timelessOwnerByNode]);
 
   const canAllocateSet = useMemo(() => {
     const out = new Set<number>();
@@ -4657,16 +4687,36 @@ export function PassiveTreeCanvas() {
           )}
         </div>
 
-        {build.game === 'poe2' && poe2Points && (
-          <Poe2PassivePointsBar
-            variant="mobile-strip"
-            locale={locale}
-            summary={poe2Points}
-            paintMode={treePaintMode}
-            onSelectPaintMode={setTreePaintMode}
-            showAscendancyBadge={Boolean(ascendancyCenter)}
-            onFocusAscendancy={ascendancyCenter ? focusAscendancy : undefined}
-          />
+        {build.game === 'poe2' && (poe2Points || (allocatedTribute.active && !showDesktopTributePill)) && (
+          <div className="flex items-center gap-1.5 min-w-0">
+            {poe2Points && (
+              <div className="min-w-0 flex-1">
+                <Poe2PassivePointsBar
+                  variant="mobile-strip"
+                  locale={locale}
+                  summary={poe2Points}
+                  paintMode={treePaintMode}
+                  onSelectPaintMode={setTreePaintMode}
+                  showAscendancyBadge={Boolean(ascendancyCenter)}
+                  onFocusAscendancy={ascendancyCenter ? focusAscendancy : undefined}
+                />
+              </div>
+            )}
+            {allocatedTribute.active && !showDesktopTributePill && (
+              <div
+                data-testid="poe2-tribute-hud-pill"
+                className="pointer-events-auto shrink-0 inline-flex items-center gap-1.5 rounded-md border border-lime-400/50 bg-[#0b150f]/95 px-2 py-1 text-[11px] leading-none shadow-lg whitespace-nowrap"
+                aria-label={uiText(locale, `贡品 ${allocatedTribute.total}`, `Tribute ${allocatedTribute.total}`, `貢禮 ${allocatedTribute.total}`)}
+              >
+                <span className="font-semibold text-lime-200/90">
+                  {uiText(locale, '贡品', 'Tribute', '貢禮')}
+                </span>
+                <span className="font-mono font-bold tabular-nums text-lime-100">
+                  {allocatedTribute.total}
+                </span>
+              </div>
+            )}
+          </div>
         )}
 
         {mobileToolsOpen && (
@@ -5149,10 +5199,10 @@ export function PassiveTreeCanvas() {
         </div>
       </div>
 
-      {build.game === 'poe2' && allocatedTribute.active && (
+      {build.game === 'poe2' && allocatedTribute.active && showDesktopTributePill && (
         <div
           data-testid="poe2-tribute-hud-pill"
-          className={`flex items-center justify-between gap-2.5 md:gap-4 absolute bottom-14 right-2 md:bottom-auto md:top-[5.5rem] xl:top-14 z-10 pointer-events-none transition-[right] duration-150 rounded border border-lime-400/45 bg-[#0b150f]/92 px-2.5 md:px-3 py-1 md:py-1.5 text-xs shadow-lg ${getTreeCameraControlsRightClass(activeRightDrawer)}`}
+          className={`flex items-center justify-between gap-4 absolute ${windowWidth >= 1280 ? 'top-14' : 'top-3'} z-10 pointer-events-none transition-[right] duration-150 rounded border border-lime-400/45 bg-[#0b150f]/92 px-3 py-1.5 text-xs shadow-lg ${getTreeCameraControlsRightClass(activeRightDrawer)}`}
           aria-label={uiText(locale, `贡品 ${allocatedTribute.total}`, `Tribute ${allocatedTribute.total}`, `貢禮 ${allocatedTribute.total}`)}
         >
           <span className="font-semibold text-lime-200/90">
@@ -6646,11 +6696,15 @@ export function PassiveTreeCanvas() {
                 const socketTheme = build.game === 'poe2'
                   ? resolvePoe2TimelessVisualTheme(contextForSocket(hoveredNode.id)?.parsed.jewelType ?? j.name)
                   : null;
-                const metaLines = getPoe2TimelessSocketMetadataLines(socketTheme, locale);
-                const cleanLines = getCleanItemModLines(j).filter(line => !/^Limited to\s*[:：]\s*1\s+Historic$/i.test(line.trim()));
+                const metaLines = build.game === 'poe2' ? getPoe2TimelessSocketMetadataLines(socketTheme, locale) : [];
+                const titleClass = build.game === 'poe2' ? getSocketedJewelTitleClass(j.rarity) : 'text-emerald-300';
+                const rawLines = getCleanItemModLines(j);
+                const cleanLines = metaLines.length > 0
+                  ? rawLines.filter(line => !/^Limited to\s*[:：]\s*1\s+Historic$/i.test(line.trim()))
+                  : rawLines;
                 return (
                   <div className="space-y-0.5">
-                    <div className={`font-semibold ${getSocketedJewelTitleClass(j.rarity)}`}>
+                    <div className={`font-semibold ${titleClass}`}>
                       {jewelDisplay.displayName}
                     </div>
                     {jewelDisplay.subtitle && jewelDisplay.subtitle !== jewelDisplay.displayName && (
@@ -6902,7 +6956,7 @@ export function PassiveTreeCanvas() {
         return (
           <div
             data-testid="mobile-node-detail-card"
-            className={`md:hidden absolute left-2 right-2 ${treeCompareEnabled ? 'bottom-14' : 'bottom-2'} z-30 max-w-full rounded-lg border bg-[#0e111a]/98 p-3 text-xs shadow-2xl space-y-1.5 ${
+            className={`md:hidden absolute left-2 right-2 ${treeCompareEnabled ? 'bottom-14' : 'bottom-2'} z-30 max-h-[calc(100%-6rem)] overflow-y-auto max-w-full rounded-lg border bg-[#0e111a]/98 p-3 text-xs shadow-2xl space-y-1.5 ${
               (isTimelessReplace || timelessAnn?.mode === 'conquered_pending')
                 ? mobileTimelessTokens.cardBorder
                 : timelessAnn
@@ -6980,16 +7034,19 @@ export function PassiveTreeCanvas() {
                         <div key={idx} className="break-words">• {overrideStatLabel(stat, locale)}</div>
                       ))}
                     </div>
-                  ) : mobileInspectedNode.kind === 'jewel' && build.tree.socketedJewels?.[mobileInspectedNode.id] ? (
+                  ) : build.game === 'poe2' && mobileInspectedNode.kind === 'jewel' && build.tree.socketedJewels?.[mobileInspectedNode.id] ? (
                     (() => {
                       const j = build.items[build.tree.socketedJewels![mobileInspectedNode.id]!];
                       if (!j) return null;
                       const jewelDisplay = resolveLocalizedItemDisplay(j, locale, build.game);
-                      const socketTheme = build.game === 'poe2'
-                        ? resolvePoe2TimelessVisualTheme(contextForSocket(mobileInspectedNode.id)?.parsed.jewelType ?? j.name)
-                        : null;
+                      const socketTheme = resolvePoe2TimelessVisualTheme(
+                        contextForSocket(mobileInspectedNode.id)?.parsed.jewelType ?? j.name,
+                      );
                       const metaLines = getPoe2TimelessSocketMetadataLines(socketTheme, locale);
-                      const cleanLines = getCleanItemModLines(j).filter(line => !/^Limited to\s*[:：]\s*1\s+Historic$/i.test(line.trim()));
+                      const rawLines = getCleanItemModLines(j);
+                      const cleanLines = metaLines.length > 0
+                        ? rawLines.filter(line => !/^Limited to\s*[:：]\s*1\s+Historic$/i.test(line.trim()))
+                        : rawLines;
                       return (
                         <div className="space-y-0.5">
                           <div className={`font-semibold ${getSocketedJewelTitleClass(j.rarity)}`}>

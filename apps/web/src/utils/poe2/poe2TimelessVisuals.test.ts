@@ -10,6 +10,7 @@ import {
   getTimelessTooltipTokens,
   POE2_TIMELESS_MARKER_COLORS,
   resolvePoe2TimelessVisualTheme,
+  stripPoe2PassiveEquipmentWording,
 } from './poe2TimelessVisuals';
 
 function mockCanvas2d() {
@@ -119,6 +120,11 @@ describe('PoE 2 Timeless Visuals & Tribute HUD', () => {
     expect(getPoe2TimelessSocketMetadataLines('kalguur', 'zh-TW')).toEqual(['僅限: 1 歷史', '範圍: 極大']);
     expect(getPoe2TimelessSocketMetadataLines('abyss', 'en')).toEqual(['Limited to: 1 Historic', 'Radius: Very Large']);
     expect(getPoe2TimelessSocketMetadataLines(null, 'zh-CN')).toEqual([]);
+
+    expect(stripPoe2PassiveEquipmentWording('该装备的护甲提高 85%', 'zh-CN')).toBe('护甲提高 85%');
+    expect(stripPoe2PassiveEquipmentWording('該裝備的護甲提高 85%', 'zh-TW')).toBe('護甲提高 85%');
+    expect(stripPoe2PassiveEquipmentWording('增加 9% 該裝備的能量護盾', 'zh-TW')).toBe('增加 9% 能量護盾');
+    expect(stripPoe2PassiveEquipmentWording('85% increased Armour', 'en')).toBe('85% increased Armour');
   });
 
   it('draws Abyss yellow-green radius ring by default and silver-white highlight when hovering socket', () => {

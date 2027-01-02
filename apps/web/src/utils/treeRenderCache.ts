@@ -132,9 +132,14 @@ function chunkInactiveEdges(edges: readonly TreeRenderEdge[], indices: number[])
   return [...chunks.values()];
 }
 
+export interface TimelessNodeEdgeOwner {
+  ownerSocketId: number;
+  theme: 'abyss' | 'kalguur';
+}
+
 /** Camera-independent geometry. Draw preview paths separately so hover never invalidates the batches. */
 export function buildTreeEdgeBatches({
-  edges, allocatedSet, set1Set, set2Set, set3Set, activeWeaponSet, isPoe2, timelessThemeByNode,
+  edges, allocatedSet, set1Set, set2Set, set3Set, activeWeaponSet, isPoe2, timelessOwnerByNode,
 }: {
   edges: readonly TreeRenderEdge[];
   /** Shared allocations and active root anchors, excluding weapon-set-only nodes. */
@@ -144,8 +149,8 @@ export function buildTreeEdgeBatches({
   set3Set: ReadonlySet<number>;
   activeWeaponSet: WeaponSetId;
   isPoe2: boolean;
-  /** Optional PoE 2 Timeless faction map (`abyss` / `kalguur`) covering socket & conquered nodes in radius. */
-  timelessThemeByNode?: ReadonlyMap<number, 'abyss' | 'kalguur'>;
+  /** Optional PoE 2 Timeless radius ownership map covering socket & every owned node in radius. */
+  timelessOwnerByNode?: ReadonlyMap<number, TimelessNodeEdgeOwner>;
 }): TreeEdgeBatches {
   const inactiveMain: number[] = [];
   const inactiveAsc = { ...createEdgePath(), strokeStyle: 'rgba(128, 114, 88, 0.38)' };
@@ -156,13 +161,16 @@ export function buildTreeEdgeBatches({
   const sharedKalguur = { ...createEdgePath(), strokeStyle: '#7dd3fc', glowColor: '#38bdf8' };
   const asc = { ...createEdgePath(), strokeStyle: '#fbbf24' };
   const weaponSets = [set1Set, set2Set, set3Set];
-  const weaponBatches = new Map<number, TreeEdgeBatch>();
+  const weaponBatches = new Map<string, TreeEdgeBatch>();
 
   for (const [index, edge] of edges.entries()) {
     const { a, b, isAscEdge } = edge;
     if (a.kind === 'start' && b.kind === 'start') continue;
-    const themeA = isPoe2 && !isAscEdge ? timelessThemeByNode?.get(a.id) : undefined;
-    const edgeTheme = themeA && timelessThemeByNode?.get(b.id) === themeA ? themeA : undefined;
+    const ownerA = isPoe2 && !isAscEdge ? timelessOwnerByNode?.get(a.id) : undefined;
+    const ownerB = isPoe2 && !isAscEdge ? timelessOwnerByNode?.get(b.id) : undefined;
+    const edgeTheme = ownerA && ownerB && ownerA.ownerSocketId === ownerB.ownerSocketId
+      ? ownerA.theme
+      : undefined;
     const sharedA = allocatedSet.has(a.id);
     const sharedB = allocatedSet.has(b.id);
     if (sharedA && sharedB) {
@@ -176,13 +184,18 @@ export function buildTreeEdgeBatches({
     const set = isPoe2 ? weaponSets.findIndex(ids =>
       (sharedA || ids.has(a.id)) && (sharedB || ids.has(b.id))) + 1 : 0;
     if (set) {
-      let batch = weaponBatches.get(set);
+      const isActiveSet = set === activeWeaponSet;
+      const batchKey = isActiveSet ? `${set}:${edgeTheme ?? 'plain'}` : `${set}:inactive`;
+      let batch = weaponBatches.get(batchKey);
       if (!batch) {
         const colors = getPoe2WeaponSetTokens(set as WeaponSetId);
-        batch = set === activeWeaponSet
-          ? { ...createEdgePath(), strokeStyle: colors.stroke }
+        const glowColor = isActiveSet && edgeTheme
+          ? (edgeTheme === 'abyss' ? '#84cc16' : '#38bdf8')
+          : undefined;
+        batch = isActiveSet
+          ? { ...createEdgePath(), strokeStyle: colors.stroke, ...(glowColor ? { glowColor } : {}) }
           : { ...createEdgePath(), strokeStyle: colors.inactiveEdge, dashPattern: [7, 5] };
-        weaponBatches.set(set, batch);
+        weaponBatches.set(batchKey, batch);
       }
       appendEdge(batch, edge, index);
     } else if (isAscEdge) {

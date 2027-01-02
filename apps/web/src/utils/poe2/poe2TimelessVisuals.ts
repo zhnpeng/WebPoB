@@ -136,6 +136,18 @@ export function getSocketedJewelTitleClass(rarity: Item['rarity']): string {
   }
 }
 
+/**
+ * Strips equipment-local phrasing (`该装备的` / `該裝備的`) from localized PoE 2 passive stat lines,
+ * including Traditional Chinese templates where it follows a numeric phrase (`增加 9% 該裝備的能量護盾`).
+ */
+export function stripPoe2PassiveEquipmentWording(line: string, locale: Locale): string {
+  if (locale === 'en') return line;
+  const cleaned = locale === 'zh-TW'
+    ? line.replace(/該裝備的/g, '')
+    : line.replace(/该装备的/g, '');
+  return cleaned.replace(/\s{2,}/g, ' ').trim();
+}
+
 /** Extracts localized radius/limit metadata lines for PoE 2 socketed Timeless Jewel tooltips. */
 export function getPoe2TimelessSocketMetadataLines(
   theme: Poe2TimelessVisualTheme | null,

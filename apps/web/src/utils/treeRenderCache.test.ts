@@ -126,35 +126,48 @@ describe('World-space tree edge batches', () => {
     expect(activeBatches[0]?.path).toMatchObject({ calls: [['move', 0, 0], ['line', 10, 0]] });
   });
 
-  it('batches PoE 2 Abyssal and Kalguuran in-radius edges with faction colors while leaving crossing edges untouched', () => {
+  it('batches PoE 2 Abyssal and Kalguuran in-radius edges with common-owner gating, active weapon-set glow, and crossing neutrality', () => {
     const a1 = node(101, 0, 0);
     const a2 = node(102, 50, 0);
     const a3 = node(103, 100, 0);
+    const aWs1 = node(104, 150, 0);
+    const aWs2 = node(105, 175, 0);
     const k1 = node(201, 200, 0);
     const k2 = node(202, 250, 0);
     const k3 = node(203, 300, 0);
+    const otherOwnerAbyss = node(401, 350, 0);
     const outside = node(301, 400, 0);
     const edges = [
-      edge(a1, a2), // 0: allocated Abyssal edge
-      edge(a2, a3), // 1: unallocated Abyssal edge
+      edge(a1, a2), // 0: allocated shared Abyssal edge (socket 10)
+      edge(a2, a3), // 1: unallocated Abyssal edge (socket 10)
       edge(a1, outside), // 2: allocated edge crossing outside Abyssal radius -> normal gold
-      edge(k1, k2), // 3: allocated Kalguuran edge
-      edge(k2, k3), // 4: unallocated Kalguuran edge
+      edge(k1, k2), // 3: allocated Kalguuran small-to-small edge (socket 20)
+      edge(k2, k3), // 4: unallocated Kalguuran small-to-small edge (socket 20)
       edge(k3, outside), // 5: unallocated edge crossing outside Kalguuran radius -> normal inactive
+      edge(a1, aWs1), // 6: active weapon-set 1 edge inside Abyssal radius -> set1 stroke + Abyss glow
+      edge(a1, aWs2), // 7: inactive weapon-set 2 edge inside Abyssal radius -> dashed inactive, no glow
+      edge(a1, otherOwnerAbyss), // 8: allocated edge across two different Abyssal socket owners -> normal gold
     ];
-    const timelessThemeByNode = new Map<number, 'abyss' | 'kalguur'>([
-      [101, 'abyss'], [102, 'abyss'], [103, 'abyss'],
-      [201, 'kalguur'], [202, 'kalguur'], [203, 'kalguur'],
+    const timelessOwnerByNode = new Map([
+      [101, { ownerSocketId: 10, theme: 'abyss' as const }],
+      [102, { ownerSocketId: 10, theme: 'abyss' as const }],
+      [103, { ownerSocketId: 10, theme: 'abyss' as const }],
+      [104, { ownerSocketId: 10, theme: 'abyss' as const }],
+      [105, { ownerSocketId: 10, theme: 'abyss' as const }],
+      [201, { ownerSocketId: 20, theme: 'kalguur' as const }],
+      [202, { ownerSocketId: 20, theme: 'kalguur' as const }],
+      [203, { ownerSocketId: 20, theme: 'kalguur' as const }],
+      [401, { ownerSocketId: 30, theme: 'abyss' as const }],
     ]);
     const result = buildTreeEdgeBatches({
       edges,
-      allocatedSet: new Set([101, 102, 201, 202, 301]),
-      set1Set: new Set(),
-      set2Set: new Set(),
+      allocatedSet: new Set([101, 102, 201, 202, 301, 401]),
+      set1Set: new Set([104]),
+      set2Set: new Set([105]),
       set3Set: new Set(),
       activeWeaponSet: 1,
       isPoe2: true,
-      timelessThemeByNode,
+      timelessOwnerByNode,
     });
     expect(result.activeBatches.find(b => b.strokeStyle === '#bef264')).toMatchObject({
       edgeIndices: [0],
@@ -164,7 +177,19 @@ describe('World-space tree edge batches', () => {
       edgeIndices: [3],
       glowColor: '#38bdf8',
     });
-    expect(result.activeBatches.find(b => b.strokeStyle === '#e8bc72')?.edgeIndices).toEqual([2]);
+    expect(result.activeBatches.find(b => b.strokeStyle === '#e8bc72')?.edgeIndices).toEqual([2, 8]);
+    const ws1Colors = getPoe2WeaponSetTokens(1);
+    const ws2Colors = getPoe2WeaponSetTokens(2);
+    expect(result.activeBatches.find(b => b.strokeStyle === ws1Colors.stroke)).toMatchObject({
+      edgeIndices: [6],
+      glowColor: '#84cc16',
+    });
+    const inactiveWs2 = result.activeBatches.find(b => b.strokeStyle === ws2Colors.inactiveEdge);
+    expect(inactiveWs2).toMatchObject({
+      edgeIndices: [7],
+      dashPattern: [7, 5],
+    });
+    expect(inactiveWs2?.glowColor).toBeUndefined();
     expect(result.inactiveThemedBatches).toMatchObject([
       { edgeIndices: [1], strokeStyle: 'rgba(34, 197, 94, 0.44)' },
       { edgeIndices: [4], strokeStyle: 'rgba(56, 189, 248, 0.36)' },

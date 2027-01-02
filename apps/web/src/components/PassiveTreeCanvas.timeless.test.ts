@@ -9,7 +9,7 @@ import { Poe2ConqueredNotableModal } from './poe2/Poe2ConqueredNotableModal';
 import { Poe2JewelWorkshopModal } from './poe2/Poe2JewelWorkshopModal';
 import { POE2_TIMELESS_MARKER_COLORS } from '../utils/poe2/poe2TimelessVisuals';
 import {
-  ConqueredNotableNotice, formatTimelessJewelLabel, formatTimelessNodeTitle,
+  ConqueredNotableNotice, formatPassiveEffectStats, formatTimelessJewelLabel, formatTimelessNodeTitle,
   loadTimelessAnnotations, PassiveTreeCanvas, TimelessSocketSummary,
 } from './PassiveTreeCanvas';
 
@@ -880,5 +880,119 @@ it('keeps Finder seed preview lossless on right-click and outside-circle clicks,
     expect(store.getState().pendingPoe2TimelessFinder).toBeNull();
   } finally {
     registerTimelessJewelData('poe2', null);
+  }
+});
+
+it('strips Chinese equipment wording from supplied and fallback PoE 2 passive stats while keeping PoE 1 socket tooltips legacy', () => {
+  expect(formatPassiveEffectStats({
+    stats: ['85% increased Armour'],
+    statsZh: ['该装备的护甲提高 85%'],
+    statsZhTw: ['該裝備的護甲提高 85%'],
+  }, 'zh-CN', 'poe2')).toEqual(['护甲提高 85%']);
+  expect(formatPassiveEffectStats({
+    stats: ['85% increased Armour'],
+    statsZh: ['该装备的护甲提高 85%'],
+    statsZhTw: ['該裝備的護甲提高 85%'],
+  }, 'zh-TW', 'poe2')).toEqual(['護甲提高 85%']);
+  const twFallback = formatPassiveEffectStats({ stats: ['9% increased Energy Shield'] }, 'zh-TW', 'poe2')[0]!;
+  expect(twFallback).not.toContain('該裝備的');
+
+  // PoE 1 socketed Lethal Pride keeps emerald title color (not PoE 2 Unique orange) and legacy mobile card body.
+  const poe1Tree: PassiveTreeData = {
+    game: 'poe1', isOfficialFull: true, version: 'poe1-socket-test', classStartNodeIds: { Marauder: 1 },
+    nodes: {
+      1: { id: 1, kind: 'start', x: -500, y: 0, adjacent: [2], name: { en: 'Start', zh: '起点' }, stats: [] },
+      2: { id: 2, kind: 'jewel', x: 0, y: 0, adjacent: [1], name: { en: 'Jewel Socket', zh: '珠宝插槽' }, stats: [] },
+    },
+  };
+  registerTreeData(poe1Tree);
+  const build = createEmptyBuild('poe1');
+  build.classId = 'Marauder';
+  build.tree.treeVersion = poe1Tree.version;
+  build.tree.allocatedNodeIds = [1, 2];
+  build.tree.socketedJewels = { 2: 'lp' };
+  build.items.lp = {
+    id: 'lp', name: 'Lethal Pride', baseName: 'Timeless Jewel', rarity: 'UNIQUE', slotType: 'Any', quality: 0,
+    implicits: [], explicits: ['Commanded leadership over 12345 warriors under Kaom', 'Limited to: 1 Historic'],
+  };
+  store.setState({ build, locale: 'zh-CN', calc: createEmptyCalcOutput(build), past: [], future: [], canUndo: false, canRedo: false });
+  const surface = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 600 }), clientWidth: 1000, clientHeight: 600 };
+  const slots: any[] = [];
+  const render = () => {
+    hooks.cursor = 0;
+    hooks.slots = slots;
+    const root = PassiveTreeCanvas();
+    root.props.ref.current = surface;
+    const canvas = elements(root).find(n => n.type === 'canvas');
+    canvas.props.ref.current = surface;
+    return { root, canvas };
+  };
+  vi.stubGlobal('window', { innerWidth: 1440, clearTimeout, setTimeout });
+  try {
+    render().canvas.props.onPointerMove({ currentTarget: surface, clientX: 500, clientY: 300, pointerType: 'mouse', button: 0 });
+    const tip = byId(render().root, 'tree-node-tooltip');
+    const titleEl = elements(tip).find(el => el.type === 'div' && content(el) === '致命的骄傲');
+    expect(titleEl?.props.className).toContain('text-emerald-300');
+    expect(titleEl?.props.className).not.toContain('text-[#e89149]');
+    expect(content(tip)).not.toContain('仅限: 1 史实 · 范围: 极大');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('renders a single engine-accurate Tribute HUD pill across Hulking Form, unreachable nodes, and mobile/desktop layouts', () => {
+  const read = (file: string) => JSON.parse(readFileSync(new URL('../../public/data/' + file, import.meta.url), 'utf8'));
+  const tree = hydrateCompactTree(read('poe2-tree-1_0.json'));
+  const dataset = read('poe2-timeless-jewels.json');
+  registerTreeData(tree);
+  registerTimelessJewelData('poe2', dataset);
+  const titanRoute = [
+    47175, 38646, 23570, 41031, 54232, 16168, 25374, 45969, 28510, 10247,
+    28370, 63526, 48635, 21755, 56608, 56978, 21274, 1019, 45037, 9736,
+    61318, 2843, 36044,
+  ];
+  const hulkingRoute = [32534, 19424, 60634, 27418, 30115];
+  const makeBuild = (nodes: number[]) => {
+    const b = createEmptyBuild('poe2');
+    b.classId = 'Warrior';
+    b.ascendancyId = 'Titan';
+    b.tree.treeVersion = '1_0';
+    b.tree.allocatedNodeIds = nodes;
+    b.tree.socketedJewels = { 36044: 'uh' };
+    b.items.uh = {
+      id: 'uh', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE', slotType: 'Any', quality: 0,
+      implicits: [], explicits: ['Glorifying the defilement of 18850 souls in tribute to Amanamu'],
+    };
+    return b;
+  };
+  const renderAtWidth = (nodes: number[], innerWidth: number) => {
+    vi.stubGlobal('window', { innerWidth, clearTimeout, setTimeout });
+    const build = makeBuild(nodes);
+    store.setState({ build, locale: 'zh-CN', calc: createEmptyCalcOutput(build), past: [], future: [], canUndo: false, canRedo: false });
+    const slots: any[] = [];
+    hooks.cursor = 0;
+    hooks.slots = slots;
+    return PassiveTreeCanvas();
+  };
+  try {
+    const desktopBase = renderAtWidth(titanRoute, 1440);
+    expect(elements(desktopBase).filter(el => el.props?.['data-testid'] === 'poe2-tribute-hud-pill')).toHaveLength(1);
+    expect(content(byId(desktopBase, 'poe2-tribute-hud-pill'))).toBe('贡品18');
+
+    const desktopHulking = renderAtWidth([...titanRoute, ...hulkingRoute], 1440);
+    expect(content(byId(desktopHulking, 'poe2-tribute-hud-pill'))).toBe('贡品24');
+
+    const desktopOrphan = renderAtWidth([...titanRoute, 5295], 1440);
+    expect(content(byId(desktopOrphan, 'poe2-tribute-hud-pill'))).toBe('贡品18');
+
+    // Mobile & tablet (< xl) render the single Tribute pill inside mobile-tree-top-overlay Row 2 (above drawers & tools).
+    const mobileRoot = renderAtWidth(titanRoute, 390);
+    expect(elements(mobileRoot).filter(el => el.props?.['data-testid'] === 'poe2-tribute-hud-pill')).toHaveLength(1);
+    const mobileOverlay = byId(mobileRoot, 'mobile-tree-top-overlay');
+    expect(byId(mobileOverlay, 'poe2-tribute-hud-pill')).toBeDefined();
+    expect(content(byId(mobileOverlay, 'poe2-tribute-hud-pill'))).toBe('贡品18');
+  } finally {
+    registerTimelessJewelData('poe2', null);
+    vi.unstubAllGlobals();
   }
 });
