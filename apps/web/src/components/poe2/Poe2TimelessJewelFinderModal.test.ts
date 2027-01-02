@@ -11,6 +11,7 @@ import {
 import {
   createPoe2TimelessJewelItem, detectEquippedPoe2TimelessJewel, equipPoe2TimelessFinderItem, listPoe2FinderSocketOptions,
 } from '../../utils/poe2/poe2TimelessFinderHelpers';
+import { estimatePoe2TradeQueryComplexity } from '../../utils/poe2/poe2TimelessJewelFinder';
 import { loadTreeNodeSprites, type TreeNodeSpriteManifest } from '../../utils/treeNodeSprites';
 import type { Poe2TimelessLiveMatch } from '../../workers/calc.worker';
 import { prewarmTimelessSearchWorker, scorePoe2TimelessModsInWorker, searchPoe2TimelessJewelsInWorker } from '../../workers/calcWorkerClient';
@@ -238,6 +239,37 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
       const visibleText = html.replace(/<[^>]*>/g, '');
       expect(visibleText).not.toMatch(/Heroic Tragedy|Vorana|Natural Energies|increased Energy Shield|kalguur_notable|\[[^\]]+\|[^\]]+\]/);
     }
+  });
+
+  it.each([
+    ['en', '80 seeds split into'],
+    ['zh-CN', '共 80 颗种子'],
+    ['zh-TW', '共 80 顆種子'],
+  ] as const)('pages through the complete Trade2 search in %s', async (language, summary) => {
+    locale = language;
+    const seeds = Array.from({ length: 80 }, (_, i) => 12345 + i);
+    props.initialJewelKey = 'undyingHate';
+    props.initialConqueror = 'any';
+    props.initialResults = seeds.map(match);
+    const first = await mounted();
+    expect(first.html()).toContain(summary);
+    expect(first.field('trade-batch-prev').props.disabled).toBe(true);
+    const firstHref = first.field('trade-batch-btn').props.href;
+    const searched: number[] = [];
+    for (let page = 0; page < seeds.length; page++) {
+      const view = render();
+      const batch = queryFrom(view.field('trade-batch-btn'));
+      expect(estimatePoe2TradeQueryComplexity(batch.query)).toBeLessThanOrEqual(250);
+      expect(batch.url.href.length).toBeLessThanOrEqual(4600);
+      searched.push(...batch.query.stats[0].filters.map((filter: { value: { min: number } }) => filter.value.min));
+      if (view.field('trade-batch-next').props.disabled) break;
+      await view.click('trade-batch-next');
+    }
+    expect(searched).toEqual(seeds.flatMap(seed => Array<number>(5).fill(seed)));
+    const last = render();
+    expect(last.field('trade-batch-btn').props.href).not.toBe(firstHref);
+    await last.click('trade-batch-prev');
+    expect(render().field('trade-batch-next').props.disabled).toBe(false);
   });
 
   it.each(['en', 'zh-CN', 'zh-TW'] as const)('disables searches on a historical tree in %s', async language => {
