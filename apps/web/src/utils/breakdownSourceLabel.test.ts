@@ -691,5 +691,8 @@ describe('endgame breakdown sources across all loadouts', () => {
     const quality = localizeBreakdownSource('Support: Predator (Q30)', lang, 'poe1');
     expect(quality).toContain(lang === 'en' ? 'Predator (Q30)' :
       lang === 'zh-CN' ? '掠食（辅） (品质 30%)' : '掠奪者輔助 (品質 30%)');
+    expect(localizeBreakdownSource('Lunaris Boost', lang, 'poe2')).toBe(
+      lang === 'en' ? 'Lunaris Boost' : lang === 'zh-CN' ? '月神加持' : '月神強化',
+    );
   }, 120_000);
 });

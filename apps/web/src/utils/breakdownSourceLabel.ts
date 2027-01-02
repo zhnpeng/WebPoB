@@ -319,6 +319,7 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string?]> = {
   'alchemist\'s genius': ['炼金术师的天才', 'Alchemist\'s Genius', '鍊金術師的天才'],
   'ambush': ['伏击', 'Ambush', '伏擊'],
   'ancestral boost': ['先祖加持', 'Ancestral Boost', '先祖加持'],
+  'lunaris boost': ['月神加持', 'Lunaris Boost', '月神強化'],
   'ancestral cry': ['先祖战吼', 'Ancestral Cry', '先祖戰吼'],
   'ancestral warrior totem': ['先祖战士图腾', 'Ancestral Warrior Totem', '先祖戰士圖騰'],
   'ancestrally boosted attacks': ['受先祖加持的攻击', 'Ancestrally Boosted Attacks', '受先祖加持的攻擊'],
