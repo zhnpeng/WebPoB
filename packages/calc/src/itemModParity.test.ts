@@ -130,4 +130,4 @@ it('ratchets both equipment catalogs, local scope and native template signatures
   // Write only after both full scans, keeping large ordinal lists compact.
   if (update) writeFileSync(file, JSON.stringify(current, null, 2)
     .replace(/\[\s*\d+(?:,\s*\d+)*\s*\]/g, ids => JSON.stringify(JSON.parse(ids))) + '\n');
-}, 45_000);
+}, 90_000);

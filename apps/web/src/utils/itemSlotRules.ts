@@ -130,8 +130,14 @@ function filterLimitedJewels<T extends { nodeId: number; jewel: Item }>(entries:
   const counts = new Map<RegExp | string, number>();
   return entries.sort((a, b) => a.nodeId - b.nodeId).filter(({ jewel }) => {
     const name = jewel.name.trim();
-    const group = LIMITED_JEWEL_GROUPS.find(pattern =>
-      [name, jewel.nameZh?.trim(), jewel.nameZhTw?.trim()].some(label => label && pattern.test(label)));
+    const isNonUnique = jewel.rarity === 'RARE' || jewel.rarity === 'MAGIC' || jewel.rarity === 'NORMAL';
+    const candidateNames = !name || /^unknown$/i.test(name)
+      ? [name, jewel.nameZh?.trim(), jewel.nameZhTw?.trim()]
+      : [name];
+    const group = isNonUnique
+      ? undefined
+      : LIMITED_JEWEL_GROUPS.find(pattern =>
+          candidateNames.some(label => label && pattern.test(label)));
     const explicit = group ? undefined : [...jewel.implicits, ...jewel.explicits, jewel.rawText ?? ''].join('\n')
       .match(/(?:Limited to|仅限|僅限)\s*[:：]\s*(\d+)(?![^\n]*Historic)/i);
     if (!group && !explicit) return true;

@@ -1,3 +1,5 @@
+import { lookupPoe2Affinity } from './poe2Affinities.js';
+
 type StatTemplate = readonly [en: string, cn: string, tw: string, ...importAliases: string[]];
 const elements = [
   ['Fire', '火焰', '火焰'],
@@ -914,7 +916,7 @@ export const POE2_CATALOG_TEMPLATES: readonly StatTemplate[] = [
   ["Targets affected by Abyssal Wasting you inflict are Blinded", "受到你施加的深渊损耗影响的目标陷入致盲状态", "受你施加的深淵耗損影響的目標被致盲"],
   ["Enemies you kill while they are affected by Abyssal Wasting grant {0}% increased Flask Charges", "击败受到深渊耗散影响的敌人时，获得的药剂充能提高 {0}%", "增加{0}%你擊殺受深淵耗損影響的目標時獲得的藥劑充能"],
   ["Enemies you kill while they are affected by Abyssal Wasting", "击败受到深渊耗散影响的敌人时", "你擊殺受深淵耗損影響的目標時"],
-  ["grant {0}% increased Flask Charges", "获得的药剂充能提高 {0}%", "獲得的藥劑充能增加{0}%"],
+  ["grant {0}% increased Flask Charges", "赋予的药剂充能提高 {0}%", "賦予的藥劑充能增加{0}%"],
   ["{0}% increased Immobilisation buildup against targets affected by Abyssal Wasting", "受到深渊耗散影响的敌人的不可移动积蓄提高 {0}%", "增加{0}%對受深淵耗損影響的目標的禁錮累積"],
   ["Gain Onslaught for {0} seconds when a Minion Dies", "当召唤生物被击败时，获得猛攻，持续 {0} 秒", "召喚物死亡時獲得猛攻，持續{0}秒"],
   ["You and Allies in your Presence have {0}% increased Cast Speed", "你和在场的友军的施法速度提高 {0}%", "你與處於你存在範圍中的友方增加{0}%施法速度"],
@@ -2332,11 +2334,21 @@ const templates: StatTemplate[] = [
     ['Vitae', '生命', '生命'],
     ['Wasting', '枯萎', '枯萎'],
     ['Welling', '泉涌', '泉湧'],
-  ] as const).flatMap(([en, zh, zhTw]): Array<[string, string, string]> => [
-    [`Grants Lesser ${en} Affinity`, `获得次级${zh}亲和`, `賦予次級${zhTw}親和`],
-    [`Grants Moderate ${en} Affinity`, `获得中级${zh}亲和`, `賦予中級${zhTw}親和`],
-    [`Grants Greater ${en} Affinity`, `获得高级${zh}亲和`, `賦予高級${zhTw}親和`],
-  ]),
+  ] as const).flatMap(([en, zh, zhTw]): StatTemplate[] => (
+    [
+      ['Lesser', '次级', '次級'],
+      ['Moderate', '中级', '中級'],
+      ['Greater', '高级', '高級'],
+    ] as const
+  ).map(([tierEn, tierCn, tierTw]): StatTemplate => {
+    const grantEn = `Grants ${tierEn} ${en} Affinity`;
+    const legacyCn = `获得${tierCn}${zh}亲和`;
+    const legacyTw = `賦予${tierTw}${zhTw}親和`;
+    const official = lookupPoe2Affinity(grantEn);
+    return official
+      ? [grantEn, `赋予${official.zhCn}`, `賦予${official.zhTw}`, legacyCn, legacyTw]
+      : [grantEn, legacyCn, legacyTw];
+  })),
   ['Gain {0} Reckoning when Hit by an Enemy', '被敌人击中时获得 {0} 层清算', '被敵人擊中時獲得{0}層清算'],
   [
     'Damaging Attacks which do not already consume Endurance Charges consume an Endurance Charges if able to Gain {0}% of damage as Chaos damage',

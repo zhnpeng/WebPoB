@@ -360,7 +360,7 @@ export function* getActivePoe2ItemAffixes(item: Item): Generator<{
       }
     }
   }
-  if (!item.modLines?.length) {
+  if (!item.modLines?.length && !item.implicits.length && !item.explicits.length) {
     for (const entry of rawEntries) {
       if (!entry.used) {
         entry.used = true;

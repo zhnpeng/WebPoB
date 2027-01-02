@@ -2,9 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
-import type { CharacterClassDef, GameId, PassiveTreeData } from '@webpob/core';
+import type { CharacterClassDef, GameId } from '@webpob/core';
 import {
-  getLocaleOverlay,
   hydrateCompactTree,
   registerBaseItems,
   registerClassesData,
@@ -35,14 +34,14 @@ interface OracleSnapshot {
 
 interface OracleFixtureCache {
   json: Map<string, unknown>;
-  trees: Map<string, PassiveTreeData>;
   timelessLuts?: Map<string, Buffer>;
 }
 
-// Keep fixture data across module reloads in a reused worker. Register it in
-// each module instance so data and locale registries retain their own state.
+// Keep compact JSON and LUT fixture data across module reloads in a reused worker.
+// Hydrate trees fresh from the cached compact JSON to avoid holding duplicate
+// hydrated node graphs or running structuredClone over 15,000+ nodes.
 const worker = globalThis as typeof globalThis & { __webpobOracleFixtureCache?: OracleFixtureCache };
-const cache: OracleFixtureCache = worker.__webpobOracleFixtureCache ??= { json: new Map(), trees: new Map() };
+const cache: OracleFixtureCache = worker.__webpobOracleFixtureCache ??= { json: new Map() };
 
 function readJson<T>(filename: string): T {
   if (!cache.json.has(filename)) {
@@ -55,22 +54,9 @@ export const rootDir = fileURLToPath(new URL('../../../', import.meta.url));
 export const { snapshots } = readJson<{ snapshots: OracleSnapshot[] }>(path.join(rootDir, 'fixtures/oracle/snapshots.json'));
 const dataDir = path.join(rootDir, 'apps/web/public/data');
 
-function registerOracleTree(file: string, game: GameId) {
+function registerOracleTree(file: string) {
   const filename = path.join(dataDir, file);
-  const hydrate = () => hydrateCompactTree(JSON.parse(fs.readFileSync(filename, 'utf8')) as CompactTreePayload);
-  // Hydration applies the current locale overlay. Keep localized trees in the
-  // registry that owns the overlay, and share only the native fixture.
-  if (getLocaleOverlay(game, 'zh-TW')) {
-    registerTreeData(hydrate());
-    return;
-  }
-  let tree = cache.trees.get(filename);
-  if (!tree) {
-    tree = hydrate();
-    cache.trees.set(filename, tree);
-  }
-  // Subsequent locale registration mutates tree nodes in place.
-  registerTreeData(structuredClone(tree));
+  registerTreeData(hydrateCompactTree(readJson<CompactTreePayload>(filename)));
 }
 
 // Keep the worker's parsing data identical in snapshot and matrix calculations.
@@ -95,9 +81,9 @@ export function registerOracleWorkerData(game: GameId): string[] {
 }
 
 export function registerOracleData() {
-  registerOracleTree('poe1-tree-3_30.json', 'poe1');
-  registerOracleTree('poe2-tree-0_5.json', 'poe2');
-  registerOracleTree('poe2-tree-1_0.json', 'poe2');
+  registerOracleTree('poe1-tree-3_30.json');
+  registerOracleTree('poe2-tree-0_5.json');
+  registerOracleTree('poe2-tree-1_0.json');
   registerGemsData('poe1', readJson(path.join(dataDir, 'poe1-gems.json')));
   registerGemsData('poe2', readJson(path.join(dataDir, 'poe2-gems.json')));
   registerBaseItems(readJson(path.join(dataDir, 'poe1-bases.json')));

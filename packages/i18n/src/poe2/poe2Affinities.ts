@@ -3252,10 +3252,13 @@ function unwrapAffinityCandidate(rawLine: string): string {
   s = s.replace(/^(?:\{[^}]*\})+/g, "").trim();
   // Unwrap PoE 2 / WeGame client bracket markup: [AffinityLesser::4|Lesser Entropy Affinity] -> Lesser Entropy Affinity
   s = s.replace(/\[(?:[^|\]]+\|)([^\]]+)\]/g, "$1").trim();
-  // Strip leading English / CN / TW grant verbs ("Grants ", "赋予", "賦予", "获得", "獲得")
-  s = s.replace(/^(?:Grants\s+|赋予\s*|賦予\s*|获得\s*|獲得\s*)/i, "").trim();
+  // Strip leading English / CN / TW grant verbs ("Grants ", "赋予", "賦予", "获得", "獲得", "授予")
+  s = s.replace(/^(?:Grants\s+|赋予\s*|賦予\s*|获得\s*|獲得\s*|授予\s*)/i, "").trim();
   // Strip trailing punctuation if any
   s = s.replace(/[。.]+$/, "").trim();
+  if (/[\p{Script=Han}]/u.test(s)) {
+    s = s.replace(/\s+/g, "");
+  }
   return s;
 }
 
@@ -3278,7 +3281,7 @@ export function lookupPoe2Affinity(nameOrGrantLine: string): Poe2AffinityDef | u
 export function isPoe2AffinityGrantLine(rawLine: string): boolean {
   if (!rawLine) return false;
   const stripped = rawLine.trim().replace(/^(?:\{[^}]*\})+/g, "").trim();
-  if (!/^(?:Grants\s+|赋予|賦予|获得|獲得)/i.test(stripped)) return false;
+  if (!/^(?:Grants\s+|赋予|賦予|获得|獲得|授予)/i.test(stripped)) return false;
   return lookupPoe2Affinity(stripped) !== undefined;
 }
 

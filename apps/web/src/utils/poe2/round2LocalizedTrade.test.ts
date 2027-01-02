@@ -14,7 +14,7 @@ it.each(jewels)('$conqueror keeps the same Trade2 filters through CN pagination'
         ...jewel, realm, league: 'standard', seeds: [712, ...seeds, 712],
       });
       expect(totalSeeds).toBe(seeds.length);
-      if (cn && seeds.length > 1) expect(batches.length).toBeGreaterThan(1);
+      if (seeds.length > 1) expect(batches.length).toBeGreaterThan(1);
       else expect(batches).toHaveLength(1);
       const filters = batches.flatMap(batch => {
         const url = new URL(batch.tradeUrl);

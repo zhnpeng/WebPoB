@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "pnpm --filter @webpob/web dev",
     "build": "tsc -b tsconfig.packages.json && pnpm -r build",
-    "test": "vitest run",
+    "test": "VITEST_MAX_FORKS=${VITEST_MAX_FORKS:-3} vitest run",
     "test:live-lua": "WEBPOB_LIVE_LUAJIT=1 vitest run scripts/oracle-diff scripts/sync-data packages/codec/src/poe2/poe2CharacterImportSync44.test.ts packages/calc/src/poe1/poe1GemTagProducers.test.ts packages/calc/src/poe2/poe2UpstreamSync1c42e59.test.ts apps/web/src/utils/poe2/storeGrantedSkillItemSets.test.ts",
     "test:changed": "vitest related --run",
     "test:poe1": "node scripts/run-scoped-tests.mjs --game poe1",
