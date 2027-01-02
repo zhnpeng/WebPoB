@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.104",
+      "tag": "v0.9.104",
+      "commit": "97f6767b",
+      "deploymentId": "198cdd2d-b817-4b54-9ebc-ce2e7747d304",
+      "previewUrl": "https://198cdd2d.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Add PoE 2 Pale Sovereign's Demand 97-Affinity support and workshop tier previews, calibrate Summon Squire + Falling Thunder offence/defence/Allies parity, and sync upstream PoB2 mechanics, imports, crafting families, and Trade2 complexity limits",
+      "status": "active",
+      "deployedAt": "2027-01-02T11:32:10.987Z"
+    },
+    {
       "version": "0.9.103",
       "tag": "v0.9.103",
       "commit": "3bc25efd",
@@ -11,7 +22,7 @@
       "previewUrl": "https://bd3ac152.webpob.pages.dev",
       "branch": "main",
       "notes": "Restore PoE 2 Undying Hate and Heroic Tragedy tree visuals, live Tribute HUD, and cold-load Timeless Jewel localization; fix Master at Arms Weapon Set III planted Banner aura snapshotting and Spirit accounting; fix Leylines generic more-damage scaling, quality merging, and Config toggle; add PoE 2 shield subtype Trade categories and Buckler Minimum Runic Ward filtering",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2027-01-02T06:52:50.275Z"
     },
     {
@@ -1752,5 +1763,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2027-01-02T06:52:50.275Z"
+  "updatedAt": "2027-01-02T11:32:10.987Z"
 }
