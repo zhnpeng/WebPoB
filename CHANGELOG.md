@@ -1,3 +1,7 @@
+## v0.9.101 - 2027-01-02
+
+- Phase 2 4-round dual-game calculation & performance calibration, trilingual equipment affix baseline, lossless XML round-trips, and PoE 2 Traditional Chinese Hateforge disambiguation (#79)
+
 ## v0.9.100 - 2027-01-01
 
 - PoE 2 Timeless Jewel Finder Obsidian & Gold workbench with 4-mode live DPS/EHP scoring and official conquered icons, live Passive Tree canvas docking with non-destructive seed previews and one-click node location, and searchable 60-socket jewel selector with toolbar quick actions
