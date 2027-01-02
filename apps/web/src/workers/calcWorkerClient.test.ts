@@ -782,6 +782,27 @@ describe('dedicated Timeless worker', () => {
     expect(worker.requests).toHaveLength(2);
     worker.onmessage?.({ data: { type: 'SCORE_POE2_TIMELESS_MODS_RESULT', requestId: worker.requests[1]!.requestId, modImpacts: {} } });
     await expect(distinct).resolves.toEqual({});
+    // Omitted desecratedPassiveGrants (preserve equipped grants) must not hit the cache for explicit [] (clear grants).
+    const keepEquipped = client.scorePoe2TimelessModsInWorker(zeroBuild, { jewelKey: 'undyingHate', socketNodeId: 344 }, 'en');
+    worker.onmessage?.({ data: {
+      type: 'SCORE_POE2_TIMELESS_MODS_RESULT',
+      requestId: worker.requests.at(-1)!.requestId,
+      modImpacts: { abyss_notable_25: { dpsDeltaPct: 0, ehpDeltaPct: 1, dpsDelta: 0, ehpDelta: 11, lifeDelta: 0 } },
+    } });
+    await expect(keepEquipped).resolves.toMatchObject({ abyss_notable_25: { ehpDelta: 11 } });
+    const reqCountAfterKeep = worker.requests.length;
+    const clearEquipped = client.scorePoe2TimelessModsInWorker(
+      zeroBuild,
+      { jewelKey: 'undyingHate', socketNodeId: 344, desecratedPassiveGrants: [] },
+      'en',
+    );
+    expect(worker.requests).toHaveLength(reqCountAfterKeep + 1);
+    worker.onmessage?.({ data: {
+      type: 'SCORE_POE2_TIMELESS_MODS_RESULT',
+      requestId: worker.requests.at(-1)!.requestId,
+      modImpacts: { abyss_notable_25: { dpsDeltaPct: 0, ehpDeltaPct: 0.6, dpsDelta: 0, ehpDelta: 7, lifeDelta: 0 } },
+    } });
+    await expect(clearEquipped).resolves.toMatchObject({ abyss_notable_25: { ehpDelta: 7 } });
     expect(vi.getTimerCount()).toBe(0);
   });
 

@@ -416,7 +416,7 @@ export function scorePoe2TimelessModsInWorker(
 interface Poe2ScoreCacheInput {
   jewelKey: Poe2TimelessSearchOptions['jewelKey'];
   socketNodeId: number;
-  grants: string[];
+  grants: string[] | undefined;
   locale: string;
   build: Build;
 }
@@ -429,7 +429,10 @@ function poe2ScoreCacheKey(
   options: Pick<Poe2TimelessSearchOptions, 'jewelKey' | 'socketNodeId' | 'desecratedPassiveGrants'>,
   locale?: Locale,
 ): Poe2ScoreCacheInput {
-  const grants = options.jewelKey === 'undyingHate' ? [...(options.desecratedPassiveGrants ?? [])] : [];
+  const grants =
+    options.jewelKey === 'undyingHate' && options.desecratedPassiveGrants !== undefined
+      ? [...options.desecratedPassiveGrants]
+      : undefined;
   return {
     jewelKey: options.jewelKey,
     socketNodeId: options.socketNodeId,
