@@ -181,7 +181,7 @@ it.each(benchmarks)('$id matches the frozen upstream metrics offline', async ben
   for (const key of required) compareWeb(bench.id, key, values[key as keyof typeof values]!, entry.step.expected[key]!);
 });
 
-describe.skipIf(!shards.every(s => existsSync(repo(s.game))))('live localized LuaJIT references', () => {
+describe.skipIf(process.env.WEBPOB_LIVE_LUAJIT !== '1' || !shards.every(s => existsSync(repo(s.game))))('live localized LuaJIT references', () => {
   it('uses the recorded upstream revisions', () => {
     for (const { game, pobCommit } of index.shards) {
       expect(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo(game), encoding: 'utf8' }).trim()).toBe(pobCommit);

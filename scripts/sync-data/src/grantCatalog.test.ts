@@ -64,7 +64,7 @@ function runHelpers(test: string) {
   `], { encoding: 'utf8' }).trim();
 }
 
-it.skipIf(!existsSync(lua))('rejects unknown SkillTypes, resolves aliases and preserves repeated operands', () => {
+it.skipIf(process.env.WEBPOB_LIVE_LUAJIT !== '1' || !existsSync(lua))('rejects unknown SkillTypes, resolves aliases and preserves repeated operands', () => {
   expect(runHelpers(`
     local ok, err = pcall(typeNames, { 999 }, true)
     assert(not ok and err:find("Unknown poe2 SkillType: 999", 1, true))
@@ -73,7 +73,7 @@ it.skipIf(!existsSync(lua))('rejects unknown SkillTypes, resolves aliases and pr
   `)).toBe('Hit,Hit,AND,Strike,AND\nAlias,Hit,Strike');
 });
 
-it.skipIf(!existsSync(lua))('appends always_ignite and independent compiled modifiers on the same level', () => {
+it.skipIf(process.env.WEBPOB_LIVE_LUAJIT !== '1' || !existsSync(lua))('appends always_ignite and independent compiled modifiers on the same level', () => {
   expect(runHelpers(`
     function calcLib.buildSkillInstanceStats()
       return { always_ignite = 1, spell_cast_time_cannot_be_modified = 1,

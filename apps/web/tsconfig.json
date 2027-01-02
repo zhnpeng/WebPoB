@@ -5,6 +5,7 @@
     "noEmit": true,
     "declaration": false,
     "declarationMap": false,
+    "tsBuildInfoFile": "./node_modules/.cache/tsconfig.tsbuildinfo",
     "paths": {
       "@webpob/calc/diagnostics": ["../../packages/calc/src/diagnostics.ts"],
       "@webpob/calc/localItem": ["../../packages/calc/src/localItem.ts"]

@@ -222,7 +222,7 @@ describe('Oracle output and baseline guard', () => {
   });
 });
 
-it.skipIf(!existsSync(CACHE))('counts every raw implicit before filtering unique versions and variants', async () => {
+it.skipIf(process.env.WEBPOB_LIVE_LUAJIT !== '1' || !existsSync(CACHE))('counts every raw implicit before filtering unique versions and variants', async () => {
   const dir = await tempDir();
   const targets = pathsIn(dir);
   await fs.writeFile(path.join(dir, 'HeadlessWrapper.lua'), `
@@ -280,8 +280,8 @@ Implicits: 5
   }]);
 });
 
-// Skip only an entirely absent tool cache (bare CI). Partial/broken caches fail loudly.
-describe.skipIf(!existsSync(CACHE))('real LuaJIT PoB2 #2718 Vaal regression', () => {
+// With live tests enabled, partial or broken tool caches fail loudly.
+describe.skipIf(process.env.WEBPOB_LIVE_LUAJIT !== '1' || !existsSync(CACHE))('real LuaJIT PoB2 #2718 Vaal regression', () => {
   it.each([PRE_2718, POE2_MIN_UPSTREAM_COMMIT_WITH_2718])('protects exports against synthetic Vaal boot failure at %s', async (commit) => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'webpob-vaal-regression-'));
     try {

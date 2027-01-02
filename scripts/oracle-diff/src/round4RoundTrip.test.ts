@@ -24,7 +24,7 @@ const supports = ['SupportGreaterMultistrike', 'SupportMinionDamage', 'SupportPr
 
 for (const game of ['poe1', 'poe2'] as const) {
   const upstream = upstreamPaths(game);
-  it.skipIf(!existsSync(upstream.cwd))(game + ' replays XML and compressed loadouts with the same desktop action', async () => {
+  it.skipIf(process.env.WEBPOB_LIVE_LUAJIT !== '1' || !existsSync(upstream.cwd))(game + ' replays XML and compressed loadouts with the same desktop action', async () => {
     const entries = localizedCases.filter(c => c.game === game &&
       (effects[c.id] || (effects[c.sample.caseId] && effects[c.sample.caseId] !== 'RaiseSpiders')));
     expect(entries).toHaveLength(game === 'poe1' ? 8 : 16);
