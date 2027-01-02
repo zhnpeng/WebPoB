@@ -22,12 +22,16 @@ import {
   getStatMatcher, getTimelessJewelData, getPoe2RunesData, getOfficialPoe2SpectresPayload,
   getAllClusterNotables, listBaseItemsForGame,
 } from '@webpob/data';
+import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { isAllySummonGem, needsActiveGrant } from './skillGroupEligibility.js';
 import { applyAllyPresenceOverrides, computeAllySummariesAndAggregates, summarizeAllyPresence } from './allySummary.js';
 import { assembleCalcOutput, computeNodePowerWithRunner, isSkillRecoveryRow } from './calcBreakdown.js';
 import { runCalcDefence, type CalcDefenceResult } from './calcDefence.js';
 import { computeOffence, prepareTriggerActivation } from './calcOffence.js';
 import { prepareCalcSetup, runCalcSetup, type CalcSetupResult } from './calcSetup.js';
+import { normalizeApostrophes } from './calcSharedHelpers.js';
+import { parseModLines } from './modParser.js';
+import { sourceIds } from './modProvenance.js';
 import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
 import { setReservationDefaultWeaponSet } from './poe2/spiritReservation.js';
 import {
@@ -45,14 +49,11 @@ canWieldWeaponInOneHand,
 hasCantUseBodyArmour
 } from './calcSharedHelpers.js';
 
-/**
- * Pure TypeScript Path of Building calculation engine.
- * Supports both PoE 1 and PoE 2 via `GameRuleset`, with full stat breakdowns.
- */
-export function calculateBuild(inputBuild: Build): CalcOutput {
-  const initialMainGroup =
-    inputBuild.skills.find((g) => g.id === inputBuild.mainSkillGroupId) ??
-    inputBuild.skills.find((g) => g.enabled);
+function getMainSkillGroup(build: Build) {
+  return build.skills.find(g => g.id === build.mainSkillGroupId) ?? build.skills.find(g => g.enabled);
+}
+
+function resolveBuildWeaponSet(inputBuild: Build, initialMainGroup = getMainSkillGroup(inputBuild)): WeaponSetId {
   let resolvedWeaponSet = resolveEffectiveWeaponSetForSkill(
     initialMainGroup,
     inputBuild.activeWeaponSet,
@@ -235,17 +236,25 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
       }
     }
   }
-  if (resolvedWeaponSet !== inputBuild.activeWeaponSet) {
+  return resolvedWeaponSet;
+}
+
+/** Calculate a PoE 1 or PoE 2 build, including detailed stats by default. */
+export function calculateBuild(inputBuild: Build, { skipBreakdowns = false }: { skipBreakdowns?: boolean } = {}): CalcOutput {
+  const initialMainGroup = getMainSkillGroup(inputBuild);
+  const defaultSet = inputBuild.activeWeaponSet;
+  const resolvedWeaponSet = resolveBuildWeaponSet(inputBuild, initialMainGroup);
+  if (resolvedWeaponSet !== defaultSet) {
     // A selected granted pet cannot switch back to its source after the player swaps away.
     if (initialMainGroup?.gems.some(gem => gem.enabled && needsActiveGrant(initialMainGroup, gem) &&
       isAllySummonGem(inputBuild.game, getGemById(inputBuild.game, gem.gemId), gem))) {
-      return calculateBuildSingleWeaponSet(inputBuild);
+      return calculateBuildSingleWeaponSet(inputBuild, defaultSet, skipBreakdowns);
     }
-    const defOut = calculateBuildSingleWeaponSet(inputBuild);
+    const defOut = calculateBuildSingleWeaponSet(inputBuild, defaultSet, skipBreakdowns);
     const offOut = calculateBuildSingleWeaponSet({
       ...inputBuild,
       activeWeaponSet: resolvedWeaponSet,
-    }, inputBuild.activeWeaponSet);
+    }, defaultSet, skipBreakdowns);
     const fromSkill = (row: CalcOutput['breakdowns'][number]) => row.category === 'offence' || isSkillRecoveryRow(row);
     return {
       ...defOut,
@@ -256,13 +265,13 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
         esLeechRate: offOut.defence.esLeechRate,
       },
       offence: offOut.offence,
-      breakdowns: [
+      breakdowns: skipBreakdowns ? defOut.breakdowns : [
         ...offOut.breakdowns.filter(fromSkill),
         ...defOut.breakdowns.filter(row => !fromSkill(row)),
       ],
     };
   }
-  return calculateBuildSingleWeaponSet(inputBuild);
+  return calculateBuildSingleWeaponSet(inputBuild, defaultSet, skipBreakdowns);
 }
 
 const poolConditions = ['LowMana', 'LowLife', 'FullLife'] as const;
@@ -300,16 +309,17 @@ export function evaluateDefencePhase(build: Build, checkpoint: () => CalcSetupRe
   }
 }
 
-function calculateBuildSingleWeaponSet(build: Build, defaultWeaponSet = build.activeWeaponSet): CalcOutput {
+function calculateBuildSingleWeaponSet(build: Build, defaultWeaponSet: WeaponSetId, skipBreakdowns: boolean): CalcOutput {
   const evaluate = prepareCalcSetup(build);
   build = evaluate.build;
   setReservationDefaultWeaponSet(build, defaultWeaponSet);
   const { setup, def } = evaluateDefencePhase(build, evaluate);
-  return finishPreparedCalculation(build, setup, def, undefined, evaluate, defaultWeaponSet);
+  return finishPreparedCalculation(build, setup, def, undefined, evaluate, defaultWeaponSet, skipBreakdowns);
 }
 
 function finishPreparedCalculation(build: Build, setup: CalcSetupResult, def: CalcDefenceResult,
-  coverage?: CalcOutput['coverage'], evaluate?: ReturnType<typeof prepareCalcSetup>, defaultSet = build.activeWeaponSet): CalcOutput {
+  coverage?: CalcOutput['coverage'], evaluate?: ReturnType<typeof prepareCalcSetup>,
+  defaultSet = build.activeWeaponSet, skipBreakdowns = false): CalcOutput {
   let life: number | undefined;
   const seen = new Set<string>();
   const signature = (presence: CalcSetupResult['allyPresence'], hp?: number) => JSON.stringify([
@@ -362,7 +372,69 @@ function finishPreparedCalculation(build: Build, setup: CalcSetupResult, def: Ca
   return assembleCalcOutput(build, setup, def, offence, coverage, allyBundle.allies, {
     alliesFullDps: allyBundle.alliesFullDps,
     alliesArmyDps: allyBundle.alliesArmyDps,
-  });
+  }, skipBreakdowns);
+}
+
+// Only stats whose consumers are downstream of PoE 2 setup can be injected into a replay.
+const replayableCustomStats = new Set([
+  'Accuracy', 'AilmentThreshold', 'BleedingMagnitude', 'ChaosDamage', 'ColdDamage', 'CritChance',
+  'CritDamageBonusInc', 'ElementalDamage', 'FireDamage', 'FreezeBuildup', 'LifeLeechAmount',
+  'LightningDamage', 'ManaRegen', 'PhysicalDamage', 'PierceChance', 'PoisonMagnitude',
+  'ProjectileSpeed', 'Speed', 'StunBuildup', 'StunThreshold', 'TerrainChainChance',
+]);
+const replayableCustomTypes = new Set<Mod['type']>(['BASE', 'INC', 'MORE', 'OVERRIDE']);
+const customLineScope = /[:：{}]|^[•·●▪‣]|^-\s|^(?:#|\/\/|--)/;
+
+function canReusePreparedSetupForCustomLines(lines: readonly string[], parsedMods: readonly Mod[], build: Build): boolean {
+  const sourceLines = lines.filter(line => line.trim());
+  const parsedLines = new Set(parsedMods.map(mod => mod.sourceLine));
+  return sourceLines.length === parsedLines.size &&
+    sourceLines.every((line, index) => !customLineScope.test(line.trim()) && parsedLines.has(index)) &&
+    parsedMods.every(mod => replayableCustomStats.has(mod.name) && replayableCustomTypes.has(mod.type) &&
+      typeof mod.value === 'number' && Number.isFinite(mod.value) && (!mod.target || mod.target === 'player') &&
+      !mod.condition && !mod.tags?.length && !mod.actor) &&
+    !Object.entries(build.config.rawInputs ?? {}).some(([key, value]) =>
+      key.startsWith('__questMods') && typeof value === 'string' && value.split('\n').some(line => lines.includes(line)));
+}
+
+/** Evaluate each independent addition to the same custom configuration. */
+export function evaluateCustomModLinesBatch(
+  baseBuild: Build,
+  entries: ReadonlyArray<{ id: string; lines: readonly string[] }>,
+): { baseline: CalcOutput; outputs: Record<string, CalcOutput> } {
+  const baseline = calculateBuild(baseBuild, { skipBreakdowns: true });
+  const canReuse = baseBuild.game === 'poe2' && !customLineScope.test(baseBuild.config.customMods) &&
+    resolveBuildWeaponSet(baseBuild) === baseBuild.activeWeaponSet;
+  let checkpoint: ReturnType<typeof prepareCalcSetup> | undefined;
+  const outputs = Object.fromEntries(entries.map(({ id, lines }) => {
+    const customMods = lines.join('\n');
+    if (canReuse) {
+      const sourceLines = customMods.split(/\r?\n/);
+      const normalized = sourceLines.map(normalizeApostrophes)
+        .flatMap(line => normalizeStatLineToPoe2En(line, { target: 'import' }).split(/\r?\n/))
+        .map(line => line.trim()).filter(Boolean);
+      const parsedMods = parseModLines(normalized, 'Custom Config', { game: baseBuild.game, origin: { sourceId: sourceIds.custom } });
+      if (normalized.length === sourceLines.filter(line => line.trim()).length &&
+          normalized.every(line => !customLineScope.test(line)) &&
+          canReusePreparedSetupForCustomLines(sourceLines, parsedMods, baseBuild)) {
+        const prepared = checkpoint ??= prepareCalcSetup(baseBuild);
+        const { build } = prepared;
+        setReservationDefaultWeaponSet(build, build.activeWeaponSet);
+        const evaluate = Object.assign((...args: Parameters<typeof prepared>) => {
+          const setup = prepared(...args);
+          setup.db.addMods(parsedMods.map(mod => ({ ...mod, source: 'Custom Modifiers' })));
+          return setup;
+        }, { build });
+        const { setup, def } = evaluateDefencePhase(build, evaluate);
+        return [id, finishPreparedCalculation(build, setup, def, undefined, evaluate, build.activeWeaponSet, true)];
+      }
+    }
+    const candidate = { ...baseBuild, config: {
+      ...baseBuild.config, customMods: [baseBuild.config.customMods, customMods].filter(Boolean).join('\n'),
+    } };
+    return [id, calculateBuild(candidate, { skipBreakdowns: true })];
+  }));
+  return { baseline, outputs };
 }
 
 /**

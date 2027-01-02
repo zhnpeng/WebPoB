@@ -223,7 +223,7 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     props.initialConqueror = 'Vorana';
     const view = await mounted();
     expect(prewarmTimelessSearchWorker).toHaveBeenCalledWith('poe2', '1_0', language);
-    expect(scoreModsWorker).toHaveBeenCalledWith(build, expect.objectContaining({ socketNodeId }), language, expect.any(AbortSignal), 90_000);
+    expect(scoreModsWorker).toHaveBeenCalledWith(build, expect.objectContaining({ socketNodeId }), language, expect.any(AbortSignal), 60_000);
     view.change('mod-search', 'kalguur_notable35');
     await view.click('node-filter-toggle');
     const activeView = render();
@@ -374,6 +374,38 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     expect(readSocketedJewel()).toMatchObject({ seed: 4321, conqueror: 'Olroth' });
   });
 
+  it.each([
+    ['zh-CN', ['稀有度: 传奇', '不朽之恨', '永恒珠宝', '赞颂以特克罗之名亵渎的 712 个灵魂'],
+      ['被抑制的属性天赋技能还会提供 +5 贡品', '被抑制的小型天赋技能还会使护甲提高 4%'], '特克罗'],
+    ['zh-TW', ['稀有度: 傳奇', '不朽恨意', '永恆珠寶', '贊頌以特克羅之名褻瀆的 712 個靈魂'],
+      ['被征服的能力值天賦技能也會賦予+5貢禮', '被征服的小型天賦也會賦予增加4%護甲值'], '特克羅德'],
+  ] as const)('previews and equips both grants from a %s paste', async (language, header, lines, conquerorLabel) => {
+    locale = language;
+    await mounted();
+    await render().click('paste-toggle');
+    render().change('paste-input', [...header, ...lines].join('\n'));
+    await render().click('paste-apply');
+    const pasted = render();
+    expect(pasted.field('exact-seed').props.value).toBe('712');
+    expect(pasted.options('conqueror-select').find(option => option.props.value === 'Tecrod')?.props.children)
+      .toEqual(expect.arrayContaining([conquerorLabel]));
+    const shown = elements(pasted.field('desecrated-passive-grants').props.children).map(element => element.props.children);
+    expect(shown).toEqual(lines);
+
+    searchWorker.mockResolvedValueOnce([match(712)]);
+    await pasted.click('search-btn');
+    await render().click('apply-seed-btn');
+    const equipped = build.items[build.tree.socketedJewels![socketNodeId]!]!;
+    expect(equipped.rawText).toContain('{desecrated}Conquered Attribute Passive Skills also grant +5 to Tribute');
+    expect(equipped.rawText).toContain('{desecrated}Conquered Small Passive Skills also grant 4% increased Armour');
+    expect(readSocketedJewel()).toMatchObject({ seed: 712, conqueror: 'Tecrod' });
+
+    render().change('jewel-select', 'heroicTragedy');
+    expect(render().byId('desecrated-passive-grants')).toBeUndefined();
+    render().change('jewel-select', 'undyingHate');
+    expect(render().byId('desecrated-passive-grants')).toBeUndefined();
+  });
+
   it('runs the search with chosen notables and a weighted preset, renders matched summary pills, and equips the result', async () => {
     const heroMatch: Poe2TimelessLiveMatch = {
       ...match(1234),
@@ -398,7 +430,7 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
         .sort((a, b) => tree.nodes[a]!.name.en.localeCompare(tree.nodes[b]!.name.en, 'en') || a - b),
       desiredMods: [{ passiveId: 'kalguur_notable35', weight: 1, minCount: 0 }], minTotalWeight: 0,
       exactSeed: undefined, desecratedOverrideNames: [], requireDesecratedOverrideOnTarget: false,
-    }, 'en', expect.any(AbortSignal), 90_000);
+    }, 'en', expect.any(AbortSignal), 120_000);
     const result = render();
     expect(result.byId('result-1234')).toBeDefined();
     expect(renderToStaticMarkup(result.field('matched-summary-1234'))).toContain('Natural Energies');
@@ -585,7 +617,7 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
       exactSeed: 12345,
       selectedNodeIds: undefined,
       desecratedOverrideNames: [spiritkeeperId, kingslayerId],
-    }), 'zh-CN', expect.any(AbortSignal), 90_000);
+    }), 'zh-CN', expect.any(AbortSignal), 120_000);
 
     // Applying exact seed preserves both Spiritkeeper and Kingslayer on the equipped jewel
     await render().click('apply-seed-btn');
@@ -647,7 +679,7 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
       jewelKey: 'heroicTragedy',
       rankBy: 'dps',
       desiredMods: [],
-    }), 'zh-CN', expect.any(AbortSignal), 90_000);
+    }), 'zh-CN', expect.any(AbortSignal), 120_000);
 
     // Best DPS results default to scatter Map view and allow switching to List + Picking seeds for Trade2
     const mapResult = render();
@@ -862,6 +894,85 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     }));
   });
 
+  it.each(['undyingHate', 'heroicTragedy'] as const)('hands off and scores only grants compatible with %s', async jewelKey => {
+    const armour = 'Conquered Small Passive Skills also grant 4% increased Armour';
+    const grants = ['{unscalable}' + armour, 'Conquered Attribute Passive Skills also grant +5 to Tribute'];
+    const onDockOnTree = vi.fn();
+    props = {
+      ...props, initialJewelKey: jewelKey, initialConqueror: jewelKey === 'undyingHate' ? 'Amanamu' : 'Medved',
+      initialExactSeed: 100, initialDesecratedPassiveGrants: grants, onDockOnTree,
+    };
+    const expected = jewelKey === 'undyingHate' ? grants : undefined;
+    const view = await mounted();
+    if (expected) {
+      const list = view.field('desecrated-passive-grants');
+      expect(renderToStaticMarkup(list)).toContain(armour);
+      expect(renderToStaticMarkup(list)).not.toContain('{unscalable}');
+    } else {
+      expect(view.byId('desecrated-passive-grants')).toBeUndefined();
+    }
+    expect(scoreModsWorker).toHaveBeenLastCalledWith(build, { jewelKey, socketNodeId, desecratedPassiveGrants: expected },
+      locale, expect.any(AbortSignal), 60_000);
+    const scoreRequests = scoreModsWorker.mock.calls.length;
+    props = { ...props, initialDesecratedPassiveGrants: [...grants] };
+    render();
+    expect(scoreModsWorker).toHaveBeenCalledTimes(scoreRequests);
+    searchWorker.mockResolvedValueOnce([match(100)]);
+    await view.click('search-btn');
+    expect(searchWorker).toHaveBeenLastCalledWith(build, expect.objectContaining({ jewelKey, desecratedPassiveGrants: expected }),
+      locale, expect.any(AbortSignal), 120_000);
+    await render().click('dock-on-tree-btn');
+    const [handoff] = onDockOnTree.mock.lastCall!;
+    expect(handoff.initialDesecratedPassiveGrants).toEqual(expected);
+    if (expected) expect(handoff.initialDesecratedPassiveGrants).not.toBe(grants);
+  });
+
+  it.each([
+    ['en', 'best_ehp', 'Complex builds may take a moment.'],
+    ['zh-CN', 'best_dps', '复杂构筑可能需要多等一会儿。'],
+    ['zh-TW', 'best_ehp', '複雜的配置可能需要多等一下。'],
+  ] as const)('cancels background scoring and keeps Cancel available while ranking in %s', async (language, mode, message) => {
+    locale = language;
+    props = { ...props, initialMode: mode, initialJewelKey: 'undyingHate', initialDesecratedPassiveGrants: [
+      'Conquered Attribute Passive Skills also grant +5 to Tribute',
+    ] };
+    scoreModsWorker.mockImplementation((_build, _options, _locale, signal) => new Promise((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }));
+    searchWorker.mockImplementation((_build, _options, _locale, signal) => new Promise((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }));
+    const view = await mounted();
+    const scoreSignal = scoreModsWorker.mock.lastCall?.[3];
+    expect(scoreSignal?.aborted).toBe(false);
+    expect(scoreModsWorker.mock.lastCall?.[4]).toBe(60_000);
+
+    const search = view.click('search-btn');
+    expect(scoreSignal?.aborted).toBe(true);
+    expect(searchWorker.mock.lastCall?.[4]).toBe(120_000);
+    const searching = render();
+    expect(searching.html()).toContain(message);
+    expect(searching.field('search-btn').props.disabled).toBe(true);
+    expect(searching.field('cancel-btn').props.disabled).toBeUndefined();
+    await searching.click('cancel-btn');
+    await search;
+    expect(searchWorker.mock.lastCall?.[3]?.aborted).toBe(true);
+    expect(render().byId('cancel-btn')).toBeUndefined();
+  });
+
+  it('carries an explicitly empty Undying Hate grant list through docking', async () => {
+    build = equipPoe2TimelessFinderItem(build, socketNodeId, createPoe2TimelessJewelItem({
+      jewelKey: 'undyingHate', conqueror: 'Amanamu', seed: 100, dataset,
+      desecratedPassiveGrants: ['Conquered Attribute Passive Skills also grant +5 to Tribute'],
+    }), dataset, tree);
+    const onDockOnTree = vi.fn();
+    props = { ...props, initialJewelKey: 'undyingHate', initialDesecratedPassiveGrants: [], onDockOnTree };
+    const view = await mounted();
+    expect(view.byId('desecrated-passive-grants')).toBeUndefined();
+    await view.click('dock-on-tree-btn');
+    expect(onDockOnTree).toHaveBeenCalledWith(expect.objectContaining({ initialDesecratedPassiveGrants: [] }));
+  });
+
   it('transfers and restores active seed results on Items->Tree Locate, rejects ineligible Sinister Jewel Socket toggles, and disables aria-modal/Tab trap in desktop dock', async () => {
     locale = 'en';
     const onDockOnTree = vi.fn();
@@ -1063,5 +1174,44 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     resolveLate([match(500)]);
     await pendingSearch;
     expect(render().byId('active-preview-bar')).toBeUndefined();
+  });
+
+  it.each([
+    ['en', 'Unable to load Timeless Jewel data.', 'Retry', 'Loading Timeless Jewel data…'],
+    ['zh-CN', '无法加载永恒珠宝数据。', '重新加载', '正在加载永恒珠宝数据…'],
+    ['zh-TW', '無法載入永恆珠寶資料。', '重新載入', '正在載入永恆珠寶資料…'],
+  ] as const)('hides disabled Search placeholder on loadError and recovers in-place via Retry in %s', async (language, errText, retryLabel, loadingLabel) => {
+    locale = language;
+    registerTimelessJewelData('poe2', null);
+    loadMetadata.mockResolvedValueOnce(null);
+
+    const failedView = await mounted();
+    expect(failedView.byId('load-error')).toBeDefined();
+    expect(failedView.byId('retry-load-btn')).toBeDefined();
+    expect(renderToStaticMarkup(failedView.field('retry-load-btn'))).toContain(retryLabel);
+    expect(failedView.html()).toContain(errText);
+    // Misleading disabled gray Search button must be hidden while loadError is active
+    expect(failedView.byId('search-btn')).toBeUndefined();
+
+    // Clicking Retry immediately returns to loading state (with placeholder disabled Search) and re-fetches /data
+    let resolveRetry!: (data: TimelessJewelDataset | null) => void;
+    loadMetadata.mockImplementationOnce(() => new Promise(resolve => { resolveRetry = resolve; }));
+    await failedView.click('retry-load-btn');
+    const loadingView = render();
+    expect(loadingView.byId('load-error')).toBeUndefined();
+    expect(loadingView.html()).toContain(loadingLabel);
+    expect(loadingView.field('search-btn').props.disabled).toBe(true);
+    expect(loadMetadata).toHaveBeenCalledTimes(2);
+    expect(loadMetadata).toHaveBeenNthCalledWith(2, 'poe2', '/data');
+
+    // Completing the retry populates dataset and unlocks interactive controls without closing/reloading
+    registerTimelessJewelData('poe2', dataset);
+    resolveRetry(dataset);
+    await Promise.resolve();
+    const recoveredView = render();
+    expect(recoveredView.byId('load-error')).toBeUndefined();
+    expect(recoveredView.byId('retry-load-btn')).toBeUndefined();
+    expect(recoveredView.byId('socket-select')).toBeDefined();
+    expect(recoveredView.byId('search-btn')).toBeDefined();
   });
 });

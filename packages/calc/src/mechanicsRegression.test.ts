@@ -72,6 +72,7 @@ import { registerOracleData, snapshots } from './oracleTestFixtures.js';
 
 import { estimatePoe2EnergySource } from './poe2/poe2MetaTriggers.js';
 import { countAffinityTags } from './poe2/poe2Sync2854Affinity.js';
+import { buildPoe2TimelessJewelItemText } from './poe2/poe2TimelessJewelFinder.js';
 
 beforeEach(async () => {
   await setImmediate();
@@ -14300,6 +14301,51 @@ describe('PoE 2 Timeless Jewel notable conquest', () => {
     const inactive = runCalcSetup(build);
     expect(inactive.db.getEvalContext().stats.Tribute).toBe(99);
     expect(inactive.db.sum('INC', 'Damage', ModFlag.Hit, KeywordFlag.Hit)).toBe(damage - 50);
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('applies Undying Hate passive grants and unlocks Kingslayer at 100 Tribute in %s', locale => {
+    const build = xmlToBuild(snapshots.find(s => s.id.endsWith('amanamu-38615'))!.xml);
+    const id = build.tree.socketedJewels![38615]!;
+    build.config.rawInputs = { ...build.config.rawInputs, enemyIsBoss: 'Boss' };
+    const setGrants = (grants: string[]) => {
+      const text = buildPoe2TimelessJewelItemText({
+        jewelKey: 'undyingHate', seed: 95, conqueror: 'Amanamu', desecratedOverrideNames: ['Kingslayer'],
+        desecratedPassiveGrants: grants.map(line => localizeStatLine(line, locale, 'poe2')),
+      });
+      // Three ordinary smalls and one Attribute travel node give 18 Tribute.
+      build.items[id] = parseItemText(text + '\n+77 to Tribute', id, 'poe2')!;
+      return runCalcSetup(build);
+    };
+    const base = setGrants([]);
+    const smallGrants = [
+      'Conquered Small Passive Skills also grant 5% increased Attack damage',
+      'Conquered Small Passive Skills also grant Minions deal 4% increased damage',
+      'Conquered Small Passive Skills also grant 4% increased Armour',
+      'Conquered Small Passive Skills also grant 4% increased Energy Shield',
+      'Conquered Small Passive Skills also grant 4% increased Evasion Rating',
+      'Conquered Small Passive Skills also grant 3% increased Life Regeneration rate',
+      'Conquered Small Passive Skills also grant 3% increased Mana Regeneration rate',
+      'Conquered Small Passive Skills also grant 3% increased Stun Threshold',
+      'Conquered Small Passive Skills also grant 3% increased Elemental Ailment Threshold',
+    ];
+    const below = setGrants([...smallGrants, 'Conquered Attribute Passive Skills also grant +4 to Tribute']);
+    const at = setGrants([...smallGrants, 'Conquered Attribute Passive Skills also grant +5 to Tribute']);
+    expect(base.db.getEvalContext().stats.Tribute).toBe(95);
+    expect(below.db.getEvalContext().stats.Tribute).toBe(99);
+    expect(at.db.getEvalContext().stats.Tribute).toBe(100);
+    expect(at.nodeOverrides[28267]?.name).toBe('Kingslayer');
+
+    const attack = ModFlag.Attack | ModFlag.Hit;
+    const spell = ModFlag.Spell | ModFlag.Hit;
+    expect(below.db.sum('INC', 'Damage', attack, KeywordFlag.Hit) - base.db.sum('INC', 'Damage', attack, KeywordFlag.Hit)).toBe(15);
+    expect(below.db.sum('INC', 'Damage', spell, KeywordFlag.Hit) - base.db.sum('INC', 'Damage', spell, KeywordFlag.Hit)).toBe(0);
+    expect(at.db.sum('INC', 'Damage', attack, KeywordFlag.Hit) - below.db.sum('INC', 'Damage', attack, KeywordFlag.Hit)).toBe(50);
+    for (const stat of ['MinionDamage', 'Armour', 'EnergyShield', 'Evasion']) {
+      expect(at.db.sum('INC', stat) - base.db.sum('INC', stat), stat).toBe(12);
+    }
+    for (const stat of ['LifeRegen', 'ManaRegen', 'StunThreshold', 'AilmentThreshold']) {
+      expect(at.db.sum('INC', stat) - base.db.sum('INC', stat), stat).toBe(9);
+    }
   });
 });
 

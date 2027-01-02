@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.102",
+    "date": "2027-01-02",
+    "notes": {
+      "zh-CN": [
+        "补齐 PoE 2「不朽之恨」全部 18 条渎灵小点赋予词缀、珠宝工坊配置与三语实时结算：完整支持 5 条渎灵属性小点加成（贡品、力量、敏捷、智慧、全元素抗性）与 13 条渎灵小型天赋加成（贡品、护甲、闪避值、能量护盾上限、魔力再生率、生命再生率、法术伤害、攻击伤害、元素伤害、物理伤害、混沌伤害、召唤生物伤害、晕眩阈值、元素异常状态阈值）的简繁英三语识别、本地化展示与按实际征服节点及天赋效果倍率的准确结算（严格限定仅「不朽之恨」生效）；在「珠宝工坊」新增渎灵属性小点与小型天赋加成选择器及数值输入，支持已镶嵌珠宝自动回填、携带渎灵词条一键跳转「永恒珠宝种子查找」，并在天赋树大画布实时预览、节点悬浮提示与剪贴板粘贴中完整展示附加效果。",
+        "大幅提速 PoE 2「永恒珠宝种子查找」30,899 全量种子扫描与核心天赋收益评估并升级专属线程调度与弱网自愈：为「最高秒伤」「最高生存」核心天赋敏感度预评与候选种子实时收益引入共享预结算批量评估与轻量快算通道，在保持与完整面板重算 100% 数值一致的前提下将 66 颗征服核心天赋评估提速约 2.5–2.8 倍，并精确计入渎灵额外贡品与跨孔迁移时的旧珠宝排除，使「远古壁垒」等贡品联动核心天赋的预评权重与实际穿戴完全一致；同时为 PoE 2 永恒珠宝查找配备独立热备用计算线程、8 组最近评分缓存与后台单槽合并队列（点击「搜索」直接复用缓存或进行中的评分并将超时预算提升至 120 秒），并新增永恒珠宝数据包弱网瞬断自动退避重试与弹窗内一键「重新加载」恢复能力。",
+        "对齐 PoE 2 永恒珠宝史实人物官方译名并修复多变体／双渎灵词缀分享码无损往返：校准简体中文界面下卡古兰与深渊永恒珠宝史实人物官方译名（梅德维德、欧罗什、阿曼娜姆、古加尔、特克罗），同时完整兼容旧版译名及繁体中文客户端物品复制粘贴、角色导入与「近期消耗的生命」等关联配置项自动展开；修复含多组变体选择与双渎灵核心天赋覆盖的 PoE 2 永恒珠宝在构筑分享码及 XML 导入导出中的词缀顺序与已选变体无损保留，避免往返导出后出现重复种子行或渎灵覆盖槽位翻转。"
+      ],
+      "zh-TW": [
+        "補齊 PoE 2「不朽恨意」全部 18 條瀆靈小點賦予詞綴、珠寶工坊設定與三語即時結算：完整支援 5 條瀆靈能力值天賦加成（貢禮、力量、敏捷、智慧、全元素抗性）與 13 條瀆靈小型天賦加成（貢禮、護甲值、閃避值、最大能量護盾、魔力回復率、生命回復率、法術傷害、攻擊傷害、元素傷害、物理傷害、混沌傷害、召喚物傷害、暈眩門檻、元素異常狀態門檻）的繁簡英三語辨識、本地化顯示與依實際征服節點及天賦效果倍率的準確結算（嚴格限定僅「不朽恨意」生效）；於「珠寶工坊」新增瀆靈能力值天賦與小型天賦加成選擇器及數值輸入，支援已鑲嵌珠寶自動回填、攜帶瀆靈詞條一鍵跳轉「永恆珠寶種子搜尋」，並於天賦樹大畫布即時預覽、節點懸浮提示與剪貼簿貼上中完整顯示附加效果。",
+        "大幅提速 PoE 2「永恆珠寶種子搜尋」30,899 全量種子掃描與核心天賦收益評估並升級專屬執行緒排程與弱網自癒：為「最高秒傷」「最高生存」核心天賦敏感度預評與候選種子即時收益引入共用預結算批次評估與輕量快算通道，在保持與完整面板重算 100% 數值一致的前提下將 66 顆征服核心天賦評估提速約 2.5–2.8 倍，並精確計入瀆靈額外貢禮與跨孔遷移時的舊珠寶排除，使「遠古壁壘」等貢禮連動核心天賦的預評權重與實際穿戴完全一致；同時為 PoE 2 永恆珠寶搜尋配備獨立熱備用計算執行緒、8 組最近評分快取與背景單槽合併佇列（點擊「搜尋」直接重用快取或進行中的評分並將逾時預算提升至 120 秒），並新增永恆珠寶資料包弱網瞬斷自動退避重試與視窗內一鍵「重新載入」恢復能力。",
+        "對齊 PoE 2 永恆珠寶史實人物官方譯名並修正多變體／雙瀆靈詞綴分享碼無損往返：校準簡體中文介面下卡爾葛與深淵永恆珠寶史實人物官方譯名（梅德維德、歐羅什、阿曼娜姆、古加爾、特克羅），同時完整相容舊版譯名及繁體中文客戶端物品複製貼上、角色匯入與「近期消耗的生命」等關聯設定項自動展開；修正含多組變體選擇與雙瀆靈核心天賦覆蓋的 PoE 2 永恆珠寶於流派分享碼及 XML 匯入匯出中的詞綴順序與已選變體無損保留，避免往返匯出後出現重複種子行或瀆靈覆蓋欄位翻轉。"
+      ],
+      "en": [
+        "Completed all 18 PoE 2 Undying Hate desecrated passive grant affixes across calculation, Jewel Workshop editing, and trilingual UI: added full English, Simplified Chinese, and Traditional Chinese parsing, display localization, and per-node passive-effect-scaled evaluation for all 5 desecrated Attribute Passive grants (Tribute, Strength, Dexterity, Intelligence, all Elemental Resistances) and 13 desecrated Small Passive grants (Tribute, Armour, Evasion Rating, maximum Energy Shield, Mana Regeneration rate, Life Regeneration rate, Spell Damage, Attack Damage, Elemental Damage, Physical Damage, Chaos Damage, Minion Damage, Stun Threshold, and Elemental Ailment Threshold), strictly scoped to Undying Hate; added desecrated Attribute and Small Passive grant selectors and roll inputs to the Jewel Workshop with automatic socket hydration, one-click handoff into the Timeless Jewel Finder, and live Passive Tree canvas preview and node tooltip attribution.",
+        "Accelerated PoE 2 Timeless Jewel full 30,899-seed scanning and notable impact scoring with dedicated warm-worker scheduling and weak-network recovery: introduced shared pre-settled batch evaluation and lightweight breakdown-free scoring for “Best DPS” and “Best EHP” notable sensitivity probes and candidate seed previews—speeding up 66-notable evaluation by ~2.5–2.8× while remaining 100% identical to full recalculation—and accounted for extra desecrated Tribute grants and prior-socket Undying Hate replacement so Tribute-scaling notables such as Ancient Bastion match equipped values; paired PoE 2 Timeless searches with a dedicated warm worker, an 8-entry LRU impact cache, and single-slot background score coalescing (reusing cached or in-flight notable scores on explicit Search with a 120-second timeout budget), and added automatic transient-network backoff retries plus an in-modal “Retry” action for Timeless Jewel dataset loading.",
+        "Aligned official Simplified Chinese PoE 2 Timeless conqueror translations and hardened multi-variant/dual-desecrated share-code round-trips: updated Simplified Chinese Kalguur and Abyssal conqueror names to official client translations while retaining full backward compatibility for legacy spellings, Traditional Chinese clipboard pastes, character imports, and smart Configuration relevance detection (such as Life Spent Recently); preserved modifier order and active variant-group selections losslessly across XML and share-code round-trips for PoE 2 Timeless Jewels with multiple variant groups and dual desecrated notable overrides."
+      ]
+    }
+  },
+  {
     "version": "0.9.101",
     "date": "2027-01-01",
     "notes": {

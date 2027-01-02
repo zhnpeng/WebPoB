@@ -798,16 +798,19 @@ export function isSkillRecoveryRow(row: StatBreakdownRow): boolean {
   return skillRecoveryRows.has(row);
 }
 
-export function assembleCalcOutput(
+function buildBreakdownRows(
   build: Build,
   setup: CalcSetupResult,
   def: CalcDefenceResult,
   offence: CalcOffenceOutput,
-  cachedCoverage?: CalcOutput['coverage'],
-  allies?: CalcAllySummary[],
-  allyAggregates?: { alliesFullDps?: number; alliesArmyDps?: number },
-): CalcOutput {
-  const { db, ruleset, tree, warnings } = setup;
+  poe2LeechRows: StatBreakdownRow[],
+  leechMeta: ReturnType<typeof getMainSkillLeechMeta>,
+  fallbackSkillFlags: number,
+  leechSteps: StatBreakdownFormulaStep[],
+  rawEsLeech: number,
+  capEsLeech: number,
+): StatBreakdownRow[] {
+  const { db, ruleset } = setup;
   const {
     defence,
     str,
@@ -839,112 +842,6 @@ export function assembleCalcOutput(
     poe2Guard,
   } = def;
 
-  // PoE 2 computes recovery per hit and active instance. Only PoE 1 uses the pool caps below.
-  const leechMeta = getMainSkillLeechMeta(offence);
-  const poe2LeechRows: StatBreakdownRow[] = [];
-  for (const leech of leechMeta?.poe2 ?? []) {
-    const { resource, source, main, off, instant, duration, rate, perHit, onHit } = leech;
-    const [en, zh, tw] = {
-      Life: ['Life', '生命', '生命'], Mana: ['Mana', '魔力', '魔力'],
-      EnergyShield: ['ES', '能量护盾', '能量護盾'],
-    }[resource] as [string, string, string];
-    const [origin, originZh, originTw] = {
-      trap: ['Trap', '陷阱', '陷阱'], mine: ['Mine', '地雷', '地雷'],
-      twoHand: ['Two-handed weapon', '双手武器', '雙手武器'],
-      weapon: ['Main hand', '主手', '主手'], skill: ['Skill', '技能', '技能'],
-    }[source] as [string, string, string];
-    const row = (label: string, labelZh: string, labelZhTw: string, value: number): StatBreakdownRow => ({
-      label: en + ' ' + label, labelZh: zh + labelZh, labelZhTw: tw + labelZhTw,
-      section: resource === 'Life' ? 'res_life' : resource === 'Mana' ? 'res_mana' : 'res_es',
-      category: 'defence', base: round2(value), incPct: 0, moreMultiplier: 1, total: round2(value), sources: [],
-    });
-    if (main > 0 || off) {
-      poe2LeechRows.push(row('Leech Base · ' + origin, '偷取基础值 · ' + originZh, '偷取基礎值 · ' + originTw, main));
-      if (off !== undefined) poe2LeechRows.push(row('Leech Base · Off hand', '偷取基础值 · 副手', '偷取基礎值 · 副手', off));
-      const rateRow = { ...row('Leech Rate', '偷取速率', '偷取速率', rate), unit: '/s' as const };
-      poe2LeechRows.push(offence.showAverage ? {
-        ...rateRow,
-        base: round2(perHit - instant), moreMultiplier: 1 / duration,
-        sources: [{ source: 'Base', type: 'MORE', value: (1 / duration - 1) * 100 }],
-        note: `Over-time recovery over ${duration.toFixed(2)} s. Instant leech is counted per use.`,
-        noteZh: `持续恢复时间为 ${duration.toFixed(2)} 秒。立即偷取按每次使用计算。`,
-        noteZhTw: `持續恢復時間為 ${duration.toFixed(2)} 秒。立即偷取按每次使用計算。`,
-      } : rateRow);
-      if (resource === 'Life') defence.lifeLeechRate = round2(rate);
-      if (resource === 'Mana') defence.manaLeechRate = round2(rate);
-      if (resource === 'EnergyShield') defence.esLeechRate = round2(rate);
-      if (instant > 0 && offence.showAverage) poe2LeechRows.push(row('Instant Leech per Use', '每次使用立即偷取', '每次使用立即偷取', instant));
-      poe2LeechRows.push(row('Leech per Hit', '每次击中偷取', '每次擊中偷取', perHit));
-    }
-    if (onHit > 0) {
-      poe2LeechRows.push(row('Gain on Hit', '击中回复', '擊中回復', onHit),
-        row('Recovery per Hit', '每次击中总回复', '每次擊中總回復', perHit + onHit));
-      if (!offence.showAverage) poe2LeechRows.push({
-        ...row('Leech and Gain on Hit Rate', '偷取与击中回复速率', '偷取與擊中回復速率', rate + leech.onHitRate), unit: '/s',
-      });
-    }
-  }
-  for (const row of poe2LeechRows) skillRecoveryRows.add(row);
-  const fallbackSkillFlags =
-    offence.skillType === 'Attack'
-      ? ModFlag.Attack | ModFlag.Hit
-      : offence.skillType === 'Spell'
-        ? ModFlag.Spell | ModFlag.Hit
-        : 0;
-  const leechSteps: StatBreakdownFormulaStep[] = [];
-  const rawLifeLeech =
-    leechMeta !== undefined
-      ? leechMeta.rawLifeLeechPerSec
-      : offence.hitDps > 0
-        ? offence.hitDps * (db.sum('BASE', 'LifeLeech', fallbackSkillFlags) / 100)
-        : 0;
-  if (rawLifeLeech > 0) {
-    const instantPct =
-      leechMeta !== undefined
-        ? leechMeta.instantLifeLeechPct
-        : Math.min(
-            100,
-            Math.max(
-              0,
-              db.flag('InstantLifeLeech', fallbackSkillFlags)
-                ? 100
-                : db.sum('BASE', ['InstantLifeLeech', 'LifeInstantLeechPct', 'InstantLeechPct'], fallbackSkillFlags),
-            ),
-          );
-    const instantGainPerSec = rawLifeLeech * (instantPct / 100);
-    const nonInstantRaw = rawLifeLeech * (1 - instantPct / 100);
-    const capLifeLeech =
-      life *
-      ((20 + db.sum('BASE', ['MaxLifeLeechRate', 'LifeMaxLeechRateInc'])) / 100) *
-      (1 + db.sum('INC', ['MaxLifeLeechRate', 'LifeMaxLeechRateInc']) / 100) *
-      db.more(['MaxLifeLeechRate', 'LifeMaxLeechRateInc']);
-    const nonInstantGainPerSec = db.flag('UnaffectedByNonInstantLifeLeech')
-      ? 0
-      : Math.min(nonInstantRaw, capLifeLeech);
-    const totalLifeLeech = nonInstantGainPerSec + instantGainPerSec;
-    leechSteps.push(
-      step('raw', 'Over Time', '持续偷取', '持續偷取', nonInstantRaw),
-      step('cap', 'Recovery Cap', '回复上限', '回復上限', capLifeLeech, '→'),
-      step('instant', 'Instant Leech', '立即偷取', '立即偷取', instantGainPerSec, '+'),
-      resultStep(totalLifeLeech),
-    );
-    if (totalLifeLeech > 0) {
-      defence.lifeLeechRate =
-        totalLifeLeech < 1 ? Math.round(totalLifeLeech * 100) / 100 : Math.round(totalLifeLeech);
-    }
-  }
-  const rawEsLeech =
-    leechMeta !== undefined
-      ? leechMeta.rawEsLeechPerSec
-      : offence.hitDps > 0
-        ? offence.hitDps * (db.sum('BASE', 'EsLeech', fallbackSkillFlags) / 100)
-        : 0;
-  const capEsLeech = energyShield * 0.1 * (1 + db.sum('INC', 'EsMaxLeechRateInc') / 100);
-  if (rawEsLeech > 0) {
-    defence.esLeechRate = Math.round(Math.min(rawEsLeech, capEsLeech));
-  }
-
-  // 9. Build transparent Calcs Breakdown rows (Offence rows first, then Defence & Attributes)
   const offenceRows: StatBreakdownRow[] = (offence.offenceBreakdowns ?? []).map((row) => ({
     ...row,
     category: row.category ?? 'offence',
@@ -1297,6 +1194,134 @@ export function assembleCalcOutput(
     row.section ??= 'offence_hit';
     row.formulaSteps ??= scalingSteps(row);
   }
+  return breakdowns;
+}
+
+export function assembleCalcOutput(
+  build: Build,
+  setup: CalcSetupResult,
+  def: CalcDefenceResult,
+  offence: CalcOffenceOutput,
+  cachedCoverage?: CalcOutput['coverage'],
+  allies?: CalcAllySummary[],
+  allyAggregates?: { alliesFullDps?: number; alliesArmyDps?: number },
+  skipBreakdowns = false,
+): CalcOutput {
+  const { db, tree, warnings } = setup;
+  const { defence, life, energyShield } = def;
+
+  // PoE 2 computes recovery per hit and active instance. Only PoE 1 uses the pool caps below.
+  const leechMeta = getMainSkillLeechMeta(offence);
+  const poe2LeechRows: StatBreakdownRow[] = [];
+  for (const leech of leechMeta?.poe2 ?? []) {
+    const { resource, source, main, off, instant, duration, rate, perHit, onHit } = leech;
+    if (main > 0 || off) {
+      if (resource === 'Life') defence.lifeLeechRate = round2(rate);
+      if (resource === 'Mana') defence.manaLeechRate = round2(rate);
+      if (resource === 'EnergyShield') defence.esLeechRate = round2(rate);
+    }
+    if (skipBreakdowns) continue;
+
+    const [en, zh, tw] = {
+      Life: ['Life', '生命', '生命'], Mana: ['Mana', '魔力', '魔力'],
+      EnergyShield: ['ES', '能量护盾', '能量護盾'],
+    }[resource] as [string, string, string];
+    const [origin, originZh, originTw] = {
+      trap: ['Trap', '陷阱', '陷阱'], mine: ['Mine', '地雷', '地雷'],
+      twoHand: ['Two-handed weapon', '双手武器', '雙手武器'],
+      weapon: ['Main hand', '主手', '主手'], skill: ['Skill', '技能', '技能'],
+    }[source] as [string, string, string];
+    const row = (label: string, labelZh: string, labelZhTw: string, value: number): StatBreakdownRow => ({
+      label: en + ' ' + label, labelZh: zh + labelZh, labelZhTw: tw + labelZhTw,
+      section: resource === 'Life' ? 'res_life' : resource === 'Mana' ? 'res_mana' : 'res_es',
+      category: 'defence', base: round2(value), incPct: 0, moreMultiplier: 1, total: round2(value), sources: [],
+    });
+    if (main > 0 || off) {
+      poe2LeechRows.push(row('Leech Base · ' + origin, '偷取基础值 · ' + originZh, '偷取基礎值 · ' + originTw, main));
+      if (off !== undefined) poe2LeechRows.push(row('Leech Base · Off hand', '偷取基础值 · 副手', '偷取基礎值 · 副手', off));
+      const rateRow = { ...row('Leech Rate', '偷取速率', '偷取速率', rate), unit: '/s' as const };
+      poe2LeechRows.push(offence.showAverage ? {
+        ...rateRow,
+        base: round2(perHit - instant), moreMultiplier: 1 / duration,
+        sources: [{ source: 'Base', type: 'MORE', value: (1 / duration - 1) * 100 }],
+        note: `Over-time recovery over ${duration.toFixed(2)} s. Instant leech is counted per use.`,
+        noteZh: `持续恢复时间为 ${duration.toFixed(2)} 秒。立即偷取按每次使用计算。`,
+        noteZhTw: `持續恢復時間為 ${duration.toFixed(2)} 秒。立即偷取按每次使用計算。`,
+      } : rateRow);
+      if (instant > 0 && offence.showAverage) poe2LeechRows.push(row('Instant Leech per Use', '每次使用立即偷取', '每次使用立即偷取', instant));
+      poe2LeechRows.push(row('Leech per Hit', '每次击中偷取', '每次擊中偷取', perHit));
+    }
+    if (onHit > 0) {
+      poe2LeechRows.push(row('Gain on Hit', '击中回复', '擊中回復', onHit),
+        row('Recovery per Hit', '每次击中总回复', '每次擊中總回復', perHit + onHit));
+      if (!offence.showAverage) poe2LeechRows.push({
+        ...row('Leech and Gain on Hit Rate', '偷取与击中回复速率', '偷取與擊中回復速率', rate + leech.onHitRate), unit: '/s',
+      });
+    }
+  }
+  for (const row of poe2LeechRows) skillRecoveryRows.add(row);
+  const fallbackSkillFlags =
+    offence.skillType === 'Attack'
+      ? ModFlag.Attack | ModFlag.Hit
+      : offence.skillType === 'Spell'
+        ? ModFlag.Spell | ModFlag.Hit
+        : 0;
+  const leechSteps: StatBreakdownFormulaStep[] = [];
+  const rawLifeLeech =
+    leechMeta !== undefined
+      ? leechMeta.rawLifeLeechPerSec
+      : offence.hitDps > 0
+        ? offence.hitDps * (db.sum('BASE', 'LifeLeech', fallbackSkillFlags) / 100)
+        : 0;
+  if (rawLifeLeech > 0) {
+    const instantPct =
+      leechMeta !== undefined
+        ? leechMeta.instantLifeLeechPct
+        : Math.min(
+            100,
+            Math.max(
+              0,
+              db.flag('InstantLifeLeech', fallbackSkillFlags)
+                ? 100
+                : db.sum('BASE', ['InstantLifeLeech', 'LifeInstantLeechPct', 'InstantLeechPct'], fallbackSkillFlags),
+            ),
+          );
+    const instantGainPerSec = rawLifeLeech * (instantPct / 100);
+    const nonInstantRaw = rawLifeLeech * (1 - instantPct / 100);
+    const capLifeLeech =
+      life *
+      ((20 + db.sum('BASE', ['MaxLifeLeechRate', 'LifeMaxLeechRateInc'])) / 100) *
+      (1 + db.sum('INC', ['MaxLifeLeechRate', 'LifeMaxLeechRateInc']) / 100) *
+      db.more(['MaxLifeLeechRate', 'LifeMaxLeechRateInc']);
+    const nonInstantGainPerSec = db.flag('UnaffectedByNonInstantLifeLeech')
+      ? 0
+      : Math.min(nonInstantRaw, capLifeLeech);
+    const totalLifeLeech = nonInstantGainPerSec + instantGainPerSec;
+    if (!skipBreakdowns) leechSteps.push(
+      step('raw', 'Over Time', '持续偷取', '持續偷取', nonInstantRaw),
+      step('cap', 'Recovery Cap', '回复上限', '回復上限', capLifeLeech, '→'),
+      step('instant', 'Instant Leech', '立即偷取', '立即偷取', instantGainPerSec, '+'),
+      resultStep(totalLifeLeech),
+    );
+    if (totalLifeLeech > 0) {
+      defence.lifeLeechRate =
+        totalLifeLeech < 1 ? Math.round(totalLifeLeech * 100) / 100 : Math.round(totalLifeLeech);
+    }
+  }
+  const rawEsLeech =
+    leechMeta !== undefined
+      ? leechMeta.rawEsLeechPerSec
+      : offence.hitDps > 0
+        ? offence.hitDps * (db.sum('BASE', 'EsLeech', fallbackSkillFlags) / 100)
+        : 0;
+  const capEsLeech = energyShield * 0.1 * (1 + db.sum('INC', 'EsMaxLeechRateInc') / 100);
+  if (rawEsLeech > 0) {
+    defence.esLeechRate = Math.round(Math.min(rawEsLeech, capEsLeech));
+  }
+
+  const breakdowns = skipBreakdowns
+    ? []
+    : buildBreakdownRows(build, setup, def, offence, poe2LeechRows, leechMeta, fallbackSkillFlags, leechSteps, rawEsLeech, capEsLeech);
   // Avoid duplicating breakdown arrays inside `offence` once assembled into `CalcOutput.breakdowns`
   const cleanOffence: CalcOffenceOutput = offence.offenceBreakdowns
     ? { ...offence, offenceBreakdowns: undefined }
@@ -1350,7 +1375,7 @@ export function assembleCalcOutput(
     weaponSet3Points = ws3Canon.filter((id) => activeUnion.has(id)).length;
   }
 
-  const coverage = cachedCoverage ?? collectBuildModCoverage(build, setup);
+  const coverage = skipBreakdowns ? undefined : cachedCoverage ?? collectBuildModCoverage(build, setup);
 
   return {
     game: build.game,

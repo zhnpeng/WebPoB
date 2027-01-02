@@ -1,14 +1,18 @@
 import { deepStrictEqual } from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
-import { calculateBuild, computeNodePower } from '@webpob/calc';
+import { calculateBuild, computeNodePower, evaluateCustomModLinesBatch } from '@webpob/calc';
 import { createEmptyBuild, findShortestPathToNode, getTreeForGame, registerTreeData } from '@webpob/data';
 import { Poe2TimelessImpactCache } from '../utils/poe2/poe2TimelessLiveScoring';
 import type { CalcWorkerRequest, CalcWorkerResponse } from './calc.worker';
 
 vi.mock('@webpob/calc', async original => {
   const calc = await original<typeof import('@webpob/calc')>();
-  return { ...calc, calculateBuild: vi.fn(calc.calculateBuild) };
+  return {
+    ...calc,
+    calculateBuild: vi.fn(calc.calculateBuild),
+    evaluateCustomModLinesBatch: vi.fn(calc.evaluateCustomModLinesBatch),
+  };
 });
 
 afterEach(() => {
@@ -24,6 +28,7 @@ const worker = {
 async function loadWorker() {
   worker.postMessage.mockClear();
   vi.mocked(calculateBuild).mockClear();
+  vi.mocked(evaluateCustomModLinesBatch).mockClear();
   vi.stubGlobal('self', worker);
   vi.stubGlobal('fetch', async (url: string) => {
     const { pathname } = new URL(url, 'https://example.test');
@@ -46,10 +51,11 @@ it('shares all five impact fields across score, DPS and EHP requests until the t
   expect(cold.type).toBe('SCORE_POE2_TIMELESS_MODS_RESULT');
   if (cold.type !== 'SCORE_POE2_TIMELESS_MODS_RESULT') throw new Error('Missing scores');
   expect(Object.keys(cold.modImpacts)).toHaveLength(37);
-  expect(calculateBuild).toHaveBeenCalledTimes(38);
+  expect(evaluateCustomModLinesBatch).toHaveBeenCalledTimes(1);
 
   for (const rankBy of ['dps', 'ehp'] as const) {
     vi.mocked(calculateBuild).mockClear();
+    vi.mocked(evaluateCustomModLinesBatch).mockClear();
     const requestId = rankBy === 'dps' ? 2 : 3;
     await worker.onmessage({ data: {
       type: 'SEARCH_POE2_TIMELESS_JEWEL', requestId, locale: 'en', build: structuredClone(build),
@@ -59,6 +65,7 @@ it('shares all five impact fields across score, DPS and EHP requests until the t
     expect(worker.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
       type: 'SEARCH_POE2_TIMELESS_JEWEL_RESULT', requestId,
     }));
+    expect(evaluateCustomModLinesBatch).not.toHaveBeenCalled();
     expect(calculateBuild).toHaveBeenCalledTimes(2); // Only the live baseline and one exact seed.
     const hit = lookup.mock.results.at(-1)!.value;
     expect(hit).not.toBe(cold.modImpacts);
@@ -72,8 +79,9 @@ it('shares all five impact fields across score, DPS and EHP requests until the t
 
   registerTreeData(structuredClone(getTreeForGame('poe2', '1_0')));
   vi.mocked(calculateBuild).mockClear();
+  vi.mocked(evaluateCustomModLinesBatch).mockClear();
   await worker.onmessage({ data: { ...score, requestId: 4 } });
-  expect(calculateBuild).toHaveBeenCalledTimes(38);
+  expect(evaluateCustomModLinesBatch).toHaveBeenCalledTimes(1);
 });
 
 it.each(['poe1', 'poe2'] as const)('%s HEATMAP matches individual hover scores and display path costs', async game => {

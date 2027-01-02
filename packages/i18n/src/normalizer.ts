@@ -6,6 +6,7 @@ import {
   POE2_PASSIVE_IMPORTS,
   POE2_STAT_TEMPLATES,
   POE2_TIMELESS_DESECRATED_OVERRIDES,
+  POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS,
   POE2_TIMELESS_NOTABLES,
 } from './poe2/statTemplates.js';
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
@@ -424,7 +425,7 @@ const CRAFT_ITEM_CLIENT_TEMPLATES: readonly OfficialItemTemplateTuple[] = [
   ["Skills deal {0}% increased Damage per Connected Red Support Gem", "技能每连接一个红色辅助宝石使其造成的伤害提高 {0}%", "增加{0}%每個連接的紅色輔助寶石使技能傷害"],
 ];
 
-const ITEM_TEMPLATES: Array<readonly [string, string]> = [
+const ITEM_TEMPLATES: Array<readonly [en: string, zh: string, zhTw?: string]> = [
   // PoE 1 bench crafts and corrupted implicits retain their own terminology.
   ['Tornado Shot fires # additional secondary Projectiles', '龙卷射击额外发射 # 支次级投射物'],
   ['Tornado Shot fires an additional secondary Projectile', '龙卷射击额外发射 1 支次级投射物'],
@@ -1019,14 +1020,17 @@ for (const [en, zh] of [['Dominus', '多米纳斯'], ['Maxarius', '玛萨留斯'
 for (const [en, zh] of [['Cadiro', '卡迪罗'], ['Victario', '维多里奥'], ['Caspiro', '卡斯皮罗'], ['Chitus', '奇塔斯']]) {
   ITEM_TEMPLATES.push([`Commissioned # coins to commemorate ${en}`, `用 # 枚金币纪念${zh}`]);
 }
-for (const [en, zh] of [['Vorana', '沃拉娜'], ['Medved', '梅德韦德'], ['Olroth', '欧罗什'], ['Uhtred', '乌特雷德']]) {
-  ITEM_TEMPLATES.push([`Remembrancing # songworthy deeds by the line of ${en}`, `纪念 # 件${zh}世系值得传唱的事迹`]);
+for (const [en, zh, legacyZh] of [['Vorana', '沃拉娜'], ['Medved', '梅德维德', '梅德韦德'], ['Olroth', '欧罗什'], ['Uhtred', '乌特雷德']] as const) {
+  const description = (name: string) => `纪念 # 件${name}世系值得传唱的事迹`;
+  ITEM_TEMPLATES.push([`Remembrancing # songworthy deeds by the line of ${en}`, description(zh), legacyZh && formatTraditionalStat(description(legacyZh))]);
 }
-for (const [en, zh] of [['Amanamu', '阿曼娜姆'], ['Kulemak', '库勒马克'], ['Kurgal', '古加尔'], ['Tecrod', '特克罗德'], ['Ulaman', '乌拉曼']]) {
-  ITEM_TEMPLATES.push([`Glorifying the defilement of # souls in tribute to ${en}`, `赞颂以${zh}之名亵渎的 # 个灵魂`]);
+for (const [en, zh, legacyZh] of [['Amanamu', '阿曼娜姆'], ['Kulemak', '库勒马克'], ['Kurgal', '古加尔'], ['Tecrod', '特克罗', '特克罗德'], ['Ulaman', '乌拉曼']] as const) {
+  const description = (name: string) => `赞颂以${name}之名亵渎的 # 个灵魂`;
+  ITEM_TEMPLATES.push([`Glorifying the defilement of # souls in tribute to ${en}`, description(zh), legacyZh && formatTraditionalStat(description(legacyZh))]);
 }
-for (const [en, zh] of [['Tecrod', '特克罗德'], ['Ulaman', '乌拉曼'], ['Kurgal', '古加尔'], ['Amanamu', '阿曼娜姆']]) {
-  ITEM_TEMPLATES.push([`Subjugating # souls in the thrall of ${en}`, `征服 # 个受${zh}奴役的灵魂`]);
+for (const [en, zh, legacyZh] of [['Tecrod', '特克罗', '特克罗德'], ['Ulaman', '乌拉曼'], ['Kurgal', '古加尔'], ['Amanamu', '阿曼娜姆']] as const) {
+  const description = (name: string) => `征服 # 个受${name}奴役的灵魂`;
+  ITEM_TEMPLATES.push([`Subjugating # souls in the thrall of ${en}`, description(zh), legacyZh && formatTraditionalStat(description(legacyZh))]);
 }
 ITEM_TEMPLATES.push(
   ['Binding # souls to phylacteries to sustain Zorath', '将 # 个灵魂绑定于护符匣以供养佐拉斯'],
@@ -1074,8 +1078,8 @@ function fillItemTemplate(template: string, values: string[]): string {
   let index = 0;
   return template.replace(/#/g, () => values[index++]!);
 }
-const REVERSIBLE_ITEM_RULES = ITEM_TEMPLATES.map(([en, zh]) => ({
-  enPattern: itemTemplatePattern(en), zhPattern: itemTemplatePattern(zh, true), en, zh,
+const REVERSIBLE_ITEM_RULES = ITEM_TEMPLATES.map(([en, zh, zhTw]) => ({
+  enPattern: itemTemplatePattern(en), zhPattern: itemTemplatePattern(zh, true), en, zh, zhTw,
 }));
 
 const MAX_STAT_LINE_CHARS = 512;
@@ -1199,6 +1203,22 @@ function clientTemplateKey(text: string): string {
     .replace(/[+-]?\{\d+\}|[+-]?\d+(?:\.\d+)?/g, '#')
     .replace(/\s+/g, '');
 }
+
+const CONQUERED_GRANT_ZH = /^被(?:抑制|征服)的(属性|能力值|小型?|核心|显赫)?天赋(?:技能)?\s*(?:还会|同时|也会)(?:提供|赋予|使)[:：\s]*(.+)$/;
+
+function conqueredGrantStat(scope: string, stat: string): string {
+  return scope === 'attribute' ? stat.replace(/\s*点\s*(?=贡[品礼]|力量|敏捷|智慧|全属性|全部能力值)/g, '') : stat;
+}
+
+const poe2TimelessGrantChinese = new Map(
+  POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS.flatMap(({ scope, en, zhCn, zhTw }) =>
+    [zhCn, zhTw].map(template => {
+      const inner = CONQUERED_GRANT_ZH.exec(toSimplifiedZh(template))![2]!;
+      const stat = conqueredGrantStat(scope, inner);
+      return [`${scope}:${clientTemplateKey(stat)}`, { en, compiled: compileClientTemplate(stat) }] as const;
+    }),
+  ),
+);
 
 // PoE 1 masteries, cluster passives and equipment used before catalog registration.
 const poe1Resistances = [
@@ -2900,12 +2920,12 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   { zhPattern: /^总共消耗 (\d+) 点魔力后，能量护盾充能开始，每 (\d+) 秒最多触发一次$/, toEn: (_, mana, t) => `Energy Shield Recharge starts after Spending a total of ${mana} Mana, no more than once every ${t} seconds` },
   { zhPattern: /^植物首次进入在场范围时，有 (\d+)% 的几率立即蔓生$/, toEn: (_, n) => `${n}% chance for Plants to Overgrow immediately when first entering your Presence` },
   {
-    zhPattern: /^赞颂以(阿曼娜姆|阿曼纳姆|阿姆纳姆|库勒马克|库雷马克|古加尔|库尔加尔|库尔加|特克罗德|特克罗|泰克罗德|乌拉曼|尤拉曼|佐拉斯|索拉斯)之名亵渎的\s*(\d[\d,，]*)\s*个灵魂(\s+(?:范围[内中]|受影响)的天赋被深渊(?:抑制|征服))?(\s+[渎瀆]灵会使物品不稳定[。.]?)?[。.]?$/,
+    zhPattern: /^赞颂以(阿曼娜姆|阿曼纳姆|阿姆纳姆|库勒马克|库雷马克|古加尔|库尔加尔|库加尔|库尔加|特克罗德|特克罗|泰克罗德|乌拉曼|尤拉曼|佐拉斯|索拉斯)之名亵渎的\s*(\d[\d,，]*)\s*个灵魂(\s+(?:范围[内中]|受影响)的天赋被深渊(?:抑制|征服))?(\s+[渎瀆]灵会使物品不稳定[。.]?)?[。.]?$/,
     toEn: (_, rawName, n, conq, unstable) => {
       const map: Record<string, string> = {
         阿曼娜姆: 'Amanamu', 阿曼纳姆: 'Amanamu', 阿姆纳姆: 'Amanamu',
         库勒马克: 'Kulemak', 库雷马克: 'Kulemak',
-        古加尔: 'Kurgal', 库尔加尔: 'Kurgal', 库尔加: 'Kurgal',
+        古加尔: 'Kurgal', 库加尔: 'Kurgal', 库尔加尔: 'Kurgal', 库尔加: 'Kurgal',
         特克罗德: 'Tecrod', 特克罗: 'Tecrod', 泰克罗德: 'Tecrod',
         乌拉曼: 'Ulaman', 尤拉曼: 'Ulaman',
         佐拉斯: 'Zorath', 索拉斯: 'Zorath',
@@ -2917,12 +2937,12 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     },
   },
   {
-    zhPattern: /^以\s*(\d[\d,，]*)\s*个玷污的灵魂荣耀(阿曼娜姆|阿曼纳姆|阿姆纳姆|库勒马克|库雷马克|古加尔|库尔加尔|库尔加|特克罗德|特克罗|泰克罗德|乌拉曼|尤拉曼)之名(\s+(?:范围[内中]|受影响)的天赋被深渊(?:抑制|征服))?(\s+[渎瀆]灵会使物品不稳定[。.]?)?[。.]?$/,
+    zhPattern: /^以\s*(\d[\d,，]*)\s*个玷污的灵魂荣耀(阿曼娜姆|阿曼纳姆|阿姆纳姆|库勒马克|库雷马克|古加尔|库尔加尔|库加尔|库尔加|特克罗德|特克罗|泰克罗德|乌拉曼|尤拉曼)之名(\s+(?:范围[内中]|受影响)的天赋被深渊(?:抑制|征服))?(\s+[渎瀆]灵会使物品不稳定[。.]?)?[。.]?$/,
     toEn: (_, n, rawName, conq, unstable) => {
       const map: Record<string, string> = {
         阿曼娜姆: 'Amanamu', 阿曼纳姆: 'Amanamu', 阿姆纳姆: 'Amanamu',
         库勒马克: 'Kulemak', 库雷马克: 'Kulemak',
-        古加尔: 'Kurgal', 库尔加尔: 'Kurgal', 库尔加: 'Kurgal',
+        古加尔: 'Kurgal', 库加尔: 'Kurgal', 库尔加尔: 'Kurgal', 库尔加: 'Kurgal',
         特克罗德: 'Tecrod', 特克罗: 'Tecrod', 泰克罗德: 'Tecrod',
         乌拉曼: 'Ulaman', 尤拉曼: 'Ulaman',
       };
@@ -3053,12 +3073,12 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     toEn: normalizeEternalSeed,
   },
   {
-    zhPattern: /^征服\s*(\d[\d,，]*)\s*个受(特克罗德|特克罗|泰克罗德|乌拉曼|尤拉曼|古加尔|库尔加尔|库尔加|阿曼娜姆|阿曼纳姆|阿姆纳姆)奴役的灵魂(\s+(?:范围[内中]|受影响)的天赋被深渊(?:征服|抑制))?[。.]?$/,
+    zhPattern: /^征服\s*(\d[\d,，]*)\s*个受(特克罗德|特克罗|泰克罗德|乌拉曼|尤拉曼|古加尔|库尔加尔|库加尔|库尔加|阿曼娜姆|阿曼纳姆|阿姆纳姆)奴役的灵魂(\s+(?:范围[内中]|受影响)的天赋被深渊(?:征服|抑制))?[。.]?$/,
     toEn: (_, n, rawName, conq) => {
       const map: Record<string, string> = {
         特克罗德: 'Tecrod', 特克罗: 'Tecrod', 泰克罗德: 'Tecrod',
         乌拉曼: 'Ulaman', 尤拉曼: 'Ulaman',
-        古加尔: 'Kurgal', 库尔加尔: 'Kurgal', 库尔加: 'Kurgal',
+        古加尔: 'Kurgal', 库加尔: 'Kurgal', 库尔加尔: 'Kurgal', 库尔加: 'Kurgal',
         阿曼娜姆: 'Amanamu', 阿曼纳姆: 'Amanamu', 阿姆纳姆: 'Amanamu',
       };
       const lines = [`Subjugating ${stripTimelessSeedSeparators(n)} souls in the thrall of ${map[rawName] ?? 'Kurgal'}`];
@@ -7547,16 +7567,23 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   if (mSmallGrant) {
     return wrapBonded(`Small Passive Skills in Radius also grant ${normalizeStatLineToEn(mSmallGrant[1]!, game)}`);
   }
-  const mConqueredGrant = normalized.match(/^被(?:抑制|征服)的(?:(属性|小型?|核心|显赫))?天赋(?:技能)?(?:还会|同时)提供[:： ]*(.+)$/);
+  const mConqueredGrant = normalized.match(CONQUERED_GRANT_ZH);
   if (mConqueredGrant) {
-    const scope = !mConqueredGrant[1]
-      ? ''
-      : mConqueredGrant[1] === '属性'
-        ? 'Attribute '
-        : mConqueredGrant[1] === '核心' || mConqueredGrant[1] === '显赫'
-          ? 'Notable '
-          : 'Small ';
-    return wrapBonded(`Conquered ${scope}Passive Skills also grant ${normalizeStatLineToEn(mConqueredGrant[2]!.trim(), game)}`);
+    const [, kind, inner] = mConqueredGrant;
+    const scope = kind === '属性' || kind === '能力值' ? 'Attribute'
+      : kind === '核心' || kind === '显赫' ? 'Notable'
+        : kind ? 'Small' : '';
+    if (game !== 'poe1' && (scope === 'Attribute' || scope === 'Small')) {
+      const catalogScope = scope === 'Attribute' ? 'attribute' : 'small';
+      const stat = conqueredGrantStat(catalogScope, inner!);
+      const rule = poe2TimelessGrantChinese.get(`${catalogScope}:${clientTemplateKey(stat)}`);
+      if (rule) {
+        const match = stat.match(rule.compiled.pattern);
+        if (match) return wrapBonded(formatClientTemplate(rule.en, rule.compiled, match));
+      }
+    }
+    const effect = normalizeStatLineToEn(inner!.trim(), game);
+    return wrapBonded(`Conquered ${scope ? scope + ' ' : ''}Passive Skills also grant ${effect}`);
   }
   const mPerTributeLead = normalized.match(/^每(?:有)?\s*(\d+)\s*[点个]?(?:贡品|贡礼)[，,\s]*(?:使)?(.+)$/);
   if (mPerTributeLead) {
@@ -7796,8 +7823,11 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
   }
   const extended = REVERSIBLE_ITEM_RULES.find(rule => rule.enPattern.test(body));
   if (extended) {
-    const translated = fillItemTemplate(extended.zh, body.match(extended.enPattern)!.slice(1));
-    return prefix + (locale === 'zh-TW' ? formatTraditionalStat(translated) : translated);
+    const values = body.match(extended.enPattern)!.slice(1);
+    const translated = fillItemTemplate(extended.zh, values);
+    return prefix + (locale === 'zh-TW'
+      ? extended.zhTw ? fillItemTemplate(extended.zhTw, values) : formatTraditionalStat(translated)
+      : translated);
   }
   for (const rule of EN_TO_ZH_RULES) {
     const match = body.match(rule.enPattern);

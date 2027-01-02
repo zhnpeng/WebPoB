@@ -8,7 +8,16 @@ import {
 } from '@webpob/calc';
 import { formatItemToPobText, interpolateModRanges, parseItemText } from '@webpob/codec';
 import { getGemsForGame, resolveBaseItemName } from '@webpob/data';
-import { localizeStatLine, localizeText, normalizeStatLineToEn, normalizeStatLineToPoe2En, POE2_TIMELESS_DESECRATED_OVERRIDES, toSimplifiedZh, uiText } from '@webpob/i18n';
+import {
+  localizeStatLine, localizeText, matchClientKeyValueHeader, matchClientStateOrInfluenceLine, normalizeStatLineToEn, normalizeStatLineToPoe2En,
+  POE2_TIMELESS_DESECRATED_OVERRIDES, POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS,
+  toSimplifiedZh, uiText, type Poe2TimelessDesecratedPassiveGrant,
+} from '@webpob/i18n';
+import { matchPoe2TimelessDesecratedPassiveGrant } from './poe2ConqueredNotables';
+import {
+  normalizePoe2TimelessGrantLine, poe2TimelessModProvenance, POE2_TIMELESS_CONQUERED_GRANT,
+  POE2_TIMELESS_SELECTOR_TAGS, POE2_TIMELESS_VARIANT_HEADER,
+} from './poe2TimelessFinderHelpers';
 
 export function seedBounds(kind: string) {
   return kind === 'Undying Hate' ? { min: 79, max: 30977 } : { min: 100, max: 8000 };
@@ -549,12 +558,23 @@ export function workshopNotables(tree: PassiveTreeData) {
 }
 
 export type WorkshopKind = typeof POE2_WORKSHOP_JEWEL_NAMES[number][0];
+const desecratedGrantFields = {
+  attribute: { id: 'desecratedAttrGrantId', value: 'desecratedAttrGrantValue' },
+  small: { id: 'desecratedSmallGrantId', value: 'desecratedSmallGrantValue' },
+} as const;
+
+export function clampDesecratedPassiveGrant(value: number, grant: Poe2TimelessDesecratedPassiveGrant) {
+  return Number.isFinite(value) ? Math.max(grant.min, Math.min(grant.max, Math.trunc(value))) : grant.max;
+}
+
 export function defaultWorkshopParameters(tree: PassiveTreeData) {
   return {
     kind: 'Against the Darkness' as WorkshopKind,
     splitClass: 'Warrior' as Poe2SplitPersonalityClassId,
     radius: 'Small' as TimeLostRadius, ring: 'Large', seed: 100, conqueror: '',
     desecratedOverrides: ['', ''] as [string, string],
+    desecratedAttrGrantId: '', desecratedAttrGrantValue: 0,
+    desecratedSmallGrantId: '', desecratedSmallGrantValue: 0,
     keystone: workshopKeystones(tree)[0]?.id ?? 0, gemId: workshopGems()[0]?.id ?? '', level: 3,
     bonus1: POE2_DARKNESS_MODS[0]!, bonus2: POE2_DARKNESS_MODS[2]!, resists: [-12],
     base: 'Ruby' as TimeLostBase, rolls: defaultTimeLostRolls('Ruby'),
@@ -592,6 +612,13 @@ export function buildPoe2WorkshopItem(tree: PassiveTreeData, parameters: Worksho
       for (const name of new Set(desecratedOverrides)) {
         if (POE2_TIMELESS_DESECRATED_OVERRIDES.some(entry => entry.en === name)) {
           explicits.push(`{desecrated}One Conquered Notable Passive Skill becomes ${name}`);
+        }
+      }
+      for (const grant of POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS) {
+        const { id, value } = desecratedGrantFields[grant.scope];
+        if (parameters[id] === grant.id) {
+          const roll = clampDesecratedPassiveGrant(parameters[value], grant);
+          explicits.push(`{desecrated}${grant.en.replace('{0}', String(roll))}`);
         }
       }
     }
@@ -649,15 +676,15 @@ const timelessOverrideLine = /^One Conquered Notable Passive Skill becomes (.+)$
 const timelessOverrideLineZh = /^(?:(?:一个)?被抑制的核心天赋|一个被征服的(?:核心|显著|显着)天赋)(?:技能)?变[为成]\s*(.+)$/;
 const timelessOverrideNames = new Map(POE2_TIMELESS_DESECRATED_OVERRIDES.flatMap(({ en, zhCn, zhTw }) =>
   [en, zhCn, zhTw].map(name => [toSimplifiedZh(name).toLowerCase(), en] as const)));
-const timelessParameterLines = [
-  /^Limited to\s*:\s*\d+\s+Historic$/i,
+const timelessSeedLines = [
   /^Remembrancing [\d,]+ songworthy deeds by the line of \w+$/i,
   /^Glorifying the defilement of [\d,]+ souls in tribute to \w+$/i,
   /^Honouring [\d,]+ souls desecrated in the name of \w+$/i,
   /^Subjugating [\d,]+ souls in the thrall of \w+$/i,
   /^Binding [\d,]+ souls to phylacteries to sustain Zorath$/i,
-  /^Passives in radius are Conquered by the (?:Abyss(?:als)?|Kalguur)$/i,
 ];
+const timelessFactionLine = /^Passives in radius are Conquered by the (?:Abyss(?:als)?|Kalguur)$/i;
+const timelessParameterLines = [/^Limited to\s*:\s*\d+\s+Historic$/i, ...timelessSeedLines, timelessFactionLine];
 const timelessLimitLineZh = /^仅限\s*[:：]?\s*\d+\s*(?:颗)?\s*(?:史实|历史)(?:珠宝)?$/;
 const timelessFactionLineZh = /^范围内的天赋被深渊(?:征服|抑制)$/;
 
@@ -675,8 +702,230 @@ function normalizeTimelessWorkshopLine(line: string) {
   return normalizeStatLineToPoe2En(line.replace(/(\d)[,，](?=\d{3}\b)/g, '$1'), { target: 'import' });
 }
 
-function stripTimelessWorkshopParameters(raw: string): string | null {
+function isConqueredTimelessGrant(line: string): boolean {
+  return normalizePoe2TimelessGrantLine(line).split(/\r?\n/).some(part => POE2_TIMELESS_CONQUERED_GRANT.test(part.trim()));
+}
+
+const selectorTags = (line: string) => line.match(POE2_TIMELESS_SELECTOR_TAGS) ?? [];
+const selectorTagList = (line: string) => selectorTags(line).map(tag => tag.replace(/\s+/g, '').toLowerCase()).sort().join('');
+
+type WorkshopVariantRow = {
+  line: string;
+  active: boolean;
+  repeatCount: number;
+  matchedMod?: ItemModLine;
+};
+
+const simpleVariantSelectionHeader = /^(?:Selected Variant|(?:Selected|Has) Alt Variant(?:\s*(?:Two|Three|Four|Five|\d+))?)\s*[:：]/i;
+const workshopFooter = (line: string) => Boolean(matchClientStateOrInfluenceLine(line.trim())) ||
+  matchClientKeyValueHeader(line)?.key === 'note' || /^(?:Corrupted|Twice Corrupted|Mirrored|Split|Historic)$/i.test(line.trim());
+
+function withStructuredVariantHeaders(item: Item): Item {
+  const rawLines = (item.rawText ?? '').split(/\r?\n/);
+  const extraHeaders = [...item.implicits, ...item.explicits].flatMap(line => typeof line === 'string' ? line.split(/\r?\n/) : [])
+    .filter(line => POE2_TIMELESS_VARIANT_HEADER.test(line.trim()) && !rawLines.includes(line));
+  return extraHeaders.length ? { ...item, rawText: [...extraHeaders, ...rawLines].join('\n') } : item;
+}
+
+function splitWorkshopRawText(item: Item) {
+  const lines = (item.rawText ?? '').split(/\r?\n/);
+  const hasVariants = lines.some(line => POE2_TIMELESS_VARIANT_HEADER.test(line.trim()) || selectorTags(line).length) ||
+    [...item.implicits, ...item.explicits].some(line => typeof line === 'string' && selectorTags(line).length) ||
+    item.variant !== undefined || item.selectedVariant !== undefined || Boolean(item.variantAlts?.length) ||
+    (item as Item & { variantAlt?: number }).variantAlt !== undefined;
+  if (!hasVariants) return undefined;
+  const implicitIndex = lines.findIndex(line => matchClientKeyValueHeader(line)?.key === 'implicits');
+  const implicitCount = implicitIndex >= 0 ? Number(matchClientKeyValueHeader(lines[implicitIndex]!)?.value) || 0 : 0;
+  const names = new Set([
+    item.name, item.nameZh, item.nameZhTw, item.baseName, item.baseNameZh, item.baseNameZhTw,
+    'Timeless Jewel', ...(workshopBaseZh['Timeless Jewel'] ?? []),
+    ...POE2_WORKSHOP_JEWEL_NAMES.filter(([name]) => name === 'Heroic Tragedy' || name === 'Undying Hate').flat(),
+  ].map(name => name?.toLowerCase()));
+  const isHeader = (line: string) => {
+    const trimmed = line.trim();
+    return !trimmed || /^-{4,}$/.test(trimmed) || names.has(trimmed.toLowerCase()) ||
+      matchClientKeyValueHeader(trimmed) !== undefined || POE2_TIMELESS_VARIANT_HEADER.test(trimmed);
+  };
+  const bodyStart = implicitIndex >= 0 ? implicitIndex + 1 + implicitCount : lines.findIndex(line => !isHeader(line));
+  const explicits = bodyStart < 0 ? [] : lines.slice(bodyStart);
+  let footerStart = explicits.length;
+  while (footerStart > 0 && (!explicits[footerStart - 1]?.trim() || /^-{4,}$/.test(explicits[footerStart - 1]!.trim()) ||
+    workshopFooter(explicits[footerStart - 1]!))) footerStart--;
+  return {
+    variantHeaders: lines.filter(line => POE2_TIMELESS_VARIANT_HEADER.test(line.trim())),
+    implicits: implicitIndex >= 0 ? lines.slice(implicitIndex + 1, bodyStart) : [],
+    explicits: explicits.slice(0, footerStart).filter(line => selectorTags(line).length || !isHeader(line)),
+    footer: explicits.slice(footerStart).filter(line => workshopFooter(line)),
+  };
+}
+
+function partitionVariantGrant(line: string, selection: Poe2RawVariantSelection) {
+  const tags = selectorTags(line);
+  const variant = /\{variant:([\d,\s]+)\}/i.exec(line);
+  if (!variant) return { tags, active: [], inactive: [] };
+  const variants = variant[1]!.split(',').map(Number);
+  const group = /\{group:([\d,\s]+)\}/i.exec(line);
+  const activeIds = group && selection.usesVariantGroups
+    ? new Set(group[1]!.split(',').map(id => selection.variantGroupSelections.get(Number(id))))
+    : selection.activeVariants;
+  return {
+    tags, variantTag: variant[0],
+    active: variants.filter(id => activeIds.has(id)),
+    inactive: variants.filter(id => !activeIds.has(id)),
+  };
+}
+
+function updateVariantGrant(line: string, replacement: string | null, selection: Poe2RawVariantSelection): string[] {
+  const { tags, variantTag, active, inactive } = partitionVariantGrant(line, selection);
+  const renderActive = (activeTags: string) => {
+    if (replacement) return [activeTags + replacement];
+    // Group choices are inferred from tagged rows. Keep a disabled declaration
+    // when clearing a grant so the parser still accepts the now-empty choice.
+    return variantTag && selection.usesVariantGroups && /\{group:/i.test(activeTags) ? [activeTags + '{disabled}'] : [];
+  };
+  if (variantTag && active.length && inactive.length) {
+    const otherTags = tags.filter(tag => tag !== variantTag).join('');
+    return [
+      line.replace(variantTag, `{variant:${inactive.join(',')}}`),
+      ...renderActive(`${otherTags}{variant:${active.join(',')}}`),
+    ];
+  }
+  return renderActive(tags.join(''));
+}
+
+function timelessParameterKinds(line: string): ('seed' | 'faction' | 'override')[] {
+  const clean = cleanWorkshopLine(line);
+  const parts = normalizeTimelessWorkshopLine(clean).split(/\r?\n/);
+  return [
+    ...(parts.some(part => timelessSeedLines.some(pattern => pattern.test(part.trim()))) ? ['seed' as const] : []),
+    ...(timelessFactionLineZh.test(toSimplifiedZh(clean)) || parts.some(part => timelessFactionLine.test(part.trim())) ? ['faction' as const] : []),
+    ...(timelessWorkshopOverrideName(clean) ? ['override' as const] : []),
+  ];
+}
+
+function buildTimelessVariantRawText(params: {
+  item: Item;
+  source: NonNullable<ReturnType<typeof splitWorkshopRawText>>;
+  selection: Poe2RawVariantSelection;
+  implicitRows: readonly WorkshopVariantRow[];
+  explicitRows: readonly WorkshopVariantRow[];
+  editedGrants: ReadonlyMap<WorkshopVariantRow, string | null>;
+  builtExplicits: readonly string[];
+  isUndyingHate: boolean;
+}): string | null {
+  const { item, source, selection, editedGrants, builtExplicits, isUndyingHate } = params;
+  const headerText = formatItemToPobText({
+    ...item, implicits: [], explicits: [], modLines: [], rawText: undefined,
+    variant: undefined, selectedVariant: undefined, variantAlts: undefined,
+  }, 'poe2');
+  const [header, footer] = headerText.split(/^Implicits: 0$/m);
+  const groupSelection = source.variantHeaders.some(line => /^\s*Selected Variant Group\s*[:：]/i.test(line));
+  let variantHeaders = source.variantHeaders;
+  if (selection.resolvedPrimary !== undefined && !groupSelection) {
+    const altSuffixes = ['', 'Two', 'Three', 'Four', 'Five'];
+    variantHeaders = variantHeaders.filter(line => !simpleVariantSelectionHeader.test(line.trim()));
+    variantHeaders.push('Selected Variant: ' + selection.resolvedPrimary);
+    selection.resolvedAlts.forEach((alt, index) => {
+      const suffix = altSuffixes[index];
+      if (suffix !== undefined) variantHeaders.push('Has Alt Variant' + suffix + ': true', 'Selected Alt Variant' + suffix + ': ' + alt);
+    });
+  }
+
+  const parameterSeed = (lines: readonly string[]) => lines
+    .filter(line => shouldIncludeRawVariantLine(line, selection))
+    .flatMap(line => normalizeTimelessWorkshopLine(cleanWorkshopLine(line)).split(/\r?\n/))
+    .find(line => timelessSeedLines.some(pattern => pattern.test(line.trim())))?.match(/\d+/)?.[0];
+  const rawSeed = parameterSeed([...source.implicits, ...source.explicits]);
+  const structuredSeed = parameterSeed([...params.implicitRows, ...params.explicitRows].map(row => row.line));
+  // Legacy edits can carry a raw snapshot from a different seed. The structured
+  // rows are authoritative for its active modifiers; its inactive rows are still selectable.
+  const staleRaw = rawSeed && structuredSeed && rawSeed !== structuredSeed;
+  const parameterSelectors = { seed: [] as string[], faction: [] as string[], override: [] as string[] };
+  const emittedGrants = new Set<string>();
+  const hasInactiveRows = editedGrants.size > 0 && selection.allowDuplicateVariants &&
+    [...source.implicits, ...source.explicits, ...params.implicitRows.map(row => row.line), ...params.explicitRows.map(row => row.line)]
+      .some(line => !shouldIncludeRawVariantLine(line, selection) || partitionVariantGrant(line, selection).inactive.length > 0);
+  let needsFreshItem = false;
+  const renderSection = (lines: readonly string[], rows: readonly WorkshopVariantRow[]) => {
+    const remaining = new Set(rows);
+    const bodyKey = (line: string) => normalizePoe2TimelessGrantLine(line).toLowerCase();
+    const renderRow = (line: string, row?: WorkshopVariantRow): string[] => {
+      if (!isUndyingHate && isConqueredTimelessGrant(line)) return [];
+      if (!shouldIncludeRawVariantLine(line, selection)) return [line];
+      for (const parameter of timelessParameterKinds(line)) {
+        parameterSelectors[parameter].push(selectorTags(line).join(''));
+      }
+      const kept = stripTimelessWorkshopParameters(line);
+      if (!kept) return [];
+      const extraTags = row?.matchedMod ? poe2TimelessModProvenance(row.matchedMod) : [];
+      const additions = extraTags.filter(tag => tag.startsWith('{range:')
+        ? !/\{range:/i.test(line)
+        : !line.toLowerCase().includes(tag)).join('');
+      const original = kept.replace(/^(\s*(?:\{[^}]+\})*)/, '$1' + additions);
+      const replacement = row ? editedGrants.get(row) : undefined;
+      if (replacement !== undefined) {
+        const physicalRepeat = getRawVariantRepeatCount(line, selection);
+        if (physicalRepeat > 1) {
+          // Removing selectors would expose these copies to inactive variants.
+          if (hasInactiveRows) {
+            needsFreshItem = true;
+            return [];
+          }
+          if (replacement) emittedGrants.add(replacement);
+          return [
+            ...(replacement ? [replacement] : []),
+            ...Array<string>(physicalRepeat - 1).fill(stripItemSelectorTags(original)),
+          ];
+        }
+        if (replacement) emittedGrants.add(replacement);
+        return updateVariantGrant(line, replacement, selection);
+      }
+      return [original];
+    };
+    const rendered = lines.flatMap(line => {
+      const active = shouldIncludeRawVariantLine(line, selection);
+      const selectors = selectorTagList(line);
+      const body = bodyKey(line);
+      const candidates = [...remaining].filter(row => row.active === active &&
+        bodyKey(row.line) === body && (!selectorTagList(row.line) || !selectors || selectorTagList(row.line) === selectors));
+      const match = candidates.find(row => row.line.trim() === line.trim())
+        ?? candidates.find(row => selectors && selectorTagList(row.line) === selectors)
+        ?? candidates[0];
+      if (match) {
+        remaining.delete(match);
+        // A physical row may already have expanded into several normalized structured rows.
+        const extraCopies = getRawVariantRepeatCount(line, selection) - match.repeatCount;
+        candidates.filter(row => row !== match && row.line === match.line).slice(0, Math.max(0, extraCopies))
+          .forEach(row => remaining.delete(row));
+      }
+      return staleRaw && active && !match ? [] : renderRow(line, match);
+    });
+    return [...rendered, ...[...remaining].filter(row => !workshopFooter(row.line)).flatMap(row => renderRow(row.line, row))];
+  };
+
+  const implicits = renderSection(source.implicits, params.implicitRows);
+  const explicits = renderSection(source.explicits, params.explicitRows);
+  if (needsFreshItem) return null;
+  const managed = builtExplicits.flatMap(line => {
+    if (emittedGrants.has(line) || /^Limited to\s*:/i.test(line)) return [];
+    const [parameter] = timelessParameterKinds(line);
+    return [(parameter ? parameterSelectors[parameter].shift() ?? '' : '') + line];
+  });
+  const footerKey = (line: string) => matchClientStateOrInfluenceLine(line) ?? line.trim().toLowerCase();
+  const originalFooter = new Set(source.footer.map(footerKey));
+  const missingFooterLines = (footer?.trim().split('\n') ?? []).filter(line => line && !originalFooter.has(footerKey(line)));
+  return [
+    ...header!.trimEnd().split('\n').filter(line => !/^Radius\s*:/i.test(line)),
+    ...variantHeaders, 'Radius: Very Large', 'Limited to: 1 Historic',
+    'Implicits: ' + implicits.length,
+    ...implicits, ...managed, ...explicits,
+    ...source.footer, ...missingFooterLines,
+  ].join('\n');
+}
+
+function stripTimelessWorkshopParameters(raw: string, removeGrant = false): string | null {
   const kept = raw.split(/\r?\n/).flatMap(line => {
+    if (removeGrant && matchPoe2TimelessDesecratedPassiveGrant(interpolateModRanges(line))) return [];
     const clean = cleanWorkshopLine(line);
     const simplified = toSimplifiedZh(clean);
     if (timelessLimitLineZh.test(simplified) || timelessFactionLineZh.test(simplified) || timelessWorkshopOverrideName(clean)) return [];
@@ -690,10 +939,75 @@ function stripTimelessWorkshopParameters(raw: string): string | null {
   return kept.some(line => line.trim()) ? kept.join('\n') : null;
 }
 
+// The pickers can replace one ordinary explicit per scope. Other rolls and rows
+// with extra provenance remain on the source jewel when Workshop rebuilds it.
+function matchEditableTimelessGrant(line: string, mod?: ItemModLine) {
+  if (/\{(?!desecrated\}|(?:variant|group|version|base):)[^}]+\}/i.test(line) ||
+    (mod && (mod.bucket !== 'explicit' || Object.entries(mod).some(([field, value]) =>
+      field !== 'bucket' && field !== 'line' && field !== 'desecrated' && Boolean(value))))) return undefined;
+  const matched = matchPoe2TimelessDesecratedPassiveGrant(line);
+  return matched && Number.isInteger(matched.value) && matched.value >= matched.grant.min && matched.value <= matched.grant.max
+    ? matched : undefined;
+}
+
+function parseRawWorkshopItem(item: Item, selection: Poe2RawVariantSelection) {
+  if (!item.rawText) return null;
+  const hasStructuredVariant = item.variant !== undefined || item.selectedVariant !== undefined ||
+    Boolean(item.variantAlts?.length) || (item as Item & { variantAlt?: number }).variantAlt !== undefined;
+  const options = hasStructuredVariant ? { variant: selection.resolvedPrimary, variantAlts: selection.resolvedAlts } : undefined;
+  return parseItemText(item.rawText, item.id, 'poe2', options);
+}
+
+function hydrateTimelessGrants(item: Item): Partial<WorkshopParameters> {
+  const selection = resolveRawItemVariantSelection(withStructuredVariantHeaders(item));
+  const rawOnly = !item.explicits.length && !item.implicits.length;
+  const parsed = rawOnly ? parseRawWorkshopItem(item, selection) : null;
+  const lines = parsed?.explicits ?? (rawOnly ? [item.rawText ?? ''] : item.explicits);
+  const mods = parsed?.modLines ?? item.modLines ?? [];
+  const grants: Partial<WorkshopParameters> = {};
+  for (const line of lines.flatMap(entry => entry.split(/\r?\n/))) {
+    if (!shouldIncludeRawVariantLine(line, selection)) continue;
+    const matched = matchEditableTimelessGrant(line);
+    if (!matched) continue;
+    const { grant, value } = matched;
+    const fields = desecratedGrantFields[grant.scope];
+    if (grants[fields.id]) continue;
+    // Some imports attach provenance only to the structured modifier record.
+    const protectedLine = mods.some(mod => {
+      if (!shouldIncludeRawVariantLine(mod.line, selection)) return false;
+      const candidate = matchPoe2TimelessDesecratedPassiveGrant(mod.line);
+      return candidate?.grant === grant && candidate.value === value && !matchEditableTimelessGrant(line, mod);
+    });
+    if (protectedLine) continue;
+    grants[fields.id] = grant.id;
+    grants[fields.value] = value;
+  }
+  return grants;
+}
+
+const stashPreservingWorkshopItems = new WeakMap<Item, 'variant_replacement'>();
+
+export type Poe2WorkshopStashPreserveReason = 'custom' | 'variant_replacement';
+
+export function getPoe2WorkshopStashPreserveReason(
+  effectiveItem: Item,
+  builtItem: Item,
+): Poe2WorkshopStashPreserveReason | null {
+  if (effectiveItem === builtItem) return 'custom';
+  return stashPreservingWorkshopItems.get(effectiveItem) ?? null;
+}
+
+export function doesPoe2WorkshopEditPreserveSourceInStash(effectiveItem: Item, builtItem: Item): boolean {
+  return getPoe2WorkshopStashPreserveReason(effectiveItem, builtItem) !== null;
+}
+
 export function mergePoe2WorkshopItemWithSource(
   builtItem: Item,
   sourceItem: Item | undefined | null,
-  opts: { edited: boolean; tree: PassiveTreeData; rolls?: readonly TimeLostRoll[] },
+  opts: {
+    edited: boolean; tree: PassiveTreeData; rolls?: readonly TimeLostRoll[];
+    clearedDesecratedGrantScopes?: readonly Poe2TimelessDesecratedPassiveGrant['scope'][];
+  },
 ): Item {
   const source = parsePoe2WorkshopJewelItem(sourceItem, opts.tree);
   if (!sourceItem || !source) return builtItem;
@@ -704,7 +1018,10 @@ export function mergePoe2WorkshopItemWithSource(
   }
 
   const merged = structuredClone(sourceItem);
-  if (!opts.edited) return merged;
+  if (!opts.edited && !(source.kind === 'Heroic Tragedy' && [
+    ...(sourceItem.rawText ?? '').split(/\r?\n/), ...sourceItem.implicits, ...sourceItem.explicits,
+    ...(sourceItem.modLines ?? []).map(mod => mod.line),
+  ].some(isConqueredTimelessGrant))) return merged;
 
   if (source.kind === 'Time-Lost') {
     const activeRolls = opts.rolls ?? built.rolls ?? [];
@@ -749,25 +1066,16 @@ export function mergePoe2WorkshopItemWithSource(
   const explicitModLine = (line: string): ItemModLine => itemModLineFromText(line, 'explicit');
   const timeless = source.kind === 'Heroic Tragedy' || source.kind === 'Undying Hate';
   let timelessModLines: ItemModLine[] | undefined;
+  let timelessVariantRawText: string | undefined;
+  let preserveSourceInStash = false;
   if (timeless) {
     const legacySource = sourceItem as Item & { variantAlt?: number };
-    let parsedRaw: Item | null | undefined;
-    if (!sourceItem.implicits.length && !sourceItem.explicits.length && sourceItem.rawText) {
-      const hasStructuredVariant =
-        legacySource.variant !== undefined ||
-        legacySource.selectedVariant !== undefined ||
-        Boolean(legacySource.variantAlts?.length) ||
-        legacySource.variantAlt !== undefined;
-      const selection = hasStructuredVariant ? resolveRawItemVariantSelection(legacySource) : undefined;
-      const parseOpts =
-        selection && (selection.resolvedPrimary !== undefined || selection.resolvedAlts.length > 0)
-          ? {
-              ...(selection.resolvedPrimary !== undefined ? { variant: selection.resolvedPrimary } : {}),
-              ...(selection.resolvedAlts.length > 0 ? { variantAlts: selection.resolvedAlts } : {}),
-            }
-          : undefined;
-      parsedRaw = parseItemText(sourceItem.rawText, sourceItem.id, 'poe2', parseOpts);
-    }
+    const variantSource = withStructuredVariantHeaders(sourceItem);
+    const sourceSelection = resolveRawItemVariantSelection(variantSource);
+    const parsedRaw = !sourceItem.implicits.length && !sourceItem.explicits.length
+      ? parseRawWorkshopItem(sourceItem, sourceSelection) : null;
+    merged.name ||= parsedRaw?.name || builtItem.name;
+    merged.baseName ||= parsedRaw?.baseName || builtItem.baseName;
     let structuredSelection: Poe2RawVariantSelection | undefined;
     if (parsedRaw) {
       if (!merged.implicits.length) merged.implicits = parsedRaw.implicits;
@@ -777,7 +1085,7 @@ export function mergePoe2WorkshopItemWithSource(
       merged.variantAlts = parsedRaw.variantAlts;
       delete (merged as Item & { variantAlt?: number }).variantAlt;
     } else {
-      structuredSelection = resolveRawItemVariantSelection(legacySource);
+      structuredSelection = sourceSelection;
       if (legacySource.variantAlt !== undefined && !merged.variantAlts?.length) {
         if (structuredSelection.resolvedPrimary !== undefined) {
           merged.variant = structuredSelection.resolvedPrimary;
@@ -791,11 +1099,6 @@ export function mergePoe2WorkshopItemWithSource(
     const modPool = (merged.modLines ?? []).map(mod => ({ mod, consumed: false }));
     const cleanKey = (line: string) => stripItemModTags(line).trim().toLowerCase();
     const rawKey = (line: string) => line.trim().toLowerCase();
-    const selectorTagList = (line: string) =>
-      (line.match(/\{(?:variant|group|version|base|disabled)(?::[^}]*)?\}/gi) ?? [])
-        .map(tag => tag.replace(/\s+/g, '').toLowerCase())
-        .sort()
-        .join('');
     const selectorKey = (line: string) => `${selectorTagList(line)}|${cleanKey(line)}`;
     const isModEntryActive = (entry: typeof modPool[number]) =>
       !structuredSelection || shouldIncludeRawVariantLine(entry.mod.line, structuredSelection);
@@ -839,21 +1142,17 @@ export function mergePoe2WorkshopItemWithSource(
       );
     };
 
-    type EvaluatedRow = {
+    type EvaluatedRow = WorkshopVariantRow & {
       section: 'implicit' | 'explicit';
-      line: string;
-      active: boolean;
-      repeatCount: number;
       cKey: string;
       rKey: string;
       sKey: string;
       hasInlineProv: boolean;
-      matchedMod?: ItemModLine;
     };
     const buildRows = (rawEntries: readonly string[], section: 'implicit' | 'explicit'): EvaluatedRow[] =>
       rawEntries
         .flatMap(entry => (typeof entry === 'string' ? entry.split(/\r?\n/) : []))
-        .filter(l => l.trim())
+        .filter(line => line.trim() && !POE2_TIMELESS_VARIANT_HEADER.test(line.trim()))
         .map(line => {
           const active = structuredSelection ? shouldIncludeRawVariantLine(line, structuredSelection) : true;
           const repeatCount = active && structuredSelection ? getRawVariantRepeatCount(line, structuredSelection) : 1;
@@ -919,25 +1218,47 @@ export function mergePoe2WorkshopItemWithSource(
       assignMatch(row, e => isModEntryActive(e) && cleanKey(e.mod.line) === row.cKey);
     }
 
+    const handledGrantScopes = new Set<Poe2TimelessDesecratedPassiveGrant['scope']>();
+    const editedGrants = new Map<WorkshopVariantRow, string | null>();
+    const isUndyingHate = source.kind === 'Undying Hate';
     const emitSection = (rows: readonly EvaluatedRow[], section: 'implicit' | 'explicit'): { lines: string[]; modLines: ItemModLine[] } => {
       const outLines: string[] = [];
       const outMods: ItemModLine[] = [];
       for (const row of rows) {
-        if (!row.active) continue;
+        if (!row.active || (!isUndyingHate && isConqueredTimelessGrant(row.line))) continue;
         const resolvedLine = structuredSelection ? stripItemSelectorTags(row.line) : row.line;
         if (!resolvedLine.trim()) continue;
+        const matched = isUndyingHate && section === 'explicit' ? matchEditableTimelessGrant(row.line, row.matchedMod) : undefined;
+        let removeGrant = false;
+        if (matched && !handledGrantScopes.has(matched.grant.scope)) {
+          const { id, value } = desecratedGrantFields[matched.grant.scope];
+          if (source[id] === matched.grant.id && source[value] === matched.value) {
+            handledGrantScopes.add(matched.grant.scope);
+            removeGrant = built[id]
+              ? source[id] !== built[id] || source[value] !== built[value]
+              : Boolean(opts.clearedDesecratedGrantScopes?.includes(matched.grant.scope));
+            if (removeGrant) {
+              editedGrants.set(row, builtExplicits.find(line => matchEditableTimelessGrant(line)?.grant.scope === matched.grant.scope) ?? null);
+            } else {
+              const canonicalLine = `{desecrated}${matched.grant.en.replace('{0}', String(matched.value))}`;
+              builtExplicits = builtExplicits.filter(line => line !== canonicalLine);
+            }
+          }
+        }
         const keptLine = stripTimelessWorkshopParameters(resolvedLine);
-        if (keptLine === null) continue;
         for (let i = 0; i < row.repeatCount; i++) {
-          outLines.push(keptLine);
-          if (!limitHeader.test(keptLine)) {
+          // One repeated copy belongs to the picker, leaving the other copies intact.
+          const emitted = i === 0 && removeGrant ? stripTimelessWorkshopParameters(resolvedLine, true) : keptLine;
+          if (emitted === null) continue;
+          outLines.push(emitted);
+          if (!limitHeader.test(emitted)) {
             if (row.matchedMod) {
-              const cleanKept = stripItemModTags(keptLine);
+              const cleanKept = stripItemModTags(emitted);
               const cloned = structuredClone(row.matchedMod);
               if (cleanKept) cloned.line = cleanKept;
               outMods.push(cloned);
             } else {
-              outMods.push(itemModLineFromText(keptLine, section));
+              outMods.push(itemModLineFromText(emitted, section));
             }
           }
         }
@@ -947,10 +1268,30 @@ export function mergePoe2WorkshopItemWithSource(
 
     const resolvedImplicits = emitSection(implicitRows, 'implicit');
     const resolvedExplicits = emitSection(explicitRows, 'explicit');
+    const variantRaw = splitWorkshopRawText(variantSource);
+    if (variantRaw) {
+      const rawText = buildTimelessVariantRawText({
+        item: merged, source: variantRaw, selection: sourceSelection, implicitRows, explicitRows,
+        editedGrants, builtExplicits, isUndyingHate,
+      });
+      if (rawText === null) {
+        // Variant syntax cannot keep 1 edited + N-1 untouched copies of a repeated variant row
+        // alongside inactive variants: materialize the active replacement (preserving untouched
+        // copies) and mint a fresh ID so the multi-variant original stays intact in Build Stash.
+        preserveSourceInStash = true;
+        delete merged.variant;
+        delete merged.selectedVariant;
+        delete merged.variantAlts;
+        delete (merged as Item & { variantAlt?: number }).variantAlt;
+      } else {
+        timelessVariantRawText = rawText;
+      }
+    }
     merged.implicits = resolvedImplicits.lines;
     const builtTimelessModLines = builtExplicits.filter(line => !limitHeader.test(line)).map(explicitModLine);
     const unconsumedRunes = modPool
-      .filter(entry => !entry.consumed && entry.mod.bucket === 'rune')
+      .filter(entry => !entry.consumed && entry.mod.bucket === 'rune' && isModEntryActive(entry) &&
+        (isUndyingHate || !isConqueredTimelessGrant(entry.mod.line)))
       .map(entry => structuredClone(entry.mod));
     builtExplicits.push(...resolvedExplicits.lines);
     timelessModLines = [
@@ -997,6 +1338,11 @@ export function mergePoe2WorkshopItemWithSource(
     ...(builtExplicitModLines ?? mods.map(explicitModLine)),
   ];
 
+  if (timelessVariantRawText !== undefined) {
+    merged.rawText = timelessVariantRawText;
+    return merged;
+  }
+
   // The codec reads Radius from raw text. Workshop templates can carry the limit
   // in either raw text or explicits, but PoB needs a single header before Implicits.
   const builtHeaders = [...builtItem.explicits, ...(builtItem.rawText ?? '').split(/\r?\n/)];
@@ -1004,16 +1350,19 @@ export function mergePoe2WorkshopItemWithSource(
   const headers = [...builtHeaders, ...sourceHeaders];
   const limit = headers.find(line => limitHeader.test(line));
   const radius = builtHeaders.find(line => /^Radius\s*:/i.test(line)) ?? sourceHeaders.find(line => /^Radius\s*:/i.test(line));
-  const cleanedSourceRaw = (sourceItem.rawText ?? '')
-    .split(/\r?\n/)
-    .filter(line => !/^Radius\s*:/i.test(line.trim()))
-    .join('\n');
+  const cleanedSourceRaw = preserveSourceInStash
+    ? ''
+    : (sourceItem.rawText ?? '')
+        .split(/\r?\n/)
+        .filter(line => !/^Radius\s*:/i.test(line.trim()))
+        .join('\n');
   const rawText = [radius, timeless ? limit : undefined, timeless ? stripTimelessWorkshopParameters(cleanedSourceRaw) : cleanedSourceRaw]
     .filter(Boolean).join('\n');
   const raw = formatItemToPobText({ ...merged, explicits: mods, rawText }, 'poe2');
   merged.rawText = limit && !/^(?:Limited to|仅限|僅限)\s*:/im.test(raw)
     ? raw.replace(/^Implicits:/m, `${limit}\nImplicits:`)
     : raw;
+  if (preserveSourceInStash) stashPreservingWorkshopItems.set(merged, 'variant_replacement');
   return merged;
 }
 
@@ -1044,7 +1393,7 @@ function workshopHeaders(item: Item) {
 
 function workshopLines(item: Item, timeless = false) {
   const activeLines = timeless
-    ? extractActiveItemRawLines(item)
+    ? extractActiveItemRawLines(withStructuredVariantHeaders(item))
     : (() => {
         const active = resolveActiveItemVariants(item);
         const sources = [...(item.implicits ?? []), ...(item.explicits ?? []), item.rawText ?? ''];
@@ -1361,7 +1710,10 @@ export function parsePoe2WorkshopJewelItem(item: Item | undefined | null, tree: 
       }
       return null;
     }
-    case 'Undying Hate':
+    case 'Undying Hate': {
+      const hydrated = parseTimeless(kind, lines);
+      return hydrated ? { ...hydrated, ...hydrateTimelessGrants(item) } : null;
+    }
     case 'Heroic Tragedy':
       return parseTimeless(kind, lines);
     case 'Time-Lost':

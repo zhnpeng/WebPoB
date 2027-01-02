@@ -1,10 +1,12 @@
-import type { Build, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
-import { extractActiveItemLines } from '@webpob/calc';
+import { stripItemModTags, type Build, type Item, type PassiveNode, type PassiveTreeData } from '@webpob/core';
+import { extractActiveItemRawLines } from '@webpob/calc';
+import { interpolateModRanges } from '@webpob/codec';
 import { localizeText, normalizeStatLineToEn } from '@webpob/i18n';
 import type { TimelessNodeAnnotation } from '../timelessNodeTooltipTypes';
 import {
   cleanPoe2OverrideStats, cleanPoe2TimelessText, isPoe2NodeOverrideActiveForContext,
   formatPoe2TimelessPassiveStats, localizePoe2TimelessStat, lookupPoe2TimelessPassiveByName,
+  matchPoe2TimelessDesecratedPassiveGrant,
   poe2KeystoneTable, poe2TimelessJewelLabel, resolveActivePoe2TimelessContexts,
   resolvePoe2TimelessPassive, type Poe2TimelessContext,
 } from './poe2ConqueredNotables';
@@ -28,7 +30,14 @@ function extractDesecratedConqueredGrants(jewel: Item): {
   const notableGrants: string[] = [];
   const allGrants: string[] = [];
 
-  for (const stripped of extractActiveItemLines(jewel)) {
+  for (const raw of extractActiveItemRawLines(jewel)) {
+    const stripped = stripItemModTags(interpolateModRanges(raw));
+    const matched = matchPoe2TimelessDesecratedPassiveGrant(stripped);
+    if (matched) {
+      const grants = matched.grant.scope === 'attribute' ? attrGrants : smallGrants;
+      grants.push(matched.grant.grantEn.replace('{0}', String(matched.value)));
+      continue;
+    }
     const normalized = normalizeStatLineToEn(stripped, 'poe2');
     for (const line of normalized.split(/\r?\n/)) {
       const clean = cleanPoe2TimelessText(line);

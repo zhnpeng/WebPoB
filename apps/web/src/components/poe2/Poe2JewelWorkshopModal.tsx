@@ -7,7 +7,7 @@ import {
   solvePoe2TimelessSocket, type Poe2SplitPersonalityClassId, type Poe2TimelessFinderJewelId,
 } from '@webpob/calc';
 import { getTimelessJewelData, getTreeForGame, loadOfficialTimelessJewels } from '@webpob/data';
-import { localizeStatLine, localizeText, POE2_TIMELESS_DESECRATED_OVERRIDES, uiText, toTraditionalZh } from '@webpob/i18n';
+import { localizeStatLine, localizeText, POE2_TIMELESS_DESECRATED_OVERRIDES, POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS, uiText, toTraditionalZh } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { calculateBatchInWorker } from '../../workers/calcWorkerClient';
 import { resolveJewelRadiusSpec } from '../../utils/jewelRadius';
@@ -15,10 +15,12 @@ import { allocateAndSocketJewelInBuild, poe2LimitedJewelKey, resolveReusableSock
 import { formatPoe2TimelessPassiveStats, poe2ConquerorLabel } from '../../utils/poe2/poe2ConqueredNotables';
 import { listDiscoverableJewelSockets } from '../../utils/jewelSocketDiscovery';
 import { getPoe2WorkshopSessionDraft, savePoe2WorkshopSessionDraft } from '../../utils/jewelWorkshopSession';
+import { extractPoe2TimelessDesecratedPassiveGrants } from '../../utils/poe2/poe2TimelessFinderHelpers';
 import { isPoe2BasicOnlyJewelSocket, isPoe2SinisterJewelSocketId } from '../../utils/poe2/poe2JewelSockets';
 import {
-  adornedModes, buildPoe2WorkshopItem, buildTimeLostExplicitLines, canAddTimeLostMod, clampAdornedEffect,
-  clampSeed, clampTimeLostRoll, defaultRoll, defaultTimeLostRolls, defaultWorkshopParameters, filterTimeLostMods,
+  adornedModes, buildPoe2WorkshopItem, buildTimeLostExplicitLines, canAddTimeLostMod, clampAdornedEffect, clampDesecratedPassiveGrant,
+  clampSeed, clampTimeLostRoll, defaultRoll, defaultTimeLostRolls, defaultWorkshopParameters,
+  doesPoe2WorkshopEditPreserveSourceInStash, filterTimeLostMods, getPoe2WorkshopStashPreserveReason,
   fleshDownsides, identifyUnsupportedPoe2WorkshopJewel, isSamePoe2WorkshopTargetIdentity,
   mergePoe2WorkshopItemWithSource, parsePoe2WorkshopJewelItem, rings, ringZh, seedBounds,
   timeLostCounts, timeLostLabel, timeLostRadii,
@@ -34,6 +36,12 @@ export {
 } from '../../utils/poe2/poe2JewelWorkshopHydration';
 
 const bonuses = POE2_DARKNESS_MODS;
+const desecratedGrantControls = [
+  { scope: 'attribute', testId: 'attr', id: 'desecratedAttrGrantId', value: 'desecratedAttrGrantValueText',
+    labels: ['渎灵属性小点加成', 'Desecrated Attribute Passive bonus', '瀆靈能力值天賦加成'] },
+  { scope: 'small', testId: 'small', id: 'desecratedSmallGrantId', value: 'desecratedSmallGrantValueText',
+    labels: ['渎灵小型天赋加成', 'Desecrated Small Passive bonus', '瀆靈小型天賦加成'] },
+] as const;
 const tradeRealmButton = 'rounded border border-slate-600 px-2 py-1.5 text-xs text-slate-300 hover:bg-slate-800 aria-pressed:border-cyan-500/50 aria-pressed:bg-cyan-500/10 aria-pressed:text-cyan-200';
 type Conqueror = { jewel: string; conqueror: string; name: string; nameZhTw?: string; stats: string[]; keystoneId: string };
 export const POE2_WORKSHOP_KEYSTONE_NAMES: Record<string, { zh: string; zhTw: string }> = {
@@ -57,6 +65,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
     conqueror: string;
     seed?: number;
     desecratedOverrides?: string[];
+    desecratedPassiveGrants?: string[];
   }) => void;
   hidden?: boolean;
 }) {
@@ -97,7 +106,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
             : {}),
         }
       : undefined;
-    const { seed, ...parameters } = {
+    const { seed, desecratedAttrGrantValue, desecratedSmallGrantValue, ...parameters } = {
       ...defaultWorkshopParameters(tree),
       ...unsupportedPatch,
       ...hydrated,
@@ -107,7 +116,11 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
       source: equipped ? 'equipped' : hydrated ? 'draft' : null,
       unsupported: Boolean(unsupported),
       edited: false,
-      parameters: { ...parameters, seedText: String(seed) },
+      parameters: {
+        ...parameters, seedText: String(seed),
+        desecratedAttrGrantValueText: String(desecratedAttrGrantValue),
+        desecratedSmallGrantValueText: String(desecratedSmallGrantValue),
+      },
     };
   }
   const [editor, setEditor] = useState(() => openSocket(
@@ -167,19 +180,26 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
   const choices = conquerors.filter(entry => entry.jewel === kind);
   const selected = conqueror ? choices.find(entry => entry.conqueror === conqueror) : choices[0];
   const leader = selected?.conqueror ?? conqueror;
-  const item = useMemo(() => buildPoe2WorkshopItem(tree, { ...parameters, seed, conqueror: leader }),
+  const item = useMemo(() => buildPoe2WorkshopItem(tree, {
+    ...parameters, seed, conqueror: leader,
+    desecratedAttrGrantValue: Number(parameters.desecratedAttrGrantValueText),
+    desecratedSmallGrantValue: Number(parameters.desecratedSmallGrantValueText),
+  }),
     [tree, parameters, seed, leader]);
   const currentAtSocket = build.items[build.tree.socketedJewels?.[socket] ?? ''];
   const effectiveItem = useMemo(
-    () => mergePoe2WorkshopItemWithSource(item, currentAtSocket, { edited: editor.edited, tree, rolls }),
-    [item, currentAtSocket, editor.edited, tree, rolls],
+    () => mergePoe2WorkshopItemWithSource(item, currentAtSocket, {
+      edited: editor.edited, tree, rolls,
+      clearedDesecratedGrantScopes: desecratedGrantControls.filter(({ id }) => !parameters[id]).map(({ scope }) => scope),
+    }),
+    [item, currentAtSocket, editor.edited, tree, rolls, parameters],
   );
-  const willPreserveEditedSourceInStash = Boolean(
+  const stashPreserveReason =
     (editor.edited || editor.unsupported) &&
     currentAtSocket &&
-    effectiveItem === item &&
-    isSamePoe2WorkshopTargetIdentity(currentAtSocket, kind, base, tree),
-  );
+    isSamePoe2WorkshopTargetIdentity(currentAtSocket, kind, base, tree)
+      ? getPoe2WorkshopStashPreserveReason(effectiveItem, item)
+      : null;
   const geometry = useMemo(() => resolveJewelRadiusSpec(effectiveItem, 'poe2', tree, tree.nodes[socket], allocated), [effectiveItem, tree, socket, allocated]);
   const affected = (geometry?.affectedNodeIds ?? []).map(id => tree.nodes[id]!);
   const seedValid = Number.isInteger(seed) && seed >= minSeed && seed <= maxSeed;
@@ -266,7 +286,10 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
             kind: nextKind,
             ...(nextKind === 'Heroic Tragedy' || nextKind === 'Undying Hate'
               ? { conqueror: '', seedText: String(clampSeed(seed, nextKind)) } : {}),
-            ...(nextKind !== 'Undying Hate' ? { desecratedOverrides: ['', ''] } : {}),
+            ...(nextKind !== 'Undying Hate' ? {
+              desecratedOverrides: ['', ''], desecratedAttrGrantId: '', desecratedAttrGrantValueText: '0',
+              desecratedSmallGrantId: '', desecratedSmallGrantValueText: '0',
+            } : {}),
             ...(nextKind === 'Grand Spectrum' && base === 'Diamond' ? { base: 'Ruby' } : {}),
             ...(nextKind === 'Time-Lost' ? { rolls: defaultTimeLostRolls(base) } : {}),
           });
@@ -409,6 +432,35 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
                 </option>)}
             </select>
           </label>)}
+          {kind === 'Undying Hate' && desecratedGrantControls.map(({ scope, testId, id, value, labels }) => {
+            const options = POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS.filter(grant => grant.scope === scope);
+            const selectedGrant = options.find(grant => grant.id === parameters[id]);
+            const label = text(labels[0], labels[1], labels[2]);
+            return <div key={scope} className="grid min-w-0 grid-cols-[minmax(0,1fr)_5rem] items-end gap-2">
+              <label className={selectedGrant ? 'min-w-0' : 'col-span-2 min-w-0'}>{label}
+                <select data-testid={`poe2-workshop-desecrated-${testId}-grant`} className={control}
+                  value={parameters[id]} onChange={event => {
+                    const next = options.find(grant => grant.id === event.target.value);
+                    edit({ [id]: next?.id ?? '', [value]: String(next?.max ?? 0) });
+                  }}>
+                  <option value="">{text('无', 'None', '無')}</option>
+                  {options.map(grant => <option key={grant.id} value={grant.id}>
+                    {text(grant.zhCn, grant.en, grant.zhTw).replace('{0}', `(${grant.min}-${grant.max})`)}
+                  </option>)}
+                </select>
+              </label>
+              {selectedGrant && <label className="min-w-0">
+                {text('数值', 'Roll', '數值')}
+                <input type="number" data-testid={`poe2-workshop-desecrated-${testId}-value`} className={control}
+                  aria-label={`${label} (${text('数值', 'Roll', '數值')})`} min={selectedGrant.min} max={selectedGrant.max} step={1}
+                  value={parameters[value]} onChange={event => edit({ [value]: event.currentTarget.value })}
+                  onBlur={event => {
+                    const clamped = String(clampDesecratedPassiveGrant(Number(event.currentTarget.value), selectedGrant));
+                    if (clamped !== parameters[value]) edit({ [value]: clamped });
+                  }} />
+              </label>}
+            </div>;
+          })}
           {(tradeSeedUrl || openTimelessFinder) && (
             <div className="flex flex-wrap items-center gap-2">
               {openTimelessFinder && (
@@ -417,6 +469,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
                   onClick={() => openTimelessFinder({
                     socketNodeId: socket, jewelKey, conqueror: leader, seed: seedValid ? seed : undefined,
                     desecratedOverrides: kind === 'Undying Hate' ? desecratedOverrides.filter(Boolean) : [],
+                    desecratedPassiveGrants: kind === 'Undying Hate' ? extractPoe2TimelessDesecratedPassiveGrants(effectiveItem) : [],
                   })}>
                   {text('查找理想种子', 'Find Ideal Seeds', '搜尋理想種子')}
                 </button>
@@ -548,13 +601,19 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
           {text('范围内天赋', 'Passives in radius')}: {affected.length} · {text('核心天赋', 'Notables')}: {notableCountInRadius}<br />
           {text('已分配核心 / 小天赋', 'Allocated notables / small passives')}: {allocatedNotableCount} / {affected.filter(node => node.kind === 'small' && allocated.has(node.id)).length}
         </div>}
-        {willPreserveEditedSourceInStash && (
+        {stashPreserveReason && (
           <p role="status" data-testid="poe2-workshop-stash-preserve-notice" className="rounded border border-amber-500/40 bg-amber-950/30 p-2 text-xs text-amber-200">
-            {text(
-              '原导入珠宝包含工坊范围外的腐化或自定义词缀：保存后将创建新珠宝，并将原珠宝保留在构筑暂存箱中。',
-              'The imported jewel has out-of-range corrupted or custom modifiers: saving will create a replacement jewel and keep the original in Build Stash.',
-              '原匯入珠寶包含工坊範圍外的腐化或自訂詞綴：儲存後將建立新珠寶，並將原珠寶保留在流派暫存箱中。',
-            )}
+            {stashPreserveReason === 'variant_replacement'
+              ? text(
+                  '原导入珠宝包含多变体与重复词缀：保存后将创建新的独立珠宝以保留当前改动，并将原多变体珠宝完整保留在构筑暂存箱中。',
+                  'The imported jewel contains selectable variants with repeated rolls: saving will create a separate replacement jewel for your edit and keep the original multi-variant jewel intact in Build Stash.',
+                  '原匯入珠寶包含多變體與重複詞綴：儲存後將建立新的獨立珠寶以保留目前改動，並將原多變體珠寶完整保留在流派暫存箱中。',
+                )
+              : text(
+                  '原导入珠宝包含工坊范围外的腐化或自定义词缀：保存后将创建新珠宝，并将原珠宝保留在构筑暂存箱中。',
+                  'The imported jewel has out-of-range corrupted or custom modifiers: saving will create a replacement jewel and keep the original in Build Stash.',
+                  '原匯入珠寶包含工坊範圍外的腐化或自訂詞綴：儲存後將建立新珠寶，並將原珠寶保留在流派暫存箱中。',
+                )}
           </p>
         )}
         <div data-testid="poe2-workshop-worker-preview" data-ready={preview !== null} role="status" className="text-sm text-emerald-300">
@@ -562,8 +621,8 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
         </div>
         <button type="button" data-testid="poe2-workshop-equip" disabled={!valid || !preview} onClick={() => {
           if (!valid || !preview) return;
-          // Only compatible edits return a clone of the socketed jewel.
-          const finalId = effectiveItem !== item
+          // Only compatible edits that do not preserve the source in stash reuse the socketed jewel ID.
+          const finalId = !doesPoe2WorkshopEditPreserveSourceInStash(effectiveItem, item)
             ? resolveReusableSocketJewelId(build, socket, 'poe2-workshop')
             : `poe2-workshop-${crypto.randomUUID()}`;
           const finalItem = { ...effectiveItem, id: finalId };

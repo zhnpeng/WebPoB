@@ -13,6 +13,7 @@ import {
   List,
   Minus,
   Plus,
+  RotateCcw,
   ScatterChart,
   Search,
   Shield,
@@ -22,7 +23,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  buildPoe2TimelessJewelItemText,
   buildPoe2TimelessTradeBatches,
   buildPoe2TimelessTradeQueryJson,
   getPopularPoe2TimelessModPresets,
@@ -36,13 +36,15 @@ import {
   type Poe2TimelessTradeRealm,
   type Poe2TimelessTradeStatus,
 } from '@webpob/calc';
-import type { Locale, TimelessJewelDataset } from '@webpob/core';
+import { stripItemModTags, type Locale, type TimelessJewelDataset } from '@webpob/core';
 import { getTreeForGame, loadOfficialTimelessJewels, TimelessTimeoutError } from '@webpob/data';
-import { toSimplifiedZh, uiText } from '@webpob/i18n';
+import { localizeStatLine, toSimplifiedZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { getDefaultTradeStatus } from '../../utils/itemDisplayName';
 import { describeJewelEvictionConflict } from '../../utils/jewelSocketDiscovery';
+import { poe2ConquerorLabel } from '../../utils/poe2/poe2ConqueredNotables';
 import {
+  buildPoe2FinderItemText,
   canApplyExactPoe2TimelessSeed,
   choosePoe2TimelessFinderSocket,
   createPoe2TimelessJewelItem,
@@ -84,6 +86,7 @@ export interface Poe2TimelessJewelFinderModalProps {
   initialSelectedNodes?: readonly number[];
   initialExactSeed?: number;
   initialDesecratedOverrides?: readonly string[];
+  initialDesecratedPassiveGrants?: readonly string[];
   initialResults?: readonly Poe2TimelessLiveMatch[];
   initialActiveSeed?: number;
   initialLastSearchMode?: Poe2TimelessFinderMode;
@@ -111,6 +114,7 @@ interface FinderSelection {
   selectedNodes: number[] | null;
   exactSeed: string;
   overrides: [string, string];
+  desecratedPassiveGrants: readonly string[];
   requireOverride: boolean;
 }
 
@@ -208,6 +212,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   const resultsSectionRef = useRef<HTMLElement>(null);
   const wasSearching = useRef(false);
   const searchRef = useRef<AbortController | null>(null);
+  const scoreModsRef = useRef<AbortController | null>(null);
   const latestSessionEpochRef = useRef(buildSessionEpoch);
   latestSessionEpochRef.current = buildSessionEpoch;
   const prevSessionEpochRef = useRef(buildSessionEpoch);
@@ -221,10 +226,26 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   const [sprites, setSprites] = useState<TreeNodeSpriteManifest | null>(() => getLoadedTreeNodeSprites('poe2'));
   const [, setSpriteTick] = useState(0);
   const mountedRef = useRef(true);
+  const loadAttemptRef = useRef(0);
   const notifySpriteReadyRef = useRef(() => {
     if (mountedRef.current) setSpriteTick(tick => tick + 1);
   });
   const [loadError, setLoadError] = useState(false);
+
+  function requestTimelessDataset() {
+    const attempt = ++loadAttemptRef.current;
+    setLoadError(false);
+    void loadOfficialTimelessJewels('poe2', '/data').then(data => {
+      if (mountedRef.current && loadAttemptRef.current === attempt) {
+        setDataset(data);
+        setLoadError(!data);
+      }
+    }).catch(() => {
+      if (mountedRef.current && loadAttemptRef.current === attempt) {
+        setLoadError(true);
+      }
+    });
+  }
   const [selection, setSelection] = useState<FinderSelection | null>(null);
   const [desired, setDesired] = useState<DesiredMod[]>([]);
   const [minimum, setMinimum] = useState(0);
@@ -279,12 +300,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
   useEffect(() => {
     mountedRef.current = true;
     let active = true;
-    void loadOfficialTimelessJewels('poe2', '/data').then(data => {
-      if (active) {
-        setDataset(data);
-        setLoadError(!data);
-      }
-    }).catch(() => { if (active) setLoadError(true); });
+    requestTimelessDataset();
     void loadTreeNodeSprites('poe2', notifySpriteReadyRef.current).then(manifest => {
       if (active && manifest) setSprites(manifest);
     }).catch(() => undefined);
@@ -293,6 +309,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     return () => {
       active = false;
       mountedRef.current = false;
+      loadAttemptRef.current += 1;
       searchRef.current?.abort();
       if (
         !props.dockedToTree &&
@@ -372,7 +389,9 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     : null, [dataset, build.game, build.tree.treeVersion]);
   const supported = Boolean(tree && hasPoe2TimelessSolverSupport(tree.version, dataset) &&
     hasPoe2TimelessSolverSupport(build.tree.treeVersion ?? tree.version, dataset));
-  const jewels = useMemo(() => dataset ? listPoe2TimelessFinderJewels(locale, dataset) : [], [locale, dataset]);
+  const jewels = useMemo(() => dataset ? listPoe2TimelessFinderJewels(locale, dataset).map(jewel => ({
+    ...jewel, conquerors: jewel.conquerors.map(conqueror => ({ ...conqueror, name: poe2ConquerorLabel(conqueror.id, locale) })),
+  })) : [], [locale, dataset]);
   const sockets = useMemo(() => tree && supported ? listPoe2FinderSocketOptions(build, tree, locale, dataset) : [],
     [build, tree, supported, locale, dataset]);
   const detected = useMemo(() => supported && !props.initialJewelKey
@@ -401,6 +420,12 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     () => resolveOverrideIds(props.initialDesecratedOverrides ?? detected?.desecratedOverrideNames),
     [props.initialDesecratedOverrides, detected, allDesecratedOverrideOptions],
   );
+  const initialPassiveGrants = useMemo(
+    () => props.initialDesecratedPassiveGrants !== undefined
+      ? [...props.initialDesecratedPassiveGrants]
+      : detected?.jewelKey === jewelKey ? detected.desecratedPassiveGrants : [],
+    [props.initialDesecratedPassiveGrants, detected, jewelKey],
+  );
   const editor: FinderSelection = selection ?? {
     mode: props.initialMode ?? resolveInitialPoe2FinderMode(props.initialExactSeed),
     jewelKey,
@@ -410,6 +435,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     selectedNodes: props.initialSelectedNodes ? [...props.initialSelectedNodes] : null,
     exactSeed: String(props.initialExactSeed ?? detected?.seed ?? ''),
     overrides: initialOverrideIds,
+    desecratedPassiveGrants: jewelKey === 'undyingHate' ? initialPassiveGrants : [],
     requireOverride: false,
   };
   const mode = editor.mode;
@@ -437,7 +463,16 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     [socketPickerOpen, sockets, socketQuery, effectiveSocketFilterMode, tree, locale, dataset],
   );
 
-  // Live background per-notable DPS/EHP sensitivity scoring for the active build & socket
+  const scoringGrantsKey = jewelKey === 'undyingHate' ? editor.desecratedPassiveGrants.join('\n') : '';
+  const scoringGrants = useMemo(
+    () => jewelKey === 'undyingHate' ? [...editor.desecratedPassiveGrants] : undefined,
+    [jewelKey, scoringGrantsKey],
+  );
+  const hasTriggeredInitialScoreRef = useRef(false);
+
+  // Live background per-notable DPS/EHP sensitivity scoring for the active build & socket.
+  // Fire immediately on first mount to warm the worker, and debounce subsequent changes so
+  // rapid jewel/socket toggles never queue obsolete scores ahead of explicit Search.
   useEffect(() => {
     if (!supported || socket === undefined || !dataset) {
       setModImpacts(null);
@@ -445,25 +480,55 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
       return;
     }
     const controller = new AbortController();
+    scoreModsRef.current = controller;
     const startSessionEpoch = latestSessionEpochRef.current;
     let active = true;
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined;
     setModImpacts(null);
     setScoringMods(true);
-    void scorePoe2TimelessModsInWorker(build, { jewelKey, socketNodeId: socket }, locale, controller.signal, 90_000)
-      .then(result => {
-        if (active && !controller.signal.aborted && latestSessionEpochRef.current === startSessionEpoch) {
-          setModImpacts(result);
-          setScoringMods(false);
-        }
-      })
-      .catch(() => {
-        if (active && latestSessionEpochRef.current === startSessionEpoch) setScoringMods(false);
-      });
+    const runScore = () => {
+      if (!active || controller.signal.aborted) return;
+      void scorePoe2TimelessModsInWorker(build, { jewelKey, socketNodeId: socket, desecratedPassiveGrants: scoringGrants }, locale, controller.signal, 60_000)
+        .then(result => {
+          if (active && !controller.signal.aborted && latestSessionEpochRef.current === startSessionEpoch) {
+            setModImpacts(result);
+            setScoringMods(false);
+          }
+        })
+        .catch(() => {
+          if (active && latestSessionEpochRef.current === startSessionEpoch) setScoringMods(false);
+        })
+        .finally(() => {
+          if (scoreModsRef.current === controller) scoreModsRef.current = null;
+        });
+    };
+
+    const onAbort = () => {
+      if (debounceTimer !== undefined) {
+        clearTimeout(debounceTimer);
+        debounceTimer = undefined;
+      }
+      if (active && latestSessionEpochRef.current === startSessionEpoch) setScoringMods(false);
+    };
+    controller.signal.addEventListener('abort', onAbort, { once: true });
+
+    if (!hasTriggeredInitialScoreRef.current) {
+      hasTriggeredInitialScoreRef.current = true;
+      runScore();
+    } else {
+      debounceTimer = setTimeout(() => {
+        debounceTimer = undefined;
+        runScore();
+      }, 200);
+    }
     return () => {
       active = false;
+      if (debounceTimer !== undefined) clearTimeout(debounceTimer);
+      controller.signal.removeEventListener('abort', onAbort);
+      if (scoreModsRef.current === controller) scoreModsRef.current = null;
       controller.abort();
     };
-  }, [build, buildSessionEpoch, jewelKey, socket, locale, supported, dataset]);
+  }, [build, buildSessionEpoch, jewelKey, socket, locale, supported, dataset, scoringGrants]);
 
   const allocated = useMemo(() => getPoe2ActiveAllocatedNodeSet(build), [build]);
   const notables = useMemo(() => tree && socket !== undefined
@@ -602,10 +667,11 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
             seed: activeMatch.seed,
             conqueror: previewConqueror,
             desecratedOverrideNames: overrideIds,
+            desecratedPassiveGrants: jewelKey === 'undyingHate' ? editor.desecratedPassiveGrants : undefined,
           }
         : null,
     };
-  }, [supported, socket, jewelKey, eligibleNodeIds, targetNodes, matchedNodeIds, activeMatch, activeConquerorInfo, equipConqueror, overrideIds]);
+  }, [supported, socket, jewelKey, eligibleNodeIds, targetNodes, matchedNodeIds, activeMatch, activeConquerorInfo, equipConqueror, overrideIds, editor.desecratedPassiveGrants]);
 
   const onPreviewChangeRef = useRef(props.onPreviewChange);
   onPreviewChangeRef.current = props.onPreviewChange;
@@ -614,7 +680,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     const signature = canvasPreview
       ? `${canvasPreview.socketNodeId}|${canvasPreview.jewelKey}|${(canvasPreview.eligibleNodeIds ?? []).join(',')}|${canvasPreview.targetNodeIds.join(',')}|${(canvasPreview.matchedNodeIds ?? []).join(',')}|${
           canvasPreview.previewSeed
-            ? `${canvasPreview.previewSeed.seed}:${canvasPreview.previewSeed.conqueror}:${(canvasPreview.previewSeed.desecratedOverrideNames ?? []).join(',')}`
+            ? `${canvasPreview.previewSeed.seed}:${canvasPreview.previewSeed.conqueror}:${(canvasPreview.previewSeed.desecratedOverrideNames ?? []).join(',')}:${(canvasPreview.previewSeed.desecratedPassiveGrants ?? []).join(',')}`
             : ''
         }`
       : 'null';
@@ -691,6 +757,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
       ...(socketChanged ? { scope: nextSocketChoice?.scope ?? 'allocated', selectedNodes: null } : {}),
       exactSeed: String(detected.seed),
       overrides: restoredOverrides,
+      desecratedPassiveGrants: detected.desecratedPassiveGrants,
       requireOverride: false,
     });
   }
@@ -719,6 +786,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
       conqueror: parsed.conqueror,
       exactSeed: String(parsed.seed),
       overrides: restoredOverrides,
+      desecratedPassiveGrants: parsed.desecratedPassiveGrants,
       requireOverride: false,
     });
   }
@@ -787,6 +855,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
       ...(editor.selectedNodes !== null ? { initialSelectedNodes: editor.selectedNodes } : {}),
       initialExactSeed: seedNum,
       initialDesecratedOverrides: overrideIds.length ? overrideIds : undefined,
+      ...(jewelKey === 'undyingHate' ? { initialDesecratedPassiveGrants: [...editor.desecratedPassiveGrants] } : {}),
       ...(transferredResults?.length
         ? {
             initialResults: transferredResults,
@@ -911,6 +980,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
 
   async function search() {
     if (!ready || socket === undefined || searchGuidance || !guard.allowed) return;
+    scoreModsRef.current?.abort();
     searchRef.current?.abort();
     const controller = new AbortController();
     searchRef.current = controller;
@@ -938,9 +1008,10 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
         minTotalWeight: isRanking ? undefined : guard.effectiveMinTotalWeight,
         exactSeed: isExact ? Number(editor.exactSeed.trim()) : undefined,
         desecratedOverrideNames: overrideIds,
+        desecratedPassiveGrants: scoringGrants,
         requireDesecratedOverrideOnTarget: currentMode === 'effects' && requireOverride,
         ...(isRanking ? { rankBy: currentMode === 'best_ehp' ? 'ehp' : 'dps', ...(modImpacts ? { modImpacts } : {}) } : {}),
-      }, locale, controller.signal, 90_000);
+      }, locale, controller.signal, 120_000);
       if (searchRef.current !== controller || controller.signal.aborted || isStaleEpoch()) return;
       setRows(matches);
       setLastSearchMode(currentMode);
@@ -974,7 +1045,8 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     setError(null);
     try {
       const item = createPoe2TimelessJewelItem({
-        jewelKey, seed, conqueror: targetConqueror.id, desecratedOverrideNames: overrideIds, dataset,
+        jewelKey, seed, conqueror: targetConqueror.id, desecratedOverrideNames: overrideIds,
+        desecratedPassiveGrants: editor.desecratedPassiveGrants, dataset,
       });
       transformBuild(current => equipPoe2TimelessFinderItem(current, socket, item, dataset));
       setEquipped({ seed, conqueror: targetConqueror.name });
@@ -987,11 +1059,12 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
     const targetConqueror = resolveMatchConqueror(seed);
     if (!targetConqueror) return;
     try {
-      const rawText = buildPoe2TimelessJewelItemText({
+      const rawText = buildPoe2FinderItemText({
         jewelKey,
         seed,
         conqueror: targetConqueror.id,
         desecratedOverrideNames: overrideIds,
+        desecratedPassiveGrants: editor.desecratedPassiveGrants,
         dataset,
       });
       if (!navigator.clipboard?.writeText) return;
@@ -1363,9 +1436,24 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
           </p>
         )}
         {loadError && (
-          <p role="alert" className="mt-3 text-sm text-[var(--error)]">
-            {text('无法加载永恒珠宝数据。', 'Unable to load Timeless Jewel data.', '無法載入永恆珠寶資料。')}
-          </p>
+          <div
+            role="alert"
+            data-testid="poe2-timeless-load-error"
+            className="mt-3 flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-[var(--radius)] border border-rose-500/40 bg-rose-950/25 px-3 py-2 text-sm text-[var(--error)]"
+          >
+            <span className="min-w-0 break-words">
+              {text('无法加载永恒珠宝数据。', 'Unable to load Timeless Jewel data.', '無法載入永恆珠寶資料。')}
+            </span>
+            <button
+              type="button"
+              data-testid="poe2-timeless-retry-load-btn"
+              onClick={requestTimelessDataset}
+              className={`${button} inline-flex shrink-0 items-center gap-1.5 text-xs`}
+            >
+              <RotateCcw size={13} className="shrink-0" aria-hidden="true" />
+              <span>{text('重新加载', 'Retry', '重新載入')}</span>
+            </button>
+          </div>
         )}
         {dataset && !supported && (
           <p className={`mt-3 ${warning}`} role="status" data-testid="poe2-timeless-unsupported-tree">
@@ -1384,7 +1472,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
               <label className="min-w-0 space-y-1 text-xs text-[var(--muted)]">
                 {text('永恒珠宝', 'Timeless Jewel', '永恆珠寶')}
                 <select className={control} data-testid="poe2-timeless-jewel-select" value={jewelKey} onChange={event => {
-                  updateSelection({ jewelKey: event.target.value as Poe2TimelessFinderJewelId, conqueror: 'any', exactSeed: '', overrides: ['', ''], requireOverride: false });
+                  updateSelection({ jewelKey: event.target.value as Poe2TimelessFinderJewelId, conqueror: 'any', exactSeed: '', overrides: ['', ''], desecratedPassiveGrants: [], requireOverride: false });
                   setDesired([]);
                   setMinimum(0);
                   setQuery('');
@@ -1644,6 +1732,15 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                   </button>
                 </div>
               </div>
+            )}
+
+            {editor.desecratedPassiveGrants.length > 0 && (
+              <ul data-testid="poe2-timeless-desecrated-passive-grants"
+                className="min-w-0 space-y-1 break-words rounded-[var(--radius)] border border-[var(--hair)] bg-[var(--glaze)] px-3 py-2 text-xs text-[var(--ink)]">
+                {editor.desecratedPassiveGrants.map((line, index) => <li key={`${line}:${index}`}>
+                  {localizeStatLine(stripItemModTags(line), locale, 'poe2')}
+                </li>)}
+              </ul>
             )}
 
             {/* Contextual Status Strips */}
@@ -2173,10 +2270,16 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
                             : text(`按效果搜索种子（全扫 ${totalSeedCount} 颗）`, `Find Matching Seeds (${totalSeedCount})`, `依效果搜尋種子（全掃 ${totalSeedCount} 顆）`)}
                     </button>
                     {busy && <>
-                      <p role="status" className="text-xs text-[var(--accent)]">{text('正在实时扫描并测算构筑收益…', 'Scanning seeds & simulating build impact…', '正在即時掃描並測算構築收益…')}</p>
-                      <button ref={cancelButtonRef} type="button" className={`${button} text-xs`} data-testid="poe2-timeless-cancel-btn" onClick={cancelSearch}>
+                      <button ref={cancelButtonRef} type="button" className={`${button} shrink-0 text-xs`} data-testid="poe2-timeless-cancel-btn" onClick={cancelSearch}>
                         {text('取消', 'Cancel', '取消')}
                       </button>
+                      <p role="status" className="basis-full min-w-0 break-words text-xs text-[var(--accent)]">
+                        {isRankMode ? text(
+                          '正在全量扫描种子并实时测算最优结果。复杂构筑可能需要多等一会儿。',
+                          'Scanning all seeds and live-scoring the best matches. Complex builds may take a moment.',
+                          '正在掃描所有種子並即時試算最佳結果。複雜的配置可能需要多等一下。',
+                        ) : text('正在实时扫描并测算构筑收益…', 'Scanning seeds & simulating build impact…', '正在即時掃描並測算構築收益…')}
+                      </p>
                     </>}
                   </div>
                   {error && <p role="alert" className="text-sm text-[var(--error)]">{searchError}</p>}
@@ -2585,7 +2688,7 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
         )}
 
         {/* Disabled Search Action Placeholder while loading or on historical tree */}
-        {(!dataset || !supported) && (
+        {(!loadError && (!dataset || !supported)) && (
           <div className="mt-3">
             <button ref={searchButtonRef} type="button" data-testid="poe2-timeless-search-btn"
               className="pob-primary inline-flex max-w-full items-center gap-2 px-4 py-2 text-sm"

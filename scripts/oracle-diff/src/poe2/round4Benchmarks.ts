@@ -171,4 +171,45 @@ Grants Skill: Pinnacle of Power
 {tags:elemental_resistance,elemental,resistance}-10% to all Elemental Resistances per Power Charge
 {tags:power_charge}+0 to Maximum Power Charges`,
   }),
+  {
+    id: 'poe2_r4_undying_hate_desecrated_grants',
+    game: 'poe2',
+    title: 'Undying Hate 1_0 Desecrated Attribute and Small Passive Grants',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,4739,22419,18407,47555,53697,3041,19240,46358,30979,44733,1433,15782,46628,40377,46318,32964,34617,344,31238,10452,44213,869,9654,14354,17386,34570,46213,48343,49123,49308,55625">
+    <Sockets><Socket nodeId="344" itemId="2"/></Sockets>
+  </Spec></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0"><SkillSet id="1">
+    <Skill enabled="true" slot="Body Armour" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      ${spark}
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Matrix Attributes
+Azure Amulet
+Implicits: 0
++400 to all Attributes
+</Item>
+    <Item id="2">
+Rarity: UNIQUE
+Undying Hate
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Very Large
+Implicits: 0
+Glorifying the defilement of 712 souls in tribute to Amanamu
+Passives in radius are Conquered by the Abyssals
+{desecrated}Conquered Attribute Passive Skills also grant +8 to Strength
+{desecrated}Conquered Small Passive Skills also grant 5% increased Spell damage
+Historic
+</Item>
+    <ItemSet id="1"><Slot name="Amulet" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"></ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
 ];

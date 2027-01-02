@@ -5,7 +5,7 @@ import { parseTimelessJewel, resolveActiveSocketedJewels } from '@webpob/calc';
 import { parseItemText } from '@webpob/codec';
 import type { Build, Locale } from '@webpob/core';
 import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerTreeData } from '@webpob/data';
-import { localizeStatLine, POE2_TIMELESS_DESECRATED_OVERRIDES, toTraditionalZh } from '@webpob/i18n';
+import { localizeStatLine, POE2_TIMELESS_DESECRATED_OVERRIDES, POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS, toTraditionalZh } from '@webpob/i18n';
 import { resolveCraftingItem } from '../ItemsTab';
 import {
   adornedEffectLine, adornedModes, adornedSourceLine, buildTimeLostExplicitLines, buildTimeLostItem, canAddTimeLostMod, filterTimeLostMods,
@@ -110,7 +110,7 @@ it.each([
         expect(finder.props.children).toBe(finderText);
         finder.props.onClick();
         expect(onOpenTimelessFinder).toHaveBeenLastCalledWith({
-          socketNodeId, jewelKey, conqueror, seed: 123, desecratedOverrides: overrides,
+          socketNodeId, jewelKey, conqueror, seed: 123, desecratedOverrides: overrides, desecratedPassiveGrants: [],
         });
 
         const trade = field('trade-seed-link')!;
@@ -179,14 +179,14 @@ it.each([
     const jewels = [
       ['Heroic Tragedy', [
         ['Vorana', '沃拉娜', '沃拉娜'],
-        ['Medved', '梅德韦德', '梅德韋德'],
+        ['Medved', '梅德维德', '梅德韋德'],
         ['Olroth', '欧罗什', '歐羅什'],
       ]],
       ['Undying Hate', [
         ['Amanamu', '阿曼娜姆', '阿姆納姆'],
         ['Kulemak', '库勒马克', '庫勒馬克'],
         ['Kurgal', '古加尔', '古加爾'],
-        ['Tecrod', '特克罗德', '特克羅德'],
+        ['Tecrod', '特克罗', '特克羅德'],
         ['Ulaman', '乌拉曼', '烏拉曼'],
       ]],
     ] as const;
@@ -211,6 +211,119 @@ it.each([
   } finally {
     locale = 'en';
   }
+});
+
+it.each([['en', 'en'], ['zh-CN', 'zhCn'], ['zh-TW', 'zhTw']] as const)('offers all catalog grants and clamps the edited rolls in %s', async (language, template) => {
+  locale = language;
+  try {
+    const { render } = await openTimelessWorkshop('1_0', 38615);
+    render()('kind')!.props.onChange({ target: { value: 'Undying Hate' } });
+    for (const [scope, testId, count] of [['attribute', 'attr', 5], ['small', 'small', 13]] as const) {
+      const selectId = `desecrated-${testId}-grant`;
+      const valueId = `desecrated-${testId}-value`;
+      const grants = POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS.filter(grant => grant.scope === scope);
+      const options = workshopElements(render()(selectId)).filter(element => element.type === 'option' && element.props.value);
+      expect(options).toHaveLength(count);
+      expect(options.map(option => [option.props.value, option.props.children])).toEqual(grants.map(grant => [
+        grant.id, grant[template].replace('{0}', `(${grant.min}-${grant.max})`),
+      ]));
+      const grant = grants[0]!;
+      render()(selectId)!.props.onChange({ target: { value: grant.id } });
+      let view = render();
+      expect(view(valueId)!.props).toMatchObject({ value: String(grant.max), min: grant.min, max: grant.max });
+      for (const [entered, clamped] of [[grant.min - 1, grant.min], [grant.max + 1, grant.max]]) {
+        const event = { currentTarget: { value: String(entered) } };
+        view(valueId)!.props.onChange(event);
+        view = render();
+        expect(view(valueId)!.props.value).toBe(String(entered));
+        view(valueId)!.props.onBlur(event);
+        view = render();
+        expect(view(valueId)!.props.value).toBe(String(clamped));
+        expect(view('item-preview')!.props.children).toContain(grant[template].replace('{0}', String(clamped)));
+      }
+    }
+    render()('kind')!.props.onChange({ target: { value: 'Heroic Tragedy' } });
+    expect(render()('desecrated-attr-grant')).toBeUndefined();
+    render()('kind')!.props.onChange({ target: { value: 'Undying Hate' } });
+    expect(render()('desecrated-attr-grant')!.props.value).toBe('');
+    expect(render()('desecrated-small-grant')!.props.value).toBe('');
+  } finally {
+    locale = 'en';
+  }
+});
+
+it.each([
+  ['en', 'selectable variants with repeated rolls', 'out-of-range corrupted'],
+  ['zh-CN', '多变体与重复词缀', '腐化或自定义词缀'],
+  ['zh-TW', '多變體與重複詞綴', '腐化或自訂詞綴'],
+] as const)('explains selectable-variant stash preservation accurately in %s', async (language, expectedText, forbiddenText) => {
+  locale = language;
+  try {
+    const socketNodeId = 38615;
+    const tree = hydrateCompactTree(readData('poe2-tree-1_0.json'));
+    registerTreeData(tree);
+    build = createEmptyBuild('poe2');
+    build.classId = 'Witch';
+    const allocated = new Set([tree.classStartNodeIds.Witch!]);
+    for (const nodeId of findShortestPathToNode(tree, allocated, socketNodeId)) allocated.add(nodeId);
+    const jewel = parseItemText([
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel',
+      'Selected Variant: 1', 'Has Alt Variant: true', 'Selected Alt Variant: 1', 'Allow Duplicate Variants: true',
+      'Implicits: 0',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu',
+      'Passives in radius are Conquered by the Abyssals',
+      '{variant:1}Conquered Small Passive Skills also grant 4% increased Armour',
+      '{variant:2}{desecrated}Conquered Attribute Passive Skills also grant +5 to Tribute',
+    ].join('\n'), 'imp_item_1', 'poe2')!;
+    build.items = { imp_item_1: jewel };
+    build.tree = { ...build.tree, treeVersion: '1_0', allocatedNodeIds: [...allocated], socketedJewels: { [socketNodeId]: 'imp_item_1' } };
+
+    hooks.slots = [];
+    const render = () => {
+      hooks.cursor = 0;
+      hooks.effects = [];
+      const elements = workshopElements(Poe2JewelWorkshopModal({ socketNodeId, onClose: vi.fn() }));
+      return (id: string) => elements.find(element => element.props['data-testid'] === `poe2-workshop-${id}`);
+    };
+    render();
+    hooks.effects.find(effect => effect.deps.length === 0)!.run();
+    await Promise.resolve();
+
+    let view = render();
+    expect(view('stash-preserve-notice')).toBeUndefined();
+    view('desecrated-small-value')!.props.onChange({ currentTarget: { value: '3' } });
+    view = render();
+    const notice = view('stash-preserve-notice')!;
+    expect(notice).toBeDefined();
+    expect(String(notice.props.children)).toContain(expectedText);
+    expect(String(notice.props.children)).not.toContain(forbiddenText);
+  } finally {
+    locale = 'en';
+  }
+});
+
+it('hands the clamped Workshop grants to the Finder only for Undying Hate', async () => {
+  const { render, onOpenTimelessFinder } = await openTimelessWorkshop('1_0', 38615);
+  render()('kind')!.props.onChange({ target: { value: 'Undying Hate' } });
+  const grants = [
+    ['attr', 'Conquered Attribute Passive Skills also grant +{0} to Tribute', '5'],
+    ['small', 'Conquered Small Passive Skills also grant {0}% increased Armour', '4'],
+  ] as const;
+  for (const [scope, template] of grants) {
+    const grant = POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS.find(entry => entry.en === template)!;
+    render()(`desecrated-${scope}-grant`)!.props.onChange({ target: { value: grant.id } });
+    render()(`desecrated-${scope}-value`)!.props.onChange({ currentTarget: { value: '99' } });
+  }
+  render()('open-timeless-finder')!.props.onClick();
+  expect(onOpenTimelessFinder).toHaveBeenLastCalledWith(expect.objectContaining({
+    jewelKey: 'undyingHate',
+    desecratedPassiveGrants: grants.map(([, template, value]) => template.replace('{0}', value)),
+  }));
+  render()('kind')!.props.onChange({ target: { value: 'Heroic Tragedy' } });
+  render()('open-timeless-finder')!.props.onClick();
+  expect(onOpenTimelessFinder).toHaveBeenLastCalledWith(expect.objectContaining({
+    jewelKey: 'heroicTragedy', desecratedPassiveGrants: [],
+  }));
 });
 
 it('offers exact seed trade on historical trees without opening an unsupported Finder', async () => {

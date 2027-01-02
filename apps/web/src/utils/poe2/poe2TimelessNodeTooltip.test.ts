@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Item, Locale, PassiveTreeData } from '@webpob/core';
-import { localizeStatLine } from '@webpob/i18n';
+import { localizeStatLine, POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS } from '@webpob/i18n';
 import {
   createEmptyBuild,
   findShortestPathToNode,
@@ -200,6 +200,33 @@ function findPoe2SocketNearKeystoneAndSmalls(tree: PassiveTreeData): {
 }
 
 describe('PoE 2 Timeless Jewel node tooltip annotations', () => {
+  it.each(POE2_TIMELESS_DESECRATED_PASSIVE_GRANTS)('localizes $id on its conquered small node in all three languages', grant => {
+    const { socketId, smallId, attrSmallId } = findPoe2SocketNearKeystoneAndSmalls(poe2Tree);
+    const build = createEmptyBuild('poe2');
+    build.tree.allocatedNodeIds = [socketId];
+    build.tree.socketedJewels = { [socketId]: 'uh' };
+    const expected = grant.grantEn.replace('{0}', String(grant.max));
+    const attribute = grant.scope === 'attribute';
+    for (const template of [grant.en, grant.zhCn, grant.zhTw]) {
+      build.items.uh = {
+        id: 'uh', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE', slotType: 'Any', quality: 0,
+        implicits: [], explicits: [
+          'Glorifying the defilement of 12345 souls in tribute to Ulaman',
+          `{desecrated}${template.replace('{0}', String(grant.max))}`,
+        ],
+      };
+      const annotations = buildPoe2TimelessNodeAnnotations(build, poe2Tree);
+      const annotation = annotations.get(attribute ? attrSmallId : smallId)!;
+      expect(annotation.stats).toEqual([attribute ? '+3 to Tribute' : '+5 to Tribute', expected]);
+      expect(annotations.get(attribute ? smallId : attrSmallId)?.stats).toEqual([attribute ? '+5 to Tribute' : '+3 to Tribute']);
+      for (const [localized, locale] of [[annotation.statsZh, 'zh-CN'], [annotation.statsZhTw, 'zh-TW']] as const) {
+        expect(localized?.[1]).toBe(localizePoe2TimelessStat(expected, locale));
+        expect(localized?.[1]).toMatch(/\p{Script=Han}/u);
+        expect(localized?.[1]).not.toMatch(/[A-Za-z\[\]|]/);
+      }
+    }
+  });
+
   it('annotates Undying Hate Conqueror Keystone, deterministic Tribute smalls, and configured node overrides', () => {
     const { socketId, keystoneId, smallId, attrSmallId, notableId } =
       findPoe2SocketNearKeystoneAndSmalls(poe2Tree);

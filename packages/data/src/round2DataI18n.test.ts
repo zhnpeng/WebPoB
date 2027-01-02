@@ -128,16 +128,19 @@ it('localizes both Forbidden jewel passives and every occurrence of the 11 maste
   }
 });
 
-it('matches the PoE 2 workshop captions while retaining English conqueror names', () => {
+it('uses official Tencent conqueror names alongside the PoE 2 workshop names', () => {
   const { uniques } = read<CompactUniquesPayload>('poe2-uniques');
-  const labels = {
-    Vorana: '沃拉娜', Medved: '梅德伟德', Olroth: '奥尔罗斯', Amanamu: '阿曼纳姆',
-    Kulemak: '库勒马克', Kurgal: '库尔加尔', Tecrod: '特克罗德', Ulaman: '乌拉曼',
-  };
   const variants = uniques.filter(u => ['Heroic Tragedy', 'Undying Hate'].includes(u.en)).flatMap(u => u.variants ?? []);
-  expect(variants.map(v => [v.en, v.zh, v.zhTw])).toEqual(
-    Object.entries(labels).map(([en, zh]) => [en, zh, toTraditionalZh(zh)]),
-  );
+  expect(variants.map(v => [v.en, v.zh, v.zhTw])).toEqual([
+    ['Vorana', '沃拉娜', '沃拉娜'],
+    ['Medved', '梅德维德', '梅德偉德'],
+    ['Olroth', '欧罗什', '奧爾羅斯'],
+    ['Amanamu', '阿曼娜姆', '阿曼納姆'],
+    ['Kulemak', '库勒马克', '庫勒馬克'],
+    ['Kurgal', '古加尔', '庫爾加爾'],
+    ['Tecrod', '特克罗', '特克羅德'],
+    ['Ulaman', '乌拉曼', '烏拉曼'],
+  ]);
 });
 
 it.each([

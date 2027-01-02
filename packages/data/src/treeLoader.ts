@@ -2414,25 +2414,60 @@ export function getPoe2RunesData(): Poe2RunesDataset | null {
   return poe2RunesStore;
 }
 
+const timelessJewelInflight = new Map<string, Promise<TimelessJewelDataset | null>>();
+const TIMELESS_JEWEL_RETRY_DELAYS_MS = [250, 600] as const;
+
+function isNavigatorOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function isNonRetryableTimelessFetchError(error: unknown): boolean {
+  return isNavigatorOffline() || (error instanceof DataFetchHttpError && error.status === 404);
+}
+
 /**
  * Optionally fetches and registers the Timeless Jewel dataset from `/data`.
- * Gracefully no-ops and returns `null` on 404 or offline environments.
+ * Automatically performs up to 2 lightweight backoff retries on transient network/5xx errors
+ * while deduplicating concurrent in-flight requests, and gracefully returns `null` on 404,
+ * offline environments, or exhausted retries.
  */
 export async function loadOfficialTimelessJewels(
   game: GameId,
   basePath = '/data',
 ): Promise<TimelessJewelDataset | null> {
   if (timelessJewelStore[game]) return timelessJewelStore[game] ?? null;
-  if (typeof fetch !== 'function') return null;
-  try {
-    const manifest = await loadDataManifest(basePath);
-    const file = manifest?.games?.[game]?.timelessJewels ?? OFFICIAL_TIMELESS_JEWELS_FILES[game];
-    const payload = await fetchVersionedDataJson<unknown>(basePath, file, manifest);
-    registerTimelessJewelData(game, payload);
-    return getTimelessJewelData(game);
-  } catch {
+  if (typeof fetch !== 'function' || isNavigatorOffline()) return null;
+  const inflightKey = `${game}:${basePath.replace(/\/+$/, '')}`;
+  const pending = timelessJewelInflight.get(inflightKey);
+  if (pending) return pending;
+
+  const task = (async (): Promise<TimelessJewelDataset | null> => {
+    for (let attempt = 0; attempt <= TIMELESS_JEWEL_RETRY_DELAYS_MS.length; attempt++) {
+      if (timelessJewelStore[game]) return timelessJewelStore[game] ?? null;
+      if (isNavigatorOffline()) return null;
+      try {
+        const manifest = await loadDataManifest(basePath);
+        const file = manifest?.games?.[game]?.timelessJewels ?? OFFICIAL_TIMELESS_JEWELS_FILES[game];
+        const payload = await fetchVersionedDataJson<unknown>(basePath, file, manifest);
+        if (!payload || typeof payload !== 'object') {
+          throw new Error(`Invalid Timeless Jewel dataset payload for ${game}`);
+        }
+        registerTimelessJewelData(game, payload);
+        return getTimelessJewelData(game);
+      } catch (error) {
+        if (attempt >= TIMELESS_JEWEL_RETRY_DELAYS_MS.length || isNonRetryableTimelessFetchError(error)) {
+          return null;
+        }
+        await new Promise<void>(resolve => setTimeout(resolve, TIMELESS_JEWEL_RETRY_DELAYS_MS[attempt]!));
+      }
+    }
     return null;
-  }
+  })().finally(() => {
+    timelessJewelInflight.delete(inflightKey);
+  });
+
+  timelessJewelInflight.set(inflightKey, task);
+  return task;
 }
 
 /**
