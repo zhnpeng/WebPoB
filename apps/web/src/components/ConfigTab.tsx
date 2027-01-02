@@ -41,7 +41,7 @@ import {
   configOptionKeywords,
   isPoe2EnemyArmourBrokenChecked,
   matchesConfigSearchQuery,
-  additionalNumericControls, poe1SkillToggles,
+  additionalNumericControls, poe1SkillToggles, poe2StealthControl,
 } from '../utils/configRelevance';
 import {
   getEffectivePoe1AnimateGuardianState,
@@ -63,7 +63,6 @@ import {
 const poe2StanceLabel = ['stance', '战斗姿态', 'Combat Stance', '戰鬥姿態'] as const;
 const poe2StateControls = [
   ['conditionSurrounded', '被包围', 'Surrounded', '被包圍'],
-  ['conditionInStealth', '处于潜行', 'In Stealth', '處於潛行'],
 ] as const;
 const poe2ResourceControls = [
   ['valour', '勇武层数', 'Valour', '勇武層數'],
@@ -342,7 +341,6 @@ export function ConfigTab() {
   const visiblePoe2Controls = new Set(poe2Controls
     .filter(labels => matchesConfigSearchQuery([...labels, ...configOptionKeywords(labels[0])], searchQuery))
     .map(([key]) => key));
-  const showPoe2V1Controls = visiblePoe2Controls.size > 0;
   const martialArtist = martialArtistControls(build);
   const spirit = spiritAndChargeControls(build);
   const spiritRows = useMemo(() => buildSpiritSkillRows(build, calc), [build, calc]);
@@ -352,6 +350,9 @@ export function ConfigTab() {
   );
 
   const isVisible = (id: string) => Boolean(relevance.byId[id]?.visible);
+  const showStealth = isVisible(poe2StealthControl[0]) || (hasPoe2V1Resources &&
+    matchesConfigSearchQuery(poe2StealthControl, searchQuery));
+  const showPoe2V1Controls = visiblePoe2Controls.size > 0 || showStealth;
   const renderOptions = (id: keyof typeof configOptions) =>
     configOptions[id].map(([value, cn, en, tw]) => (
       <option key={value} value={value}>{uiText(locale, cn, en, tw)}</option>
@@ -1002,10 +1003,14 @@ export function ConfigTab() {
                 </select>
               </label>
             )}
-            {poe2StateControls.filter(([key]) => visiblePoe2Controls.has(key)).map(([key, zh, en, zhTw]) => (
+            {[...poe2StateControls.filter(([key]) => visiblePoe2Controls.has(key)),
+              ...(showStealth ? [poe2StealthControl] : []),
+            ].map(([key, zh, en, zhTw]) => (
               <label key={key} className="flex min-w-0 items-center gap-2 cursor-pointer">
-                <input type="checkbox" data-testid={`config-${key}`} checked={Boolean(cfg[key])}
-                  onChange={e => updateConfig({ [key]: e.target.checked })}
+                <input type="checkbox" data-testid={`config-${key}`} checked={Boolean(cfg[key] ?? raw[key])}
+                  onChange={e => updateConfig(key === 'conditionInStealth'
+                    ? { [key]: e.target.checked, rawInputs: { ...raw, [key]: e.target.checked } }
+                    : { [key]: e.target.checked })}
                   className="accent-amber-400 shrink-0" />
                 <span className="min-w-0 break-words">{uiText(locale, zh, en, zhTw)}</span>
               </label>

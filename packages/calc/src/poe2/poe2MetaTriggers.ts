@@ -1,20 +1,14 @@
 import { ModFlag, type CalcOffenceOutput, type GemDefinition, type GemInstance } from '@webpob/core';
 import { getPoe2EnemyAilmentThreshold } from '../ailmentAndDotEngine.js';
 import { ModDB } from '../modDb.js';
+import { calcPoe2HitAilments } from './hitAilments.js';
 
 /** PoB2 d6633d64 Data.lua: server ticks are 33ms, not 1/30 seconds. */
 export const POE2_SERVER_TICK = 0.033;
 export const roundPoe2Cooldown = (seconds: number): number =>
   Math.ceil(seconds / POE2_SERVER_TICK - 1e-9) * POE2_SERVER_TICK;
 
-/** Upstream PoB2 v0.26.0 `Data/Misc.lua:14` `data.monsterPoiseThresholdTable` (levels 1..100). */
-export const POE2_MONSTER_POISE_THRESHOLD: readonly number[] = [
-  30, 40, 48, 57, 67, 79, 93, 106, 122, 142, 165, 192, 220, 254, 290, 344, 390, 437, 488, 542,
-  599, 659, 724, 791, 862, 937, 1015, 1097, 1183, 1273, 1367, 1464, 1567, 1660, 1758, 1864, 1976, 2093, 2219, 2352,
-  2494, 2644, 2804, 2971, 3150, 3369, 3598, 3846, 4109, 4387, 4685, 5002, 5338, 5697, 6078, 6485, 6915, 7377, 7866, 8386,
-  8940, 9528, 10153, 10819, 26703, 28651, 30662, 32890, 35192, 53405, 57263, 61392, 65810, 70537, 106973, 114630, 122820, 131580, 140949, 213635,
-  225270, 236905, 248540, 260175, 271810, 283445, 295080, 306715, 318350, 329985, 341620, 353255, 364890, 376525, 388160, 399795, 411430, 423065, 434700, 446335,
-];
+export { POE2_MONSTER_POISE_THRESHOLD } from './hitAilments.js';
 
 /**
  * Upstream PoB2 `CalcTriggers.lua:184-216` (`calcFreezeRate`):
@@ -83,6 +77,7 @@ export function estimatePoe2EnergySource(input: {
   ailmentThreshold?: number;
   attackHitRate?: number;
   rates?: Poe2TriggerSourceRates;
+  hitAilments?: ReturnType<typeof calcPoe2HitAilments>;
 }): Poe2EnergySource {
   const { def, offence, db } = input;
   const enemyDb = input.enemyDb;
@@ -94,13 +89,15 @@ export function estimatePoe2EnergySource(input: {
   );
   const hitRate = input.rates?.hitRate ?? (offence.skillType === 'Attack'
     ? input.attackHitRate ?? 0 : offence.speed * offence.hitChance / 100);
-  const critFrac = Math.min(1, Math.max(0, (input.rates?.critChance ?? offence.critChance ?? 0) / 100));
-  const critDmgMult = db.flag('AilmentsAreNeverFromCrit', flags, keywords)
-    ? 1
-    : Math.max(1, (offence.critMultiplier || 100) / 100);
-  const critScale = offence.effectiveCritMultiplier && offence.effectiveCritMultiplier > 0
-    ? offence.effectiveCritMultiplier
-    : 1 - critFrac + critFrac * critDmgMult;
+  const critChance = input.rates?.critChance ?? offence.critChance;
+  const neverCritAilments = db.flag(['AilmentsAreNeverFromCrit', 'NoCritAilments'], flags, keywords);
+  const critFrac = neverCritAilments ? 0 : Math.min(1, Math.max(0, critChance / 100));
+  const critDmgMult = Math.max(1, (offence.critMultiplier || 100) / 100);
+  const hitAilments = input.hitAilments ?? calcPoe2HitAilments({
+    db, enemyDb: enemyDb ?? new ModDB(), flags, keywords, enemyLevel: input.enemyLevel,
+    ailmentThreshold: threshold, critChance, critMultiplier: critDmgMult,
+    damage: Object.fromEntries(Object.entries(offence.damageByType).map(([type, range]) => [type, range.average])),
+  });
   // Upstream PoB2 CalcOffence.lua:5992-6010 & Data/Misc.lua:73-74:
   // ShockChanceMultiplier = 25, IgniteChanceMultiplier = 20; cap hit and crit chances separately before averaging.
   const chance = (ailment: 'Shock' | 'Ignite', damage: number): number => {
@@ -129,45 +126,16 @@ export function estimatePoe2EnergySource(input: {
     const cappedCrit = Math.min(100, Math.max(0, critPct));
     return cappedHit * (1 - critFrac) + cappedCrit * critFrac;
   };
-  const physAvg = offence.damageByType.Physical.average;
-  const lightAvg = offence.damageByType.Lightning.average;
   const chaosAvg = offence.damageByType.Chaos.average;
   const allDamage = Object.values(offence.damageByType).reduce((total, range) => total + range.average, 0);
   const contributes = (ailment: string) => db.flag(['AllDamageContributesToElementalAilments',
     'AllDamageContributesTo' + ailment], flags, keywords);
-  const shockDamage = contributes('Shock') ? allDamage :
-    (db.flag('LightningCannotShock', flags, keywords) ? 0 : lightAvg) +
-    (db.flag('PhysicalDamageCanShock', flags, keywords) ? physAvg : 0) +
-    (db.flag('ChaosContributesToShock', flags, keywords) ? chaosAvg : 0);
   const igniteDamage = contributes('Ignite') ? allDamage :
     offence.damageByType.Fire.average +
     (db.flag('ChaosContributesToIgnite', flags, keywords) ? chaosAvg : 0);
   const chillDamage = contributes('Chill') ? allDamage : offence.damageByType.Cold.average;
-  const freezeDamage = contributes('Freeze') ? allDamage :
-    offence.damageByType.Cold.average +
-    (db.flag('LightningCanFreeze', flags, keywords) ? lightAvg : 0) +
-    (db.flag('ChaosContributesToFreeze', flags, keywords) ? chaosAvg : 0);
-
   let freezeRate = 0;
-  if (!db.flag('CannotFreeze', flags, keywords) && freezeDamage > 0 && hitRate > 0) {
-    const lv = Math.max(1, Math.min(100, Math.round(input.enemyLevel || 82)));
-    const basePoise = POE2_MONSTER_POISE_THRESHOLD[lv - 1] ?? 225270;
-    const poiseStats = ['PoiseThreshold', 'FreezeThreshold', 'EnemyAilmentThreshold', 'AilmentThreshold'];
-    const enemyPoiseThreshold = Math.max(
-      1,
-      Math.floor(
-        basePoise *
-          Math.max(0.05, 1 + (enemyDb?.sum('INC', poiseStats) ?? 0) / 100) *
-          (enemyDb?.more(poiseStats) ?? 1),
-      ),
-    );
-    const buildupStats = ['EnemyFreezeBuildup', 'EnemyImmobilisationBuildup', 'ImmobilisationBuildup'];
-    const buildupInc = db.sum('INC', buildupStats, flags, keywords);
-    const buildupMore =
-      db.more(buildupStats, flags, keywords) *
-      (enemyDb ? Math.max(0, 1 + enemyDb.sum('INC', ['FreezeBuildup', 'ImmobilisationBuildup']) / 100) * enemyDb.more(['FreezeBuildup', 'ImmobilisationBuildup']) : 1);
-    // FreezeDamageScale = 2.1 (`Data/Misc.lua:56`), FreezeDuration = 4s (`Data/Misc.lua:58`).
-    const buildupPct = ((freezeDamage * critScale) * 2.1 / enemyPoiseThreshold) * Math.max(0, 1 + buildupInc / 100) * buildupMore * 100;
+  if (hitAilments.freezeBuildup > 0 && hitRate > 0) {
     // Upstream PoB2 CalcOffence.lua:6082: additive player + enemy freeze/ailment duration INC (no MORE).
     const playerFreezeDurInc = db.sum(
       'INC',
@@ -180,11 +148,11 @@ export function estimatePoe2EnergySource(input: {
       : 0;
     const freezeDurationMod = Math.max(0.05, 1 + playerFreezeDurInc / 100 + enemyFreezeDurInc / 100);
     const frozenTime = 4 * freezeDurationMod;
-    freezeRate = calcPoe2FreezeRate(hitRate, buildupPct, frozenTime);
+    freezeRate = calcPoe2FreezeRate(hitRate, hitAilments.freezeBuildup, frozenTime);
   }
   return {
     name: def.name.en, hitRate, critChance: input.rates?.critChance ?? offence.critChance,
-    shockChance: chance('Shock', shockDamage),
+    shockChance: hitAilments.shockChance,
     // CalcOffence.lua: a chill requires more than 1% of the enemy ailment threshold.
     chillChance: !db.flag('CannotChill', flags, keywords) && chillDamage > threshold / 100 ? 100 : 0,
     igniteChance: chance('Ignite', igniteDamage),
@@ -286,7 +254,8 @@ export function resolvePoe2EnergyTrigger(input: {
     }
     energy = data.energyPerMetreDodgeRolling;
     result.triggerSource = meta.def.name.en;
-  } else if (data.energyPerPowerOnCrit !== undefined || data.energyPerPowerOnShock !== undefined || data.energyPerPowerOnMeleeHit !== undefined) {
+  } else if (data.energyPerPowerOnCrit !== undefined || data.energyPerPowerOnShock !== undefined ||
+      data.energyPerPowerOnMeleeHit !== undefined || data.energyPerPowerOnFreeze !== undefined) {
     const power = db.sum('BASE', 'MonsterPower') || 20;
     let bestRate = -1;
     for (const source of input.sources ?? []) {

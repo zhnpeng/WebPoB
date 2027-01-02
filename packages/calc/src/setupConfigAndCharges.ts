@@ -410,7 +410,6 @@ export interface SetupConfigPrimingInput {
   bootsLocalEs: number;
   shieldLocalEs: number;
   slotAttrReqs: Record<string, { str: number; dex: number; int: number; }>;
-  beltCharmSlots: number;
   charmEval?: ActiveCharmEvaluation;
   corruptedEquippedCount: number;
   tree: PassiveTreeData;
@@ -833,7 +832,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     bodyLocalEs, bodyLocalEvasion, bodyLocalArmour, helmetLocalEs,
     helmetLocalArmour, helmetLocalEvasion, glovesLocalArmour, glovesLocalEvasion,
     glovesLocalEs, bootsLocalArmour, bootsLocalEvasion, bootsLocalEs,
-    shieldLocalEs, beltCharmSlots, charmEval, corruptedEquippedCount,
+    shieldLocalEs, charmEval, corruptedEquippedCount,
     tree, uniqueGearResult,
   } = input;
   publishCombinedAttributes(db);
@@ -1930,20 +1929,8 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     }
   }
   if (build.game === 'poe2') {
-    const maxCharmCap = /^0[_.]/.test(build.tree.treeVersion || '') ? 3 : 6;
-    const explicitCharmOverride = db.override('CharmLimit') ?? db.override('CharmSlots');
-    const questCharms = Number(cfg.rawInputs?.__questCharmSlots ?? 0);
-    const dbCharmSlots = db.sum('BASE', ['CharmSlots', 'CharmLimit']);
-    const beltFallback = beltCharmSlots && !db.calcStat('CharmSlots').sources
-      .some(mod => mod.source.startsWith('Item (Belt):')) ? beltCharmSlots : 0;
-    const resolvedCharmSlots = dbCharmSlots + beltFallback + questCharms;
-    const totalCharmSlots = Math.min(maxCharmCap, Math.max(0, explicitCharmOverride ?? resolvedCharmSlots));
-    const equipped = collectEquippedPoe2Charms(build);
-    const activeCharms = charmEval?.activeSlots.length ?? equipped.filter(({ slot }) => build.activeFlaskSlots?.[slot]).length;
-    const emptyCharmCount = Math.max(0, totalCharmSlots - equipped.length);
-    db.setStat('CharmLimit', totalCharmSlots);
-    db.setStat('EmptyCharms', emptyCharmCount);
-    db.setMultiplier('EmptyCharmSlot', emptyCharmCount);
+    const activeCharms = charmEval?.activeSlots.length ?? collectEquippedPoe2Charms(build)
+      .filter(({ slot }) => build.activeFlaskSlots?.[slot]).length;
     // The generic raw-input pass in calcSetup runs first. Resolve aliases here
     // so the canonical checkbox, including explicit false, has final precedence.
     const usingCharm = !db.flag('CannotUseCharms') && (cfg.rawInputs?.conditionUsingCharm === true ||

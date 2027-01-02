@@ -50,6 +50,41 @@ function findInputByTestId(node: ReactNode, testId: string): Record<string, unkn
 }
 
 describe('Smart Config combat signals', () => {
+  it.each(['Engraved Knife', 'Obsidian Dagger', 'Moon Dagger', '伏击', '伏擊', '隐匿', '隱匿', '月神加持'])(
+    'surfaces Stealth for %s and keeps an explicit false override visible', (name) => {
+      const build = createEmptyBuild('poe2');
+      const control = () => analyzeConfigRelevance(build).byId.conditionInStealth;
+      expect(control()?.visible).toBe(false);
+      build.items.dagger = {
+        id: 'dagger', name, baseName: 'Dagger', rarity: 'NORMAL', slotType: 'Weapon 1',
+        quality: 0, implicits: [], explicits: [],
+      };
+      build.equipped['Weapon 1'] = 'dagger';
+      expect(control()).toMatchObject({ visible: true, labelEn: 'Are you in Stealth?',
+        labelZhCn: '是否处于隐匿状态', labelZhTw: '是否處於隱匿狀態' });
+      delete build.equipped['Weapon 1'];
+      build.config.rawInputs = { conditionInStealth: false };
+      expect(control()).toMatchObject({ visible: true, isCustomized: true });
+      expect(analyzeConfigRelevance(createEmptyBuild('poe1')).byId.conditionInStealth).toBeUndefined();
+    },
+  );
+  it.each([['en', 'Are you in Stealth?'], ['zh-CN', '是否处于隐匿状态'], ['zh-TW', '是否處於隱匿狀態']] as const)(
+    'renders the %s Stealth checkbox and writes both config fields', (locale, label) => {
+      const build = createEmptyBuild('poe2');
+      build.config.rawInputs = { conditionInStealth: true, enemyDistance: 15 };
+      mockStore.build = build;
+      mockStore.locale = locale;
+      mockStore.calc = calculateBuild(build);
+      let rendered: ReactNode;
+      function Probe() { rendered = ConfigTab(); return rendered; }
+      expect(renderToStaticMarkup(createElement(Probe))).toContain(label);
+      const checkbox = findInputByTestId(rendered, 'config-conditionInStealth')!;
+      expect(checkbox.checked).toBe(true);
+      (checkbox.onChange as (event: unknown) => void)({ target: { checked: false } });
+      expect(mockStore.updateConfig).toHaveBeenLastCalledWith({ conditionInStealth: false,
+        rawInputs: { conditionInStealth: false, enemyDistance: 15 } });
+    },
+  );
   it('shows Leylines only for an enabled gem, the selected Forge grant, or a saved override', () => {
     const build = createEmptyBuild('poe2');
     const control = () => analyzeConfigRelevance(build, null, { relevantOnly: true }).byId.onLeyline;

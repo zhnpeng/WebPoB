@@ -127,6 +127,8 @@ export function additionalNumericControls(game: GameId): readonly (readonly [Con
   ];
 }
 
+export const poe2StealthControl = ['conditionInStealth', '是否处于隐匿状态', 'Are you in Stealth?', '是否處於隱匿狀態'] as const;
+
 export const configOptions = {
   elementalconflux: [
     ['1', '平均轮转 (1/3 三元素)', 'Average (1/3 All)', '平均輪轉 (1/3 三元素)'],
@@ -2174,6 +2176,18 @@ export function analyzeConfigRelevance(
     keywords: ['banner', 'war banner', 'dread banner', 'defiance banner', '战旗', '戰旗'],
     mechanicallyRelevant: sig.hasBanner,
     isCustomized: Boolean(raw.bannerPlanted),
+  });
+
+  pushControl({
+    id: poe2StealthControl[0],
+    section: 'buffsAndAilments',
+    game: 'poe2',
+    labelEn: poe2StealthControl[2],
+    labelZhCn: poe2StealthControl[1],
+    labelZhTw: poe2StealthControl[3],
+    keywords: ['InStealth', 'Ambushing', 'Lunaris Boosted', 'Engraved Knife', 'Obsidian Dagger', 'Moon Dagger', '伏击', '伏擊', '潜行', '潛行', '卢娜里斯加持', '月神加持'],
+    mechanicallyRelevant: /\b(?:instealth|stealth|ambush(?:ing)?|lunaris boosted|engraved knife|obsidian dagger|moon dagger)\b|伏击|伏擊|隐匿|隱匿|潜行|潛行|卢娜里斯加持|月神加持|月神強化/.test(sig.corpus),
+    isCustomized: cfg.conditionInStealth !== undefined || raw.conditionInStealth !== undefined,
   });
 
   pushControl({

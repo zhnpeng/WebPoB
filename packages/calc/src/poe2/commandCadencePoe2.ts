@@ -1,5 +1,6 @@
 import { POB_SERVER_TICK_SEC } from '../actorRuntimeTypes.js';
 import { cooldownTicks } from '../triggerCadenceEngine.js';
+import { resolveMinionActionStaticStats } from './minionSkillStats.js';
 
 // Order follows Data/Minions.lua. Commandability belongs to each selected
 // effect (Data/Skills/minion.lua is_commandable_skill), never its position.
@@ -10,6 +11,7 @@ export interface Poe2MinionAction {
   cooldown?: number;
   volleyCount?: number;
   roundHitRolls?: boolean;
+  staticStats?: ReturnType<typeof resolveMinionActionStaticStats>;
 }
 
 const ordinary = (id: string): Poe2MinionAction => ({ id, commandable: false, damaging: true });
@@ -47,12 +49,14 @@ export function selectMinionAction<T>(list: readonly T[], requested = 1): T | un
   return list[Math.max(0, Math.min(list.length, index) - 1)];
 }
 
-export function selectedSummonAction(gemId: string, requested?: number): Poe2MinionAction | undefined {
+export function selectedSummonAction(gemId: string, requested?: number, actorLevel?: number): Poe2MinionAction | undefined {
   // Direct callers can supply an uncatalogued actor profile with the legacy
   // basic/command pair. Official summons and spectres always use their own list.
   const list = actions[gemId] ?? (!gemId.startsWith('poe2_')
     ? [ordinary('BasicAttack'), command('Command')] : undefined);
-  return list && selectMinionAction(list, requested);
+  const selected = list && selectMinionAction(list, requested);
+  const staticStats = selected && actorLevel !== undefined && resolveMinionActionStaticStats(selected.id, actorLevel);
+  return staticStats ? { ...selected!, staticStats } : selected;
 }
 
 /** Command actions have their own cooldown and hit multiplicity, independent of summon speed. */

@@ -14036,6 +14036,42 @@ Implicits: 0
 
 ORACLE_BENCHMARKS.push(leylinesSpark(false, 0), leylinesSpark(true, 0), leylinesSpark(true, 20));
 
+function poe2Fcd1c180Benchmarks(): OracleBenchmarkCase[] {
+  const daggerStab = '<Gem skillId="MeleeDaggerPlayer" nameSpec="Dagger Stab" enabled="true" level="20" quality="0"/>';
+  const spark = '<Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" enabled="true" level="1" quality="0"/>';
+  const stealth = '<Input name="conditionInStealth" boolean="true"/>';
+  function entry(id: string, title: string, gear: readonly (readonly [string, string])[], inputs = '', gem = spark): OracleBenchmarkCase {
+    return {
+      id: `poe2_fcd1c180_${id}`, title, game: 'poe2',
+      xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" set1="true" set2="true">${gem}</Skill></SkillSet></Skills>
+  <Items activeItemSet="1">${gear.map(([, raw], index) => `<Item id="${index + 1}">\nRarity: NORMAL\n${raw}\n</Item>`).join('')}
+  <ItemSet id="1">${gear.map(([slot], index) => `<Slot name="${slot}" itemId="${index + 1}" active="true"/>`).join('')}</ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0"/><Input name="enemyEvasion" number="0"/>${inputs}</ConfigSet></Config>
+</PathOfBuilding2>`,
+    };
+  }
+  return [
+    entry('shrine_sceptre', 'Quality on Shrine Sceptre grants Purity of Ice',
+      [['Weapon 1', 'Shrine Sceptre (Purity of Cold)\nQuality: 20\nImplicits: 1\nGrants Skill: Level 1 Purity of Ice']]),
+    entry('engraved_knife', 'Engraved Knife makes Ambushing Hits lucky',
+      [['Weapon 1', 'Engraved Knife\nImplicits: 1\nDamage of Ambushing Hits with this Weapon is Lucky']], stealth, daggerStab),
+    entry('obsidian_dagger', 'Obsidian Dagger inflicts Bleeding on Ambushing Hits',
+      [['Weapon 1', 'Obsidian Dagger\nImplicits: 1\nAmbushing Hits with this Weapon inflict Bleeding']], stealth, daggerStab),
+    entry('moon_dagger', 'Moon Dagger boosts Ambushing Strikes',
+      [['Weapon 1', 'Moon Dagger\nImplicits: 1\nAmbushing Strikes are Lunaris Boosted']], stealth, daggerStab),
+    entry('lucky_block', 'Lucky block applies across damage categories', [['Weapon 2', 'Splintered Tower Shield']],
+      `<Input name="customMods" string="Gain 40% base chance to block from equipped shield instead of the shield's value\nChance to Block Damage is Lucky"/>`),
+    entry('empty_charms', 'Ruby Charm effect scales with empty charm slots',
+      [['Belt', 'Rawhide Belt\nImplicits: 1\nHas 3 Charm Slots'], ['Charm 1', 'Ruby Charm']],
+      '<Input name="customMods" string="Charms applied to you have 100% increased Effect per Empty Charm Slot"/>'),
+  ];
+}
+
+ORACLE_BENCHMARKS.push(...poe2Fcd1c180Benchmarks());
+
 for (const [index, bench] of ORACLE_BENCHMARKS.entries()) {
   if (bench.game === 'poe2') {
     ORACLE_BENCHMARKS[index] = { ...bench, xml: migrateBenchmarkXml(bench.id, bench.xml) };

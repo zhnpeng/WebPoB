@@ -4,6 +4,7 @@ import { applyPoisonPart, itemPustule, poisonSecondary } from './poe2/poe2Sync27
 import type { Mod, SkillGroup } from '@webpob/core';
 import type { SocketedGemBonusRule } from './gemBonus.js';
 import type { Poe2MetaGemResolution, ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
+import { itemGrantedSkillQuality, resolvePoe2GrantSourceItem } from './grantedSkills.js';
 /** Active skill, socketed support and item-granted skill selection and effective gem setup. */
 import {
   getWeaponSlotsForSet,
@@ -1831,11 +1832,9 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       build.game === 'poe2' &&
       !chosen.inheritsGemLevel &&
       (Boolean(chosen.inst.fromItem) || Boolean(mainGroup.source?.startsWith('Item:')));
+    const grantSourceItem = isPoe2ItemGranted ? resolvePoe2GrantSourceItem(build, mainGroup) : undefined;
     if (isPoe2ItemGranted) {
-      const sourceItemId = mainGroup.source?.match(/^Item:([^:]+)/)?.[1];
-      const grantingItem =
-        (sourceItemId ? (build.items[sourceItemId] ?? build.items[`imp_item_${sourceItemId}`]) : undefined) ??
-        slotItem;
+      const grantingItem = grantSourceItem ?? slotItem;
       if (grantingItem) {
         const targetSkillLower = activeDef.name.en.trim().toLowerCase();
         for (const rawLine of [...grantingItem.implicits, ...grantingItem.explicits]) {
@@ -1880,9 +1879,10 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       40,
       Math.max(1, activeBaseLevel + effGemLevelBonus + effExtraActiveLevels),
     );
-    const effActiveQualityBonus = isFixedLevelItemSkill ? 0 : activeBonus.qualityBonus;
+    const baseActiveQuality = isPoe2ItemGranted ? itemGrantedSkillQuality(grantSourceItem) : chosen.inst.quality;
+    const effActiveQualityBonus = isFixedLevelItemSkill || isPoe2ItemGranted ? 0 : activeBonus.qualityBonus;
     const prePartQuality =
-      chosen.inst.quality + effActiveQualityBonus + enhanceQualityBonus + activeSock.diallaQualBonus + activeSock.qualBonus;
+      baseActiveQuality + effActiveQualityBonus + enhanceQualityBonus + activeSock.diallaQualBonus + activeSock.qualBonus;
     const prePartIsTotem =
       effectiveSkillTypeSet.has('totem') || effectiveSkillTypeSet.has('summonsattacktotem');
     resolvedPartStats = resolveActiveSkillPartAndStats(activeDef, chosen.inst, mainGroup, activeLevel, {
@@ -1956,7 +1956,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     const chosenEffectiveStats = chosenLevelEntry?.stats ?? activeDef.stats;
     activeQuality = applyGemQualityStats(
       activeDef,
-      chosen.inst.quality + effActiveQualityBonus + enhanceQualityBonus + activeSock.diallaQualBonus,
+      baseActiveQuality + effActiveQualityBonus + enhanceQualityBonus + activeSock.diallaQualBonus,
       'Skill',
       activeSock.qualBonus,
       activeCmods, false, grantSourceId(chosen.inst, chosen.grant?.slot),

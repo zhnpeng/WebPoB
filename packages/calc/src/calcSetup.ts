@@ -187,6 +187,16 @@ function collectSetupSeed(build: Build) {
     warnings, nodeOverrides, timelessEval,
   } = collectSetupTree({ build });
   if (build.game === 'poe1') offWeaponSlot = getWeaponSlotsForSet(build.activeWeaponSet).off;
+  if (build.game === 'poe2') {
+    const lunaris = { source: 'Lunaris Boost', flags: 0, keywordFlags: 0,
+      tags: [{ type: 'Condition' as const, var: 'LunarisBoosted' }] };
+    db.addMods([
+      { ...lunaris, name: 'PhysicalDamageConvertToCold', type: 'BASE', value: 100 },
+      { ...lunaris, name: 'EnemyFreezeBuildup', type: 'INC', value: 100 },
+      { ...lunaris, name: 'Condition:Empowered', type: 'FLAG', value: true },
+      { ...lunaris, name: 'MaxEmpoweredUptimeRatio', type: 'FLAG', value: true },
+    ]);
+  }
 
   // Assign identity to the legacy tree seed before equipment can contribute similar lines.
   if (build.game === 'poe1' && isDualWielding) {
@@ -235,7 +245,7 @@ function collectSetupSeed(build: Build) {
     bodyLocalEs, bodyLocalEvasion, bodyLocalArmour, helmetLocalEs,
     helmetLocalArmour, helmetLocalEvasion, glovesLocalArmour, glovesLocalEvasion,
     glovesLocalEs, bootsLocalArmour, bootsLocalEvasion, bootsLocalEs,
-    shieldLocalEs, slotAttrReqs, beltCharmSlots, corruptedEquippedCount,
+    shieldLocalEs, slotAttrReqs, corruptedEquippedCount,
     uniqueGearResult, preUniqueRes, nightgripWardChaosPct,
   } = collectSetupEquipment({
     build, allAllocatedNodeDefs, cantUseBodyArmour, cantUseHelmet, offWeaponSlot,
@@ -518,7 +528,7 @@ function collectSetupSeed(build: Build) {
     bodyArmourFilledRunes, socketColorBySlot, influenceCounts, equippedItems, shieldBaseBlock,
     bodyLocalEs, bodyLocalEvasion, bodyLocalArmour, helmetLocalEs, helmetLocalArmour,
     helmetLocalEvasion, glovesLocalArmour, glovesLocalEvasion, glovesLocalEs, bootsLocalArmour,
-    bootsLocalEvasion, bootsLocalEs, shieldLocalEs, slotAttrReqs, beltCharmSlots,
+    bootsLocalEvasion, bootsLocalEs, shieldLocalEs, slotAttrReqs,
     corruptedEquippedCount, uniqueGearResult, preUniqueRes, nightgripWardChaosPct, keystonePoolResult,
     customAuraEffect, customCurseEffect, mainHitDef, numeric,
   };
@@ -536,7 +546,7 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
     bodyArmourFilledRunes, socketColorBySlot, influenceCounts, equippedItems, shieldBaseBlock,
     bodyLocalEs, bodyLocalEvasion, bodyLocalArmour, helmetLocalEs, helmetLocalArmour,
     helmetLocalEvasion, glovesLocalArmour, glovesLocalEvasion, glovesLocalEs, bootsLocalArmour,
-    bootsLocalEvasion, bootsLocalEs, shieldLocalEs, slotAttrReqs, beltCharmSlots,
+    bootsLocalEvasion, bootsLocalEs, shieldLocalEs, slotAttrReqs,
     corruptedEquippedCount, uniqueGearResult, preUniqueRes, nightgripWardChaosPct, keystonePoolResult,
     customAuraEffect, customCurseEffect, mainHitDef, numeric,
   } = seed;
@@ -2217,7 +2227,7 @@ function evaluatePresence(seed: ReturnType<typeof collectSetupSeed>, reconciledA
     bodyLocalEs, bodyLocalEvasion, bodyLocalArmour, helmetLocalEs,
     helmetLocalArmour, helmetLocalEvasion, glovesLocalArmour, glovesLocalEvasion,
     glovesLocalEs, bootsLocalArmour, bootsLocalEvasion, bootsLocalEs,
-    shieldLocalEs, slotAttrReqs, beltCharmSlots, charmEval, corruptedEquippedCount,
+    shieldLocalEs, slotAttrReqs, charmEval, corruptedEquippedCount,
     tree, uniqueGearResult,
   });
   if (build.game === 'poe1' && (cfg.rawInputs?.conditionOnlyMinion || attackAuraSkills.some(group =>

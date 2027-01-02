@@ -5354,7 +5354,7 @@ Implicits: 0
       }));
       const rare = calculateBuild(build);
       expect(rare.defence.spirit).toBe(baseline.defence.spirit + 180);
-      expect(rare.defence.fireResist).toBe(baseline.defence.fireResist + 31);
+      expect(rare.defence.fireResist).toBe(baseline.defence.fireResist + 39);
       expect(rare.offence.hitDps).toBeCloseTo(baseline.offence.hitDps, 6);
       expect(rare.offence.speed).toBe(baseline.offence.speed);
       // Pre-catalogue imports sometimes carried a synthetic Mace attack panel.

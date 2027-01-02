@@ -1,4 +1,4 @@
-import { getPassiveMods, type PassiveStructuredModsPayload } from '@webpob/data';
+import { getPassiveMods, getTreeForGame, type PassiveStructuredModsPayload } from '@webpob/data';
 import { getStructuredPassiveMods } from '../statMatcher.js';
 import { KeywordFlag, ModFlag, type Mod, type ModTag, type ModType } from '@webpob/core';
 import { parseModCompositional } from '../compositionalModParser.js';
@@ -16,11 +16,23 @@ type PassivePayload = PassiveStructuredModsPayload & {
   extraMods?: Record<string, Omit<Mod, 'source'>[]>;
 };
 
+const emptyCharmEffectPattern = /^(?:Charms applied to you have (\d+(?:\.\d+)?)% increased Effect|(\d+(?:\.\d+)?)% increased Charm Effect) per Empty Charm Slot$|^(\d+(?:\.\d+)?)% increased Effect of Charms for each of your empty Charm slots$/i;
+
 export function poe2PassiveMods(nodeId: number, source: string, version: string): Mod[] {
   const table = getPassiveMods('poe2', version) as PassivePayload | null;
   const plain = getStructuredPassiveMods('poe2', nodeId, source, version)?.mods ?? [];
-  const extra = table?.extraMods?.[nodeId];
-  return extra ? [...plain, ...extra.map(mod => ({ ...mod, source }))] : plain;
+  const extra = table?.extraMods?.[nodeId] ?? [];
+  const migrated = extra.map(mod => ({
+    ...mod, source,
+    tags: mod.tags?.flatMap(tag => tag.type === 'SkillType' && tag.skillType === 'Ambushing' ? ambushTags : [tag]),
+  }));
+  // The shipped structured table predates support for Charm effect per empty slot.
+  const hasCharmEffect = migrated.some(mod => mod.name === 'CharmEffect' &&
+    mod.tags?.some(tag => tag.type === 'PerStat' && tag.stat === 'EmptyCharms'));
+  const lines = table && !hasCharmEffect ? getTreeForGame('poe2', version)?.nodes[nodeId]?.stats : undefined;
+  const charmMods = lines?.filter(line => emptyCharmEffectPattern.test(line))
+    .flatMap(line => parseModLine(line, source, { game: 'poe2' })) ?? [];
+  return [...plain, ...migrated, ...charmMods];
 }
 
 export interface Poe2ParserRule {
@@ -274,6 +286,11 @@ function scopedPoe2Clause(line: string, source: string, tag: ModTag, keywordFlag
 function enemyCondition(variable: string): ModTag {
   return { type: 'ActorCondition', actor: 'enemy', var: variable };
 }
+
+const ambushTags: ModTag[] = [
+  { type: 'Condition', var: 'InStealth' },
+  { type: 'SkillType', skillType: 'Attack' },
+];
 
 const LIFE_FLASK_IN_PAST_8_SEC: ModTag = {
   type: 'Condition', var: 'UsingLifeFlask', varList: ['UsingLifeFlask', 'UsedLifeFlaskInPast8Sec'],
@@ -921,9 +938,6 @@ const rules: readonly Poe2ParserRule[] = [
   { pattern: /^Hits Daze enemies that are on full life$/i,
     build: (_, src) => [{ ...mkMod('DazeChance', 'BASE', 100, src, ModFlag.Hit),
       tags: [{ type: 'Condition', var: 'EnemyFullLife' }] }] },
-  { pattern: /^(\d+)% increased Critical Hit chance with Ambushing Skills$/i,
-    build: (m, src) => [{ ...mkMod('CritChance', 'INC', Number(m[1]), src),
-      tags: [{ type: 'SkillType', skillType: 'Ambushing' }] }] },
   { pattern: /^Enemies you Heavy Stun are permanently Crushed$/i,
     build: (_, src) => [mkMod('HeavyStunInflictsPermanentCrushed', 'FLAG', true, src)] },
   { pattern: /^Cannot be Light Stunned while Channell?ing$/i,
@@ -1084,8 +1098,14 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('DamageTakenFromSpectreBeforeLife', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+)% (increased|reduced) (Damage|Critical Damage Bonus|Immobilisation Buildup) with Ambushing Skills$/i,
-    build: (m, src) => [{ ...mkMod(m[3]!.toLowerCase() === 'damage' ? 'Damage' : m[3]!.toLowerCase().startsWith('critical') ? 'CritDamageBonusInc' : 'ImmobilisationBuildup', 'INC', signedVal(m[1]!, m[2]!).value, src), tags: [{ type: 'SkillType', skillType: 'Ambushing' }] }],
+    pattern: /^(\d+)% (increased|reduced) (Damage|Critical Damage Bonus|Critical Hit Chance|Immobilisation Buildup) with Ambushing Skills$/i,
+    build: (m, src) => {
+      const stats: Record<string, string> = {
+        damage: 'Damage', 'critical damage bonus': 'CritDamageBonusInc',
+        'critical hit chance': 'CritChance', 'immobilisation buildup': 'ImmobilisationBuildup',
+      };
+      return [{ ...mkMod(stats[m[3]!.toLowerCase()]!, 'INC', signedVal(m[1]!, m[2]!).value, src), tags: ambushTags }];
+    },
   },
   {
     pattern: /^(Boosted Skills|Fragment Skills|Skills which create Fissures|Invocation Spells) (?:deal|have) (\d+)% (increased|reduced) (Damage|Critical Damage Bonus|Freeze Buildup|Detonation Time|Area of Effect|Duration|amount Leeched|Bleeding Magnitude)$/i,
@@ -1306,8 +1326,22 @@ const rules: readonly Poe2ParserRule[] = [
     ] },
   { pattern: /^Ambushing Strikes are Lunaris Boosted$/i,
     build: (_m, src) => [
-      { ...mkMod('Condition:LunarisBoosted', 'FLAG', true, src), tags: [{ type: 'SkillType', skillType: 'Strike' }] },
+      { ...mkMod('Condition:LunarisBoosted', 'FLAG', true, src), tags: [
+        { type: 'SkillType', skillType: 'Strike' }, { type: 'Condition', var: 'InStealth' },
+      ] },
     ] },
+  { pattern: /^(Damage of Ambushing Hits with this Weapon is Lucky|Ambushing Hits with this Weapon inflict Bleeding)$/i,
+    build: (m, src) => {
+      const bleed = /^Ambushing/i.test(m[1]!);
+      return [{
+        ...mkMod(bleed ? 'BleedChance' : 'LuckyHitsChance', 'BASE', 100, src, bleed ? ModFlag.Hit : 0),
+        tags: [{ type: 'Condition', var: '{Hand}Attack' }, ...ambushTags],
+      }];
+    } },
+  { pattern: /^(.+) with ambushing skills$/i,
+    build: (m, src) => parsePoe2Clause(m[1]!, src).map(mod => ({
+      ...mod, tags: [...(mod.tags ?? []), ...ambushTags],
+    })) },
   { pattern: /^Skills that have consumed an? (Frenzy|Power|Endurance) Charge (.+)$/i,
     build: (m, src) => scopedPoe2Clause(m[2]!, src,
       { type: 'Multiplier', var: `Removable${capFirst(m[1]!)}Charge`, limit: 1 }).map(mod => ({
@@ -5762,8 +5796,15 @@ const rules: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('CritChanceCannotBeRerolled', 'FLAG', true, src)],
   },
   {
+    pattern: emptyCharmEffectPattern,
+    build: (m, src) => [{ ...mkMod('CharmEffect', 'INC', Number(m[1] ?? m[2] ?? m[3]), src), tags: [
+      { type: 'ActorCondition', actor: 'player' }, { type: 'PerStat', stat: 'EmptyCharms', div: 1 },
+    ] }],
+  },
+  {
     pattern: /^Chance to Block Damage is Lucky$/i,
-    build: (_, src) => [mkMod('BlockChanceIsLucky', 'FLAG', true, src)],
+    build: (_, src) => ['BlockChance', 'ProjectileBlockChance', 'SpellBlockChance', 'SpellProjectileBlockChance']
+      .map(stat => mkMod(`${stat}IsLucky`, 'FLAG', true, src)),
   },
   {
     pattern: /^(?:(Enemies in your Presence) Resist Elemental Damage based on their Lowest (?:Elemental )?Resistance|Enemy Elemental Resistances are equal to their lowest Elemental Resistance)$/i,

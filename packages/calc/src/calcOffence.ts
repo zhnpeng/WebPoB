@@ -28,6 +28,7 @@ import { buildOffenceBaseBuses, aggregateFullDps } from './fullDpsAggregator.js'
 import type { FullDpsGroupComponents } from './offenceRuntimeTypes.js';
 import { computeMirageContributions, computeProxySequence } from './mirageAndProxyOffence.js';
 import {
+  applyPoe2SkillShockMagnitude,
   computeOffenceCostAndExertion,
   computeSkillResourceCosts,
   primeOffenceScaling,
@@ -35,6 +36,7 @@ import {
 import { computeOffenceCriticalHit } from './offenceCritAndMitigation.js';
 import { buildOffenceBreakdowns, scalingSteps } from './offenceBreakdown.js';
 import { applyPoe2HitConditions } from './poe2/hitConditions.js';
+import { calcPoe2HitAilments } from './poe2/hitAilments.js';
 import { computeOffenceBaseDamage } from './offenceWeaponAndBaseDamage.js';
 import { computeSkillCadence, isPoe2EnergyMeta } from './trapMineTotemOffence.js';
 /**
@@ -648,7 +650,7 @@ function collectEnergySources(build: Build, mainGroup: Build['skills'][number], 
   const energyPerPowerOnCrit = Number(metaDef?.skillData?.energyPerPowerOnCrit ?? 0);
   let spellEnergySource: { name: string; key: string; energyPerSecond: number } | undefined;
   if (metaDef && (spellslinger || ['energyPerPowerOnCrit', 'energyPerPowerOnShock',
-      'energyPerPowerOnMeleeHit'].some(key => metaDef.skillData?.[key] !== undefined))) {
+      'energyPerPowerOnMeleeHit', 'energyPerPowerOnFreeze'].some(key => metaDef.skillData?.[key] !== undefined))) {
     for (const { def, group, inst, grant } of poe2EnergySourceCandidates(build, mainGroup, spellslinger, baseBuses.playerDb)) {
       const key = activationKey(candidateIdentity(build, group, { def, inst, grant }));
       const source = evaluate(group, key);
@@ -674,6 +676,7 @@ function collectEnergySources(build: Build, mainGroup: Build['skills'][number], 
           ? build.config.rawInputs.enemyAilmentThreshold : undefined,
         attackHitRate: source.attackHitRate,
         rates: source.triggerSourceRates,
+        hitAilments: source.poe2HitAilments,
       });
       if (energyPerPowerOnCrit > 0 && source.criticalHitSource) {
         // CalcTriggers.lua scales base Energy with unmitigated crit damage,
@@ -753,7 +756,7 @@ export function computeGroupOffence(
   evaluatingRelicTrigger = false,
   decaySummary?: Poe2DecaySummary,
   options?: { preferMinionActor?: boolean },
-): { offence: CalcOffenceOutput; activeCount: number; groupStackingDps?: number; fullDpsComponents?: FullDpsGroupComponents; minionComponents?: FullDpsGroupComponents; attackHitRate?: number; attackUseRate?: number; attackCritRate?: number; bellTriggerRate?: number; triggerSourceRates?: Poe2TriggerSourceRates; curseTiming?: CurseTiming; criticalHitSource?: { damage: number; hitRate: number } } {
+): { offence: CalcOffenceOutput; activeCount: number; groupStackingDps?: number; fullDpsComponents?: FullDpsGroupComponents; minionComponents?: FullDpsGroupComponents; attackHitRate?: number; attackUseRate?: number; attackCritRate?: number; bellTriggerRate?: number; triggerSourceRates?: Poe2TriggerSourceRates; curseTiming?: CurseTiming; criticalHitSource?: { damage: number; hitRate: number }; poe2HitAilments?: ReturnType<typeof calcPoe2HitAilments> } {
   const emptyRanges: Record<DamageType, DamageRange> = {
     Physical: { min: 0, max: 0, average: 0 },
     Lightning: { min: 0, max: 0, average: 0 },
@@ -3470,6 +3473,10 @@ export function computeGroupOffence(
   }
 
   // Step E: Crit Chance & Crit Multiplier (PoE 1 additive CritMulti vs PoE 2 scaled CritDamageBonus + Lucky/Bifurcated)
+  if (build.game === 'poe2' && isAttack && !handPackets && !isNonWeaponAttack && !isUnarmedConcoction) {
+    skillDb.setCondition('MainHandAttack', !isShieldOffHandAttack && Boolean(mainWeaponStats));
+    skillDb.setCondition('OffHandAttack', isShieldOffHandAttack);
+  }
   const critInput = {
     skillDb, flags, kwFlags, build,
     groupEnemyDb, isAttack, mainWeaponStats, isShieldOffHandAttack,
@@ -3484,9 +3491,18 @@ export function computeGroupOffence(
     curseColdRes, postUniqueRes, curseLightRes, uniqueGearResult,
     preUniqueRes, curseChaosRes,
   };
+  const evaluateHitAilments = (db: ModDB, hitFlags: number, hits: ReturnType<typeof computeOffenceCriticalHit>) => calcPoe2HitAilments({
+    db, enemyDb: groupEnemyDb, flags: hitFlags | ModFlag.Hit, keywords: kwFlags,
+    enemyLevel: build.config.enemyLevel,
+    ailmentThreshold: typeof build.config.rawInputs?.enemyAilmentThreshold === 'number'
+      ? build.config.rawInputs.enemyAilmentThreshold : undefined,
+    critChance: hits.critChance, critMultiplier: hits.noCritExtra ? 1 : Math.max(1, hits.critMultiplier / 100),
+    damage: hits.ailmentHitAverages?.hit ?? Object.fromEntries(DAMAGE_TYPES.map(type => [type, hits.damageByType[type].average])),
+    criticalDamage: hits.ailmentHitAverages?.crit,
+  });
   let hands: LeechHand[] | undefined;
-  let critHitResult;
-  if (handPackets && mainWeaponStats && offWeaponStats) {
+  const rollHits = () => {
+    if (!handPackets || !mainWeaponStats || !offWeaponStats) return computeOffenceCriticalHit(critInput);
     // Carry each weapon through flat damage, conversion, crit and mitigation
     // before averaging. Leech must still see the individual hits and tags.
     hands = [mainWeaponStats, offWeaponStats].map((weapon, index) => {
@@ -3504,9 +3520,19 @@ export function computeGroupOffence(
       });
       return { db, flags: handFlags, hit };
     });
-    critHitResult = combinePoe2WeaponHits(hands[0]!.hit, hands[1]!.hit);
-  } else {
-    critHitResult = computeOffenceCriticalHit(critInput);
+    return combinePoe2WeaponHits(hands[0]!.hit, hands[1]!.hit);
+  };
+  let critHitResult = rollHits();
+  if (build.game === 'poe2' && build.config.enemyShocked &&
+      ['EnemyShockMagnitude', 'ShockMagnitude', 'AilmentMagnitude', 'EnemyShockEffect', 'ShockEffect'].some(stat =>
+        skillDb.entriesByPrefix(stat).some(([name, mods]) => name === stat && mods.some(mod =>
+          mod.tags?.some(tag => tag.type === 'Condition' && tag.var === 'CriticalStrike'))))) {
+    const shock = evaluateHitAilments(skillDb, flags, critHitResult);
+    const delta = applyPoe2SkillShockMagnitude(build, skillDb, groupEnemyDb, shock.shockMagnitude);
+    if (delta > 0) {
+      critInput.enemyGlobalDmgTakenInc += delta;
+      critHitResult = rollHits();
+    }
   }
   let {
     weaponBaseCrit, enemyCritBonus, hasDiamondShrine, totalAvgHit,
@@ -4050,17 +4076,24 @@ export function computeGroupOffence(
   } as Parameters<typeof computeAuthenticAilmentAndSkillDots>[0];
   const dotResult = computeAuthenticAilmentAndSkillDots(dotInput);
   if (build.game === 'poe2' && hands && handPackets && hasAilmentDamageSource && !/^0[._]/.test(build.tree.treeVersion)) {
-    const ignites = hands.map(({ db, flags: handFlags, hit }, index) =>
+    const handDots = hands.map(({ db, flags: handFlags, hit }, index) =>
       computeAuthenticAilmentAndSkillDots({
         ...dotInput, skillDb: db, flags: handFlags, baseDamagePacketsByType: handPackets[index],
         preMitigationHitByType: hit.preMitigationHitByType, hitDamageRangeByType: hit.damageByType,
         hitChancePct: handHitChances?.[index] ?? hitChance, critChancePct: hit.critChance,
         critMultiplierPct: hit.critMultiplier,
-      }).ignite);
+      }));
     const maxStacks = skillDb.override('IgniteStacksMax', flags, kwFlags) ??
       1 + skillDb.sum('BASE', 'AdditionalIgniteStack', flags, kwFlags);
-    dotResult.ignite = combineWeaponIgnites(ignites[0]!, ignites[1]!,
+    dotResult.ignite = combineWeaponIgnites(handDots[0]!.ignite, handDots[1]!.ignite,
       skillDb.getEvalContext().multipliers.IgniteStacks ?? 1, maxStacks);
+    // A local bleed chance remains associated with the damage of its own weapon.
+    if (hands.some(({ db, flags: handFlags }) => db.sum('BASE', 'BleedChance', handFlags, kwFlags) !==
+        skillDb.sum('BASE', 'BleedChance', flags, kwFlags))) {
+      const [{ bleed: main }, { bleed: off }] = handDots as [typeof dotResult, typeof dotResult];
+      const stronger = main.totalDps >= off.totalDps ? main : off;
+      dotResult.bleed = { ...stronger, chancePct: (main.chancePct + off.chancePct) / 2 };
+    }
   }
 
   const DOT_DPS_CAP = 35_791_394; // floor((2^31 - 1) / 60), shared by both games
@@ -4506,6 +4539,29 @@ export function computeGroupOffence(
         (activeDef.modFlags & ModFlag.Hit) !== 0)) &&
     !isFakeHitPoe2;
   const triggerHitRate = canTriggerOnHit ? (hitRateForDps * hitChance) / 100 : 0;
+  let poe2HitAilments: ReturnType<typeof calcPoe2HitAilments> | undefined;
+  const resolveHitAilments = () => {
+    if (build.game !== 'poe2' || !canTriggerOnHit) return undefined;
+    if (poe2HitAilments) return poe2HitAilments;
+    if (hands?.length !== 2) {
+      poe2HitAilments = evaluateHitAilments(skillDb, flags, critHitResult);
+      return poe2HitAilments;
+    }
+    const main = evaluateHitAilments(hands[0]!.db, hands[0]!.flags, hands[0]!.hit);
+    const off = evaluateHitAilments(hands[1]!.db, hands[1]!.flags, hands[1]!.hit);
+    const combinedShockChance = main.shockChance + off.shockChance;
+    poe2HitAilments = {
+      freezeBuildup: (main.freezeBuildup + off.freezeBuildup) / 2,
+      electrocuteBuildup: (main.electrocuteBuildup + off.electrocuteBuildup) / 2,
+      heavyStunBuildup: (main.heavyStunBuildup + off.heavyStunBuildup) / 2,
+      pinBuildup: (main.pinBuildup + off.pinBuildup) / 2,
+      shockChance: combinedShockChance / 2,
+      shockMagnitude: combinedShockChance > 0
+        ? (main.shockMagnitude * main.shockChance + off.shockMagnitude * off.shockChance) / combinedShockChance
+        : (main.shockMagnitude + off.shockMagnitude) / 2,
+    };
+    return poe2HitAilments;
+  };
   const criticalHitSource = build.game === 'poe2' && canTriggerOnHit
     ? { damage: DAMAGE_TYPES.reduce((total, type) => total + preMitigationHitByType[type], 0) *
         (noCritExtra ? 1 : Math.max(1, critMultiplier / 100)) / effectiveCritMultiplier,
@@ -4537,6 +4593,7 @@ export function computeGroupOffence(
     triggerSourceRates: { hitRate: triggerHitRate,
       useRate: build.game === 'poe2' && activeSkillData?.channelPercentOfAttackTime ? hitRateForDps : speedExact, critChance },
     attackHitRate: isAttack ? triggerHitRate : 0,
+    get poe2HitAilments() { return resolveHitAilments(); },
     criticalHitSource,
     attackUseRate: isAttack && !isTrapSkill && !isMineSkill && !effectiveSkillTypeSet.has('totem') &&
       triggerRate === undefined ? hitRateForDps : 0,
