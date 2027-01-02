@@ -182,4 +182,40 @@ describe("Pale Sovereign's Demand", () => {
     expect(db.getEvalContext().multipliers.AffinityItemchaos).toBe(1);
     expect(db.sum('BASE', 'ChaosResist')).toBe(0);
   });
+
+  it('infers untagged affix tags even when another affix on the same item carries explicit {tags:...}', () => {
+    const version = 'issue80-mixed-tagged-untagged';
+    registerTreeData({
+      game: 'poe2',
+      version,
+      classStartNodeIds: { Sorceress: 1 },
+      nodes: {
+        1: { id: 1, x: 0, y: 0, kind: 'start', name: { en: 'Sorceress', zh: '女巫' }, adjacent: [2], stats: [] },
+        2: { id: 2, x: 1, y: 0, kind: 'jewel', name: { en: 'Jewel Socket', zh: '珠宝插槽' }, adjacent: [1], stats: [] },
+      },
+    });
+    const jewel = parseItemText([
+      'Rarity: UNIQUE', "Pale Sovereign's Demand", 'Diamond', 'Limited to: 1', 'Implicits: 0',
+      'Grants Lesser Molten Affinity', 'Grants Lesser Vitae Affinity',
+    ].join('\n'), 'demand_mixed', 'poe2')!;
+
+    for (const withTaggedLife of [false, true]) {
+      const ring = item(
+        'legacy_ring',
+        'Gold Ring',
+        '+12% to Fire Resistance',
+        ...(withTaggedLife ? ['{tags:life}+20 to maximum Life'] : []),
+      );
+      const build = createEmptyBuild('poe2');
+      build.tree = { ...build.tree, treeVersion: version, allocatedNodeIds: [1, 2], socketedJewels: { 2: jewel.id } };
+      build.items = { [ring.id]: ring, [jewel.id]: jewel };
+      build.equipped = { 'Ring 1': ring.id };
+      const { db } = runCalcSetup(build);
+      const { multipliers } = db.getEvalContext();
+      expect(multipliers.AffinityItemfire).toBe(1);
+      expect(multipliers.AffinityItemresistance).toBe(1);
+      expect(multipliers.AffinityItemlife ?? 0).toBe(withTaggedLife ? 1 : 0);
+      expect(db.sum('INC', 'FireDamage')).toBe(10);
+    }
+  });
 });

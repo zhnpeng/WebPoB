@@ -129,7 +129,7 @@ describe('Pale Sovereign’s Demand affinities', () => {
       second: equippedItem('second', { explicits: ['{tags:cold}Explicit'] }),
       secondOffhand: equippedItem('secondOffhand', { explicits: ['{tags:cold}Explicit'] }),
       utility: equippedItem('utility', { explicits: ['{tags:chaos}Explicit'] }),
-      structured: equippedItem('structured', { modLines: [], explicits: ['{tags:chaos}Explicit'] }),
+      structured: equippedItem('structured', { modLines: [{ bucket: 'rune', line: 'Explicit', modTags: ['chaos'] }], explicits: ['{tags:chaos}Explicit'] }),
     };
     const first = getWeaponSlotsForSet(1);
     const second = getWeaponSlotsForSet(2);
@@ -1921,5 +1921,40 @@ describe('PoE 2 workshop socket selection and updates', () => {
     const resSelMod = mergedResSel.modLines?.find(m => m.line.includes('+13 to Intelligence'));
     expect(resSelMod).toMatchObject({ crafted: true, unscalable: true });
     expect(resSelMod?.desecrated).toBeUndefined();
+  });
+
+  it('aligns countEquippedPoe2AffinityTagItems and workshop breakdown with calc for untagged and mixed-tag equipment', () => {
+    hooks.slots = [];
+    clearJewelWorkshopSession();
+    locale = 'en';
+    const socket = first.nodeId;
+    for (const withTaggedLife of [false, true]) {
+      hooks.slots = [];
+      build = starter();
+      build.tree.allocatedNodeIds = [socket];
+      const ring = parseItemText([
+        'Rarity: RARE',
+        'Legacy Ring',
+        'Gold Ring',
+        'Implicits: 0',
+        '+12% to Fire Resistance',
+        ...(withTaggedLife ? ['{tags:life}+20 to maximum Life'] : []),
+      ].join('\n'), 'legacy_ring', 'poe2')!;
+      build.items = { [ring.id]: ring };
+      build.equipped = { 'Ring 1': ring.id };
+
+      const counts = countEquippedPoe2AffinityTagItems(build);
+      expect(counts.fire).toBe(1);
+      expect(counts.resistance).toBe(1);
+      expect(counts.life ?? 0).toBe(withTaggedLife ? 1 : 0);
+
+      render(socket).change('kind', "Pale Sovereign's Demand");
+      render(socket).change('affinity-lesser', 'Lesser Molten Affinity');
+      const view = render(socket);
+      const breakdown = view.byId('affinity-breakdown');
+      const rows = elements(breakdown).filter(el => el.props['data-active'] !== undefined);
+      expect(rows[0]?.props['data-active']).toBe(true);
+      expect(rows[1]?.props['data-active']).toBe(false);
+    }
   });
 });

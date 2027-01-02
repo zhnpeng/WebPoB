@@ -308,7 +308,9 @@ export function countAffinityTags(items: readonly Item[]): Map<string, number> {
       /\b(?:Jewel|Flask|Charm|Diamond|Ruby|Emerald|Sapphire)$/i.test(item.baseName)) continue;
     const tags = new Set<string>();
     for (const { line, mod } of getActivePoe2ItemAffixes(item)) {
-      const inline = (line.match(/\{tags:([^}]*)\}/i) ?? mod?.line.match(/\{tags:([^}]*)\}/i))?.[1]?.split(',') ?? [];
+      const inlineMatches = [...line.matchAll(/\{tags:([^}]*)\}/gi)];
+      const modInlineMatches = inlineMatches.length ? [] : [...(mod?.line.matchAll(/\{tags:([^}]*)\}/gi) ?? [])];
+      const inline = [...inlineMatches, ...modInlineMatches].flatMap(m => m[1]!.split(','));
       const metadata = mod?.modTags ?? [];
       if (!metadata.length && !inline.length) inferAffinityTags(affixText(line), item, tags);
       for (const tag of [...metadata, ...inline]) {

@@ -130,29 +130,13 @@ export interface SetupEquipmentCollectionResult {
   nightgripWardChaosPct: number;
 }
 
-function getEquippedPoe2AffinityTags(item: Item): Iterable<string> {
+export function getEquippedPoe2AffinityTags(item: Item): Iterable<string> {
   const structured = Boolean(item.modLines?.length);
   const rawTaggedLines = structured ? [] : (item.rawText ?? '').split(/\r?\n/).filter(line => /\{tags:/i.test(line));
-  const affixes = getActivePoe2ItemAffixes(rawTaggedLines.length
+  const normalized = rawTaggedLines.length
     ? { ...item, explicits: [...item.explicits, ...rawTaggedLines] }
-    : item);
-  const tags = new Set<string>();
-  for (const { line, mod } of affixes) {
-    const lineTags = structured
-      ? mod?.modTags ?? []
-      : [...line.matchAll(/\{tags:([^}]+)\}/gi)].flatMap(match => match[1]!.match(/[a-z_]+/gi) ?? []);
-    for (const tag of lineTags) {
-      const key = tag.trim().toLowerCase();
-      if (key) tags.add(key);
-    }
-  }
-  // Share links and older imports can omit all affix tags. Retain the
-  // established inference for those items.
-  if (tags.size === 0 && !item.modLines?.some(mod => mod.modTags?.length) &&
-      ![...item.implicits, ...item.explicits, ...rawTaggedLines].some(line => /\{tags:/i.test(line))) {
-    return countAffinityTags([item]).keys();
-  }
-  return tags;
+    : item;
+  return countAffinityTags([normalized]).keys();
 }
 
 export function collectSetupEquipment(input: SetupEquipmentCollectionInput): SetupEquipmentCollectionResult {
@@ -1443,10 +1427,14 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   if (build.game === 'poe2') {
     // The standalone unique evaluator also counts tags for its direct callers.
     // Restore the equipment totals, including an amulet routed to minions by Necromantic Talisman.
-    for (const name of Object.keys(db.getEvalContext().multipliers)) {
-      if (name.startsWith('AffinityItem')) {
-        db.setMultiplier(name, affinityTagCounts.get(name.slice('AffinityItem'.length)) ?? 0);
-      }
+    const allTags = new Set([
+      ...Object.keys(db.getEvalContext().multipliers)
+        .filter(name => name.startsWith('AffinityItem'))
+        .map(name => name.slice('AffinityItem'.length)),
+      ...affinityTagCounts.keys(),
+    ]);
+    for (const tag of allTags) {
+      db.setMultiplier(`AffinityItem${tag}`, affinityTagCounts.get(tag) ?? 0);
     }
   }
 
