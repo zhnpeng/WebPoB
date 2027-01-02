@@ -5202,7 +5202,7 @@ export function PassiveTreeCanvas() {
       {build.game === 'poe2' && allocatedTribute.active && showDesktopTributePill && (
         <div
           data-testid="poe2-tribute-hud-pill"
-          className={`flex items-center justify-between gap-4 absolute ${windowWidth >= 1280 ? 'top-14' : 'top-3'} z-10 pointer-events-none transition-[right] duration-150 rounded border border-lime-400/45 bg-[#0b150f]/92 px-3 py-1.5 text-xs shadow-lg ${getTreeCameraControlsRightClass(activeRightDrawer)}`}
+          className={`flex items-center justify-between gap-4 absolute top-14 z-10 pointer-events-none transition-[right] duration-150 rounded border border-lime-400/45 bg-[#0b150f]/92 px-3 py-1.5 text-xs shadow-lg ${getTreeCameraControlsRightClass(activeRightDrawer)}`}
           aria-label={uiText(locale, `贡品 ${allocatedTribute.total}`, `Tribute ${allocatedTribute.total}`, `貢禮 ${allocatedTribute.total}`)}
         >
           <span className="font-semibold text-lime-200/90">

@@ -180,9 +180,15 @@ export function buildTreeEdgeBatches({
       else appendEdge(shared, edge, index);
       continue;
     }
-    // At least one endpoint is unshared. Both must be accessible in the same weapon set.
-    const set = isPoe2 ? weaponSets.findIndex(ids =>
-      (sharedA || ids.has(a.id)) && (sharedB || ids.has(b.id))) + 1 : 0;
+    // At least one endpoint is unshared. Prefer the active weapon set when an imported node belongs to multiple sets.
+    const matchesWeaponSet = (ids: ReadonlySet<number>) =>
+      (sharedA || ids.has(a.id)) && (sharedB || ids.has(b.id));
+    const activeWeaponIds = weaponSets[activeWeaponSet - 1];
+    const set = !isPoe2
+      ? 0
+      : activeWeaponIds && matchesWeaponSet(activeWeaponIds)
+        ? activeWeaponSet
+        : weaponSets.findIndex(matchesWeaponSet) + 1;
     if (set) {
       const isActiveSet = set === activeWeaponSet;
       const batchKey = isActiveSet ? `${set}:${edgeTheme ?? 'plain'}` : `${set}:inactive`;

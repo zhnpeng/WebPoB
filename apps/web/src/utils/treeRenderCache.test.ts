@@ -195,6 +195,43 @@ describe('World-space tree edge batches', () => {
       { edgeIndices: [4], strokeStyle: 'rgba(56, 189, 248, 0.36)' },
     ]);
     expect(result.inactiveMainChunks.flatMap(c => c.edgeIndices)).toEqual([5]);
+
+    // Imported dual-weapon-set node (#104 in BOTH set 1 and set 2): active set 2 must win over inactive set 1.
+    const dualSet2 = buildTreeEdgeBatches({
+      edges: [edge(a1, aWs1)],
+      allocatedSet: new Set([101]),
+      set1Set: new Set([104]),
+      set2Set: new Set([104]),
+      set3Set: new Set(),
+      activeWeaponSet: 2,
+      isPoe2: true,
+      timelessOwnerByNode,
+    });
+    expect(dualSet2.activeBatches).toHaveLength(1);
+    expect(dualSet2.activeBatches[0]).toMatchObject({
+      edgeIndices: [0],
+      strokeStyle: ws2Colors.stroke,
+      glowColor: '#84cc16',
+    });
+    expect(dualSet2.activeBatches[0]?.dashPattern).toBeUndefined();
+
+    const dualSet3 = buildTreeEdgeBatches({
+      edges: [edge(a1, aWs1)],
+      allocatedSet: new Set([101]),
+      set1Set: new Set([104]),
+      set2Set: new Set([104]),
+      set3Set: new Set(),
+      activeWeaponSet: 3,
+      isPoe2: true,
+      timelessOwnerByNode,
+    });
+    expect(dualSet3.activeBatches).toHaveLength(1);
+    expect(dualSet3.activeBatches[0]).toMatchObject({
+      edgeIndices: [0],
+      strokeStyle: ws1Colors.inactiveEdge,
+      dashPattern: [7, 5],
+    });
+    expect(dualSet3.activeBatches[0]?.glowColor).toBeUndefined();
   });
 });
 

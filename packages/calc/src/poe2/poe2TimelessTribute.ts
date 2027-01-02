@@ -21,7 +21,8 @@ import { ModDB } from '../modDb.js';
 import { parseModLines } from '../modParser.js';
 import { resolveActiveTreeNodes } from '../setupTreeCollection.js';
 import { evaluateTimelessJewels } from '../timelessAndTattooRuntime.js';
-import { resolveEffectivePoe2NodeOverrides } from '../timelessTreeRuntime.js';
+import { filterActiveHistoricJewels, resolveEffectivePoe2NodeOverrides } from '../timelessTreeRuntime.js';
+import { getPoe2TimelessTreeSolverData } from './poe2TimelessSolver.js';
 
 export interface Poe2BuildTributeSummary {
   /** True whenever at least one active Undying Hate Timeless Jewel governs the tree (even when total is 0). */
@@ -62,10 +63,10 @@ export function computePoe2BuildTribute(
 
   const activeTreeNodes = resolveActiveTreeNodes(build, tree);
   const activeNodesForTimeless = new Set(activeTreeNodes);
-  const activeSocketedJewels: ActiveSocketedJewel[] = [...resolveActiveSocketedJewels(build, tree, activeTreeNodes)];
+  const rawSocketedJewels: ActiveSocketedJewel[] = [...resolveActiveSocketedJewels(build, tree, activeTreeNodes)];
 
   if (options?.forceSocketNodeIds?.length) {
-    const present = new Set(activeSocketedJewels.map(entry => entry.nodeId));
+    const present = new Set(rawSocketedJewels.map(entry => entry.nodeId));
     const socketed = build.tree.socketedJewels ?? {};
     for (const socketNodeId of options.forceSocketNodeIds) {
       const itemId = socketed[socketNodeId];
@@ -73,13 +74,19 @@ export function computePoe2BuildTribute(
       if (jewel && tree.nodes[socketNodeId]?.kind === 'jewel') {
         activeNodesForTimeless.add(socketNodeId);
         if (!present.has(socketNodeId)) {
-          activeSocketedJewels.push({ nodeId: socketNodeId, jewel, isVoicesOrVirtual: false });
+          rawSocketedJewels.push({ nodeId: socketNodeId, jewel, isVoicesOrVirtual: false });
           present.add(socketNodeId);
         }
       }
     }
   }
 
+  if (rawSocketedJewels.length === 0) return { active: false, total: 0 };
+
+  const timelessDataset = getTimelessJewelData('poe2');
+  const ignoreJewelLimits = Boolean(build.config?.rawInputs?.ignoreJewelLimits) &&
+    Boolean(getPoe2TimelessTreeSolverData(tree.version, timelessDataset));
+  const activeSocketedJewels = filterActiveHistoricJewels(rawSocketedJewels, 'poe2', ignoreJewelLimits);
   if (activeSocketedJewels.length === 0) return { active: false, total: 0 };
 
   const allJewelItems: Item[] = activeSocketedJewels.map(entry => entry.jewel);
@@ -100,8 +107,6 @@ export function computePoe2BuildTribute(
     };
   });
 
-  const ignoreJewelLimits = Boolean(build.config?.rawInputs?.ignoreJewelLimits);
-  const timelessDataset = getTimelessJewelData('poe2');
   const timelessEval = evaluateTimelessJewels(scaledRadiusJewels, tree, activeNodesForTimeless, {
     game: 'poe2',
     useOfficialSmallNodeRules: Boolean(timelessDataset),

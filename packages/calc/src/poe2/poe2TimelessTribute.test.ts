@@ -133,4 +133,84 @@ describe('computePoe2BuildTribute engine parity', () => {
       total: 0,
     });
   });
+
+  it('enforces version-aware Historic limits identically to runCalcSetup on historical 0_5 and solver-backed 1_0 trees', () => {
+    const legacyTree = hydrateCompactTree(readData<CompactTreePayload>('poe2-tree-0_5.json'));
+    registerTreeData(legacyTree);
+    try {
+      const legacyRoute = [
+        54447, 4739, 22419, 18407, 47555, 53697, 3041, 19240, 46358, 30979,
+        44733, 1433, 31238, 48552, 7960, 50423, 38856, 49357, 32194, 55933,
+        22558, 51052, 22616, 17468, 53405, 27373, 16725, 36629, 51921, 13241,
+        48670, 41646, 7628, 28370, 63526, 48635, 21755, 54127,
+      ];
+      const legacyBuild = createEmptyBuild('poe2');
+      legacyBuild.classId = 'Witch';
+      legacyBuild.ascendancyId = 'Infernalist';
+      legacyBuild.level = 90;
+      legacyBuild.tree.treeVersion = '0_5';
+      legacyBuild.tree.allocatedNodeIds = legacyRoute;
+      legacyBuild.config.rawInputs = { ...legacyBuild.config.rawInputs, ignoreJewelLimits: true };
+      legacyBuild.items.heroic = {
+        id: 'heroic',
+        name: 'Heroic Tragedy',
+        baseName: 'Timeless Jewel',
+        rarity: 'UNIQUE',
+        slotType: 'Any',
+        quality: 0,
+        implicits: [],
+        explicits: ['Remembrancing 2500 songworthy deeds by the line of Medved'],
+      };
+      legacyBuild.items.undying = makeUndyingHate();
+      // Lower socket #7960 (Heroic Tragedy) wins on historical 0_5 even with ignoreJewelLimits saved.
+      legacyBuild.tree.socketedJewels = { 7960: 'heroic', 54127: 'undying' };
+      const legacyEngine = runCalcSetup(legacyBuild).db.getEvalContext().stats.Tribute ?? 0;
+      expect(legacyEngine).toBe(0);
+      expect(computePoe2BuildTribute(legacyBuild, legacyTree)).toEqual({ active: false, total: 0 });
+    } finally {
+      registerTreeData(tree);
+    }
+
+    // On solver-backed 1_0 tree, ignoreJewelLimits allows the second Historic jewel (#36044 Undying Hate) to activate.
+    const twoHistoric10 = makeTitanBuild([...TITAN_BASE_ROUTE, 28544]);
+    twoHistoric10.items.heroic = {
+      id: 'heroic',
+      name: 'Heroic Tragedy',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: ['Remembrancing 2500 songworthy deeds by the line of Medved'],
+    };
+    // Connect socket #28544 (id < 36044) via shortest reachable path from Titan start (#47175) so both sockets are active.
+    const bfs = (from: number, to: number): number[] => {
+      const q: number[][] = [[from]];
+      const seen = new Set<number>([from]);
+      while (q.length) {
+        const pathIds = q.shift()!;
+        const cur = pathIds[pathIds.length - 1]!;
+        if (cur === to) return pathIds;
+        for (const nxt of tree.nodes[cur]?.adjacent ?? []) {
+          if (!seen.has(nxt) && !tree.nodes[nxt]?.ascendancyId) {
+            seen.add(nxt);
+            q.push([...pathIds, nxt]);
+          }
+        }
+      }
+      return [];
+    };
+    twoHistoric10.tree.allocatedNodeIds = [...new Set([...TITAN_BASE_ROUTE, ...bfs(47175, 28544)])];
+    twoHistoric10.tree.socketedJewels = { 28544: 'heroic', 36044: 'undying-hate' };
+
+    // Default Historic limit: lower socket #28544 (Heroic Tragedy) wins -> Undying Hate excluded.
+    expect(runCalcSetup(twoHistoric10).db.getEvalContext().stats.Tribute ?? 0).toBe(0);
+    expect(computePoe2BuildTribute(twoHistoric10, tree)).toEqual({ active: false, total: 0 });
+
+    // Solver-backed 1_0 + ignoreJewelLimits: true -> both Historic jewels active and engine/HUD match.
+    twoHistoric10.config.rawInputs = { ...twoHistoric10.config.rawInputs, ignoreJewelLimits: true };
+    const engineWithOverride = runCalcSetup(twoHistoric10).db.getEvalContext().stats.Tribute ?? 0;
+    expect(engineWithOverride).toBeGreaterThan(0);
+    expect(computePoe2BuildTribute(twoHistoric10, tree)).toEqual({ active: true, total: engineWithOverride });
+  });
 });
