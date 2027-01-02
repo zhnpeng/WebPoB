@@ -1,4 +1,5 @@
 import {
+  isPoe2SquireGem,
   type Build,
   type CalcAllyKind,
   type CalcAllySummary,
@@ -21,6 +22,7 @@ import {
   enumerateGroupActiveSkills,
   parseModLines,
   reconcileGrantedSkillGroups,
+  resolveGroupActiveCandidates,
 } from '@webpob/calc';
 import {
   getSlotLabel,
@@ -29,6 +31,7 @@ import {
   normalizeStatLineToEn,
   uiText,
 } from '@webpob/i18n';
+import { localizeSkillPartLabel, resolveEffectiveSkillPart } from './combatControls';
 import {
   applySpectreOrCompanionSelection,
   getSpectreSelectorKind,
@@ -334,6 +337,12 @@ export function resolveWorkspaceAllies(build: Build, calc?: CalcOutput | null): 
     }
     const selected = resolveSelectedSpectreOrCompanion(build, gem);
     const picker = getSpectreSelectorKind(candidate.def);
+    const squireSkills = build.game === 'poe2' && isPoe2SquireGem(gem)
+      ? resolveGroupActiveCandidates(build, group)
+      : undefined;
+    const payload = squireSkills?.poe2MetaResolution?.payloadActives.length
+      ? squireSkills.primary
+      : undefined;
     const kind: CalcAllyKind = isSpectre ? 'spectre'
       : sourceKind === 'item' ? 'itemMinion'
       : isCompanion ? 'companion'
@@ -356,7 +365,24 @@ export function resolveWorkspaceAllies(build: Build, calc?: CalcOutput | null): 
       activeCount: candidate.estimatedCount,
       includeInFullDps: candidate.includeInFullDps &&
         (build.game !== 'poe1' || candidate.activeSkillIndex === (group.mainActiveSkillIndex ?? 1)),
-      isMainSkill: candidate.isMainSkill,
+      isMainSkill: payload ? group.id === build.mainSkillGroupId : candidate.isMainSkill,
+      ...(payload ? {
+        mountedSkillName: payload.def.name,
+        mountedSkillGemId: payload.inst.gemId,
+        mountedSkillGemInstanceId: payload.inst.instanceId,
+        mountedSkillParts: payload.def.parts?.map((part) => {
+          const cleanPart = { ...part, name: stripPoEMarkup(part.name) };
+          return {
+            index: part.index,
+            label: {
+              en: localizeSkillPartLabel(payload.def, cleanPart, 'en'),
+              zh: localizeSkillPartLabel(payload.def, cleanPart, 'zh-CN'),
+              zhTw: localizeSkillPartLabel(payload.def, cleanPart, 'zh-TW'),
+            },
+          };
+        }),
+        mountedSkillPartIndex: resolveEffectiveSkillPart(payload.inst, group),
+      } : {}),
       monsterPickerKind: picker === 'poe2-spectre' ? 'spectre' : picker === 'poe2-companion' ? 'beast' : undefined,
       selectedMonsterId: selected.rawId,
       selectedMonsterName: selected.entry?.name,
@@ -540,8 +566,59 @@ export function setAllyAsMainSkillInBuild(build: Build, ally: CalcAllySummary): 
     mainSkillGroupId: mounted.groupId,
     skills: mounted.build.skills.map((group) => {
       if (group.id !== mounted.groupId) return group;
+      if (build.game === 'poe2' && (ally.mountedSkillGemInstanceId ||
+          isPoe2SquireGem({ gemId: ally.gemId, nameSpec: ally.name.en }))) {
+        const { effectiveActiveCandidates, poe2MetaResolution } = resolveGroupActiveCandidates(mounted.build, group);
+        if (poe2MetaResolution?.isSquireMeta && !poe2MetaResolution.payloadActives.length) return group;
+        const current = effectiveActiveCandidates[(group.mainActiveSkillIndex ?? 1) - 1];
+        if (current && (!ally.mountedSkillGemInstanceId || current.inst.instanceId === ally.mountedSkillGemInstanceId)) {
+          return group;
+        }
+        const index = effectiveActiveCandidates.findIndex(({ inst }) =>
+          inst.instanceId === ally.mountedSkillGemInstanceId);
+        if (index >= 0) return { ...group, mainActiveSkillIndex: index + 1 };
+        return !current && effectiveActiveCandidates.length ? { ...group, mainActiveSkillIndex: 1 } : group;
+      }
       const index = resolveGemActiveSkillIndex(build.game, group, mounted.gemInstanceId);
       return index ? { ...group, mainActiveSkillIndex: index } : group;
+    }),
+  };
+}
+
+export function selectAllyMountedSkillPartInBuild(
+  build: Build,
+  ally: CalcAllySummary,
+  partIndex: number,
+): Build {
+  if (build.game !== 'poe2') return build;
+  const existing = build.skills.find((group) => group.id === ally.groupId);
+  const mounted = existing ? undefined : ensureAllySkillGroupMounted(build, ally);
+  const next = mounted?.build ?? build;
+  const group = existing ?? next.skills.find((entry) => entry.id === mounted?.groupId);
+  if (!group?.enabled) return build;
+
+  const enabled = group.gems.filter((gem) => gem.enabled && !isPoe2SquireGem(gem));
+  let payload = enabled.find((gem) => gem.instanceId === ally.mountedSkillGemInstanceId);
+  if (!payload) {
+    const actives = enabled.filter((gem) => getGemById(build.game, gem.gemId)?.category === 'active');
+    payload = actives.find((gem) => gem.gemId === ally.mountedSkillGemId) ?? actives[0];
+  }
+  if (!payload) return build;
+
+  const normalizedIdx = Math.max(1, Math.floor(Number.isFinite(partIndex) ? partIndex : 1));
+  return {
+    ...next,
+    skills: next.skills.map((entry) => entry !== group ? entry : {
+      ...group,
+      gems: group.gems.map((gem) => gem !== payload ? gem : {
+        ...gem,
+        skillPart: normalizedIdx,
+        skillPartCalcs: normalizedIdx,
+        ...(gem.statSetIndex !== undefined ? {
+          statSetIndex: normalizedIdx,
+          statSetIndexCalcs: normalizedIdx,
+        } : {}),
+      }),
     }),
   };
 }

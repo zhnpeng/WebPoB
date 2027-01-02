@@ -25,6 +25,7 @@ import {
   resetAllyInPresenceToAutoInBuild,
   resolveAllyPresenceUiState,
   resolveWorkspaceAllies,
+  selectAllyMountedSkillPartInBuild,
   setAllyAsMainSkillInBuild,
   setNearbyAlliesCountInBuild,
   toggleAllyFullDpsInBuild,
@@ -137,6 +138,78 @@ function makeSampleAlly(overrides: Partial<CalcAllySummary> = {}): CalcAllySumma
     ...overrides,
   };
 }
+
+describe('PoE 2 Summon Squire mounted skills', () => {
+  function makeSquireBuild() {
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Duelist';
+    build.ascendancyId = 'Knight';
+    build.tree.treeVersion = '1_0';
+    build.tree.allocatedNodeIds = [52006];
+    build.skills = [{
+      id: 'squire', label: 'Summon Squire', enabled: true, mainActiveSkillIndex: 2,
+      gems: [
+        { instanceId: 'summon', gemId: 'poe2_summonsquire', level: 1, quality: 0, enabled: true },
+        { instanceId: 'whirl', gemId: 'poe2_whirlingassault', level: 20, quality: 0, enabled: true },
+        { instanceId: 'thunder-off', gemId: 'poe2_fallingthunder', level: 20, quality: 0, enabled: false },
+        { instanceId: 'thunder', gemId: 'poe2_fallingthunder', level: 20, quality: 0, enabled: true, skillPart: 1, statSetIndex: 1 },
+      ],
+    }];
+    return build;
+  }
+
+  it('discovers the selected mounted payload and its localized parts before calculation', () => {
+    const build = makeSquireBuild();
+    const [ally] = resolveWorkspaceAllies(build);
+    expect(ally).toMatchObject({
+      gemInstanceId: 'summon',
+      mountedSkillGemId: 'poe2_fallingthunder',
+      mountedSkillGemInstanceId: 'thunder',
+      mountedSkillName: { en: 'Falling Thunder', zh: '霹雳闪', zhTw: '崩雷鳴' },
+      mountedSkillPartIndex: 1,
+      mountedSkillParts: [
+        { index: 1, label: { en: 'Melee Slam', zh: '近战敲击', zhTw: '近戰敲擊' } },
+        { index: 2, label: { en: 'Projectiles (Power Charges)', zh: '闪电投射物 (吃暴击球)', zhTw: '閃電投射物 (吃暴擊球)' } },
+      ],
+    });
+    build.skills[0]!.mainActiveSkillIndex = undefined;
+    expect(resolveWorkspaceAllies(build)[0]?.mountedSkillGemInstanceId).toBe('whirl');
+  });
+
+  it('switches the mounted part in both views and leaves other gems untouched', () => {
+    const build = makeSquireBuild();
+    const [ally] = resolveWorkspaceAllies(build);
+    const switched = selectAllyMountedSkillPartInBuild(build, ally!, 2.8);
+    const gems = switched.skills[0]!.gems;
+    expect(gems[3]).toMatchObject({ skillPart: 2, skillPartCalcs: 2, statSetIndex: 2, statSetIndexCalcs: 2 });
+    expect(gems.slice(0, 3)).toEqual(build.skills[0]!.gems.slice(0, 3));
+    expect(build.skills[0]!.gems[3]!.skillPart).toBe(1);
+    expect(resolveWorkspaceAllies(switched)[0]?.mountedSkillPartIndex).toBe(2);
+
+    const withoutInstanceId = { ...ally!, mountedSkillGemInstanceId: undefined };
+    const reset = selectAllyMountedSkillPartInBuild(switched, withoutInstanceId, Number.NaN);
+    expect(reset.skills[0]!.gems[3]).toMatchObject({ skillPart: 1, skillPartCalcs: 1, statSetIndex: 1, statSetIndexCalcs: 1 });
+
+    const withoutGemId = { ...withoutInstanceId, mountedSkillGemId: undefined };
+    expect(selectAllyMountedSkillPartInBuild(build, withoutGemId, 2).skills[0]!.gems[1]).toMatchObject({
+      instanceId: 'whirl', skillPart: 2, skillPartCalcs: 2,
+    });
+  });
+
+  it('selects the mounted payload as main and preserves the group choice without an instance ID', () => {
+    const build = makeSquireBuild();
+    const [ally] = resolveWorkspaceAllies(build);
+    const current = setAllyAsMainSkillInBuild(build, { ...ally!, mountedSkillGemInstanceId: undefined });
+    expect(current.mainSkillGroupId).toBe('squire');
+    expect(current.skills[0]?.mainActiveSkillIndex).toBe(2);
+
+    build.skills[0]!.mainActiveSkillIndex = 1;
+    const next = setAllyAsMainSkillInBuild(build, ally!);
+    expect(next.mainSkillGroupId).toBe('squire');
+    expect(next.skills[0]?.mainActiveSkillIndex).toBe(2);
+    expect(resolveWorkspaceAllies(next)[0]).toMatchObject({ isMainSkill: true, mountedSkillGemInstanceId: 'thunder' });
+  });
+});
 
 describe('alliesWorkspace visibility & Ally in Presence toggle transitions (#62)', () => {
   it('hides Allies workspace on pure solo spell/attack builds and shows it for active allies or party mods', () => {
