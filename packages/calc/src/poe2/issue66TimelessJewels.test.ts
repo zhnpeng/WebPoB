@@ -441,13 +441,19 @@ describe('PoE 2 1.0 Timeless Jewels at socket 38615 (#66)', () => {
     const build = buildAtSocket('medved');
     const tree = getTreeForGame('poe2', '1_0');
     build.tree.allocatedNodeIds.push(16820, 27980, 270, 56219, 52764, 17820);
-    const nativeItem = (id: string, intelligence: number) => parseItemText([
-      '物品種類: 珠寶', '稀有度: 傳奇', '不朽恨意', '永恆珠寶', '--------', header,
-      localizeStatLine('Glorifying the defilement of 100 souls in tribute to Amanamu', 'zh-TW', 'poe2'),
-      localizeStatLine('Passives in radius are Conquered by the Abyssals', 'zh-TW', 'poe2'),
-      `{desecrated}Conquered Notable Passive Skills also grant +${intelligence} to Intelligence`,
-      '{corrupted}+4% to Fire Resistance', 'Corrupted',
-    ].join('\n'), id, 'poe2')!;
+    const nativeItem = (id: string, intelligence: number) => {
+      const parsed = parseItemText([
+        '物品種類: 珠寶', '稀有度: 傳奇', '不朽恨意', '永恆珠寶', '--------', header,
+        localizeStatLine('Glorifying the defilement of 100 souls in tribute to Amanamu', 'zh-TW', 'poe2'),
+        localizeStatLine('Passives in radius are Conquered by the Abyssals', 'zh-TW', 'poe2'),
+        `{desecrated}Conquered Notable Passive Skills also grant +${intelligence} to Intelligence`,
+        '{corrupted}+4% to Fire Resistance', 'Corrupted',
+      ].join('\n'), id, 'poe2')!;
+      expect(parsed.name).toBe('Undying Hate');
+      expect(parsed.nameZh).toBe('不朽恨意');
+      // Keep the un-canonicalized native name to also exercise legacy saved/imported Historic items.
+      return { ...parsed, name: '不朽恨意' };
+    };
     const second = nativeItem('second', 17);
     build.items = { first: nativeItem('first', 13), second };
     build.tree.socketedJewels = { 17820: 'first', 38615: 'second' };
