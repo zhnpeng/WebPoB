@@ -26,6 +26,7 @@ import {
   POE1_EXPANSION_SOCKET_PROXIES,
 } from './poe1/clusterSubgraphLayout';
 import { POE2_ALL_SINISTER_SOCKET_IDS } from './poe2/poe2JewelSockets';
+import { computePoe2PassivePoints } from './poe2/poe2PassivePoints';
 
 export interface DiscoverableJewelSocketOption {
   nodeId: number;
@@ -298,6 +299,18 @@ function formatOptionLabel(
   return uiText(locale, `${label}（未点亮）`, `${label} (Unallocated)`, `${label}（未點亮）`);
 }
 
+interface DiscoverableSocketsCacheEntry {
+  items: Build['items'];
+  allocated: Build['tree']['allocatedNodeIds'];
+  ws1: Build['tree']['weaponSet1NodeIds'];
+  ws2: Build['tree']['weaponSet2NodeIds'];
+  ws3: Build['tree']['weaponSet3NodeIds'];
+  socketedSig: string;
+  key: string;
+  options: DiscoverableJewelSocketOption[];
+}
+const discoverableSocketsCache = new WeakMap<PassiveTreeData, WeakMap<Build['tree'], Map<string, DiscoverableSocketsCacheEntry>>>();
+
 /**
  * Lists allocated/occupied passive jewel sockets PLUS reachable unallocated sockets sorted by
  * shortest-path point cost (`+N pts`), enriched with nearest Keystone/Notable landmarks across EN / `zh-CN` / `zh-TW`.
@@ -312,6 +325,30 @@ export function listDiscoverableJewelSockets(
     maxUnallocated?: number;
   },
 ): DiscoverableJewelSocketOption[] {
+  const canCache = !opts?.forItem;
+  const socketedSig = canCache
+    ? Object.entries(build.tree.socketedJewels ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}:${v}`).join('|')
+    : '';
+  const cacheKey = canCache
+    ? `${build.game}:${build.classId}:${build.ascendancyId ?? ''}:${build.secondaryAscendancyId ?? ''}:${build.activeWeaponSet ?? 1}:${locale}:${opts?.includeUnallocated !== false ? 1 : 0}:${opts?.maxUnallocated ?? 0}:${build.tree.allocatedNodeIds.length}:${socketedSig}`
+    : '';
+  if (canCache) {
+    const byTree = discoverableSocketsCache.get(tree)?.get(build.tree);
+    const hit = byTree?.get(cacheKey);
+    if (
+      hit &&
+      hit.items === build.items &&
+      hit.allocated === build.tree.allocatedNodeIds &&
+      hit.ws1 === build.tree.weaponSet1NodeIds &&
+      hit.ws2 === build.tree.weaponSet2NodeIds &&
+      hit.ws3 === build.tree.weaponSet3NodeIds &&
+      hit.socketedSig === socketedSig
+    ) {
+      return [...hit.options];
+    }
+  }
+  const precomputedBeforeNormal =
+    build.game === 'poe2' && tree.isOfficialFull ? computePoe2PassivePoints(build, tree).normalUsed : undefined;
   const existingEntries = listBuildJewelSocketEntries(build, tree, locale);
   const seenIds = new Set<number>();
   const options: DiscoverableJewelSocketOption[] = [];
@@ -328,7 +365,7 @@ export function listDiscoverableJewelSockets(
     }
     const cost = entry.allocated
       ? { points: 0, path: [] as number[] }
-      : computeJewelSocketPointCost(build, entry.nodeId, tree);
+      : computeJewelSocketPointCost(build, entry.nodeId, tree, precomputedBeforeNormal);
     const points = entry.allocated ? 0 : cost.points;
     const allocPath = cost.path;
     const landmark = sinisterOnly ? undefined : findJewelSocketNearestLandmark(tree, entry.nodeId, locale);
@@ -377,7 +414,7 @@ export function listDiscoverableJewelSockets(
       ) {
         continue;
       }
-      const cost = computeJewelSocketPointCost(build, node.id, tree);
+      const cost = computeJewelSocketPointCost(build, node.id, tree, precomputedBeforeNormal);
       if (cost.points === null || cost.path.length === 0) continue;
       const baseName = stripPoe2ClientKeyMarkup(localizeText(node.name, locale)).trim() ||
         uiText(locale, '珠宝插槽', 'Jewel Socket', '珠寶插槽');
@@ -406,7 +443,7 @@ export function listDiscoverableJewelSockets(
     options.push(...limit);
   }
 
-  return options.sort((a, b) => {
+  const sorted = options.sort((a, b) => {
     const rank = (opt: DiscoverableJewelSocketOption) =>
       opt.allocated && !opt.occupied ? 0 : opt.allocated && opt.occupied ? 1 : 2;
     const ra = rank(a);
@@ -418,6 +455,30 @@ export function listDiscoverableJewelSockets(
     }
     return a.nodeId - b.nodeId;
   });
+  if (canCache) {
+    let byBuildTree = discoverableSocketsCache.get(tree);
+    if (!byBuildTree) {
+      byBuildTree = new WeakMap();
+      discoverableSocketsCache.set(tree, byBuildTree);
+    }
+    let byKey = byBuildTree.get(build.tree);
+    if (!byKey) {
+      byKey = new Map();
+      byBuildTree.set(build.tree, byKey);
+    }
+    byKey.set(cacheKey, {
+      items: build.items,
+      allocated: build.tree.allocatedNodeIds,
+      ws1: build.tree.weaponSet1NodeIds,
+      ws2: build.tree.weaponSet2NodeIds,
+      ws3: build.tree.weaponSet3NodeIds,
+      socketedSig,
+      key: cacheKey,
+      options: sorted,
+    });
+    return [...sorted];
+  }
+  return sorted;
 }
 
 /**

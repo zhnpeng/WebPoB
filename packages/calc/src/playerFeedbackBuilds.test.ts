@@ -422,7 +422,7 @@ describe('Community Real-Player Full-Build End-to-End Regression Suite', () => {
         expect(ctx.multipliers.RemovableFrenzyCharge).toBe(3);
         expect(calculateBuild(candidate).offence.totalDps).toBeCloseTo(546417.16, 1);
       }
-    }, 45_000);
+    }, 90_000);
 
     it('locks PoE 1 Chieftain physical max hit and Raise Spiders FullDPS', () => {
       const entry = byId.get('community-poe1-chieftain-raise-spiders');

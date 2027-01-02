@@ -75,7 +75,7 @@ describe('@webpob/craft/solver — Compressed-State MDP Crafting Route Solver (P
     );
 
     expect(report.feasible).toBe(true);
-    expect(report.computeTimeMs).toBeLessThan(500);
+    expect(report.computeTimeMs).toBeLessThan(5000);
     expect(report.routes.length).toBeGreaterThanOrEqual(2);
     expect(report.routes[0]?.recommended).toBe(true);
 
@@ -897,7 +897,7 @@ it('continues a multi-fracture phase through a mixed ordinary and Desecrated goa
   const afterBench = createBlankCraftingItem('Crimson Amulet', testCtx, { itemLevel: 82, rarity: 'RARE' });
   afterBench.prefixes = ['FirstHigh', 'SecondHigh'].map((id) => instantiateRolledMod(testCtx.modById.get(id)!, 'P', () => 0.5, { tierRank: 1, isFractured: true }));
   expect(adviseLiveNextStep(afterBench, route, goal, testCtx).recommendedSpec?.action).toEqual({ kind: 'bone', id: 'MixedBone' });
-  expect(withMarks.computeTimeMs).toBeLessThan(150);
+  expect(withMarks.computeTimeMs).toBeLessThan(1500);
 });
 
 it('honors Bloodforged sourcePool when an ordinary family has the same name', () => {

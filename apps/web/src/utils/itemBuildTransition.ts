@@ -525,20 +525,12 @@ export function computeJewelSocketAllocationPath(
   return addPath;
 }
 
-/**
- * Promotes `addPath` to shared `allocatedNodeIds`, cleans up duplicate weapon-set lanes and
- * mutually-exclusive multiple-choice options in PoE 2, and leaves `socketedJewels` untouched.
- */
-export function allocateJewelSocketInBuild(
+function applyJewelSocketAllocationPath(
   cur: Build,
-  nodeId: number,
+  addPath: readonly number[],
   tree: PassiveTreeData,
 ): Build {
-  if (cur.game === 'poe2' && [62152, 26178, 23960, 39087, 11184, 3367].includes(nodeId)) {
-    return cur;
-  }
-  const addPath = computeJewelSocketAllocationPath(cur, nodeId, tree);
-  if (!addPath || addPath.length === 0) return cur;
+  if (addPath.length === 0) return cur;
 
   const canonical = (id: number) => resolveCanonicalPassiveNodeId(tree, id);
   const baseAlloc = cur.tree.allocatedNodeIds.map(canonical);
@@ -583,6 +575,23 @@ export function allocateJewelSocketInBuild(
 }
 
 /**
+ * Promotes `addPath` to shared `allocatedNodeIds`, cleans up duplicate weapon-set lanes and
+ * mutually-exclusive multiple-choice options in PoE 2, and leaves `socketedJewels` untouched.
+ */
+export function allocateJewelSocketInBuild(
+  cur: Build,
+  nodeId: number,
+  tree: PassiveTreeData,
+): Build {
+  if (cur.game === 'poe2' && [62152, 26178, 23960, 39087, 11184, 3367].includes(nodeId)) {
+    return cur;
+  }
+  const addPath = computeJewelSocketAllocationPath(cur, nodeId, tree);
+  if (!addPath || addPath.length === 0) return cur;
+  return applyJewelSocketAllocationPath(cur, addPath, tree);
+}
+
+/**
  * Returns both the shared allocation path (`[]` if already shared-allocated) and the exact net
  * normal passive point delta committed by `allocateJewelSocketInBuild` (`null` if unreachable).
  */
@@ -590,13 +599,17 @@ export function computeJewelSocketPointCost(
   build: Build,
   socketNodeId: number,
   tree: PassiveTreeData,
+  precomputedBeforeNormal?: number,
 ): { points: number | null; path: number[] } {
   const path = computeJewelSocketAllocationPath(build, socketNodeId, tree);
   if (path === null) return { points: null, path: [] };
   if (path.length === 0) return { points: 0, path: [] };
   if (build.game === 'poe2' && tree.isOfficialFull) {
-    const beforeNormal = computePoe2PassivePoints(build, tree).normalUsed;
-    const afterNormal = computePoe2PassivePoints(allocateJewelSocketInBuild(build, socketNodeId, tree), tree).normalUsed;
+    const beforeNormal = precomputedBeforeNormal ?? computePoe2PassivePoints(build, tree).normalUsed;
+    const afterBuild = [62152, 26178, 23960, 39087, 11184, 3367].includes(socketNodeId)
+      ? build
+      : applyJewelSocketAllocationPath(build, path, tree);
+    const afterNormal = computePoe2PassivePoints(afterBuild, tree).normalUsed;
     return { points: Math.max(1, afterNormal - beforeNormal), path };
   }
   return { points: path.length, path };

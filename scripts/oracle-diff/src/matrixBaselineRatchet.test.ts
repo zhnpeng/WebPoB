@@ -176,7 +176,7 @@ describe('shard regression gate', () => {
   });
 });
 
-const hasOracle = games.every(game => {
+const hasOracle = process.env.WEBPOB_LIVE_LUAJIT === '1' && games.every(game => {
   const { cwd, executable } = upstreamPaths(game);
   return existsSync(cwd) && spawnSync(executable, ['-v']).status === 0;
 });

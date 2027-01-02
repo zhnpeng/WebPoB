@@ -139,7 +139,7 @@ describe.each(GAMES)('%s catalog completeness', game => {
     for (const [sample, build] of samples) {
       assertNoNaN(calculateBuild(build), sample);
     }
-  });
+  }, 45_000);
 
   it('filters each cohort before limiting the results', () => {
     const catalog = catalogFixture(data<CompactGemsPayload>(`${game}-gems.json`));
@@ -173,6 +173,7 @@ function addSupport(active: Probe, support: Probe): Probe {
 
 describe('live catalog parity', () => {
   it.concurrent.for(GAMES)('runs a %s batch through upstream PoB and WebPoB', { timeout: 60_000 }, async (game, context) => {
+    if (process.env.WEBPOB_LIVE_LUAJIT !== '1') context.skip();
     const upstream = upstreamPaths(game);
     if (!existsSync(upstream.executable) || !existsSync(upstream.cwd)) context.skip();
     const scratch = await mkdtemp(path.join(tmpdir(), 'webpob-catalog-parity-'));

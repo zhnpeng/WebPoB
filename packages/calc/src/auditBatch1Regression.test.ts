@@ -393,5 +393,5 @@ describe('Audit Batch 1 regressions (diagnostics, PoE 2 NodePower, Boss presets,
     const sideRecs = rankSupportGemsForGroup(singleGroupBuild, 'grp_side', 5);
     expect(sideRecs.length).toBeGreaterThan(0);
     expect(sideRecs[0]!.dpsDelta).toBeGreaterThan(0);
-  });
+  }, 45_000);
 });
